@@ -1,0 +1,9 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+require_relative '../lib/queneau'
+
+# Keep plugin messages out of patches and corrected source on stdout.
+output = $stdout.dup
+$stdout.reopen($stderr)
+exit Queneau::CLI.run(ARGV, out: output)

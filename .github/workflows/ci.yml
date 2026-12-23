@@ -1,0 +1,72 @@
+name: CI
+
+on:
+  push:
+    branches: ['**']
+  workflow_call:
+    outputs:
+      ruby-version:
+        description: MRI version used to build the gem
+        value: ${{ jobs.ruby.outputs.ruby-version }}
+
+permissions:
+  contents: read
+
+jobs:
+  ruby:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      ruby-version: ${{ steps.mri.outputs.version }}
+    env:
+      BUNDLE_FROZEN: 'true'
+    steps:
+      - uses: actions/checkout@v6.1.0
+        with:
+          persist-credentials: false
+      - uses: ruby/setup-ruby@v1.349.0
+        with:
+          bundler-cache: true
+      - id: mri
+        run: |
+          ruby -v
+          echo "version=$(cat .ruby-version)" >> "$GITHUB_OUTPUT"
+      - run: bundle exec rake test
+      - run: bundle exec rubocop
+      - name: Build and verify the gem
+        run: |
+          mkdir -p pkg
+          gem build queneau.gemspec --output pkg/queneau.gem
+          ruby -rrubygems/package -r./lib/queneau/version -e '
+            package = Gem::Package.new("pkg/queneau.gem")
+            package.verify
+            spec = package.spec
+            abort "Incorrect gem name" unless spec.name == "queneau"
+            abort "Incorrect gem version" unless spec.version.to_s == Queneau::VERSION
+            if ENV.fetch("GITHUB_REF_TYPE") == "tag"
+              expected = "v#{spec.version}"
+              abort "Expected release tag #{expected}" unless ENV.fetch("GITHUB_REF_NAME") == expected
+            end
+          '
+      - uses: actions/upload-artifact@v7.0.2
+        if: github.ref_type == 'tag'
+        with:
+          name: queneau-gem
+          path: pkg/queneau.gem
+          if-no-files-found: error
+          retention-days: 7
+
+  nix:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6.1.0
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@v31.11.5
+      - run: nix flake check --no-update-lock-file --print-build-logs
+      - run: nix develop --no-update-lock-file --command bundle check
+      - name: Check gemset.nix against Gemfile.lock
+        run: |
+          nix develop --no-update-lock-file --command bundix --gemset=gemset.nix
+          git diff --exit-code -- gemset.nix

@@ -1,0 +1,518 @@
+# What changed after `rubocop -a` in RuboCop 1.93.0
+
+[日本語](safe-autocorrection.ja.md) · [Queneau](../README.md)
+
+We ran `rubocop -a` on **34 examples across 23 cops** on **24 December 2026**. RuboCop reported each correction as safe. In one example, a method modified an array before forwarding its arguments. The next method received `[1]` before the correction and `[1, 2]` afterwards.
+
+These are selected examples, including deliberately unusual uses of Ruby. They describe the versions and settings below. They give no estimate of how often a change affects an application. The last section covers diagnostics and documentation separately from program results.
+
+| Examples | What changed | Count |
+| --- | --- | ---: |
+| [Calls and arguments](#calls-and-arguments) | Values, exceptions and method calls | 10 |
+| [Name collisions](#name-collisions) | Which value a name refers to, or which key a hash contains | 8 |
+| [Dynamic lookup](#dynamic-lookup) | Names visible to `eval`, `binding` and reflection | 6 |
+| [Source text](#source-text) | Line numbers, file offsets, literals, syntax and comments | 6 |
+| [Tool output](#tool-output) | Traces, coverage, diagnostic messages and RDoc pages | 4 |
+
+## How we reproduced the results
+
+We used MRI 4.1.0preview2 (`30054fe83a`, Prism, x86_64 Linux), RuboCop 1.93.0, rubocop-ast 1.54.0 and Prism 2.1.0. Each example started in a fresh directory with a separate UTF-8 file named `example.rb`, LF line endings and this `.rubocop.yml`.
+
+```yaml
+AllCops:
+  TargetRubyVersion: 4.1
+  NewCops: enable
+```
+
+Each Ruby block shows the original file. We ran one cop at a time, in a separate process for each execution. The commands below use a bundle with the versions listed above, selected via `BUNDLE_GEMFILE`. The first example used these commands.
+
+```sh
+ruby example.rb
+bundle exec rubocop -a --only Style/ArgumentsForwarding --format json --cache false example.rb
+ruby example.rb
+```
+
+For the other examples we replaced `Style/ArgumentsForwarding` with the cop named in the heading. Additional settings and measurement commands appear alongside the relevant examples. For reports that depend on line numbers, the first line inside the code block is line 1.
+
+[RuboCop’s guide for this version](https://github.com/rubocop/rubocop/blob/v1.93.0/docs/modules/ROOT/pages/usage/autocorrect.adoc#safe-vs-unsafe) distinguishes the safety of an offense detection (`Safe`) from that of its correction (`SafeAutoCorrect`). We included an edit only when the JSON report from `-a` recorded both `corrected: true` and `correction.safe: true`. A cop’s activation is a separate setting. For example, [the configuration for this version](https://github.com/rubocop/rubocop/blob/v1.93.0/config/default.yml) marks `Style/ArgumentsForwarding` as pending.
+
+We also ran `queneau --diff --only COP example.rb` on each original file. With its default comparisons, the Queneau development build held back 22 of these 34 examples, accepted 11 and skipped one file containing `__END__`. Queneau compares bytecode, syntax trees and comments. The results below come from running the examples separately.
+
+## Calls and arguments
+
+Queneau held back all the edits in this section.
+
+### Style/ArgumentsForwarding
+
+```ruby
+def collect(*values) = values
+def options_for(**values) = values
+
+def f(items, *args)
+  items << 2
+  collect(*args)
+end
+
+def k(hash, **kwargs)
+  hash[:two] = 2
+  options_for(**kwargs)
+end
+
+items = [1]
+p f(items, *items)
+hash = { one: 1 }
+p k(hash, **hash)
+```
+
+RuboCop replaced both occurrences of `*args` with `*` and both occurrences of `**kwargs` with `**`.
+
+| Call | Before | After |
+| --- | --- | --- |
+| `f(items, *items)` | `[1]` | `[1, 2]` |
+| `k(hash, **hash)` | `{one: 1}` | `{one: 1, two: 2}` |
+
+Each method changes a collection through its first parameter before forwarding the remaining arguments. On this MRI build, the anonymous form can reuse the caller’s collection. The mutation reached the receiving method only in that form. MRI records the distinction in the [`anon_rest`](https://github.com/ruby/ruby/blob/v4_1_0_preview2/vm_args.c#L647) and [`anon_kwrest`](https://github.com/ruby/ruby/blob/v4_1_0_preview2/vm_args.c#L537) flags. Queneau compares those flags.
+
+### Style/RedundantSelf and Style/MethodCallWithoutArgsParentheses
+
+```ruby
+def price
+  self.catalog_price
+rescue NoMethodError
+  :fallback
+end
+
+p price
+```
+
+We tested two starting expressions in the body of `price`. Neither file defined `catalog_price`.
+
+| Cop | Before | After |
+| --- | --- | --- |
+| `Style/RedundantSelf` | `self.catalog_price` | `catalog_price` |
+| `Style/MethodCallWithoutArgsParentheses` | `catalog_price()` | `catalog_price` |
+
+Both original files printed `:fallback`. The method rescued `NoMethodError`. Both corrected files raised `NameError`, which that rescue clause did not catch. MRI uses the [VCALL flag](https://github.com/ruby/ruby/blob/v4_1_0_preview2/vm_eval.c#L1029) when reporting a missing name. Queneau accepted both edits with `--ignore=vcall`.
+
+### Style/RescueStandardError
+
+```ruby
+class Order
+  StandardError = ArgumentError
+
+  def price
+    raise RuntimeError
+  rescue
+    :fallback
+  end
+end
+
+p Order.new.price
+```
+
+The original `rescue` handled `RuntimeError` and printed `:fallback`. RuboCop added `StandardError` after `rescue`. In this class the name resolves to `Order::StandardError`, an alias for `ArgumentError`. The corrected file raised `RuntimeError`. MRI uses the [built-in exception class](https://github.com/ruby/ruby/blob/v4_1_0_preview2/prism_compile.c#L8603) when the name is omitted.
+
+### Lint/UselessAssignment and a shareable Proc
+
+```ruby
+module Example
+  def self.make
+    x = x = 1
+    Ractor.make_shareable(proc { x })
+  end
+end
+
+p Example.make.call
+```
+
+RuboCop changed `x = x = 1` to `x = 1`. The original raised `Ractor::IsolationError` because the captured variable might be reassigned. The corrected file printed `1`. [MRI checks the reassignment state](https://github.com/ruby/ruby/blob/v4_1_0_preview2/vm.c#L1604) when copying the environment of a shareable Proc.
+
+### Style/CaseEquality
+
+The two files below define one of the methods involved in the comparison.
+
+```ruby
+class Ticket
+  def self.===(value) = value == :ticket
+end
+
+p(Ticket === :ticket)
+```
+
+`Ticket === :ticket` printed `true`. The replacement `:ticket.is_a?(Ticket)` printed `false`.
+
+```ruby
+value = Object.new
+def value.is_a?(type) = true
+
+p(String === value)
+```
+
+`String === value` printed `false`. The replacement `value.is_a?(String)` called the method on `value` and printed `true`.
+
+### Style/NegatedIf
+
+```ruby
+value = Object.new
+def value.! = true
+
+puts 'ran' if !value
+```
+
+`if !value` called the object’s `!` method and printed `ran`. The corrected `unless value` tested the object directly and printed nothing.
+
+### Style/AccessorGrouping
+
+```ruby
+class Record
+  def self.attr_reader(*names)
+    p names
+    super
+  end
+
+  attr_reader :name
+  attr_reader :email
+end
+```
+
+This class logs the arguments to each call of `attr_reader`. Originally it printed `[:name]` and `[:email]` on separate lines. With `attr_reader :name, :email` it printed `[:name, :email]` once. Both versions defined both readers.
+
+### Style/PerlBackrefs
+
+```ruby
+def Regexp.last_match(index) = :custom
+/(a)/.match('a')
+p $1
+```
+
+This example deliberately defines a singleton method on `Regexp`. Reading `$1` printed `"a"`. The corrected `Regexp.last_match(1)` invoked that method and printed `:custom`.
+
+## Name collisions
+
+Queneau held back the following edits. In each example the new name already has a meaning in the same code, or also determines a hash key.
+
+### Naming/BinaryOperatorParameterName
+
+```ruby
+class Box
+  def other = 10
+  def +(amount) = amount + other
+end
+
+p(Box.new + 3)
+```
+
+The parameter became `other`. The original `amount + other` called the method `other` and printed `13`. The corrected `other + other` read the argument twice and printed `6`.
+
+Two more runs used the same file with just the body of `+` replaced.
+
+| Original body | Corrected body | Before | After |
+| --- | --- | --- | --- |
+| `{ amount: }` | `{ other: }` | `{amount: 3}` | `{other: 3}` |
+| `[1].map { \|other\| amount + other }` | `[1].map { \|other\| other + other }` | `[4]` | `[2]` |
+
+In the first case the shorthand ties the key to the local name. In the second, both reads inside the block refer to its own parameter.
+
+### Naming/RescuedExceptionsVariableName
+
+```ruby
+def report(e)
+  begin
+    raise 'oops'
+  rescue => err
+    puts err.message
+  end
+  puts e
+end
+
+report(:original)
+```
+
+RuboCop changed `rescue => err` to `rescue => e` and `err.message` to `e.message`. The method printed `oops` followed by `original` before the change and `oops` twice afterwards. The exception was assigned to the parameter `e`.
+
+```ruby
+e = :before
+[1].each do
+  raise 'oops'
+rescue => err
+  puts err.message
+end
+p e
+```
+
+With the same edit inside a block, the first line remained `oops`. The final `p e` printed `:before` originally and `#<RuntimeError: oops>` afterwards. The assignment reached the outer variable.
+
+### Lint/UnusedMethodArgument
+
+```ruby
+def _x = :method
+def read(x) = _x
+
+p read(42)
+```
+
+`read(x)` became `read(_x)`. The body previously called the method `_x` and printed `:method`. It then read the argument and printed `42`.
+
+### Lint/UnusedBlockArgument
+
+```ruby
+_x = :outer
+p [42].map { |x| _x }
+```
+
+The block changed from `|x| _x` to `|_x| _x`. The result changed from `[:outer]` to `[42]`.
+
+### Style/SingleLineBlockParams
+
+For this example only, the configuration also enabled the cop explicitly.
+
+```yaml
+Style/SingleLineBlockParams:
+  Enabled: true
+```
+
+```ruby
+def acc = 10
+p [3].reduce(0) { |a, b| a + b + acc }
+```
+
+RuboCop changed the block to `{ |acc, elem| acc + elem + acc }`. The last `acc` originally called the method returning `10`. After the edit it read the accumulator, whose initial value was `0`. The output changed from `13` to `3`.
+
+## Dynamic lookup
+
+The first five cases here depend on the names of local variables. Queneau accepted them by default and held them back with `--compare=local-variable-names`.
+
+### Lint/UnusedMethodArgument
+
+```ruby
+def lookup(x)
+  p local_variables
+  eval('x')
+end
+
+p method(:lookup).parameters
+p lookup(42)
+```
+
+| Observation | Before | After `x` became `_x` |
+| --- | --- | --- |
+| `method(:lookup).parameters` | `[[:req, :x]]` | `[[:req, :_x]]` |
+| `local_variables` | `[:x]` | `[:_x]` |
+| `eval('x')` | `42` | `NameError` |
+
+The string passed to `eval` stayed the same.
+
+### Lint/UnusedBlockArgument
+
+```ruby
+def build
+  proc { |x| local_variables }
+end
+
+p build.parameters
+p build.call(42)
+```
+
+The block parameter became `_x`. The first line changed from `[[:opt, :x]]` to `[[:opt, :_x]]` and the second from `[:x]` to `[:_x]`.
+
+### Naming/RescuedExceptionsVariableName
+
+```ruby
+def report
+  raise 'oops'
+rescue => err
+  p binding.local_variable_defined?(:err)
+  p local_variables
+end
+
+report
+```
+
+`err` became `e` in the rescue clause. The symbol `:err` in the call to `binding` stayed the same. The two lines changed from `true` and `[:err]` to `false` and `[:e]`.
+
+### Naming/BinaryOperatorParameterName
+
+```ruby
+class Box
+  def other = 10
+  def +(amount) = binding.local_variable_get(:amount)
+end
+
+p(Box.new + 3)
+```
+
+The parameter became `other`. The code still looked up `:amount`. It printed `3` originally and raised `NameError` afterwards. A second run with `eval('amount')` as the body of `+` produced the same results.
+
+### Lint/UselessAssignment and eval
+
+```ruby
+def run
+  token = 42
+  eval('token')
+end
+
+p run
+```
+
+RuboCop replaced `token = 42` with `42`. The original printed `42` and the corrected file raised `NameError`. Queneau held this edit back because the assignment itself disappeared.
+
+## Source text
+
+Some programs read their line number, the file or their own syntax tree. The last example in this section concerns comments in the file.
+
+### Layout/EmptyLines
+
+```ruby
+p __LINE__
+
+
+p __LINE__
+```
+
+Removing one of the two blank lines changed the second printed line number from `4` to `3`. The first stayed `1`. Queneau accepted the change by default and with `--sources=iseq`. It held it back with `--compare=line-numbers`.
+
+### Layout/SpaceAroundOperators
+
+```ruby
+x=1
+p DATA.pos
+__END__
+foo
+```
+
+When run as the main script, this file printed `23`. After `x=1` became `x = 1`, it printed `25`. The bytes after `__END__` were unchanged. `DATA.pos` measures the offset from the start of the file. Queneau skipped this file because it contains `__END__`.
+
+### Layout/TrailingWhitespace
+
+This command writes the original file so the last character on line 1 survives copying. It is an ideographic space (U+3000) immediately after `:a`.
+
+```sh
+ruby -e 'File.write("example.rb", "key = :a\u3000\np key.to_s.codepoints\n")'
+```
+
+MRI included U+3000 in the symbol name. The output was `[97, 12288]`. RuboCop removed the character and the output became `[97]`. Queneau held back this edit.
+
+### Style/RedundantRegexpEscape
+
+```ruby
+p /\!/.source
+```
+
+RuboCop changed the pattern to `/!/`. The string returned by `Regexp#source` originally contained a backslash followed by `!`. Afterwards it contained only `!`. Queneau held back this edit.
+
+### Style/HashSyntax
+
+```ruby
+def defaults
+  { :limit => 10 }
+end
+
+entry = Ruby::Prism.find(method(:defaults)).body.body.first.elements.first
+p entry.operator.length
+```
+
+`defaults` returned the same hash after `{ :limit => 10 }` became `{ limit: 10 }`. The program also reads the syntax tree of that method. The value of `entry.operator` changed from `"=>"` to `nil`. The original printed `2`. The corrected file raised `NoMethodError`. Queneau accepted this edit by default and held it back with `--sources=ast --parsers=prism`.
+
+### Lint/RedundantSplatExpansion
+
+```ruby
+case 'linux'
+when *[
+  # See RFC 6056, Appendix A
+  /linux/,
+  /darwin/ # same group
+] then
+  puts 'matched'
+end
+```
+
+RuboCop replaced the entire `when` clause up to `then` with `when /linux/, /darwin/ then`. Both versions printed `matched`. Both comments were absent from the corrected file. Queneau held back the edit when comparing comments.
+
+## Tool output
+
+In these four examples the observed differences concern tracing, coverage, diagnostics or generated documentation. Queneau accepted all four edits by default. Each example lists one way to detect the difference.
+
+### Style/IfUnlessModifier
+
+```ruby
+def active? = true
+def run = 42
+
+if active?
+  run
+end
+```
+
+We recorded line events before and after the edit with this command.
+
+```sh
+ruby -e "
+  lines = []
+  trace = TracePoint.new(:line) { |e| lines << e.lineno if e.path.end_with?('example.rb') }
+  trace.enable { load './example.rb' }
+  p lines
+"
+```
+
+After the conditional became `run if active?`, the sequence changed from `[1, 2, 4, 5]` to `[1, 2, 4]`. Queneau held back the edit with `--compare=trace-events`.
+
+### Style/UnlessElse
+
+```ruby
+def pick(flag)
+  unless flag
+    :no
+  else
+    :yes
+  end
+end
+
+p pick(true)
+```
+
+We measured branch coverage on both files.
+
+```sh
+ruby -rcoverage -e "
+  Coverage.start(branches: true)
+  load './example.rb'
+  p Coverage.result.values.first[:branches]
+"
+```
+
+RuboCop changed `unless flag` to `if flag` and exchanged the branches. Both versions printed `:yes`. The branch with one execution was `:else` under `:unless` originally and `:then` under `:if` afterwards. Queneau held back the edit with `--compare=node-ids`.
+
+### Style/RedundantSelf
+
+```ruby
+def run
+  self.missing(1)
+end
+
+begin
+  run
+rescue NoMethodError => error
+  frame = error.backtrace_locations.first
+  p RubyVM::AbstractSyntaxTree.node_id_for_backtrace_location(frame)
+  puts error.detailed_message(highlight: false)
+end
+```
+
+`self.missing(1)` became `missing(1)`. Both versions rescued `NoMethodError`. The node ID printed for the first frame changed from `3` to `1`. The diagnostic underlined `.missing` originally and `missing` afterwards. Queneau held back the edit with `--compare=node-ids`.
+
+### Lint/LiteralAsCondition
+
+```ruby
+# Documentation for Example
+module Example end if false
+```
+
+We generated documentation with RDoc 8.1.0 in two fresh output directories.
+
+```sh
+rdoc -q --no-search-index -o doc1 example.rb
+bundle exec rubocop -a --only Lint/LiteralAsCondition --format json --cache false example.rb
+rdoc -q --no-search-index -o doc2 example.rb
+```
+
+The condition was false, so running the original file did not define `Example`. The corrected file retained the comment and omitted the module declaration. RDoc generated `doc1/Example.html` for the original. There was no `doc2/Example.html` for the corrected file. Queneau held back this edit with `--sources=ast --parsers=prism`.

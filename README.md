@@ -1,0 +1,252 @@
+<p align="center">
+  <img src="queneau.svg" alt="Queneau" width="156" height="156">
+</p>
+
+# Queneau
+
+[日本語](README.ja.md)
+
+Queneau is an alternative to `rubocop -a` for MRI 4.1. It compares Ruby code before and after each proposed edit, so it can accept unsafe corrections from `rubocop -A` too.
+
+[What Queneau checks](#what-queneau-checks) · [Install](#install) · [RuboCop configuration](#rubocop-configuration) · [Preview changes](#preview-changes) · [Edit files](#edit-files) · [Create commits](#create-commits) · [Verify commits](#verify-commits) · [Comparison options](#comparison-options)
+
+## What Queneau checks
+
+`rubocop -a` applies corrections that RuboCop classifies as safe. **Queneau can accept one correction from a cop and hold back another from the same cop.**
+
+By default, Queneau compares the Prism syntax trees first. If they differ, it compares the Ruby bytecode. Either match is enough when the [shared checks](#default-checks) also pass. Each accepted edit becomes the starting point for the next comparison.
+
+<details>
+<summary>How Queneau tries fixes, with examples</summary>
+
+```mermaid
+flowchart TD
+    A["Try all fixes for one cop<br/>in a single file"] --> B{"Do the checks pass?"}
+    B -->|Yes| C["Use the edited file<br/>for the next comparison"]
+    B -->|No| D["Try one offense at a time"]
+    D -->|Pass| C
+    D -->|Fail| E["Keep the current version<br/>and log the reason"]
+    C --> F["Check the updated file<br/>for more fixes"]
+```
+
+Queneau first tries all fixes from one cop in a file. If the checks fail, it tries individual fixes in source order. It retries the same cop until it can make no further changes, then moves to the next cop. It repeats the full set until a pass makes no changes.
+
+- Queneau allows differences that are usually incidental to formatting. For example, removing a blank line can change the value of `__LINE__`.
+- Queneau checks details that are likely to affect behavior. For example, it holds back an edit that removes `# frozen_string_literal: true`, which freezes string literals.
+
+[34 examples from RuboCop 1.93.0](doc/safe-autocorrection.md) show how `rubocop -a` affected return values, exceptions and tool output, including changes Queneau accepted.
+
+</details>
+
+## Install
+
+```sh
+bundle add queneau --group=development --require=false
+```
+
+or
+
+```sh
+gem install queneau
+```
+
+## RuboCop configuration
+
+**Queneau uses your existing `.rubocop.yml`.** No additional configuration file is required.
+
+Settings in subdirectories and exclusions inherited from `.rubocop_todo.yml` apply. Queneau respects disabled cops, `Exclude`, `AutoCorrect: false` and inline `# rubocop:disable` directives.
+
+- File edits, `--stdin` and `--diff` use your local configuration by default.
+- `--head` uses the configuration stored in HEAD. `--commit` uses the configuration on the target branch.
+- `--verify` compares code stored in Git directly and skips RuboCop configuration.
+
+## Preview changes
+
+`--diff` leaves files untouched. It writes the patch to stdout and the decision log to stderr.
+
+```sh
+queneau --diff
+```
+
+`queneau --head --diff` shows what would change in the committed version at HEAD.
+
+An empty patch can still leave offenses unresolved. Even a correction marked safe can fail Queneau’s checks.
+
+<details>
+<summary>Decision logs, exit codes and troubleshooting</summary>
+
+`queneau --preview > decisions.jsonl` records decisions without editing files. `--dry-run` is an alias. The log has one JSON object per line.
+
+- `complete` reports file, skip, step and commit counts. `changed` counts files in working file and stdin runs. Git runs report the final `tree` ID.
+- Each `decision` covers one cop in one file. `matched` means all proposed fixes passed, `partial` means some passed and `held` means none passed. `pending` counts remaining corrections. `reason` identifies the difference, such as `ISeq`, `AST`, `comments` or `warnings`. `unsafe: true` reflects RuboCop’s classification.
+- `matched_by` shows which comparison passed for the last edit accepted in that decision. The first match is recorded as `prism_ast`, `parsey_ast`, `prism_iseq` or `parsey_iseq`. For `--verify`, the log lists the result for each file.
+- Exit status `0` means the run completed, even with skipped files or pending edits. Invalid arguments, processing errors and failed verification return `2`. `QUENEAU_DEBUG=1` adds error details.
+- `skipped` records explain why a file could not be checked. Queneau expects UTF-8 Ruby files with LF endings, no BOM, no NUL and no `__END__`. It skips symlinks and embedded templates and refuses to replace hard links. A write failure can leave earlier files updated.
+- A cycle or limit stops the run before a new branch is created. `--max-passes` defaults to 20 including the final check. `--max-attempts` defaults to 4096 candidates per file and cop per pass.
+
+RuboCop configuration, plugins, Git filters and hooks can run code.
+
+</details>
+
+## Edit files
+
+By default, `queneau` rewrites files in place. With no paths, it checks the current directory and its subdirectories, including uncommitted changes and untracked files.
+
+```sh
+queneau lib/user.rb
+```
+
+Queneau also accepts multiple files and directories.
+
+```sh
+queneau lib spec
+```
+
+`--only` limits corrections to the named cops. It accepts full cop names separated by commas.
+
+```sh
+queneau --only Style/AndOr,Style/StringLiterals
+```
+
+### Standard input
+
+`--stdin PATH` reads source from stdin and writes the corrected source to stdout. The decision log goes to stderr.
+
+```sh
+printf '%s\n' 'p "hello"' | queneau --stdin lib/user.rb
+```
+
+The path selects the settings and exclusions. Queneau never writes to that path, and the file need not exist. Excluded or unsupported input passes through unchanged. `queneau -` uses `stdin.rb` as the path.
+
+### Parallel runs
+
+The default number of jobs is the CPU count. `queneau -j4` or `queneau --jobs 4` processes up to four files at once.
+
+## Create commits
+
+`--commit` groups accepted edits into **one commit per cop** on the current branch.
+
+```sh
+queneau --commit
+```
+
+Queneau checks committed code across the entire repository. It leaves out staged changes, unstaged changes and untracked files.
+
+| Option | Result |
+| --- | --- |
+| `--commit` or `--commit=cop` | Group fixes from the same cop across all affected files into one commit. |
+| `--commit=all` | Combine all accepted edits into one commit. |
+| `--branch NAME` | Choose a local branch with either mode. New branches start at HEAD. Existing branches start at their own tip. |
+
+On the current branch, Queneau updates the checkout after verification. It stops if a file it would change has local edits. A different branch, as in `queneau --commit --branch queneau/style`, leaves the checkout untouched.
+
+A later cop can make more fixes possible for an earlier cop. In `--commit=cop` mode, the additional fixes go into a separate commit.
+
+## Verify commits
+
+`--verify` reads committed changes without modifying files, the index or branches. It runs separately from `--commit`.
+
+| Command | What it checks |
+| --- | --- |
+| `queneau --verify` | HEAD against its parent |
+| `queneau --verify main` or `queneau --verify=cop main` | Each commit in `main..HEAD` against its parent, newest first |
+| `queneau --verify=all main` | The combined diff from `main` to HEAD |
+| `queneau --verify main..cleanup` | Each commit on `cleanup` after `main`, without switching branches |
+
+The base is excluded. The range must be a straight line of commits with no merges. To check just one commit, `queneau --verify REV^..REV` compares it with its parent. `--verify HEAD` is shorthand for checking the latest commit.
+
+Each commit can pass on its own while the combined diff fails. One edit might preserve the syntax tree and the next might preserve bytecode. Conversely, a later edit can undo a change that failed an earlier check. After squashing, Git only retains the combined diff in that commit, so both modes check the same pair of versions.
+
+Each successful comparison produces a JSON line with the two commit IDs and the result for each file. Verification stops at the first failure with exit status `2`.
+
+## Comparison options
+
+These options also apply to `--verify`.
+
+### Default checks
+
+| Comparison | What must match | What can change |
+| --- | --- | --- |
+| Comments (all comparisons) | Text, count and order of nonempty comments, magic comment keys and values, and the leading `#!` line | Positions, empty `#` comments and whitespace at the edges of comment text |
+| Abstract syntax tree (AST) | Structure of expressions and statements, variable names and literal values | Source positions and node IDs |
+| Instruction sequences (ISeq) | Instructions and operands, including those in methods and blocks, literal values, exception handlers and call flags | `source_hash`, line and column positions, node IDs, line trace events and names in the local variable table |
+
+Parser warnings and the values of `__LINE__` can also change by default.
+
+### Adding checks with `--compare`
+
+If any of the specified values change, Queneau holds back an edit it would otherwise accept.
+
+```console
+$ echo 'p proc { |price| 0 }.parameters' | queneau -
+p proc { |_price| 0 }.parameters
+
+$ echo 'p proc { |price| 0 }.parameters' | queneau --compare=local-variable-names -
+p proc { |price| 0 }.parameters
+```
+
+Multiple checks are comma-separated, as in `--compare=warnings,line-numbers`.
+
+| Check | What must match | Example held back with this check |
+| --- | --- | --- |
+| `warnings` | Type, level, message, count and order of Prism warnings. Positions can change. | Aligning an `end` clears an indentation warning. |
+| `empty-comments` | Count and order of comments, including empty `#` comments | Removing a line containing only `#` |
+| `comment-whitespace` | Leading and trailing whitespace in comment text. Combine with `empty-comments` to include empty comments. | Changing `#hello` to `# hello` |
+| `line-numbers` | Values of `__LINE__` in source order | Removing a blank line before `puts __LINE__` |
+| `local-variable-names` | Local variable names, including parameters and variables that hold rescued exceptions | Renaming the unused parameter `x` in `def f(x) = 1` to `_x` |
+| `node-ids` | The `node_id` of each instruction sequence and the `node_ids` of its instructions | Changing `p (1)` to `p 1` changes the node IDs. |
+| `trace-events` | Line trace events on each instruction. Line numbers can change. | Rewriting a multiline `if` as a modifier can reduce `TracePoint` line events from two to one. |
+
+`node-ids` and `trace-events` check bytecode metadata. Either one requires a bytecode match and is incompatible with `--sources=ast` alone.
+
+### Skipping a bytecode check with `--ignore`
+
+If only the specified values change, Queneau accepts an edit it would otherwise hold back.
+
+```console
+$ echo 'price()' | queneau -
+price()
+
+$ echo 'price()' | queneau --ignore=vcall -
+price
+```
+
+| Check | What Queneau skips | Example allowed with this option |
+| --- | --- | --- |
+| `vcall` | Only the `VCALL` flag in bytecode. The checks for method names, arguments, other flags and syntax trees stay the same. | Changing `price()` to `price`. If the method is undefined, the exception changes from `NoMethodError` to `NameError`. |
+
+### Choosing sources and parsers
+
+An edit can [leave behavior unchanged under parse.y and still change it under Prism](doc/iseq-parsers.md). That’s why Queneau defaults to Prism alone, matching MRI 4.1’s standard parser.
+
+| Option | Available values | Default |
+| --- | --- | --- |
+| `--sources` | Syntax tree `ast`, bytecode `iseq` | `ast,iseq` |
+| `--parsers` | `prism`, `parse.y` | `prism` |
+
+Both options take comma-separated lists. Queneau tries each source in order, testing the listed parsers in order for each source. It stops at the first match. For example, `--sources=iseq,ast` checks bytecode first. With `--parsers=prism,parse.y`, a match with **either parser** is enough.
+
+## Architecture
+
+```mermaid
+flowchart TD
+    CLI["CLI"] --> R["Runner<br/>Repeat passes by cop"]
+    R --> S["Selector"]
+    S --> I["Inspector<br/>RuboCop proposals"]
+    S --> V["VerificationPool<br/>and Verifier<br/>Compare candidates"]
+    R --> W["WorkingFiles<br/>Files and stdin"]
+    R --> G["GitRun and Repository<br/>HEAD and commits"]
+    W -->|Recheck each edit| V
+    G -->|Recheck each staged edit| V
+    G --> T["CommitTarget<br/>Update local branch"]
+    CLI -->|--verify| H["CommitHistory and Repository"]
+    H --> V
+```
+
+Parallel runs reuse RuboCop processes to generate corrections and MRI Ractors to check them. The Ractor API is experimental in MRI 4.1. Queneau keeps the order of decisions and commits stable. In a [35-file comparison](docs/validation.md), `-j1` and `-j4` produced identical decisions and final files.
+
+## Development
+
+Queneau does not accept pull requests. [CONTRIBUTING.md](CONTRIBUTING.md) covers local setup, testing and releases in Japanese.
+
+[Validation results (Japanese)](docs/validation.md) · [MIT License](LICENSE)

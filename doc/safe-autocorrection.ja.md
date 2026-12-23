@@ -1,0 +1,518 @@
+# RuboCop 1.93.0 で `rubocop -a` の前後に差が出た例
+
+[English](safe-autocorrection.md) · [Queneau](../README.ja.md)
+
+**2026 年 12 月 24 日**に、RuboCop が安全な自動修正と判定した **23 種類の Cop の 34 例**で、`rubocop -a` の実行前後を比較しました。たとえば、メソッド内で配列を変更してから引数を転送する例では、転送先が受け取った値が `[1]` から `[1, 2]` に変わりました。
+
+差が出る条件を調べるため、普段はあまり使わない書き方も含めています。この結果は下記のバージョンと設定で確認したものです。実際のプロジェクトで差が生じる頻度は、この例数からは分かりません。計測や文書生成にだけ現れた差は最後にまとめました。
+
+| 分類 | 差が出たもの | 例数 |
+| --- | --- | ---: |
+| [呼び出しと引数](#呼び出しと引数) | 値、例外、呼び出すメソッド | 10 |
+| [名前の衝突](#名前の衝突) | 名前が指す値、ハッシュのキー | 8 |
+| [名前を使った参照](#名前を使った参照) | `eval` や `binding` で参照できる名前、引数の情報 | 6 |
+| [ソースの表記](#ソースの表記) | 行番号、ファイル内の位置、リテラル、構文木、コメント | 6 |
+| [計測と文書生成](#計測と文書生成) | トレース、カバレッジ、例外の表示、RDoc の出力 | 4 |
+
+## 検証方法
+
+MRI 4.1.0preview2（`30054fe83a`、Prism、Linux x86_64）、RuboCop 1.93.0、rubocop-ast 1.54.0、Prism 2.1.0 を使いました。例ごとに新しいディレクトリを用意し、`example.rb`（UTF-8、改行は LF）と次の `.rubocop.yml` を置きました。
+
+```yaml
+AllCops:
+  TargetRubyVersion: 4.1
+  NewCops: enable
+```
+
+Ruby のコードは修正前のファイルです。上記のバージョンを使うため、`BUNDLE_GEMFILE` で検証用の Gemfile を指定しました。毎回 1 つの Cop だけを指定し、修正前と修正後のコードを別々のプロセスで実行しました。最初の例で使ったコマンドです。
+
+```sh
+ruby example.rb
+bundle exec rubocop -a --only Style/ArgumentsForwarding --format json --cache false example.rb
+ruby example.rb
+```
+
+ほかの例では見出しの Cop 名を指定しました。追加設定や計測用コマンドがある場合は各例に記載しました。行番号はコードブロックの先頭を 1 行目としています。
+
+[このバージョンの RuboCop のガイド](https://github.com/rubocop/rubocop/blob/v1.93.0/docs/modules/ROOT/pages/usage/autocorrect.adoc#safe-vs-unsafe)では、設計上、誤検出が起こり得るかを示す `Safe` と、修正がコードの意味を保つかを示す `SafeAutoCorrect` を区別しています。ここでは `-a` の JSON 出力で `corrected: true` と `correction.safe: true` の両方を確認できた修正を取り上げます。Cop が有効かどうかは別の設定です。たとえば [このバージョンの既定の設定](https://github.com/rubocop/rubocop/blob/v1.93.0/config/default.yml)で `Style/ArgumentsForwarding` は pending です。
+
+修正前の各ファイルに対して `queneau --diff --only COP example.rb` も実行しました。検証時の開発版の既定設定では、34 例のうち 22 例を保留し、11 例を採用しました。`__END__` を含む 1 例は対象外でした。Queneau が比較するのはコンパイル結果や構文木などです。以下の実行結果は、検証のために別途コードを実行して得たものです。
+
+## 呼び出しと引数
+
+この節の修正はすべて Queneau が既定で保留しました。
+
+### Style/ArgumentsForwarding
+
+```ruby
+def collect(*values) = values
+def options_for(**values) = values
+
+def f(items, *args)
+  items << 2
+  collect(*args)
+end
+
+def k(hash, **kwargs)
+  hash[:two] = 2
+  options_for(**kwargs)
+end
+
+items = [1]
+p f(items, *items)
+hash = { one: 1 }
+p k(hash, **hash)
+```
+
+RuboCop は `*args` を 2 か所とも `*` に、`**kwargs` を 2 か所とも `**` に変更しました。
+
+| 呼び出し | 修正前 | 修正後 |
+| --- | --- | --- |
+| `f(items, *items)` | `[1]` | `[1, 2]` |
+| `k(hash, **hash)` | `{one: 1}` | `{one: 1, two: 2}` |
+
+どちらのメソッドも、第 1 引数で受け取った配列やハッシュを変更した後、残りの引数を転送します。このバージョンの MRI では、匿名の引数を使うと呼び出し元の配列やハッシュを再利用できるため、この例では修正後だけ転送先にも変更が見えました。MRI は [`anon_rest`](https://github.com/ruby/ruby/blob/v4_1_0_preview2/vm_args.c#L647) と [`anon_kwrest`](https://github.com/ruby/ruby/blob/v4_1_0_preview2/vm_args.c#L537) のフラグで匿名かどうかを区別しています。Queneau はこのフラグを比較します。
+
+### Style/RedundantSelf と Style/MethodCallWithoutArgsParentheses
+
+```ruby
+def price
+  self.catalog_price
+rescue NoMethodError
+  :fallback
+end
+
+p price
+```
+
+`price` 内の呼び出しを 2 通り試しました。どちらのファイルでも `catalog_price` は定義していません。
+
+| Cop | 修正前 | 修正後 |
+| --- | --- | --- |
+| `Style/RedundantSelf` | `self.catalog_price` | `catalog_price` |
+| `Style/MethodCallWithoutArgsParentheses` | `catalog_price()` | `catalog_price` |
+
+修正前はどちらも `NoMethodError` を捕捉して `:fallback` を出力しました。修正後は `NameError` が発生し、この `rescue` では捕捉できませんでした。MRI は未定義の名前を呼び出したときの例外を [`VCALL` フラグ](https://github.com/ruby/ruby/blob/v4_1_0_preview2/vm_eval.c#L1029)に応じて変えます。Queneau に `--ignore=vcall` を指定すると両方とも採用しました。
+
+### Style/RescueStandardError
+
+```ruby
+class Order
+  StandardError = ArgumentError
+
+  def price
+    raise RuntimeError
+  rescue
+    :fallback
+  end
+end
+
+p Order.new.price
+```
+
+修正前の `rescue` は `RuntimeError` を捕捉し、`:fallback` を出力しました。RuboCop が `rescue` に `StandardError` を補うと、このクラスでは `Order::StandardError`、つまり `ArgumentError` を参照します。修正後は `RuntimeError` が外に伝わりました。MRI は例外クラスの指定がない場合に[組み込みの例外クラス](https://github.com/ruby/ruby/blob/v4_1_0_preview2/prism_compile.c#L8603)を使います。
+
+### Lint/UselessAssignment と Proc の共有
+
+```ruby
+module Example
+  def self.make
+    x = x = 1
+    Ractor.make_shareable(proc { x })
+  end
+end
+
+p Example.make.call
+```
+
+RuboCop は `x = x = 1` を `x = 1` に変更しました。修正前は `x` に再代入の可能性があるため、`Ractor.make_shareable` で `Ractor::IsolationError` が発生しました。修正後は共有に成功し、`1` を出力しました。MRI は Proc の共有に必要な環境をコピーするときに[再代入の有無を調べます](https://github.com/ruby/ruby/blob/v4_1_0_preview2/vm.c#L1604)。
+
+### Style/CaseEquality
+
+比較に使われるメソッドを片方ずつ定義した例です。
+
+```ruby
+class Ticket
+  def self.===(value) = value == :ticket
+end
+
+p(Ticket === :ticket)
+```
+
+`Ticket === :ticket` は `true`、修正後の `:ticket.is_a?(Ticket)` は `false` を出力しました。
+
+```ruby
+value = Object.new
+def value.is_a?(type) = true
+
+p(String === value)
+```
+
+`String === value` は `false` を出力しました。修正後の `value.is_a?(String)` は `value` に定義したメソッドを呼び、`true` を出力しました。
+
+### Style/NegatedIf
+
+```ruby
+value = Object.new
+def value.! = true
+
+puts 'ran' if !value
+```
+
+`if !value` はオブジェクトの `!` メソッドを呼び、`ran` を出力しました。修正後の `unless value` はオブジェクト自体の真偽を判定し、何も出力しませんでした。
+
+### Style/AccessorGrouping
+
+```ruby
+class Record
+  def self.attr_reader(*names)
+    p names
+    super
+  end
+
+  attr_reader :name
+  attr_reader :email
+end
+```
+
+このクラスは `attr_reader` の呼び出しごとに引数を記録します。修正前は `[:name]` と `[:email]` を 2 行に分けて出力しました。`attr_reader :name, :email` にまとまると、`[:name, :email]` を 1 回出力しました。どちらも 2 つの読み取り用メソッドを定義しました。
+
+### Style/PerlBackrefs
+
+```ruby
+def Regexp.last_match(index) = :custom
+/(a)/.match('a')
+p $1
+```
+
+この例では意図的に `Regexp` に特異メソッドを定義しています。`$1` の値は `"a"` でした。修正後の `Regexp.last_match(1)` はそのメソッドを呼び、`:custom` を返しました。
+
+## 名前の衝突
+
+変更先の名前がすでに別の意味を持つ例と、変数名がハッシュのキーにもなる例です。Queneau はこの節の修正をすべて既定で保留しました。
+
+### Naming/BinaryOperatorParameterName
+
+```ruby
+class Box
+  def other = 10
+  def +(amount) = amount + other
+end
+
+p(Box.new + 3)
+```
+
+引数の名前が `other` に変わりました。修正前の `amount + other` は `other` メソッドを呼び、結果は `13` でした。修正後の `other + other` は引数の値を 2 回使い、結果は `6` でした。
+
+同じファイルで `+` の本体だけを変えた 2 例も試しました。
+
+| 修正前の本体 | 修正後の本体 | 修正前の出力 | 修正後の出力 |
+| --- | --- | --- | --- |
+| `{ amount: }` | `{ other: }` | `{amount: 3}` | `{other: 3}` |
+| `[1].map { \|other\| amount + other }` | `[1].map { \|other\| other + other }` | `[4]` | `[2]` |
+
+上の例では、値を省略したハッシュのキーも変わりました。下の例では、修正後の加算の両辺がブロックの引数を参照しました。
+
+### Naming/RescuedExceptionsVariableName
+
+```ruby
+def report(e)
+  begin
+    raise 'oops'
+  rescue => err
+    puts err.message
+  end
+  puts e
+end
+
+report(:original)
+```
+
+`rescue => err` が `rescue => e` に、`err.message` が `e.message` に変わりました。修正前は `oops`、`original` の順に出力しました。修正後は引数 `e` に例外が代入され、`oops` を 2 回出力しました。
+
+```ruby
+e = :before
+[1].each do
+  raise 'oops'
+rescue => err
+  puts err.message
+end
+p e
+```
+
+ブロックの中で同じ修正が行われると、外側の変数 `e` に例外が代入されました。最初の出力はどちらも `oops` でした。最後の `p e` の出力は `:before` から `#<RuntimeError: oops>` に変わりました。
+
+### Lint/UnusedMethodArgument
+
+```ruby
+def _x = :method
+def read(x) = _x
+
+p read(42)
+```
+
+`read(x)` が `read(_x)` に変わりました。修正前は `_x` メソッドの戻り値 `:method`、修正後は引数の値 `42` を出力しました。
+
+### Lint/UnusedBlockArgument
+
+```ruby
+_x = :outer
+p [42].map { |x| _x }
+```
+
+ブロックの `|x| _x` が `|_x| _x` に変わり、結果は `[:outer]` から `[42]` に変わりました。
+
+### Style/SingleLineBlockParams
+
+この例だけ、次の設定を追加して Cop を有効にしました。
+
+```yaml
+Style/SingleLineBlockParams:
+  Enabled: true
+```
+
+```ruby
+def acc = 10
+p [3].reduce(0) { |a, b| a + b + acc }
+```
+
+修正後のブロックは `{ |acc, elem| acc + elem + acc }` でした。最後の `acc` は修正前は `10` を返すメソッドを呼び、修正後は初期値が `0` のブロック引数を参照しました。結果は `13` から `3` に変わりました。
+
+## 名前を使った参照
+
+この節の最初の 5 例はローカル変数の名前に依存します。Queneau は既定で 5 例とも採用し、`--compare=local-variable-names` を指定すると保留しました。
+
+### Lint/UnusedMethodArgument
+
+```ruby
+def lookup(x)
+  p local_variables
+  eval('x')
+end
+
+p method(:lookup).parameters
+p lookup(42)
+```
+
+| 確認したもの | 修正前 | `x` が `_x` に変わった後 |
+| --- | --- | --- |
+| `method(:lookup).parameters` | `[[:req, :x]]` | `[[:req, :_x]]` |
+| `local_variables` | `[:x]` | `[:_x]` |
+| `eval('x')` | `42` | `NameError` |
+
+`eval` に渡す文字列は変わりませんでした。
+
+### Lint/UnusedBlockArgument
+
+```ruby
+def build
+  proc { |x| local_variables }
+end
+
+p build.parameters
+p build.call(42)
+```
+
+ブロック引数が `_x` になりました。1 行目の出力は `[[:opt, :x]]` から `[[:opt, :_x]]` に、2 行目は `[:x]` から `[:_x]` に変わりました。
+
+### Naming/RescuedExceptionsVariableName
+
+```ruby
+def report
+  raise 'oops'
+rescue => err
+  p binding.local_variable_defined?(:err)
+  p local_variables
+end
+
+report
+```
+
+`rescue` の `err` が `e` に変わり、`binding` に渡すシンボルは `:err` のままでした。修正前は `true` と `[:err]`、修正後は `false` と `[:e]` を出力しました。
+
+### Naming/BinaryOperatorParameterName
+
+```ruby
+class Box
+  def other = 10
+  def +(amount) = binding.local_variable_get(:amount)
+end
+
+p(Box.new + 3)
+```
+
+引数の名前が `other` に変わり、参照する名前は `:amount` のままでした。修正前は `3` を出力し、修正後は `NameError` が発生しました。`+` の本体を `eval('amount')` に変えた例も同じ結果でした。
+
+### Lint/UselessAssignment と eval
+
+```ruby
+def run
+  token = 42
+  eval('token')
+end
+
+p run
+```
+
+`token = 42` が `42` に変わりました。修正前は `42` を出力し、修正後は `NameError` が発生しました。この例では代入自体がなくなるため、Queneau は既定で保留しました。
+
+## ソースの表記
+
+行番号やファイル、構文木を読み取るコードで差が出た例です。最後の例ではファイル内のコメントに差が出ました。
+
+### Layout/EmptyLines
+
+```ruby
+p __LINE__
+
+
+p __LINE__
+```
+
+2 つの空行のうち 1 つが削除されると、2 回目に出力する行番号が `4` から `3` に変わりました。1 回目はどちらも `1` でした。Queneau は既定でも `--sources=iseq` を指定しても採用し、`--compare=line-numbers` を指定すると保留しました。
+
+### Layout/SpaceAroundOperators
+
+```ruby
+x=1
+p DATA.pos
+__END__
+foo
+```
+
+このファイルをメインスクリプトとして実行すると `23` が出力されました。`x=1` が `x = 1` になると `25` に変わりました。`__END__` より後のデータは同じですが、`DATA.pos` はファイルの先頭からのバイト数を返します。Queneau では `__END__` を含むファイルは対象外です。
+
+### Layout/TrailingWhitespace
+
+1 行目の `:a` の直後に全角スペース（U+3000）があります。コピー時に行末の文字が失われないように、修正前のファイルを作るコマンドを示します。
+
+```sh
+ruby -e 'File.write("example.rb", "key = :a\u3000\np key.to_s.codepoints\n")'
+```
+
+MRI は全角スペースをシンボル名の一部として扱い、出力は `[97, 12288]` でした。RuboCop がこの文字を削除すると `[97]` になりました。Queneau は既定で保留しました。
+
+### Style/RedundantRegexpEscape
+
+```ruby
+p /\!/.source
+```
+
+正規表現が `/!/` に変わりました。`Regexp#source` が返した文字列は、修正前はバックスラッシュと `!` の 2 文字、修正後は `!` の 1 文字でした。Queneau は既定で保留しました。
+
+### Style/HashSyntax
+
+```ruby
+def defaults
+  { :limit => 10 }
+end
+
+entry = Ruby::Prism.find(method(:defaults)).body.body.first.elements.first
+p entry.operator.length
+```
+
+`{ :limit => 10 }` が `{ limit: 10 }` に変わっても、`defaults` が返すハッシュは同じです。このコードはメソッドの構文木も調べています。`entry.operator` が `"=>"` から `nil` に変わったため、修正前は `2` を出力し、修正後は `NoMethodError` が発生しました。Queneau は既定で採用し、`--sources=ast --parsers=prism` を指定すると保留しました。
+
+### Lint/RedundantSplatExpansion
+
+```ruby
+case 'linux'
+when *[
+  # See RFC 6056, Appendix A
+  /linux/,
+  /darwin/ # same group
+] then
+  puts 'matched'
+end
+```
+
+`when` から `then` までが `when /linux/, /darwin/ then` に変わりました。どちらの出力も `matched` でした。修正後のファイルには 2 つのコメントが残っていませんでした。Queneau はコメントの差を検出して保留しました。
+
+## 計測と文書生成
+
+この 4 例で観測したのはトレース、カバレッジ、例外の表示、生成した文書の差です。Queneau は既定で 4 例とも採用しました。各例に差を検出できた設定を 1 つずつ記載しています。
+
+### Style/IfUnlessModifier
+
+```ruby
+def active? = true
+def run = 42
+
+if active?
+  run
+end
+```
+
+次のコマンドで修正前後の行イベントを記録しました。
+
+```sh
+ruby -e "
+  lines = []
+  trace = TracePoint.new(:line) { |e| lines << e.lineno if e.path.end_with?('example.rb') }
+  trace.enable { load './example.rb' }
+  p lines
+"
+```
+
+条件式が `run if active?` にまとまると、行番号の列は `[1, 2, 4, 5]` から `[1, 2, 4]` に変わりました。Queneau は `--compare=trace-events` を指定すると保留しました。
+
+### Style/UnlessElse
+
+```ruby
+def pick(flag)
+  unless flag
+    :no
+  else
+    :yes
+  end
+end
+
+p pick(true)
+```
+
+次のコマンドで分岐カバレッジを測りました。
+
+```sh
+ruby -rcoverage -e "
+  Coverage.start(branches: true)
+  load './example.rb'
+  p Coverage.result.values.first[:branches]
+"
+```
+
+`unless flag` が `if flag` に変わり、分岐の中身が入れ替わりました。両方とも `:yes` を出力しました。実行回数が 1 の分岐は、修正前は `:unless` の `:else`、修正後は `:if` の `:then` でした。Queneau は `--compare=node-ids` を指定すると保留しました。
+
+### Style/RedundantSelf
+
+```ruby
+def run
+  self.missing(1)
+end
+
+begin
+  run
+rescue NoMethodError => error
+  frame = error.backtrace_locations.first
+  p RubyVM::AbstractSyntaxTree.node_id_for_backtrace_location(frame)
+  puts error.detailed_message(highlight: false)
+end
+```
+
+`self.missing(1)` が `missing(1)` に変わりました。両方とも `NoMethodError` を捕捉しました。バックトレースの先頭に対応するノード ID は `3` から `1` に変わりました。エラー表示で下線が付いた範囲は、修正前は `.missing`、修正後は `missing` でした。Queneau は `--compare=node-ids` を指定すると保留しました。
+
+### Lint/LiteralAsCondition
+
+```ruby
+# Documentation for Example
+module Example end if false
+```
+
+RDoc 8.1.0 で修正前後の文書をそれぞれ新しいディレクトリに生成しました。
+
+```sh
+rdoc -q --no-search-index -o doc1 example.rb
+bundle exec rubocop -a --only Lint/LiteralAsCondition --format json --cache false example.rb
+rdoc -q --no-search-index -o doc2 example.rb
+```
+
+修正前は条件が偽なので、実行時に `Example` は定義されません。修正後はコメントが残り、モジュール宣言がなくなりました。RDoc は修正前のファイルから `doc1/Example.html` を生成しました。修正後は `doc2/Example.html` を生成しませんでした。Queneau は `--sources=ast --parsers=prism` を指定すると保留しました。

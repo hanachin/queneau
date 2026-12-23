@@ -1,0 +1,6 @@
+/.bundle/
+/pkg/
+/vendor/bundle/
+/*.gem
+/result
+/result-*
