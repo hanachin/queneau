@@ -92,11 +92,11 @@ A → B を採用したら、次の候補 C は B と比較します。`matched_
 
 ## Queneau の CI と RubyGems へのリリース
 
-ブランチへの push で [CI](.github/workflows/ci.yml) が動きます。Ruby のジョブはテスト、RuboCop、gem のビルドと内容の検査を行います。Nix のジョブは `nix flake check`、開発シェルの起動、`gemset.nix` の再生成結果を確認します。
+ブランチへの push で [CI](.github/workflows/ci.yml) が動きます。`.ruby-version` で指定した MRI でテストと RuboCop を実行し、gem をビルドして内容を検査します。Nix の開発環境と `gemset.nix` の整合性は[手元で確認できます](#開発環境)。
 
 CI とリリースが使う Action のコミットは [actions.lock](.github/workflows/actions.lock) に固定しています。`uses:` を変更したときは [gh actions-lock](https://github.com/github/gh-actions-lock) でロックファイルを更新し、`gh actions-lock --verify` で検証できます。
 
-[リリース](.github/workflows/release.yml) は `v*` タグの push で同じ CI を実行します。タグが `v` と gem のバージョンを連結した文字列に一致し、両ジョブが成功した場合に、CI が検証した gem をそのまま RubyGems.org に push します。公開ジョブだけに OIDC トークンの発行を許可します。
+[リリース](.github/workflows/release.yml) は `v*` タグの push で同じ CI を実行します。CI ではタグが `v` と gem のバージョンを連結した文字列に一致することも確認します。CI が成功すると、公開ジョブが検証済みの gem をそのまま RubyGems.org に push します。OIDC トークンの発行を許可するのは公開ジョブだけです。
 
 ### 初回の設定
 
