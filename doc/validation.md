@@ -4,6 +4,125 @@
 
 両パーサーでの測定には `--parsers=prism,parse.y` を指定します。過去の測定結果は測定時の条件で記載しています。
 
+## `rubocop -a` 後に取り込めた `-A` の修正
+
+標準ライブラリの対象 32 ファイルで、`rubocop -a` 後に残った Unsafe の修正候補 **347 件中 118 件（34.0%）** を Queneau が既定の設定で採用しました。候補があった 28 Cop のうち 3 Cop で修正が入り、15 ファイルが変わりました。
+
+| Cop | `-a` 直後の候補 | Queneau が採用 | 保留 |
+| --- | ---: | ---: | ---: |
+| `Style/AndOr` | 79 | 79 | 0 |
+| `Lint/AssignmentInCondition` | 31 | 31 | 0 |
+| `Style/CommentedKeyword` | 10 | 8 | 2 |
+| その他 25 Cop | 227 | 0 | 227 |
+| 合計 | 347 | 118 | 229 |
+
+保留した 229 件を 1 件ずつ比較すると、218 件は Prism の AST と ISeq のどちらも一致せず、11 件はコメントの比較で差が出ました。`Style/CommentedKeyword` の保留 2 件はどちらもコメントの違いです。
+
+US-ASCII 指定の `erb.rb`、`mkmf.rb`、`securerandom.rb` は Queneau の対象外でした。この 3 ファイルに残った 134 件はすべて `mkmf.rb` にありました。**35 ファイル全体では 481 件中 118 件（24.5%）** です。
+
+### 計測方法
+
+2026 年 12 月 24 日に Queneau 0.1.0（`bae5cfb`）、MRI 4.1.0preview2、RuboCop 1.93.0 で測定しました。対象は [Ruby 配布物の `lib/*.rb` 直下 35 ファイル](#入力と手順)です。`-a` で直る分を先に取り除き、追加で何件直るかを調べました。
+
+1. `rubocop -a` が 35 ファイルで 6,208 件を修正しました。もう一度 `-a` を実行しても修正は 0 件でした。
+2. この版を複製し、片方に既定の `queneau` を実行しました。1 周目に上の 3 Cop、2 周目にコメントの移動に伴う Safe の `Layout/CommentIndentation` を採用し、3 周目で変更がなくなりました。
+3. 両方の版を自動修正なしで調べ、RuboCop の JSON で `correction.safe` が `false` の指摘を数えました。複数箇所を編集する指摘も 1 件です。Queneau の判定ログに沿って採用した修正を再現し、ファイル・Cop ごとの採用数が候補の減少数と一致し、最終ファイルの内容も一致することを確認しました。
+
+### `rubocop -A` が実際に行う修正の延べ件数
+
+両方の版をさらに複製して `rubocop -A` を実行し、同じ 32 ファイルで `corrected` が `true` かつ `correction.safe` が `false` の指摘を数えました。**Unsafe の延べ修正数は 423 件から 251 件に減りました（40.7% 減）。**
+
+`-A` は書き換えながら検査を繰り返します。たとえば `optparse.rb` の `Style/AndOr` は最初に 43 件あり、`-A` のログでは 2 周にわたり計 86 件が修正済みと記録されました。また、Queneau が 1 件も採用しなかった `Style/SafeNavigation` も、`-A` の延べ修正数は 34 件から 23 件に減りました。このため、Queneau の採用数には最初の候補のうち実際に取り込んだ 118 件を使っています。
+
+<details>
+<summary>Cop 別の記録（対象外の 3 ファイルを含む）</summary>
+
+「対象外」は 3 ファイルに残った `-a` 直後の候補数です。それ以外の列はすべて 32 ファイルで集計しました。右端の 2 列は Queneau の実行前と実行後にそれぞれ `-A` をかけた延べ件数です。
+
+| Cop | `-a` 直後 | 採用 | 保留 | 対象外 | 実行前の `-A` | 実行後の `-A` |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `Style/AndOr` | 79 | 79 | 0 | 42 | 122 | 0 |
+| `Lint/AssignmentInCondition` | 31 | 31 | 0 | 19 | 31 | 0 |
+| `Style/CommentedKeyword` | 10 | 8 | 2 | 1 | 10 | 2 |
+| `Style/RaiseArgs` | 64 | 0 | 64 | 0 | 64 | 64 |
+| `Style/StringConcatenation` | 30 | 0 | 30 | 24 | 37 | 37 |
+| `Style/SpecialGlobalVars` | 22 | 0 | 22 | 6 | 22 | 22 |
+| `Style/SafeNavigation` | 21 | 0 | 21 | 3 | 34 | 23 |
+| `Style/NumericPredicate` | 21 | 0 | 21 | 2 | 21 | 21 |
+| `Style/MutableConstant` | 11 | 0 | 11 | 9 | 11 | 11 |
+| `Style/AccessModifierDeclarations` | 10 | 0 | 10 | 0 | 18 | 18 |
+| `Style/YodaCondition` | 8 | 0 | 8 | 0 | 8 | 8 |
+| `Style/SymbolProc` | 6 | 0 | 6 | 3 | 9 | 9 |
+| `Style/SlicingWithRange` | 5 | 0 | 5 | 4 | 5 | 5 |
+| `Style/RedundantInterpolation` | 3 | 0 | 3 | 10 | 3 | 3 |
+| `Style/PreferredHashMethods` | 3 | 0 | 3 | 2 | 3 | 3 |
+| `Lint/Loop` | 3 | 0 | 3 | 0 | 3 | 3 |
+| `Style/GlobalStdStream` | 3 | 0 | 3 | 0 | 3 | 3 |
+| `Style/HashEachMethods` | 3 | 0 | 3 | 0 | 3 | 3 |
+| `Style/ClassAndModuleChildren` | 2 | 0 | 2 | 0 | 3 | 3 |
+| `Style/FrozenStringLiteralComment` | 2 | 0 | 2 | 0 | 2 | 2 |
+| `Style/IdenticalConditionalBranches` | 2 | 0 | 2 | 0 | 2 | 2 |
+| `Style/InfiniteLoop` | 2 | 0 | 2 | 0 | 2 | 2 |
+| `Lint/InheritException` | 1 | 0 | 1 | 0 | 1 | 1 |
+| `Lint/RedundantSafeNavigation` | 1 | 0 | 1 | 0 | 2 | 2 |
+| `Style/CaseLikeIf` | 1 | 0 | 1 | 0 | 1 | 1 |
+| `Style/ClassEqualityComparison` | 1 | 0 | 1 | 0 | 1 | 1 |
+| `Style/InverseMethods` | 1 | 0 | 1 | 0 | 1 | 1 |
+| `Style/ZeroLengthPredicate` | 1 | 0 | 1 | 0 | 1 | 1 |
+| `Style/For` | 0 | 0 | 0 | 7 | 0 | 0 |
+| `Style/CombinableLoops` | 0 | 0 | 0 | 1 | 0 | 0 |
+| `Style/DoubleNegation` | 0 | 0 | 0 | 1 | 0 | 0 |
+| 合計 | 347 | 118 | 229 | 134 | 423 | 251 |
+
+</details>
+
+<details>
+<summary>候補数と延べ修正数を再現するコマンド</summary>
+
+`lib/` に配布時の 35 ファイルだけを置き、`lib/` と同じ階層に[計測用の `.rubocop.yml`](#入力と手順) を置いた状態での実行例です。`rubocop`、`queneau`、`jq` を使い、一時ディレクトリ内のコピーを修正します。RuboCop は指摘が残ると終了コード 1 を返します。
+
+```sh
+set -e
+work=$(mktemp -d)
+mkdir "$work/before"
+cp -R lib .rubocop.yml "$work/before/"
+cd "$work"
+echo "$work"
+
+report() (
+  cd "$1"
+  shift
+  rubocop --cache false --no-parallel --format json "$@" || test "$?" -eq 1
+)
+
+report before -a > safe.json
+cp -R before after
+(cd after && queneau) > decisions.jsonl
+for dir in before after; do
+  report "$dir" > "$dir.json"
+  cp -R "$dir" "$dir-all"
+  report "$dir-all" -A > "$dir-all.json"
+done
+
+jq -r --slurpfile log decisions.jsonl '
+  [$log[] | select(.event == "skipped").path] as $skip
+  | [.files[] | select(.path as $p | $skip | index($p) == null)
+     | .offenses[] | select(.correction.safe == false)]
+  | [input_filename, length, (map(select(.corrected)) | length)] | @tsv
+' before.json after.json before-all.json after-all.json
+```
+
+出力はファイル名、Unsafe の指摘数、うち修正済みの件数の順です。`before` は `-a` 直後、`after` は Queneau 実行後です。`-all` の付いた行では `-A` の延べ修正数を最後の列で確認できます。
+
+```text
+before.json      347    0
+after.json       229    0
+before-all.json  423  423
+after-all.json   251  251
+```
+
+</details>
+
 ## 既定の判定で再検査した結果
 
 RuboCop 1.93.0 の公式 spec から抽出した 12,657 組を既定設定で比較し、4,496 組（Safe 4,325、Unsafe 171）を採用しました。最初に一致した方法は Prism の AST が 2,659 組、Prism の ISeq が 1,837 組でした。`--parsers=prism,parse.y` で追加される 74 組はすべて Safe です。
@@ -21,6 +140,8 @@ AllCops:
   TargetRubyVersion: 4.1
   NewCops: disable
 ```
+
+### 両パーサーでコミットを作成・検証する手順
 
 gem をインストールした場合は、実験用リポジトリで以下の手順を再現できます。各コミットは通常の Git のユーザー設定を使います。
 
