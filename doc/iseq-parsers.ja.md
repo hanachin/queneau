@@ -1,6 +1,6 @@
 # MRI 4.1.0preview2 で Prism と parse.y の ISeq の判定が分かれた例
 
-[English](iseq-parsers.md) · [Queneau](../README.ja.md) · [計測条件と結果](../docs/validation.md)
+[English](iseq-parsers.md) · [Queneau](../README.ja.md) · [計測条件と結果](validation.md)
 
 **2026 年 12 月 24 日**に、RuboCop 1.93.0 の公式 spec から抽出した修正前後 12,657 組を調べました。**77 組で、一方のパーサーでコンパイルしたときだけ、修正前後の命令列（ISeq）が Queneau の比較条件で一致しました。** たとえば、メソッド末尾の `return` を省いたとき、Prism では `leave` の後にあった 2 命令が消え、parse.y では命令列が変わらない例があります。
 

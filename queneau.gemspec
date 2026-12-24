@@ -11,7 +11,7 @@ Gem::Specification.new do |spec|
   spec.homepage = 'https://github.com/hanachin/queneau'
   spec.metadata['rubygems_mfa_required'] = 'true'
   spec.required_ruby_version = ['>= 4.1.0.preview2', '< 4.2.0.a']
-  spec.files = Dir['lib/**/*.rb', 'exe/queneau', 'LICENSE', '*.md', 'queneau.svg', 'doc/*.md', 'docs/validation.md']
+  spec.files = Dir['lib/**/*.rb', 'exe/queneau', 'LICENSE', '*.md', 'queneau.svg', 'doc/*.md']
   spec.bindir = 'exe'
   spec.executables = ['queneau']
   spec.add_dependency 'prism', '~> 2.1'

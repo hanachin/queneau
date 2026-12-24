@@ -243,10 +243,10 @@ flowchart TD
     H --> V
 ```
 
-並列実行では複数の RuboCop プロセスを使い回して修正案を作り、MRI の Ractor で検証します。MRI 4.1 の Ractor API は実験段階です。並列でも判定ログとコミットの順序を保ちます。[35 ファイルでの比較](docs/validation.md)では、`-j1` と `-j4` で判定結果も最終的なファイル内容も一致しました。
+並列実行では複数の RuboCop プロセスを使い回して修正案を作り、MRI の Ractor で検証します。MRI 4.1 の Ractor API は実験段階です。並列でも判定ログとコミットの順序を保ちます。[35 ファイルでの比較](doc/validation.md)では、`-j1` と `-j4` で判定結果も最終的なファイル内容も一致しました。
 
 ## 開発について
 
 Queneau ではプルリクエストを受け付けていません。開発環境の構築、テスト、リリースの手順は [CONTRIBUTING.md](CONTRIBUTING.md) にまとめています。
 
-[標準ライブラリでの検証結果](docs/validation.md) · [MIT License](LICENSE)
+[標準ライブラリでの検証結果](doc/validation.md) · [MIT License](LICENSE)

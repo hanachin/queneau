@@ -243,10 +243,10 @@ flowchart TD
     H --> V
 ```
 
-Parallel runs reuse RuboCop processes to generate corrections and MRI Ractors to check them. The Ractor API is experimental in MRI 4.1. Queneau keeps the order of decisions and commits stable. In a [35-file comparison](docs/validation.md), `-j1` and `-j4` produced identical decisions and final files.
+Parallel runs reuse RuboCop processes to generate corrections and MRI Ractors to check them. The Ractor API is experimental in MRI 4.1. Queneau keeps the order of decisions and commits stable. In a [35-file comparison](doc/validation.md), `-j1` and `-j4` produced identical decisions and final files.
 
 ## Development
 
 Queneau does not accept pull requests. [CONTRIBUTING.md](CONTRIBUTING.md) covers local setup, testing and releases in Japanese.
 
-[Validation results (Japanese)](docs/validation.md) · [MIT License](LICENSE)
+[Validation results (Japanese)](doc/validation.md) · [MIT License](LICENSE)

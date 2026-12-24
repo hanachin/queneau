@@ -39,7 +39,7 @@ RuboCop 1.93.0 の `RuboCop::PathUtil.reset_pwd` はモジュールの状態を�
 
 [Inspector](lib/queneau/inspector.rb) は RuboCop の `Registry.all` から対象を選び、作業ファイル、Git、標準入力のいずれも、その時点のソースを RuboCop に `stdin` として渡します。パスは設定と解析に使います。Team の書き込みだけを遅らせても Cop が調査中にファイルの実行権限を変更できるためです。独自プラグインの Ruby コードは実行され、任意の副作用を防ぐサンドボックスではありません。
 
-[Cop の調査ツール](tool/cop_audit/README.md) は RuboCop の公式 spec や実コードで残った個別の修正を収集し、採用条件ごとの結果を記録します。比較条件を変えたときの[測定結果](docs/validation.md)に、両方のデータを載せています。
+[Cop の調査ツール](tool/cop_audit/README.md) は RuboCop の公式 spec や実コードで残った個別の修正を収集し、採用条件ごとの結果を記録します。比較条件を変えたときの[測定結果](doc/validation.md)に、両方のデータを載せています。
 
 [VerificationPool](lib/queneau/verification_pool.rb) がメイン Ractor の Fiber でファイルごとの処理を進めます。子プロセスや検証用 Ractor の返答を待つ間に次のファイルを処理します。1 ファイルの候補は同じ Ractor に順に送ります。同じ版に対する候補の間はコンパイル結果を再利用し、採用するたびに比較の基準を更新します。結果とエラーは入力順に扱い、Git 操作は親プロセスだけで行います。CLI 全体を複数の Ractor から呼び出す使い方には対応していません。
 
@@ -88,7 +88,7 @@ A → B を採用したら、次の候補 C は B と比較します。`matched_
 
 起動時に使用する各コンパイラで引用符、文字列の値、位置だけの差、`__LINE__` の値の差、ノード番号、行イベント、VCALL、ローカル変数名の比較の有無で自己テストします。未知の命令や形式の不整合があれば中断します。比較用に読み取ったデータを VM にロードすることはありません。
 
-[標準ライブラリでの検証記録](docs/validation.md)
+[標準ライブラリでの検証記録](doc/validation.md)
 
 ## Queneau の CI と RubyGems へのリリース
 

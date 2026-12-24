@@ -1,6 +1,6 @@
 # MRI 4.1 での実測
 
-**既定の比較は `--sources=ast,iseq --parsers=prism` です。** まず Prism の AST を比較し、不一致なら Prism の ISeq を比較します。[Prism で実行したときだけ結果が変わる修正](../doc/iseq-parsers.ja.md)があるため、既定の比較には MRI 4.1 が標準で使う Prism だけを選びました。
+**既定の比較は `--sources=ast,iseq --parsers=prism` です。** まず Prism の AST を比較し、不一致なら Prism の ISeq を比較します。[Prism で実行したときだけ結果が変わる修正](iseq-parsers.ja.md)があるため、既定の比較には MRI 4.1 が標準で使う Prism だけを選びました。
 
 両パーサーでの測定には `--parsers=prism,parse.y` を指定します。過去の測定結果は測定時の条件で記載しています。
 
@@ -136,7 +136,7 @@ git diff --exit-code all-cops combined
 
 | 入力と指定した Cop | `--parsers` | 探索時の Prism 解析 | 候補選択時の Prism 解析 | 再検証時の Prism 解析 | ISeq コンパイル |
 | --- | --- | ---: | ---: | ---: | ---: |
-| [ヒアドキュメント](../doc/iseq-parsers.ja.md)・`Layout/HeredocIndentation` | `prism`（既定） | 1 | 2 | 0 | 2 |
+| [ヒアドキュメント](iseq-parsers.ja.md)・`Layout/HeredocIndentation` | `prism`（既定） | 1 | 2 | 0 | 2 |
 | 同上 | `prism,parse.y` | 2 | 4 | 4 | 0 |
 | `def price; self.net + self.tax; end`・`Style/RedundantSelf` | `prism`（既定） | 1 | 4 | 0 | 4 |
 | 同上 | `prism,parse.y` | 1 | 4 | 0 | 8 |
@@ -175,7 +175,7 @@ git diff --exit-code all-cops combined
 
 パーサーを parse.y に絞ると、公式 spec では ISeq 単独でも AST を先に試しても同じ 4,567 組が一致しました。比較時間は 2.942 秒と 2.549 秒です。Prism の ISeq だけで一致した 3 組は、いずれの指定でも保留です。
 
-[ISeq が片方だけで一致した 77 組](../doc/iseq-parsers.ja.md)はすべて Safe です。
+[ISeq が片方だけで一致した 77 組](iseq-parsers.ja.md)はすべて Safe です。
 
 - parse.y だけで一致した 74 組には `Style/TernaryParentheses` 15 組、`Style/RedundantReturn` 14 組、`Layout/LineLength` 10 組などが含まれます。このうち 24 組は先にいずれかの AST でも一致します。
 - Prism だけで一致した 3 組は `Style/SymbolArray` 2 組と `Lint/LiteralInInterpolation` 1 組でした。いずれも補間を含む `%I` の修正です。

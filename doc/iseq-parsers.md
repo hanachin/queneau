@@ -1,6 +1,6 @@
 # When Prism and parse.y give different ISeq matches on MRI 4.1.0preview2
 
-[日本語](iseq-parsers.ja.md) · [Queneau](../README.md) · [Measurements (Japanese)](../docs/validation.md)
+[日本語](iseq-parsers.ja.md) · [Queneau](../README.md) · [Measurements (Japanese)](validation.md)
 
 On **24 December 2026** we checked 12,657 pairs of original and corrected sources from RuboCop 1.93.0’s specs. **For 77 pairs, the instruction sequences (ISeq) matched under Queneau’s comparison rules with only one of the two parsers.** For example, removing a final `return` from a method removed two instructions after `leave` with Prism. The same edit left the instructions unchanged with parse.y.
 
