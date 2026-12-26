@@ -2,11 +2,13 @@
 
 [日本語](safe-autocorrection.ja.md) · [Queneau](../README.md)
 
+This record covers **40 examples across 26 RuboCop core cops**. The first 34 examples and [six additional examples](#six-additional-examples) were collected separately. Across both sets, Queneau held back 28 edits, accepted 11 and skipped one file with the default settings. See also [the RSpec and Rails results](extensions.md).
+
 We ran `rubocop -a` on **34 examples across 23 cops** on **24 December 2026**. RuboCop reported each correction as safe. In one example, a method modified an array before forwarding its arguments. The next method received `[1]` before the correction and `[1, 2]` afterwards.
 
 These are selected examples, including deliberately unusual uses of Ruby. They describe the versions and settings below. They give no estimate of how often a change affects an application. The last section covers diagnostics and documentation separately from program results.
 
-| Examples | What changed | Count |
+| Examples from 24 December | What changed | Count |
 | --- | --- | ---: |
 | [Calls and arguments](#calls-and-arguments) | Values, exceptions and method calls | 10 |
 | [Name collisions](#name-collisions) | Which value a name refers to, or which key a hash contains | 8 |
@@ -36,7 +38,107 @@ For the other examples we replaced `Style/ArgumentsForwarding` with the cop name
 
 [RuboCop’s guide for this version](https://github.com/rubocop/rubocop/blob/v1.93.0/docs/modules/ROOT/pages/usage/autocorrect.adoc#safe-vs-unsafe) distinguishes the safety of an offense detection (`Safe`) from that of its correction (`SafeAutoCorrect`). We included an edit only when the JSON report from `-a` recorded both `corrected: true` and `correction.safe: true`. A cop’s activation is a separate setting. For example, [the configuration for this version](https://github.com/rubocop/rubocop/blob/v1.93.0/config/default.yml) marks `Style/ArgumentsForwarding` as pending.
 
-We also ran `queneau --diff --only COP example.rb` on each original file. With its default comparisons, the Queneau development build held back 22 of these 34 examples, accepted 11 and skipped one file containing `__END__`. Queneau compares bytecode, syntax trees and comments. The results below come from running the examples separately.
+We also ran `queneau --diff --only COP example.rb` on each original file in the first set. With its default comparisons, the Queneau development build held back 22 of these 34 examples, accepted 11 and skipped one file containing `__END__`. Queneau compares bytecode, syntax trees and comments. The results below come from running the examples separately.
+
+## Six additional examples
+
+On 26 December 2026 we tested six more examples from three cops with the same setup. We ran `-a` and `-A` on separate copies of each original file. Both modes produced the same edits and reported `correction.safe: true` in the JSON output. Queneau held back all six with its defaults.
+
+### Style/RedundantReturn
+
+```ruby
+def f(x)
+  return *x
+end
+p [f(nil), f(1), f([1, 2])]
+a = [1, 2]
+p f(a).equal?(a)
+```
+
+Changing `return *x` to `x` removed the MRI instruction `splatarray true`. The [upstream spec](https://github.com/rubocop/rubocop/blob/v1.93.0/spec/rubocop/cop/style/redundant_return_spec.rb#L164-L179) checks the resulting source for this form of correction.
+
+| Expression | Before | After |
+| --- | --- | --- |
+| `f(nil)` | `[]` | `nil` |
+| `f(1)` | `[1]` | `1` |
+| `f([1, 2])` | `[1, 2]` | `[1, 2]` |
+| `f(a).equal?(a)` | `false` | `true` |
+
+### Style/RedundantAssignment
+
+```ruby
+def f(x)
+  yield -> { x }
+  x = 42
+  x
+end
+reader = nil
+result = f(0) { |r| reader = r }
+p [result, reader.call]
+```
+
+The last two expressions, `x = 42` and `x`, became `42`. Both methods returned 42. The closure read a different value after the method returned, changing the output from `[42, 42]` to `[42, 0]`.
+
+```ruby
+def f
+  x = binding.local_variables
+  x
+end
+p f
+```
+
+The body became `binding.local_variables`. The output changed from `[:x]` to `[]`. In the original method, the local variable table already includes `x` when Ruby evaluates the right-hand side.
+
+### Style/ConditionalAssignment
+
+In each of the next three examples, the assignment target moved from inside the branches to the left of the `if` expression.
+
+```ruby
+def x = true
+def f
+  if x
+    x = 1
+  else
+    x = 2
+  end
+  x
+end
+p f
+```
+
+In `x = if x`, the condition reads a local variable whose initial value is `nil`. The original condition called the method `x`. The output changed from `1` to `2`.
+
+```ruby
+def f(a)
+  if a.shift
+    a.first[0] = 1
+  else
+    a.first[0] = 2
+  end
+end
+a = [[], []]
+f(a)
+p a
+```
+
+In `a.first[0] = if a.shift`, Ruby selects the array that `shift` is about to remove. The output changed from `[[1]]` to `[[]]`.
+
+```ruby
+def obj
+  p :receiver
+  Struct.new(:x).new
+end
+def f(ok)
+  if (p ok)
+    obj.x = 1
+  else
+    obj.x = 2
+  end
+end
+p [f(true), f(false)]
+```
+
+In `obj.x = if (p ok)`, Ruby calls `obj` first. The first four lines changed from `true`, `:receiver`, `false`, `:receiver` to `:receiver`, `true`, `:receiver`, `false`. The last line was `[1, 2]` in both versions.
 
 ## Calls and arguments
 

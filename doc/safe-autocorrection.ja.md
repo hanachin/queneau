@@ -2,11 +2,13 @@
 
 [English](safe-autocorrection.md) · [Queneau](../README.ja.md)
 
+RuboCop 本体の **26 Cop、40 例**を記録しています。12 月 24 日の 34 例と[12 月 26 日の追加 6 例](#追加検証した-6-例)です。Queneau の既定設定では合計 28 例を保留し、11 例を採用、1 例をスキップしました。拡張の結果は [RSpec と Rails の検証記録](extensions.ja.md)にまとめました。
+
 **2026 年 12 月 24 日**に、RuboCop が安全な自動修正と判定した **23 種類の Cop の 34 例**で、`rubocop -a` の実行前後を比較しました。たとえば、メソッド内で配列を変更してから引数を転送する例では、転送先が受け取った値が `[1]` から `[1, 2]` に変わりました。
 
 差が出る条件を調べるため、普段はあまり使わない書き方も含めています。この結果は下記のバージョンと設定で確認したものです。実際のプロジェクトで差が生じる頻度は、この例数からは分かりません。計測や文書生成にだけ現れた差は最後にまとめました。
 
-| 分類 | 差が出たもの | 例数 |
+| 12 月 24 日の分類 | 差が出たもの | 例数 |
 | --- | --- | ---: |
 | [呼び出しと引数](#呼び出しと引数) | 値、例外、呼び出すメソッド | 10 |
 | [名前の衝突](#名前の衝突) | 名前が指す値、ハッシュのキー | 8 |
@@ -36,7 +38,107 @@ ruby example.rb
 
 [このバージョンの RuboCop のガイド](https://github.com/rubocop/rubocop/blob/v1.93.0/docs/modules/ROOT/pages/usage/autocorrect.adoc#safe-vs-unsafe)では、設計上、誤検出が起こり得るかを示す `Safe` と、修正がコードの意味を保つかを示す `SafeAutoCorrect` を区別しています。ここでは `-a` の JSON 出力で `corrected: true` と `correction.safe: true` の両方を確認できた修正を取り上げます。Cop が有効かどうかは別の設定です。たとえば [このバージョンの既定の設定](https://github.com/rubocop/rubocop/blob/v1.93.0/config/default.yml)で `Style/ArgumentsForwarding` は pending です。
 
-修正前の各ファイルに対して `queneau --diff --only COP example.rb` も実行しました。検証時の開発版の既定設定では、34 例のうち 22 例を保留し、11 例を採用しました。`__END__` を含む 1 例は対象外でした。Queneau が比較するのはコンパイル結果や構文木などです。以下の実行結果は、検証のために別途コードを実行して得たものです。
+12 月 24 日の各ファイルに対して `queneau --diff --only COP example.rb` も実行しました。検証時の開発版の既定設定では、34 例のうち 22 例を保留し、11 例を採用しました。`__END__` を含む 1 例は対象外でした。Queneau が比較するのはコンパイル結果や構文木などです。以下の実行結果は、検証のために別途コードを実行して得たものです。
+
+## 追加検証した 6 例
+
+2026 年 12 月 26 日に、同じ環境で 3 Cop の 6 例を追加しました。各例の元のファイルに `-a` と `-A` を別々に実行すると、どちらも同じ修正を行い、JSON に `correction.safe: true` と記録しました。Queneau は既定の設定で 6 例すべてを保留しました。
+
+### Style/RedundantReturn
+
+```ruby
+def f(x)
+  return *x
+end
+p [f(nil), f(1), f([1, 2])]
+a = [1, 2]
+p f(a).equal?(a)
+```
+
+`return *x` が `x` に変わり、MRI の `splatarray true` 命令が消えました。[同じ形の修正を確認する公式 spec](https://github.com/rubocop/rubocop/blob/v1.93.0/spec/rubocop/cop/style/redundant_return_spec.rb#L164-L179) があります。
+
+| 式 | 修正前 | 修正後 |
+| --- | --- | --- |
+| `f(nil)` | `[]` | `nil` |
+| `f(1)` | `[1]` | `1` |
+| `f([1, 2])` | `[1, 2]` | `[1, 2]` |
+| `f(a).equal?(a)` | `false` | `true` |
+
+### Style/RedundantAssignment
+
+```ruby
+def f(x)
+  yield -> { x }
+  x = 42
+  x
+end
+reader = nil
+result = f(0) { |r| reader = r }
+p [result, reader.call]
+```
+
+末尾の `x = 42` と `x` が `42` だけになりました。戻り値はどちらも 42 です。メソッドから返った後でクロージャが読む値は 42 から 0 に変わり、出力は `[42, 42]` から `[42, 0]` になりました。
+
+```ruby
+def f
+  x = binding.local_variables
+  x
+end
+p f
+```
+
+本体が `binding.local_variables` だけになり、出力は `[:x]` から `[]` に変わりました。修正前は右辺を評価する時点で、すでに `x` がローカル変数表にあります。
+
+### Style/ConditionalAssignment
+
+次の 3 例では、各分岐の代入先が `if` の前に移動しました。
+
+```ruby
+def x = true
+def f
+  if x
+    x = 1
+  else
+    x = 2
+  end
+  x
+end
+p f
+```
+
+`x = if x` になると、条件の `x` は初期値が `nil` のローカル変数を読みます。修正前はメソッド `x` を呼んでいたため、出力が `1` から `2` に変わりました。
+
+```ruby
+def f(a)
+  if a.shift
+    a.first[0] = 1
+  else
+    a.first[0] = 2
+  end
+end
+a = [[], []]
+f(a)
+p a
+```
+
+`a.first[0] = if a.shift` になると、`shift` で取り除く配列を代入先として先に取得します。出力は `[[1]]` から `[[]]` に変わりました。
+
+```ruby
+def obj
+  p :receiver
+  Struct.new(:x).new
+end
+def f(ok)
+  if (p ok)
+    obj.x = 1
+  else
+    obj.x = 2
+  end
+end
+p [f(true), f(false)]
+```
+
+`obj.x = if (p ok)` になると、`obj` を先に呼びます。修正前の最初の 4 行は `true`、`:receiver`、`false`、`:receiver`、修正後は `:receiver`、`true`、`:receiver`、`false` でした。最後の行はどちらも `[1, 2]` です。
 
 ## 呼び出しと引数
 

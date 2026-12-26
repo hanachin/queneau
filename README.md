@@ -34,7 +34,7 @@ Queneau first tries all fixes from one cop in a file. If the checks fail, it tri
 - Queneau allows differences that are usually incidental to formatting. For example, removing a blank line can change the value of `__LINE__`.
 - Queneau checks details that are likely to affect behavior. For example, it holds back an edit that removes `# frozen_string_literal: true`, which freezes string literals.
 
-[34 examples from RuboCop 1.93.0](doc/safe-autocorrection.md) show how `rubocop -a` affected return values, exceptions and tool output, including changes Queneau accepted.
+[40 examples from RuboCop 1.93.0](doc/safe-autocorrection.md) show how `rubocop -a` affected return values, exceptions and tool output, including changes Queneau accepted. The [RSpec and Rails results](doc/extensions.md) cover both `-a` and `-A` for the two plugins.
 
 </details>
 
