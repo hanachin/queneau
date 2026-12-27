@@ -34,8 +34,13 @@ theorem stores_ok {xs : List (Nat × Binding.Provider)} {filtered : Bool}
     · simp [source,hv]
     · simpa [source,hv] using spec v (h hv)
 
+def request (allows : Value → Bool) : Lineage.Request → Bool
+  | .output _ g (.constant v) => !g.includes v || allows v
+  | _ => true
+
 def binding (allows : Value → Bool) : Binding.Requirement → Bool
   | .argument .. => true
+  | .flow rs => rs.all (request allows)
   | .stored filtered xs _ | .joined _ _ filtered xs => stores allows filtered xs
 
 theorem binding_ok {r : Binding.Requirement} (spec : ∀ v, P v → allows v)
@@ -44,6 +49,19 @@ theorem binding_ok {r : Binding.Requirement} (spec : ∀ v, P v → allows v)
   | argument => rfl
   | stored => exact stores_ok spec given.2.1
   | joined => exact stores_ok spec given.2.2
+  | flow rs =>
+    apply List.all_eq_true.mpr
+    intro r mem
+    have data := given.2 _ mem
+    cases r with
+    | output pc g src =>
+      cases src with
+      | constant v =>
+        cases hit : g.includes v
+        · simp [request,hit]
+        · simpa [request,hit] using spec v (data hit)
+      | _ => rfl
+    | _ => rfl
 
 def input (allows : Value → Bool) : Context.Input → Bool
   | .slot _ r => binding allows r

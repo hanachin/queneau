@@ -514,6 +514,67 @@ private def known (q : Body) :=
 #guard Compatibility.binding Compatibility.number (.joined 0 [3] false [(2,.constant (.ref 7))])
 end OptionalEntry
 
+namespace MergedInput
+open Stack Stack.Lineage
+
+private def write := word "setlocal_WC_0" 3
+private def one := plain "putobject_INT2FIX_1_"
+private def joined (first last : Label) : Body :=
+  ⟨#[],{formal.frame with optional := .empty},#[
+    ⟨flag,0,none⟩,⟨plain "branchunless",2,some 7⟩,
+    ⟨first,4,none⟩,⟨plain "jump",5,some 8⟩,
+    ⟨last,7,none⟩,⟨write,8,none⟩,⟨load,10,none⟩,⟨plain "leave",12,none⟩],13⟩
+
+private def seed : Lineage.Node := ⟨10,.slot 0,{}⟩
+private def body := joined zero one
+private def proof := propose body seed
+private def read (rhs : Body) (nodes : List Lineage.Node) :=
+  Lineage.validate ⟨pool,#[rhs]⟩ 0 0 seed nodes
+private def good (rhs : Body) :=
+  (read rhs proof).any (fun data => Compatibility.binding Compatibility.number (.flow data))
+private def shorter (pc : Nat) := proof.filter (·.pc != pc)
+private def replace (j : Nat) (change : Op) := {body with code := body.code.setIfInBounds j change}
+#guard good body
+#guard !good (joined zero (plain "putnil"))
+#guard !good (joined (plain "putnil") one)
+#guard (read body proof).any (fun data => data.contains (.poll 5 0) &&
+  data.contains (.output 4 {} (.constant (.integer 0))) &&
+  data.contains (.output 7 {} (.constant (.integer 1))))
+#guard [5,8,10].all fun pc => (read body (shorter pc)).isNone
+#guard (read (replace 1 ⟨plain "branchunless",2,some 8⟩) proof).isNone
+#guard (read {body with frame := {body.frame with optional := optional 8}} proof).isNone
+#guard (read {body with frame := {body.frame with handlers := #[0,7,0,7,8,0]}} proof).isNone
+#guard (read (replace 4 ⟨plain "dup",7,none⟩) proof).isNone
+#guard (read (replace 3 ⟨plain "branchif",5,some 8⟩) proof).isNone
+
+-- Pull a retained copy through dup and a branch. Never trust a
+-- claimed filter after changing the branch or adding a bypass.
+private def choose (branch : String) (copy : Label := plain "dup") : Body :=
+  {body with code := #[⟨plain "putnil",0,none⟩,⟨copy,1,none⟩,
+    ⟨plain branch,2,some 6⟩,⟨plain "pop",4,none⟩,⟨one,5,none⟩,
+    ⟨write,6,none⟩,⟨load,8,none⟩,⟨plain "leave",10,none⟩], size := 11}
+private def selected : Lineage.Node := ⟨8,.slot 0,{}⟩
+private def viaOr := propose (choose "branchif") selected
+private def branch (q : Body) (nodes : List Lineage.Node) :=
+  Lineage.validate ⟨pool,#[q]⟩ 0 0 selected nodes
+private def accepts (name : String) :=
+  let q := choose name
+  (branch q (propose q selected)).any (fun data =>
+    Compatibility.binding Compatibility.number (.flow data))
+
+#guard accepts "branchif" && !accepts "branchunless" && !accepts "branchnil"
+#guard (branch (choose "branchif") viaOr).any (fun data =>
+  data.contains (.output 0 ⟨false,false,true⟩ (.constant .nil)))
+#guard (branch (choose "branchunless") viaOr).isNone
+#guard (branch (choose "branchnil") viaOr).isNone
+#guard (branch (choose "branchif" one) viaOr).isNone
+#guard (branch (choose "branchif") (viaOr.filter (·.pc != 1))).isNone
+#guard (branch (choose "branchif") (viaOr.map fun v => {v with allowed := {}})).isNone
+#guard (branch (choose "branchif") (viaOr.map fun v =>
+  if v.pc == 2 then {v with cell := .stack 0} else v)).isNone
+
+end MergedInput
+
 -- Change the hidden jump, the class or the argument height while
 -- reusing a valid certificate. The label of the send alone cannot suffice.
 private def spellings := ["method-alias:Integer:days:day"]

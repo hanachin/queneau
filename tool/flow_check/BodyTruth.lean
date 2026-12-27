@@ -43,7 +43,7 @@ def guarded (a : Image) (i n pc : Nat) (allow : Label → Bool) :=
 variable {H : Type} {a : Image} {host : Host H} {initial : Process H}
   {i n pc : Nat} {s t : State H} {op : Op} {marks : Region}
 
-private theorem same_slot {ls : List Label} (h : Past a host initial i ls pc s)
+theorem same_slot {ls : List Label} (h : Past a host initial i ls pc s)
     (ok : tested n ls) : ∃ v xs, s.stack = v :: xs ∧ s.locals[n]? = some v := by
   unfold tested at ok
   split at ok

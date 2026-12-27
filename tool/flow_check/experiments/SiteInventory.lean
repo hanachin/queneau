@@ -221,8 +221,33 @@ private def provider (a : Image) (i : Nat) : Binding.Provider → Json
   | .operation l => Json.mkObj [("operation",.str l.opcode),
     ("subject",toJson (producer a.pool (Exec.atIndex a i) l))]
 
+private def onPath (g : Lineage.Cases) : Json :=
+  toJson ([(g.absent,"nil"),(g.negative,"false"),(g.positive,"truthy")].filterMap fun (ok,name) =>
+    if ok then some name else none)
+
+private def traced (a : Image) (i n : Nat) (rs : List Lineage.Request) : Json :=
+  let through := rs.filterMap fun r => match r with
+    | .input pc slot g => some <| Json.mkObj [("slot",toJson slot), ("pc",toJson pc),
+      ("argument",toJson (Local.position (Exec.signature (Exec.atIndex a i)) slot)),
+      ("when",onPath g)]
+    | _ => none
+  let sources := rs.filterMap fun r => match r with
+    | .output pc g src => some <| Json.mkObj [("pc",toJson pc), ("source",provider a i src),
+      ("when",onPath g)]
+    | _ => none
+  let polls := rs.filterMap fun r => match r with
+    | .poll pc d => some (pc,d)
+    | _ => none
+  let privateSlots := rs.filterMap fun r => match r with
+    | .protect slot => some slot
+    | _ => none
+  Json.mkObj [("slot",toJson n), ("inputs",toJson through), ("assignments",toJson sources),
+    ("preserved_stack_at_polls",toJson polls.eraseDups), ("private_slots",toJson privateSlots.eraseDups),
+    ("theorem",.str "Site.Exec.Stack.Lineage.resolved")]
+
 private def value (a : Image) (i : Nat) : Context.Input → Json
   | .operation op => provider a i (.operation op)
+  | .slot n (.flow rs) => traced a i n rs
   | .slot n (.argument k) => provider a i (.argument n k)
   | .slot n (.joined k entries filtered sources) =>
     let fromValues := sources.map fun (pc,src) =>

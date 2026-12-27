@@ -92,6 +92,13 @@ import Flow
 #print axioms Site.Exec.Stack.Local.rest_slot
 #print axioms Site.Exec.Stack.Local.method_slot
 #print axioms Site.Exec.Stack.Local.method_value
+#print axioms Site.Exec.Stack.Lineage.copied
+#print axioms Site.Exec.Stack.Lineage.covers
+#print axioms Site.Exec.Stack.Lineage.edgeValue
+#print axioms Site.Exec.Stack.Lineage.onPath
+#print axioms Site.Exec.Stack.Lineage.transfer
+#print axioms Site.Exec.Stack.Lineage.validated
+#print axioms Site.Exec.Stack.Lineage.resolved
 #print axioms Site.Exec.Stack.Binding.constant_step
 #print axioms Site.Exec.Stack.Binding.from_joint
 #print axioms Site.Exec.Stack.Compatibility.Screen.contradiction

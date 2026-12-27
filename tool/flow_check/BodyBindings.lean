@@ -1,113 +1,11 @@
-import BodyContext
-import BodyInitial
-import BodyInputs
-import BodyDestructure
+import BodyLineage
 
-/-! Extract a list of input arguments, producers and non-returning
-    operations for one local. The same proof works for e.g. strings
-    and numbers. A read of a formal is checked against the entry state,
-    never postulated true for every VM local. -/
+/-! Contracts of reads whose sources include assignments and method entries. -/
 namespace Site.Exec.Stack.Binding
 open Flow Flow.Machine Origin Local
 
 variable {H : Type} {a : Image} {host : Host H} {root i n x pc : Nat} {s t : State H}
   {property : Value → Prop}
-
-def external (l : Label) : Bool :=
-  ["send","getinstancevariable","getlocal_WC_1","getglobal","opt_getconstant_path"].contains l.opcode ||
-    Facts.creates l
-
-def Output (p : Pool) (vm : Runtime H) (property : Value → Prop) (l : Label) :=
-  ∀ s k t, (step p vm l s).2 = .take k t → ∃ v rest, t.stack = v :: rest ∧ property v
-
-def Argument (a : Image) (host : Host H) (s : State H) (i : Nat) (property : Value → Prop)
-    (n : Nat) := Private a host i n ∧ Has property s n
-
-theorem argument {arg : Nat} (ok : root = i)
-    (cert : choice a i n pc (fun _ => true) = some arg)
-    (init : Started a (start root x s)) (seen : At a host (start root x s) i pc t)
-    (calls : Scope.Opaque a host) (data : Argument a host s i property n) : Has property t n := by
-  subst root
-  apply choose_value (arg := arg) _ init _ seen
-  · rw [calls i]; exact cert
-  · constructor
-    · exact data.1
-    · intro y u eq
-      simp [start] at eq
-      exact eq.2 ▸ data.2
-    · intro j y u op q _ _ route
-      simp [calls j] at route
-
-def constant (p : Pool) : Label → Option Value
-  | ⟨"putnil",_,[]⟩ => some .nil
-  | ⟨"putobject_INT2FIX_0_",_,[]⟩ => some (.integer 0)
-  | ⟨"putobject_INT2FIX_1_",_,[]⟩ => some (.integer 1)
-  | ⟨"putobject",_,[.word id]⟩ => literal p id
-  | _ => none
-
-theorem constant_step {p : Pool} {rt : Runtime H} {l : Label} {v : Value}
-    (found : constant p l = some v) (u : State H) :
-    (step p rt l u).2 = .take 0 {u with stack := v :: u.stack} := by
-  unfold constant at found
-  split at found
-  · cases found; rfl
-  · cases found; rfl
-  · cases found; rfl
-  · simp [step,Flow.Machine.advance,found]
-  · contradiction
-
-inductive Provider where
-  | constant (v : Value)
-  | argument (slot position : Nat)
-  | operation (l : Label)
-  | field (root : Nat) (r : Unpack.Field)
-  deriving DecidableEq
-
-def input (a : Image) (root i n pc : Nat) : Option Provider := do
-  guard (root == i)
-  return .argument n (← choice a i n pc (fun _ => true))
-
-def source (a : Image) (root i pc : Nat) : Label → Option Provider
-  | ⟨"getlocal_WC_0",_,[.word (n+3)]⟩ => input a root i n pc
-  | l => if external l then some (.operation l)
-    else if let some v := constant a.pool l then some (.constant v)
-    else (Unpack.select (atIndex a i) pc l).map (Provider.field root)
-
-def Provides (a : Image) (host : Host H) (s : State H) (i : Nat) (property : Value → Prop) :
-    Provider → Prop
-  | .constant v => property v
-  | .argument n _ => Argument a host s i property n
-  | .operation l => Output a.pool (host.vm i) property l
-  | .field root r =>
-    ∃ arrays, Unpack.Expands a.pool (host.vm i) arrays r.form ∧
-      ∀ x, Started a (start root x s) →
-        Unpack.Applies a host (start root x s) i property r arrays
-
-theorem provided {p : Provider} {l : Label} (cert : source a root i pc l = some p)
-    (init : Started a (start root x s)) (calls : Scope.Opaque a host)
-    (data : Provides a host s i property p) :
-    Offers a host (start root x s) i property (pc,l) := by
-  intro u fetch seen k v go
-  unfold source at cert
-  split at cert
-  · simp [input,guard,Option.bind_eq_some_iff] at cert
-    obtain ⟨eq,arg,look,rfl⟩ := cert
-    obtain ⟨z,h,typed⟩ := argument (property := property) eq look init seen calls data
-    simp [step,Flow.Machine.advance,localSlot,h] at go
-    obtain ⟨rfl,rfl⟩ := go
-    exact ⟨z,_,rfl,typed⟩
-  · split at cert
-    · cases cert; exact data _ _ _ go
-    · split at cert
-      · rename_i val found
-        cases cert
-        rw [constant_step found] at go
-        cases go
-        exact ⟨val,_,rfl,data⟩
-      rename_i no
-      obtain ⟨r,checked,rfl⟩ := Option.map_eq_some_iff.mp cert
-      obtain ⟨arrays,law,typed⟩ := data
-      exact Unpack.offers checked init calls ⟨arrays,law,typed x init⟩ u fetch seen k v go
 
 def store (a : Image) (root i n : Nat) (op : Op) : Option (List (Nat × Provider)) := do
   let (pc,l) ← assignment (atIndex a i) (fun _ => true) n op
@@ -115,6 +13,7 @@ def store (a : Image) (root i n : Nat) (op : Op) : Option (List (Nat × Provider
 
 inductive Requirement where
   | argument (position : Nat)
+  | flow (conditions : List Lineage.Request)
   | joined (position : Nat) (fromEntry : List Nat) (filtered : Bool) (sources : List (Nat × Provider))
   | stored (filtered : Bool) (sources : List (Nat × Provider)) (stops : List Op)
   deriving DecidableEq
@@ -146,14 +45,34 @@ def joint (a : Image) (root i n pc : Nat) (filterFalse : Bool) : Option Requirem
   let sources ← Context.collect (store a root i n) (writes b n marks)
   return .joined k (starts b marks) (filterFalse && guarded a i n pc (fun _ => true)) sources
 
-def inspect (a : Image) (root i n pc : Nat) (filterFalse : Bool) : Option Requirement :=
+def basic (a : Image) (root i n pc : Nat) (filterFalse : Bool) : Option Requirement :=
   (simple a root i n pc filterFalse).orElse fun _ => joint a root i n pc filterFalse
 
-def Filter (property : Value → Prop) (filtered : Bool) (v : Value) :=
-  if filtered then TrueValue v → property v else property v
+-- Use the smaller source list when possible. A per-edge truth test
+-- can remove a literal definition before some, but not all,
+-- stores. Only the more detailed analysis can justify that choice.
+private def refineInputs : Option Requirement → Bool
+  | none => true
+  | some (.joined _ _ false sources) | some (.stored false sources _) =>
+    sources.any fun r => match r.2 with
+      | .constant _ => true
+      | _ => false
+  | _ => false
+
+def inspect (a : Image) (root i n pc : Nat) (filterFalse : Bool) : Option Requirement :=
+  let usual := basic a root i n pc filterFalse
+  if refineInputs usual then
+    match Lineage.inspect a root i n pc with
+    | some rs =>
+      if usual.isNone || rs.any (fun r => match r with
+        | .output _ g (.constant v) => !g.includes v
+        | _ => false) then some (.flow rs) else usual
+    | none => usual
+  else usual
 
 def Holds (a : Image) (host : Host H) (s : State H) (x i n : Nat) (property : Value → Prop) :
     Requirement → Prop
+  | .flow requests => Private a host i n ∧ Lineage.Requires a host s x i property requests
   | .argument _ => Argument a host s i property n
   | .joined _ pcs filtered providers =>
     Private a host i n ∧ (x ∈ pcs → Has (Filter property filtered) s n) ∧
@@ -231,12 +150,12 @@ theorem from_simple {r : Requirement} {allowFalse : Bool}
     rw [← calls i] at strategyOk
     exact sharpen init seen calls data.1 (assigned_slot init seen (strategy_ok strategyOk) data.1 stores)
 
-theorem resolved {r : Requirement} {allowFalse : Bool}
-    (cert : inspect a root i n pc allowFalse = some r)
+theorem from_basic {r : Requirement} {allowFalse : Bool}
+    (cert : basic a root i n pc allowFalse = some r)
     (init : Started a (start root x s)) (seen : At a host (start root x s) i pc t)
     (calls : Scope.Opaque a host) (data : Holds a host s x i n property r) :
     Has property t n := by
-  unfold inspect at cert
+  unfold basic at cert
   cases e : simple a root i n pc allowFalse with
   | none => rw [e] at cert; exact from_joint cert init seen calls data
   | some z =>
@@ -244,5 +163,20 @@ theorem resolved {r : Requirement} {allowFalse : Bool}
     change some z = some r at cert
     cases cert
     exact from_simple e init seen calls data
+
+theorem resolved {r : Requirement} {allowFalse : Bool}
+    (cert : inspect a root i n pc allowFalse = some r)
+    (init : Started a (start root x s)) (seen : At a host (start root x s) i pc t)
+    (calls : Scope.Opaque a host) (data : Holds a host s x i n property r) :
+    Has property t n := by
+  simp only [inspect] at cert
+  split at cert
+  · split at cert
+    · split at cert
+      · cases cert
+        exact Lineage.resolved (by assumption) init seen calls data.2
+      · exact from_basic cert init seen calls data
+    · exact from_basic cert init seen calls data
+  · exact from_basic cert init seen calls data
 
 end Site.Exec.Stack.Binding

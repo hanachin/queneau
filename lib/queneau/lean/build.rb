@@ -54,7 +54,10 @@ module Queneau
                   BodyMoved.lean
                   BodyExchange.lean
                   BodyOffsets.lean BodyOffsetInputs.lean BodyTrailing.lean BodyDuplicate.lean
-                  BodyContext.lean BodyFile.lean BodyBindings.lean BodyRequirements.lean BodyRanges.lean
+                  BodyContext.lean BodyFile.lean
+                  BodyProviders.lean BodyRelay.lean
+                  BodyPathValues.lean BodyLineage.lean BodyBindings.lean
+                  BodyRequirements.lean BodyRanges.lean
                   BodyConsumers.lean
                   BodyPrepared.lean BodyRangeInputs.lean BodyFallback.lean BodyMethods.lean BodyAliases.lean
                   BodyProtocols.lean

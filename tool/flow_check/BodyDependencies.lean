@@ -96,8 +96,14 @@ def providers (sources : List (Nat × Binding.Provider)) : List Key :=
     | .constant _ | .operation _ => none
     | .field .. => some .initial
 
+def request : Lineage.Request → List Key
+  | .input _ n _ => [.slot n]
+  | .output pc _ src => providers [(pc,src)]
+  | _ => []
+
 def binding (n : Nat) : Binding.Requirement → List Key
   | .argument _ => [.slot n]
+  | .flow reqs => reqs.flatMap request
   | .joined _ _ _ sources => .slot n :: providers sources
   | .stored _ sources _ => providers sources
 
@@ -134,10 +140,27 @@ private theorem keepSources {sources : List (Nat × Binding.Provider)}
   | argument slot arg =>
     exact ⟨fact.1,keep (same (.slot slot) (List.mem_filterMap.mpr ⟨_,mem,rfl⟩)) fact.2⟩
 
+private theorem keepRequests {rs : List Lineage.Request} (same : Same (rs.flatMap request) s t)
+    (fact : Lineage.Requires a host s x i P rs) : Lineage.Requires a host t x i P rs := by
+  intro r mem
+  have here : Same (request r) s t :=
+    fun j h => same j (List.mem_flatMap.mpr ⟨r,mem,h⟩)
+  have h := fact _ mem
+  cases r with
+  | input _ j _ => exact fun hit => keep (here (.slot j) List.mem_cons_self) (h hit)
+  | output pc g src =>
+    have inS : ∀ v ∈ [(pc,src)], Binding.Provides a host s i (g.Only P) v.2 := by
+      intro v present
+      rw [List.mem_singleton.mp present]
+      exact h
+    exact keepSources here inS _ List.mem_cons_self
+  | protect | poll => exact h
+
 private theorem keepBinding {r : Binding.Requirement} (same : Same (binding n r) s t)
     (fact : Binding.Holds a host s x i n P r) : Binding.Holds a host t x i n P r := by
   cases r with
   | argument => exact ⟨fact.1,keep (same (.slot n) List.mem_cons_self) fact.2⟩
+  | flow => exact ⟨fact.1,keepRequests same fact.2⟩
   | joined =>
     exact ⟨fact.1,fun mem => keep (same (.slot n) List.mem_cons_self) (fact.2.1 mem),
       keepSources (fun j h => same j (List.mem_cons_of_mem _ h)) fact.2.2⟩

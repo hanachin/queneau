@@ -17,6 +17,7 @@ require_relative '../tool/flow_check/mri/array_offsets'
 require_relative '../tool/flow_check/mri/interpolation'
 require_relative '../tool/flow_check/mri/forward_jumps'
 require_relative '../tool/flow_check/mri/optional_inputs'
+require_relative '../tool/flow_check/mri/value_paths'
 require_relative '../tool/flow_check/mri/indexed_reads'
 require_relative '../tool/flow_check/mri/lexical_reads'
 require_relative '../tool/cop_audit/entry_report'
@@ -696,6 +697,31 @@ class LeanBodyTest < RepoTest
     end
   end
 
+  def test_branch_and_loop_sources_are_checked_again_when_verifying_a_commit
+    forms = ValuePaths::FORMS.keys.each_with_index.to_h { |form, i| [form, "path_#{i}.rb"] }
+    sources = forms.to_h { |form, name| [name, ValuePaths.definition(form, 0)] }
+    project(sources) do
+      args = "#{NUMBER},number:n"
+      opts = ['-j2', "--lean=#{SiteInventory::CHECKER}", "--assume=#{args}"]
+      cli(*opts, "--only=#{COP}", '--commit=all')
+      forms.each do |form, name|
+        side = ValuePaths::FORMS.fetch(form) ? 1 : 0
+        assert_equal ValuePaths.definition(form, side), File.read(name), form
+      end
+      verify = [*opts, '--verify=all', 'HEAD^..HEAD']
+      assert_equal 'verified', cli(*verify).first.fetch(:event)
+      files = SiteInventory.new(Dir.pwd, args).run(require_entries: true).fetch(:files)
+      assert_equal 39, files.size
+      check_path_inputs(forms, files)
+
+      forms.each do |form, name|
+        File.write(name, ValuePaths.definition(form, 1)) unless ValuePaths::FORMS.fetch(form)
+      end
+      git('commit', '-qam', 'force incompatible paths')
+      assert_includes cli(*verify, exit_code: 2), 'verification failed'
+    end
+  end
+
   def test_unobserved_forward_jumps_across_methods_handlers_and_optional_entries
     law = ForwardJumps::LAW
     args = "#{law},#{NUMBER},number:n"
@@ -1269,11 +1295,12 @@ class LeanBodyTest < RepoTest
       assert_equal 'hash-key-alias', receiver.fetch(:contract)
       assert_equal receiver.fetch(:pc) - 4, receiver.fetch(:receiver_pc)
       vars = receiver.fetch(:input)
-      assert vars.fetch(:include_entry)
-      assert vars.fetch(:when_truthy)
-      shift, empty = vars.fetch(:assignments)
+      assert_equal [{ pc: 0, argument: nil, slot: 0, when: ['truthy'] }], vars.fetch(:inputs)
+      empty, shift = vars.fetch(:assignments).sort_by { |item| item.dig(:source, :operation) }
       assert_equal 'shift', shift.dig(:source, :subject)
+      assert_equal ['truthy'], shift.fetch(:when)
       assert_equal 'newhash', empty.dig(:source, :operation)
+      assert_equal %w[nil false truthy], empty.fetch(:when)
       retry_vars = rerun.fetch(:entry).fetch(:claims).first.fetch(:input)
       assert_equal 0, retry_vars.fetch(:argument)
       refute retry_vars.fetch(:when_truthy)
@@ -1388,6 +1415,23 @@ class LeanBodyTest < RepoTest
   end
 
   private
+
+  def check_path_inputs(forms, files)
+    inputs = files.transform_values do |row|
+      row.fetch(:bodies).find { |b| b.fetch(:label) == 'probe' }.fetch(:entry).fetch(:claims).first.fetch(:input)
+    end
+    conditional = inputs.fetch(forms.fetch('n = c && 2'))
+    assert_equal 'Site.Exec.Stack.Lineage.resolved', conditional.fetch(:theorem)
+    assert_equal([%w[nil false]], conditional.fetch(:inputs).map { |i| i.fetch(:when) })
+    assert_equal 0, conditional.dig(:inputs, 0, :argument)
+    assert_equal [[3, 0]], conditional.fetch(:preserved_stack_at_polls)
+    fallback = inputs.fetch(forms.fetch('n = nil; n ||= 1'))
+    assert_equal ['truthy'], fallback.fetch(:assignments).find { |e| e.dig(:source, :literal).nil? }.fetch(:when)
+    paths = inputs.fetch(forms.fetch('n = c ? produce : other'))
+    assert_equal %w[other produce], paths.fetch(:assignments).map { |e| e.dig(:source, :subject) }.sort
+    looped = inputs.fetch(forms.fetch('n = c ? 1 : 2; while c; n = (x ? 3 : n); c = false; end'))
+    assert_equal [1, 2, 3], looped.fetch(:assignments).map { |e| e.dig(:source, :literal) }.sort
+  end
 
   def check_ipaddr(bodies)
     assert_equal(%w[unspecified? set mask!], bodies.map { |body| body.fetch(:label) })

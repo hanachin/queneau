@@ -100,7 +100,7 @@ q_poll(const rb_control_frame_t *cfp)
     }
     if (!q_branch) return;
     q_branch = false;
-    if (q_inject > 0 && ++q_count == q_inject) {
+    if (q_count < q_inject && ++q_count == q_inject) {
         rb_raise(rb_eInterrupt, "injected at branch checkpoint");
     }
 }
@@ -111,7 +111,9 @@ q_enter(const rb_control_frame_t *cfp, const VALUE *pc, const VALUE *base, const
     if (q_inject < 0) {
         const char *at = getenv("QUENEAU_TEST_BRANCH_INTERRUPT");
         q_mark_branches = at != NULL;
-        q_inject = at && !strcmp(at, "1") ? 1 : at && !strcmp(at, "2") ? 2 : 0;
+        char *end;
+        long n = at ? strtol(at, &end, 10) : 0;
+        q_inject = n > 0 && n <= INT_MAX && !*end ? (int)n : 0;
     }
     int type = ISEQ_BODY(CFP_ISEQ(cfp))->type;
     if (pc == ISEQ_BODY(CFP_ISEQ(cfp))->iseq_encoded) {
