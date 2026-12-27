@@ -1,4 +1,4 @@
-import SiteGlobals
+import SiteExchange
 
 /-! Certificates for contiguous, single-entry replacements. Search uses
     the first differing label as a hint. Validation checks both full
@@ -88,6 +88,7 @@ def Slice.range (endless : Bool) : Slice → Array Label
 -- The right-hand instruction stream is constructed, not taken from the
 -- proposed program. A Match can only use one of these templates.
 inductive Rule where
+  | exchange (q : Exchange.Change)
   | aliasRead (target : Alias) (back : Bool)
   | slice (source : Slice)
   | exception (load : Array Label) (argc : Nat)
@@ -97,6 +98,7 @@ inductive Rule where
   | trailing (value : Array Label) (lit : Label) (tail : Option Label)
 
 def Rule.old : Rule → Array Label
+  | .exchange q => q.code q.back
   | .aliasRead target back => target.inputs ++ #[target.label back]
   | .slice src => src.range false ++ #[send "[]" 1]
   | .exception load n => load ++ #[send "new" n,send "raise" 1 20]
@@ -110,6 +112,7 @@ def Rule.old : Rule → Array Label
 def literalPart (l : Label) := {l with opcode := "putobject"}
 
 def Rule.new : Rule → Array Label
+  | .exchange q => q.code (!q.back)
   | .aliasRead target back => target.inputs ++ #[target.label (!back)]
   | .slice src => src.range true ++ #[send "[]" 1]
   | .exception load n => load ++ #[send "raise" (n+1) 20]
@@ -128,6 +131,7 @@ def Rule.new : Rule → Array Label
        | some x => #[x] ++ convert ++ #[word "concatstrings" 4])
 
 def Rule.mode : Rule → Nat
+  | .exchange .. => 8388608
   | .exception .. => 64
   | .number .. | .reversed .. => 128
   | .leading .. | .trailing .. => 256
@@ -137,6 +141,7 @@ def Rule.mode : Rule → Nat
   | .slice .. => 2048
 
 def authorized (args : List String) (p : Pool) (f : Body) : Rule → Bool
+  | .exchange q => q.valid args p (producer p f)
   | .aliasRead (.method call) _ => call.valid args p
   | .aliasRead (.globalRead q) _ => q.valid args p
   | .aliasRead .. => true
@@ -179,9 +184,10 @@ def modes (mode : Nat) (args : List String) : List Nat :=
   if mode != 4096 then [mode] else
     let aliases := if args.any (fun s => (Methods.parse s).isSome) then [131072] else []
     let globals := if Globals.enabled args then [Globals.mode] else []
+    let orders := if Exchange.enabled args then [Exchange.mode] else []
     aliases ++ ([("exception-construction",64), ("numeric-predicates",128), ("string-concatenation",256),
      ("program-name-alias",512), ("hash-key-alias",1024), ("endless-slice",2048)].filterMap
-      fun (name,flag) => if args.contains name then some flag else none) ++ globals
+      fun (name,flag) => if args.contains name then some flag else none) ++ globals ++ orders
 
 -- Outside the window all instructions and addresses must agree. No
 -- handler, dispatch table or jump may enter the middle of either side.
@@ -226,6 +232,13 @@ def searchOne (mode : Nat) (args : List String) (p : Pool) (a b : Body)
         for w in [tail,none] do
           let e := Edit.mk j (.trailing (xs.extract j (k-1)) lit w)
           if atSite e then return e
+  | 8388608 =>
+    let ys := labels b
+    for back in [false,true] do
+      let (left,right) := if back then (ys,xs) else (xs,ys)
+      if let some q := Exchange.suggest p left right j back then
+        let e := Edit.mk j (.exchange q)
+        if atSite e then return e
   | 131072 =>
     let (start,call) ← Methods.suggest p a b j
     let e := Edit.mk start (.aliasRead (.method call) false)
@@ -268,7 +281,7 @@ def Rule.slack (r : Rule) : Nat := match r with
 -- A marker can never establish a named operand or an inferred type.
 def Rule.mark : Rule → Marker
   | .aliasRead (.method q) _ => if q.guarded then .guarded else .site
-  | .leading .. | .trailing .. => .value
+  | .leading .. | .trailing .. | .exchange .. => .value
   | _ => .site
 
 -- The same proof of a guarded region is usable on its own or
@@ -463,11 +476,12 @@ theorem evidence {m args a b} (ok : check m args a b) : Evidence m args a b := b
 def read (x : IBF.Input) : Except String (Option Image) := do return image (← IBF.decode x)
 
 def readFor (args : List String) (x : IBF.Input) : Except String (Option Image) := do
-  return (image (← IBF.decode x) (Globals.extra args)).bind (Caches.project args)
+  let raw ← IBF.decode x
+  return (image raw (Exchange.extra args raw.literals)).bind (Caches.project args)
 
 theorem readFor_recover {args : List String} {x : IBF.Input} {v : Image}
     (ok : readFor args x = .ok (some v)) :
-    ∃ raw, IBF.decode x = .ok raw ∧ image raw (Globals.extra args) = some (Caches.recover args v) := by
+    ∃ raw, IBF.decode x = .ok raw ∧ image raw (Exchange.extra args raw.literals) = some (Caches.recover args v) := by
   cases h : IBF.decode x <;> simp [readFor,h,bind,Except.bind,pure,Except.pure] at ok
   rename_i raw
   refine ⟨raw,rfl,?_⟩

@@ -18,7 +18,8 @@ module Queneau
                   SiteCaches.lean SiteGuard.lean
                   SitePredicates.lean SiteEffects.lean SiteAliases.lean SiteMethods.lean
                   SiteFallthrough.lean SiteReads.lean SiteIdentity.lean
-                  SiteGlobals.lean SiteLaws.lean SiteMeaning.lean
+                  SiteGlobals.lean
+                  SiteExchange.lean SiteLaws.lean SiteMeaning.lean
                   BodySimulation.lean BodySegments.lean BodyJoin.lean BodyPredicate.lean BodyBranches.lean
                   BodyFallthrough.lean BodyIdentity.lean
                   BodyIdentityVM.lean
@@ -36,7 +37,8 @@ module Queneau
                   BodyFormals.lean BodyFields.lean BodyCaptured.lean BodyArguments.lean BodyRoutes.lean
                   BodyOperands.lean BodyFactory.lean BodyExceptionSources.lean BodyExceptions.lean
                   BodyExpression.lean BodyStrings.lean BodyStringSources.lean BodyHidden.lean
-                  BodyMoved.lean BodyTrailing.lean BodyDuplicate.lean
+                  BodyMoved.lean
+                  BodyExchange.lean BodyTrailing.lean BodyDuplicate.lean
                   BodyContext.lean BodyFile.lean BodyBindings.lean BodyRequirements.lean BodyRanges.lean
                   BodyConsumers.lean BodyRangeInputs.lean BodyFallback.lean BodyMethods.lean BodyAliases.lean
                   BodyProtocols.lean

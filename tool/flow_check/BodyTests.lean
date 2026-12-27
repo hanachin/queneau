@@ -334,6 +334,27 @@ private def protectedText (arg : Array Label) := Stack.Duplicate.inspect textPoo
 #guard (Stack.Duplicate.inspect textPool (word "dupchilledstring" pool.size) #[load] none).isNone
 #guard (Stack.Duplicate.inspect textPool (word "dupstring" 0) #[load] none).isNone
 
+-- Check the symbol at each dispatch and the identity of all other
+-- literals. Numeric slots cannot stand in for a variable or a call.
+private def small : IBF.Literal := ⟨245,#[25],.empty⟩
+private def large : IBF.Literal := ⟨245,#[85],.empty⟩
+private def orderArgs := ["integer-order:n"]
+private def comparisons := atoms ++ Exchange.extra orderArgs #[large,small,symbol "n"] ++ #[symbol "n"]
+private def less : Exchange.Change := ⟨word "putobject" (atoms.size+2),#[load],.le,false⟩
+private def named (l : Label) : Option String := if l = load then some "n" else none
+#guard decide (Exchange.integers #[large,symbol "n",small,minusOne] = #[small,large])
+#guard Exchange.immediate comparisons less.literal == some 12
+#guard Exchange.immediate comparisons (word "putobject" (atoms.size+3)) == some 42
+#guard less.valid orderArgs comparisons named
+#guard !(less.valid ["integer-order:m"] comparisons named)
+#guard !(less.valid orderArgs (comparisons.setIfInBounds atoms.size (symbol ">=")) named)
+#guard (Stack.Integers.inspect comparisons less).isSome
+#guard (Stack.Integers.inspect comparisons {less with literal := word "putobject" (atoms.size+4)}).isNone
+#guard (Stack.Integers.inspect comparisons {less with expression := #[load,load]}).isNone
+#guard (Stack.Integers.inspect comparisons {less with expression := #[send "==" 1]}).isNone
+#guard !({less with literal := {less.literal with event := 8}}.valid orderArgs comparisons named)
+#guard (Stack.Integers.inspect comparisons {less with expression := #[load,plain "pop",flag]}).isNone
+
 -- A saved empty string must originate in a real pool slot. Only an
 -- independent stack expression and a separate unwritten local qualify.
 private def tailText (arg : Array Label) := Stack.Trailing.check textPool arg text

@@ -15,7 +15,7 @@ class SiteInventory
     (32 | 65_536) => 'combined', (32 | 32_768 | 65_536) => 'combined'
   ).freeze
   SITE_MODES = [64, 128, 256, 512, 1024, 2048, 4096, 32_768, 65_536,
-                131_072, 262_144, 524_288, 1_048_576, 2_097_152, 4_194_304].freeze
+                131_072, 262_144, 524_288, 1_048_576, 2_097_152, 4_194_304, 8_388_608].freeze
 
   def initialize(repo, assumptions)
     @repo = Queneau::Repository.new(repo)

@@ -11,17 +11,8 @@ open Flow Flow.Machine Operands
 variable {H : Type} {p : Pool} {vm : Runtime H} {d : Text.Strings H}
   {l : Label} {xs : Array Label} {tail : Option Label} {s : State H}
 
-inductive Source where
-  | slot (n : Nat)
-  | operation (l : Label)
-  deriving DecidableEq
-
-def identify : List Label → Option Source
-  | [⟨"getlocal_WC_0",_,[.word (i+3)]⟩] => some (.slot i)
-  | l :: _ =>
-    if ["getlocal_WC_1","getinstancevariable","send"].contains l.opcode then some (.operation l)
-    else none
-  | _ => none
+abbrev Source := Operands.Producer
+abbrev identify := Operands.identify
 
 def inspect (p : Pool) (l : Label) (xs : Array Label) (tail : Option Label) : Option Source := do
   guard ((Text.constant p l).isSome && Text.End p tail)
@@ -44,7 +35,7 @@ theorem returned {code : List Label} {t : State H} {v : Value} {rest : List Valu
     (producer : identify code = some src) (typed : Supplies d p vm s src)
     (done : Evaluation p vm s code t) (stack : t.stack = v :: rest) :
     Readable d t.world v := by
-  unfold identify at producer
+  unfold identify Operands.identify at producer
   split at producer
   · cases producer
     exact localValue (property := Ordinary d) done stack typed t.world

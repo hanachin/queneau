@@ -56,6 +56,17 @@ structure ReverseProtocol (l : Label) (e : Nat) (t : Test) (s : S) where
   op : step (send t.op 1) withZero = result (compareZero (ord.map Ordering.swap) t)
   pred : step (send t.reverse.pred 0) loaded = result (predicate ord t.reverse)
 
+-- On a normal path the result comes from ordinary order on the two
+-- integers. If the expression stops, neither comparison can run.
+inductive ExchangeReady (c : Exchange.Change) (s : S) : Prop where
+  | stop (z : S)
+      (saved : run step c.saved s = z) (plain : run step c.expression s = z)
+      (absorbs : ∀ op, step op z = z)
+  | done (x y : Int) (output : Bool → S)
+      (lhs : step c.test.call (run step c.saved s) = output (c.test.eval x y))
+      (rhs : step c.test.flip.call (step c.literal (run step c.expression s)) =
+        output (c.test.flip.eval y x))
+
 -- The byte model applies to compatible operands with the same result
 -- encoding and fresh mutable result. Intermediate allocations, method
 -- tracing and resource exhaustion are outside this observation.
@@ -119,6 +130,7 @@ def Ready (s : S) : Rule → Prop
   | .slice src => Nonempty (SliceProtocol step src s)
   | .exception load n => Nonempty (ExceptionProtocol step n (run step load s))
   | .number load t => Nonempty (NumericProtocol step t (run step load s))
+  | .exchange q => ExchangeReady step q s
   | .reversed l e t => Nonempty (ReverseProtocol step l e t s)
   | .leading l v w =>
     ∃ d : Strings step, d.literal l ∧ (∀ x, w = some x → d.literal x) ∧ ∃ b s',
@@ -158,6 +170,13 @@ theorem local_sound (s : S) (r : Rule) (ok : Ready step s r) :
     cases d.ord with
     | none => cases t <;> rfl
     | some o => cases o <;> cases t <;> rfl
+  | exchange q =>
+    have both : run step (q.code false) s = run step (q.code true) s := by
+      simp only [Exchange.Change.code,Bool.false_eq_true,if_false,if_true,append,single,two]
+      cases ok with
+      | stop z left right absorbs => rw [left,right,absorbs,absorbs,absorbs]
+      | done x y output left right => rw [left,right,Exchange.Relation.symmetric]
+    cases dir : q.back <;> simp only [Rule.old,Rule.new,dir,Bool.not_false,Bool.not_true,both]
   | reversed l e t =>
     obtain ⟨d⟩ := ok
     simp only [Rule.old,Rule.new,two,three]

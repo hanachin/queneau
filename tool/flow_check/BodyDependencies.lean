@@ -244,8 +244,18 @@ def trailing : Dependencies Context.trailing where
         rw [v] at extra same
         exact ⟨extra.1,keepBinding (fun n m => same n (List.mem_append_right _ m)) extra.2⟩
 
+def integers : Dependencies Context.integers where
+  slots d := input d.value
+  transfer := by
+    intro H args a host s t i d same h
+    obtain ⟨size,ops,stack,typed⟩ := h
+    refine ⟨size,ops,stack,?_⟩
+    cases v : d.value <;> rw [v] at typed
+    · exact keepBinding (by rw [v] at same; exact same) typed
+    · exact typed
+
 def all : Dependencies Context.all :=
-  trailing.orElse (identities.orElse (skipped.orElse (reads.orElse other)))
+  integers.orElse (trailing.orElse (identities.orElse (skipped.orElse (reads.orElse other))))
 
 end Dependencies
 end Site.Exec.Stack.Context

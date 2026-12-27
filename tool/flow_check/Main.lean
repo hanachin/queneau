@@ -48,6 +48,7 @@ private def describe (flags : Nat) (result : Except String (Option Nat)) : Strin
       | 1048576 => "conversion-guards"
       | 2097152 => "identity"
       | 4194304 => "global-alias"
+      | 8388608 => "integer-order"
       | 65536 => "nil-comparison"
       | 32768 => "boolean-negation"
       | 16384 => "yield-guards"
@@ -71,7 +72,7 @@ private def verdict (flags : Nat) (args : List String) (a b : IBF.Input)
     (prior : Option Site.Exec.Batch.Saved) : String × Option Site.Exec.Batch.Saved :=
   let result := match flags with
     | 64 | 128 | 256 | 512 | 1024 | 2048 | 4096 | 32768 | 65536 | 131072 | 262144
-    | 524288 | 1048576 | 2097152 | 4194304 =>
+    | 524288 | 1048576 | 2097152 | 4194304 | 8388608 =>
       let (answer,next) := Site.Exec.Batch.dispatch flags args prior a b
       (answer,some next)
     | 16384 => (YieldGuards.verify args a b,prior)
@@ -93,7 +94,7 @@ private def serve (input output : IO.FS.Stream) : IO Unit := do
     let some [id, flags, sizeA, hashA, sizeB, hashB] := (fields.take 6).mapM String.toNat?
       | throw (IO.userError "invalid IBF packet")
     let args := fields.drop 6
-    if (flags > 4 && ![8,16,32,64,128,256,512,1024,2048,4096,8192,16384,32768,65536,131072,262144,524288,1048576,2097152,4194304].contains flags) || (flags < 32 && !args.isEmpty) ||
+    if (flags > 4 && ![8,16,32,64,128,256,512,1024,2048,4096,8192,16384,32768,65536,131072,262144,524288,1048576,2097152,4194304,8388608].contains flags) || (flags < 32 && !args.isEmpty) ||
        sizeA ≥ 2^32 || sizeB ≥ 2^32 then throw (IO.userError "invalid IBF header")
     let a ← readBytes input sizeA
     let b ← readBytes input sizeB

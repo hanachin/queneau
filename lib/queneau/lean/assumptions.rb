@@ -11,7 +11,7 @@ module Queneau
                 'hash-key-alias' => 1024, 'endless-slice' => 2048, 'sync-yield' => SYNC_YIELD,
                 'boolean-negation' => 32_768, 'nil-comparison' => 65_536,
                 'method-alias' => 131_072, 'repeated-read' => 262_144, 'identity' => 2_097_152,
-                'global-alias' => 4_194_304 }.freeze
+                'global-alias' => 4_194_304, 'integer-order' => 8_388_608 }.freeze
       REQUIRES = { 'exception' => 'exception-construction', 'number' => 'numeric-predicates',
                    'utf8' => 'string-concatenation', 'string' => 'string-concatenation' }.freeze
       METHOD = /[a-zA-Z_]\w*[!?]?/
@@ -28,13 +28,14 @@ module Queneau
       ENTRY = /\A(?:(?:non-false|non-nil|truthy):#{METHOD}|
                 sync-yield:#{METHOD}|
                 exception:(?:::)?[A-Z]\w*(?:::[A-Z]\w*)*|
-                (?:number|string|utf8):(?:@?#{METHOD}|\[\]|%))\z/x
+                (?:number|string|utf8|integer-order):(?:@?#{METHOD}|\[\]|%))\z/x
       HELP = ['string-conversion: to_s returns String and is identity on plain strings',
               'exception-construction: standard raise and exception protocol (extend with exception:Class)',
               'non-false:method, non-nil:method, truthy:method: normal return of a zero-argument call',
               'sync-yield:method: synchronous, non-escaping block calls with no reentry or interception of exits',
               'yield-non-false:method:param or yield-truthy:method:param: on every entry, including retry and redo',
               'numeric-predicates: ordinary numeric comparisons (extend with number:NAME)',
+              'integer-order:NAME: an integer operand compared with a literal uses ordinary integer order',
               'string-concatenation: ordinary concatenation (extend with utf8:NAME or string:NAME)',
               'global-alias:$NAME:$OTHER: both names select the same global at every read',
               'program-name-alias: $0 and $PROGRAM_NAME read the same global',
@@ -69,7 +70,7 @@ module Queneau
 
         values.each do |value|
           next if MODES.key?(value) && !%w[returns sync-yield method-alias repeated-read identity
-                                           global-alias].include?(value)
+                                           global-alias integer-order].include?(value)
           next if named?(value)
 
           raise Error, "unknown --assume entry: #{value}"
@@ -79,10 +80,12 @@ module Queneau
       def result_types(values)
         results = {}
         values.each do |value|
-          next unless (result = RESULT.match(value))
+          kind, name, type = value.split(':')
+          next unless %w[returns integer-order].include?(kind)
 
-          previous = results[result[1]] ||= result[2]
-          raise Error, "conflicting --assume return classes for #{result[1]}" unless previous == result[2]
+          type ||= 'Integer'
+          previous = results[name] ||= type
+          raise Error, "conflicting --assume return classes for #{name}" unless previous == type
         end
         results
       end

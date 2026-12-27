@@ -10,6 +10,26 @@ class LeanLawsTest < RepoTest
   DECLARED = (BASE + ALIASES_AND_SLICES + %w[exception:App::Error non-nil:value truthy:ready? number:n number:@offset
                                              string:user utf8:path]).freeze
 
+  def test_integer_order_moves_only_an_inert_integer_and_flips_the_selected_operation
+    args = %w[integer-order:n integer-order:measure integer-order:@count integer-order:answer]
+    comparisons = { '<' => '>', '>' => '<', '<=' => '>=', '>=' => '<=', '==' => '==', '!=' => '!=' }
+    pairs = comparisons.map { |left, right| ["12 #{left} n", "n #{right} 12"] }
+    pairs += [['1 < x.measure', 'x.measure > 1'], ['-1 == n', 'n == -1'], ['0 >= n', 'n <= 0'],
+              ['-42 <= answer', 'answer >= -42'], ['15 != @count', '@count != 15'],
+              ['12 < measure(42)', 'measure(42) > 12'], ['12 > measure(x, 5)', 'measure(x, 5) < 12'],
+              ['if 2 < n then x else user end', 'if n > 2 then x else user end'],
+              ['[12, 2 < n, n < 5]', '[12, n > 2, 5 > n]']]
+    check_pairs('integer_order', pairs + pairs.map(&:reverse), args)
+    held([['12 < n', 'n >= 12'], ['12 < n', 'n > 13'], ['12 < n', 'x > 12'], ['12 < n', 'n() > 12'],
+          ['1 < x.measure', 'x.measure > 0'], ['12 < x', 'x > 12'], ['x < n', 'n > x'],
+          ['answer < measure', 'measure > answer'], ['12 < measure(42)', 'measure(41) > 12'],
+          ['12 < x.measure', 'user.measure > 12'], ['12 < answer', 'answer() > 12'],
+          ['12 < n', 'n > 12; work'], ['12.0 < n', 'n > 12.0'], ['"12" == n', 'n == "12"'],
+          ['nil == n', 'n == nil'], ['123456789012345678901 < n', 'n > 123456789012345678901'],
+          ['12 < x.measure { work }', 'x.measure { work } > 12']], args)
+    held([['12 < n', 'n > 12']], %w[numeric-predicates number:n])
+  end
+
   def test_identity_tracks_the_exact_receiver_after_a_literal_or_creation
     laws = %w[identity:Integer:to_i identity:Float:to_f identity:Array:to_a identity:Hash:to_h
               identity:Rational:to_r identity:Complex:to_c identity:Symbol:to_sym identity:String:to_s]

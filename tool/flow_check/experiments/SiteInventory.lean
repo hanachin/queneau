@@ -23,6 +23,7 @@ private def label (p : Pool) (x : Body) : Option String := do
   String.fromUTF8? lit.bytes
 
 private def subject (p : Pool) (x : Body) : Rule → Option String
+  | .exchange q => q.expression.back?.bind (producer p x)
   | .number load _ => load[0]?.bind (producer p x)
   | .reversed l .. | .slice (.dynamic l) => producer p x l
   | .exception load _ => load[1]?.bind (pathName p x)
@@ -30,6 +31,7 @@ private def subject (p : Pool) (x : Body) : Rule → Option String
   | _ => none
 
 private def name : Rule → String
+  | .exchange .. => "integer-order"
   | .exception .. => "exception-construction"
   | .number .. | .reversed .. => "numeric-predicates"
   | .leading .. | .trailing .. => "string-concatenation"
@@ -115,6 +117,7 @@ private def obligation (args : List String) (a : Image) (i : Nat) (x y : Body) (
     | .same | .endPC | .terminal _ => none
     | .law _ rule u v =>
       let contracts := match rule with
+        | .exchange q => (q.declaration (producer p x)).toList
         | .aliasRead (.globalRead q) _ => witness args (q.valid · p)
         | .aliasRead (.method q) _ => witness args (q.valid · p)
         | _ => name rule :: args.filter fun arg => !authorized (args.erase arg) p x rule
@@ -297,9 +300,10 @@ private def earlier (args : List String) (a : Image) (i : Nat) : PreviousDemand 
      ("unobserved_repeat",if stable then .null else toJson (q.memoName a.pool)),
      ("pure",toJson (if stable then (c.map Reads.Contract.pureReads).getD [] else []))]
 
-private abbrev Demand := Context.Suffix ⊕ Identity.Change ⊕ PreviousDemand
+private abbrev OtherInputs := Context.Suffix ⊕ Identity.Change ⊕ PreviousDemand
+private abbrev Demand := Context.IntegerInput ⊕ OtherInputs
 
-private def required (args : List String) (a : Image) (i : Nat) : Demand → List (String × Json)
+private def otherInputs (args : List String) (a : Image) (i : Nat) : OtherInputs → List (String × Json)
   | .inl s =>
     let following := match s.following with
       | none => Json.null
@@ -317,6 +321,15 @@ private def required (args : List String) (a : Image) (i : Nat) : Demand → Lis
       ("producer",.str c.load.opcode),("method",toJson fromCall),("requires",toJson c.requires),
       ("left",toJson (c.left.flatMap Identity.Piece.code |>.map (·.opcode))),
       ("right",toJson (c.right.flatMap Identity.Piece.code |>.map (·.opcode)))]
+
+private def required (args : List String) (a : Image) (i : Nat) : Demand → List (String × Json)
+  | .inl r =>
+    let c := r.change
+    [("contract",.str "integer-order"),("input",value a i r.value),
+      ("literal",toJson (Exchange.immediate a.pool c.literal)),("literal_first",.bool (!c.back)),
+      ("comparison",.str c.test.name),("flipped",.str c.test.flip.name),
+      ("protected",toJson (c.expression.map (·.opcode)))]
+  | .inr d => otherInputs args a i d
 
 private def claimsFor (args : List String) (a : Image) (items : List (Context.Claim Demand)) :=
   items.map fun c => Json.mkObj

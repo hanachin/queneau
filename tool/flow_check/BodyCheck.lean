@@ -35,6 +35,7 @@ theorem local_sound {vm : Runtime H} {full : Rule} (h : Local p vm s log full) :
     exact left.trans right.symm
   | leading => exact Text.leading h
   | trailing => exact Text.trailing h
+  | exchange => exact Site.local_sound _ _ (.exchange _) h
   | aliasRead => exact Site.local_sound _ _ (.aliasRead _ _) h
   | slice => exact Site.local_sound _ _ (.slice _) h
 

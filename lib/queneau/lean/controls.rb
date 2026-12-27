@@ -31,6 +31,7 @@ module Queneau
         'numeric-predicates' => ['def f(x); x == 0; end', 'def f(x); x.zero?; end', 'number:x'],
         'string-concatenation' => ['def f(x); "a" + x; end', "def f(x); \"a\#{x}\"; end", 'utf8:x'],
         'program-name-alias' => ['p $0', 'p $PROGRAM_NAME', 'program-name-alias'],
+        'integer-order' => ['def f(x); 12 <= x; end', 'def f(x); x >= 12; end', 'integer-order:x'],
         'global-alias' => ['p $!', 'p $ERROR_INFO', 'global-alias:$!:$ERROR_INFO'],
         'hash-key-alias' => ['def f(x); x.has_key?(:a); end', 'def f(x); x.key?(:a); end'],
         'endless-slice' => ['def f(x,i); x[i..-1]; end', 'def f(x,i); x[i..]; end'],

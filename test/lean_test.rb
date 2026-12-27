@@ -78,6 +78,8 @@ class LeanTest < RepoTest
        returns:to_s returns:to_s:foo returns:to_s:FalseClass returns:to_i:Integer,returns:to_i:Float
        identity:Integer:itself,returns:itself:String returns:itself:String,identity:Integer:itself
        returns:@foo:String identity:TrueClass:itself identity:Foo:some$thing
+       integer-order integer-order: integer-order:x:foo integer-order:$foo integer-order:@@n
+       returns:count:String,integer-order:count integer-order:count,returns:count:String
        global-alias global-alias:$FOO global-alias:FOO:$BAR global-alias:$!:$! global-alias:$@:$
        global-alias:$A:$B:x global-alias:$~:FOO global-alias:$x[]:$y global-alias:$foo:$bar:baz
        method-alias method-alias:Integer method-alias:Integer:day method-alias:Integer:day:

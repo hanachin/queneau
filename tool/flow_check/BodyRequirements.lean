@@ -1,6 +1,7 @@
 import BodyRangeInputs
 import BodyExceptions
 import BodyTrailing
+import BodyExchange
 import BodyArithmetic
 
 /-! Instantiate the entry checker with separately proved analyses.
@@ -32,7 +33,7 @@ def Input.Holds {H : Type} (a : Image) (host : Host H) (s : State H) (i : Nat)
   | .slot n r => Binding.Holds a host s i n property r
   | .operation l => Binding.Output a.pool (host.vm i) property l
 
-def textInput (a : Image) (root i pc : Nat) : Strings.Source → Option Input
+def producerInput (a : Image) (root i pc : Nat) : Operands.Producer → Option Input
   | .slot n => (Binding.inspect a root i n pc false).map (Input.slot n)
   | .operation op => some (.operation op)
 
@@ -57,7 +58,7 @@ def strings : Scheme TextInput where
     | .law _ (.leading l xs w) _ _ => do
       let src ← (if l.opcode = "dupstring" then Duplicate.inspect a.pool l xs w
                 else Strings.inspect a.pool l xs w)
-      return ⟨← textInput a root i pc src,w,if l.opcode = "dupstring" then some (l,xs) else none⟩
+      return ⟨← producerInput a root i pc src,w,if l.opcode = "dupstring" then some (l,xs) else none⟩
     | _ => none
   requires _ a host s i r :=
     ∃ d, Strings.Standard d a.pool (host.vm i) ∧ Text.Finish d r.tail ∧
@@ -129,7 +130,7 @@ def trailing : Scheme Suffix where
   inspect _ a root i pc
     | .law _ (.trailing xs l w) _ _ => do
       let src ← Trailing.check a.pool xs l
-      return ⟨← textInput a root i pc src,xs,l,← laterInput a root i pc xs w⟩
+      return ⟨← producerInput a root i pc src,xs,l,← laterInput a root i pc xs w⟩
     | _ => none
   requires _ a host s i r :=
     ∃ d, Strings.Standard d a.pool (host.vm i) ∧ Moved.Allowed a.pool (host.vm i) r.expression ∧
@@ -147,6 +148,40 @@ def trailing : Scheme Suffix where
         obtain ⟨r,found,rfl⟩ := Option.map_eq_some_iff.mp supplied
         exact Binding.resolved found init seen calls typed
       | operation => cases supplied; exact typed
+    · contradiction
+
+structure IntegerInput where
+  value : Input
+  change : Exchange.Change
+  deriving DecidableEq
+
+def integers : Scheme IntegerInput where
+  inspect _ a root i pc
+    | .law _ (.exchange c) _ _ => do
+      let src ← Integers.inspect a.pool c
+      return ⟨← producerInput a root i pc src,c⟩
+    | _ => none
+  requires _ a host s i r :=
+    Operands.Primitives a.pool (host.vm i) ∧ Integers.comparisons a.pool (host.vm i) ∧
+      Moved.Allowed a.pool (host.vm i) r.change.expression ∧
+      r.value.Holds a host s i Integers.integer
+  sound := by
+    intro H args a root i pc part r host s t x ok init seen calls req log
+    split at ok
+    · simp [Option.bind_eq_some_iff] at ok
+      obtain ⟨src,valid,v,supplied,rfl⟩ := ok
+      obtain ⟨size,ops,privateStack,typed⟩ := req
+      apply Integers.established size ops privateStack valid _ log
+      cases src with
+      | slot n =>
+        obtain ⟨r,found,rfl⟩ := Option.map_eq_some_iff.mp supplied
+        exact Binding.resolved found init seen calls typed
+      | operation l =>
+        cases supplied
+        intro s k t step v rest top
+        obtain ⟨u,us,eq,h⟩ := typed s k t step
+        rw [top] at eq
+        exact (List.cons.inj eq).1.symm ▸ h
     · contradiction
 
 structure NumberInput where
@@ -312,6 +347,6 @@ def identities : Scheme Identity.Change where
     · contradiction
 
 def ordinary := skipped.orElse (reads.orElse other)
-def all := trailing.orElse (identities.orElse ordinary)
+def all := integers.orElse (trailing.orElse (identities.orElse ordinary))
 
 end Site.Exec.Stack.Context

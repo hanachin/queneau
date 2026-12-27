@@ -7,6 +7,7 @@ require_relative '../tool/flow_check/mri/factory_fixtures'
 require_relative '../tool/flow_check/mri/predicates'
 require_relative '../tool/flow_check/mri/aliases'
 require_relative '../tool/flow_check/mri/moved'
+require_relative '../tool/flow_check/mri/ordering'
 
 # Exercise the production branch, including IBF compilation from actual
 # RuboCop proposals. The MRI source is read and compiled, never executed.
@@ -107,6 +108,41 @@ class LeanBodyTest < RepoTest
       refute claim.fetch(:temporary)
       assert_equal 'tr', claim.dig(:input, :subject)
       assert_equal %w[getlocal_WC_0 dupstring dupstring send], claim.fetch(:protected)
+    end
+  end
+
+  def test_integer_comparisons_from_an_argument_a_send_and_an_assignment
+    before = OrderedOperand.definition(OrderedOperand.expressions(:lt).first) + <<~RUBY
+      def from_arg(mon)
+        12 < mon
+      end
+
+      def stored(list)
+        count = list.length
+        1 < count
+      end
+    RUBY
+    after = before.sub('12 < operand', 'operand > 12').sub('12 < mon', 'mon > 12').sub('1 < count', 'count > 1')
+    laws = %w[integer-order:operand integer-order:mon integer-order:count]
+    project({ 'order.rb' => before }) do
+      flags = ["--lean=#{SiteInventory::CHECKER}", '-j1']
+      cli(*flags, '--only', 'Style/YodaCondition', '--commit=all', "--assume=#{laws.join(',')}")
+      assert_equal after, File.read('order.rb')
+      verify = [*flags, '--verify=all', 'HEAD^..HEAD']
+      assert_equal 'verified', cli(*verify, "--assume=#{laws.join(',')}").first.fetch(:event)
+      laws.each do |law|
+        assert_includes cli(*verify, "--assume=#{(laws - [law]).join(',')}", exit_code: 2), 'verification failed'
+      end
+      row = SiteInventory.new(Dir.pwd, laws.join(',')).run(require_entries: true).fetch(:files).fetch('order.rb')
+      bodies = row.fetch(:bodies)
+      required = bodies.flat_map { |body| body[:on_each_visit].flat_map { |c| c[:requires] } }
+      assert_equal laws.sort, required.sort
+      claims = bodies.to_h { |body| [body[:label], body.dig(:entry, :claims, 0)] }
+      assert_equal 'operand', claims.dig('probe', :input, :subject)
+      assert_equal 0, claims.dig('from_arg', :input, :argument)
+      assert_equal 'length', claims.dig('stored', :input, :assignments, 0, :source, :subject)
+      assert_equal ['integer-order'], claims.values.map { |claim| claim[:contract] }.uniq
+      assert_equal [12, '<', '>'], claims.fetch('probe').values_at(:literal, :comparison, :flipped)
     end
   end
 
