@@ -153,9 +153,33 @@ def messages (a b : Image) : Option Json := do
           toJson trace,toJson (out.map UInt8.toNat)])
   return .arr rows
 
+-- Consume real method signatures, including optional entry addresses,
+-- and compare the initial local array before any default executes.
+def bindings (a : Image) : Option Json := do
+  let router : Stack.Router (List Value) := {array := fun xs _ => some (0,xs)}
+  let mut samples := #[]
+  for b in a.bodies do
+    let some name := methodName a b | continue
+    let mut calls := #[]
+    for n in [:7] do
+      let args := (List.range n).map fun j => Value.integer (11+j : Nat)
+      match Stack.bindMethod router (signature b) args [] with
+      | none => calls := calls.push Json.null
+      | some (position,slots,rest) =>
+        let pc ← (entries b)[position]?
+        calls := calls.push <| Json.mkObj [("pc",toJson pc),
+          ("locals",toJson (slots.toList.map value)),("rest",toJson (rest.map value))]
+    samples := samples.push (name,Json.arr calls)
+  return Json.mkObj samples.toList
+
 end FrameCheck
 
 def main (argv : List String) : IO Unit := do
+  if let ["--bindings",path] := argv then
+    let .ok (some a) := Site.read (← Observation.input path) | throw <| IO.userError "invalid binding input"
+    let some result := FrameCheck.bindings a | throw <| IO.userError "missing binding entry"
+    IO.println result.compress
+    return
   let messages := argv.head? == some "--messages"
   let argv := if messages then argv.drop 1 else argv
   let factory := argv.head? == some "--factory"

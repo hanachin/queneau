@@ -351,6 +351,8 @@ class LeanBodyTest < RepoTest
       data = SiteInventory.new(Dir.pwd, 'hash-key-alias').run.fetch(:files)
       read, rerun, other = data.fetch('aliases.rb').fetch(:bodies)
       refute other.fetch(:entry)
+      assert_equal({ binding: 'positional', slots: [0], nil_slots: [0], arguments: [] }, read.dig(:entry, :inputs))
+      assert_equal [0], rerun.dig(:entry, :inputs, :arguments)
       receiver = read.fetch(:entry).fetch(:claims).first
       assert_equal 'hash-key-alias', receiver.fetch(:contract)
       assert_equal receiver.fetch(:pc) - 4, receiver.fetch(:receiver_pc)
@@ -442,6 +444,7 @@ class LeanBodyTest < RepoTest
     assert_equal({ arguments: [0], slots: [1], theorem: 'Site.Exec.Stack.Formals.binary' },
                  bodies[1].fetch(:integer_entry))
     assert_nil bodies.last.fetch(:integer_entry)
+    check_projection(bodies)
     bodies.zip(%w[@addr addr prefixlen]).each do |row, name|
       assert row.fetch(:branch)
       assert row.fetch(:size_changed)
@@ -467,6 +470,11 @@ class LeanBodyTest < RepoTest
       assert_equal second.fetch(:before).first - 1, second.fetch(:after).first
       assert_equal [NUMBER, NUMBER], row.fetch(:rules)
     end
+  end
+
+  def check_projection(bodies)
+    assert_equal([[], [0], [0]], bodies.map { |body| body.dig(:entry, :inputs, :arguments) })
+    assert_equal([[], [1], [4]], bodies.map { |body| body.dig(:entry, :inputs, :slots) })
   end
 
   def check_inputs(claims, name)

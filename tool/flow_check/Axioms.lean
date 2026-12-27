@@ -2,6 +2,7 @@ import BodyRoutes
 import BodyRequirements
 import BodyFile
 import BodyStandard
+import BodyProjection
 import YieldGuards
 import ReturnLaw
 import StringConversion
@@ -122,6 +123,14 @@ import Flow
 #print axioms Site.Exec.Stack.Uniform.binary
 #print axioms Site.Exec.Stack.Standard.conditions
 #print axioms Site.Exec.Stack.Standard.binary
+#print axioms Site.Exec.Stack.Local.method_nil
+#print axioms Site.Exec.Stack.Context.Dependencies.readBound
+#print axioms Site.Exec.Stack.Context.Dependencies.all
+#print axioms Site.Exec.Stack.Context.Dependencies.iff
+#print axioms Site.Exec.Stack.Context.Dependencies.arguments
+#print axioms Site.Exec.Stack.Context.Dependencies.accepts_iff
+#print axioms Site.Exec.Stack.Context.Dependencies.arbitrary
+#print axioms Site.Exec.Stack.Context.Dependencies.file
 #print axioms Site.Exec.Stack.Context.all
 #print axioms Site.Exec.Stack.Context.Scheme.indexed
 #print axioms Site.Exec.Stack.Context.Scheme.file

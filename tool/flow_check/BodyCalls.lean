@@ -24,13 +24,20 @@ structure Request (H : Type) where
 
 def Router.allow (d : Router H) (p : Pool) (i : Nat) (l : Label) := !d.selected p i l
 
+-- MRI 4.1 compile.c stores use_block in bit 12. A yield or
+-- block_given? can set it even without an &block parameter. It
+-- changes neither the arity nor the layout of positional slots.
+-- Keep has_block, keywords, forwarding and all other bits checked.
+def positionalFlags (actual expected : Nat) :=
+  actual == expected || actual == expected + 4096
+
 -- Required leading arguments followed by optional positional ones.
 -- MRI addresses locals from the end of the local table. The defaults
 -- live in the instruction stream and are executed from the chosen PC.
 def bindPositional (info : Array Nat × Nat) (values : List Value) : Option (Nat × Array Value) := do
   let ⟨fields,slots⟩ := info
   let [1,flags,size,lead,opt,0,_] := fields.toList | none
-  guard (flags == (if lead == 0 then 0 else 1) + (if opt == 0 then 0 else 2))
+  guard (positionalFlags flags ((if lead == 0 then 0 else 1) + (if opt == 0 then 0 else 2)))
   guard (lead+opt == size && size ≤ slots && lead ≤ values.length && values.length ≤ size)
   let locals := (values ++ List.replicate (slots-values.length) Value.nil).reverse.toArray
   return (values.length-lead,locals)
@@ -43,7 +50,7 @@ def bindRest (d : Router H) (info : Array Nat × Nat) (values : List Value) (w :
   let (fields,slots) := info
   let [1,flags,size,lead,opt,0,_] := fields.toList | none
   let fixed := lead + opt
-  guard (flags == 4 + (if lead == 0 then 0 else 1) + (if opt == 0 then 0 else 2))
+  guard (positionalFlags flags (4 + (if lead == 0 then 0 else 1) + (if opt == 0 then 0 else 2)))
   guard (size == fixed+1 && size ≤ slots && lead ≤ values.length)
   let (id,world) ← d.array (values.drop fixed) w
   let assigned := values.take fixed ++ List.replicate (fixed-values.length) Value.nil

@@ -46,6 +46,9 @@ private def bad := FrameVisits.check [] ⟨#[],#[]⟩ (fun _ => []) host
 private def sig := (#[1,3,2,1,1,0,0],3)
 #guard bindPositional sig [.integer 4] == some (0,#[.nil,.nil,.integer 4])
 #guard bindPositional sig [.integer 4,.integer 9] == some (1,#[.nil,.integer 9,.integer 4])
+#guard bindPositional (#[1,4099,2,1,1,0,0],3) [.integer 4] == bindPositional sig [.integer 4]
+#guard (bindPositional (#[1,4163,2,1,1,0,0],3) [.integer 4]).isNone
+#guard (bindPositional (#[1,4115,2,1,1,0,0],3) [.integer 4]).isNone
 #guard (bindPositional sig []).isNone
 #guard (bindPositional sig [.nil,.nil,.nil]).isNone
 #guard (bindPositional (sig.1,1) [.nil]).isNone
@@ -80,6 +83,9 @@ private def allocator : Router (List Value) where
 #guard bindMethod allocator variadic [.integer 2,.integer 4,.integer 6,.integer 8] [] ==
   some (1,#[.nil,.ref 201,.integer 4,.integer 2],[.integer 6,.integer 8])
 #guard (bindMethod router variadic [.integer 3] ()).isNone
+#guard bindMethod allocator (#[1,4101,2,1,0,0,0],8) [.integer 5] [] ==
+  bindMethod allocator (#[1,5,2,1,0,0,0],8) [.integer 5] []
+#guard (bindMethod allocator (#[1,4165,2,1,0,0,0],8) [.integer 5] []).isNone
 #guard (bindMethod allocator variadic [] []).isNone
 #guard (bindMethod allocator (#[1,15,4,1,1,1,0],4) [.nil,.nil] []).isNone
 #guard (bindMethod allocator (#[1,7,3,1,1,0,0],2) [.nil] []).isNone

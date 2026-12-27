@@ -2,6 +2,7 @@ import BodyRoutes
 import BodyRequirements
 import BodyFile
 import BodyStandard
+import BodyProjection
 
 /-! Word-PC and execution controls. Mutate the target *after* the search.
     No malformed example is passed to MRI. -/
@@ -392,5 +393,30 @@ private def givenWhere (claim : Contracts.Return) (xs ys : List Predicate.Unary)
 #guard !Stack.Standard.only 4096 ["boolean-negation","string-conversion"]
 #guard !Stack.Standard.only 4096 ["boolean-negation","numeric-predicates"]
 #guard !Stack.Standard.only 128 ["nil-comparison"]
+
+open Stack.Context
+
+private def formalInputs : List (Claim NumberInput) :=
+  [⟨0,10,.mk (.slot 1 (.argument 0)) false .positive⟩,
+   ⟨0,20,.mk (.slot 1 (.argument 0)) false .positive⟩]
+private def optionalInputs : List (Claim Stack.Aliases.Demand) :=
+  [⟨0,1,.keys ⟨0,0,.mixed ⟨none,true,[]⟩⟩⟩]
+private def varargs : Body :=
+  {formal with frame := {formal.frame with
+    metadata := #[1,4101,2,1,0,0,0]
+    locals := Array.replicate 8 0}}
+#guard Dependencies.numbers.inputs formalInputs == [1]
+#guard Dependencies.numbers.required formal formalInputs == some [0]
+#guard Dependencies.aliases.inputs optionalInputs == [0]
+#guard Dependencies.aliases.required formal optionalInputs == some []
+#guard Dependencies.aliases.fixed formal optionalInputs == [0]
+#guard Dependencies.aliases.required varargs optionalInputs == some []
+#guard Dependencies.aliases.required (withChild 0) optionalInputs == some [1]
+#guard Stack.Local.initialized (signature varargs) 2
+#guard !Stack.Local.initialized (signature varargs) 6
+#guard !Stack.Local.initialized (signature varargs) 7
+#guard !Stack.Local.initialized (signature varargs) 8
+#guard (Dependencies.aliases.required {formal with frame := {formal.frame with
+    metadata := #[1,3,2,1,1,0,0]}} optionalInputs).isNone
 
 end BodyTests

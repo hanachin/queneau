@@ -96,3 +96,40 @@ jq '[.files | to_entries[] | .key as $path | .value.bodies[]? |
      .entry.claims[]? | . + {path: $path}] | unique_by(.path, .body, .pc) |
      group_by(.contract) | map([.[0].contract, length])' "$audit/sites.json"
 ```
+
+## 入口のどの値が必要か
+
+`IPAddr#set` では第 1 引数 `addr` を 2 回比較します。`mask!` でも比較は 2 回ありますが、読み出す `prefixlen` には途中で値が代入されます。代入元をたどると、入口で必要な値は第 1 引数 `mask` です。一方、`unspecified?` の `@addr` は実行中にインスタンス変数から読み出すので、引数への条件はありません。外部の読み出しがどのような値を返すかという条件が残ります。
+
+[`Context.Dependencies`](../tool/flow_check/BodyDependencies.lean) は、規則ごとに入口のローカル変数のうち必要なスロットを集め、重複を取り除きます。`Dependencies.iff` は、同じ実行環境の下で、そのスロットの値が同じ二つの入口状態に対し、**検査の前提が成り立つかどうかが同じ**であることを示します。ほかのローカル変数、スタック、`self`、外部状態が異なっていても使えます。比較するのはあくまで一つの入力ごとの変更前と変更後です。異なる引数に対する戻り値同士の一致を求めるものではありません。
+
+[`Dependencies.file`](../tool/flow_check/BodyProjection.lean) は、この情報を使って IBF の 2 ファイルから実行の一致までをつなぎます。共通の実行環境は通常の呼び出しを処理する必要があります。呼び出しが別の変更済みメソッドに直接入る場合には、[明示的な呼び出しの証明](whole-iseq.ja.md#別のメソッドに入る場合)など別の根拠が必要です。
+
+### 14 本の入口に残った条件
+
+同じ 12 ファイルを使った集計です。個別の条件が必要な 77 本のうち、63 本は入口のローカル変数を条件に使いませんでした。残る 14 本は次のように分かれました。
+
+| 本体 | 本数 | 入口の条件が参照する値 |
+| --- | ---: | --- |
+| メソッド | 10 | それぞれ 1 個の位置引数 |
+| ブロック | 3 | 引数の分解後の仮引数がそれぞれ 1 個 |
+| `OpenURI.open_uri` | 1 | ローカル変数 `options` の初期値 `nil` |
+
+`open_uri(name, *rest)` では `options = rest.shift if ...` のあとに `options ||= {}` があります。`options` は引数ではありません。引数表とローカル変数表の長さから、`*rest` への割り当て後に必ず `nil` で初期化するスロットだと分かります。[`Local.method_nil`](../tool/flow_check/BodyInitial.lean) は省略可能引数、可変長引数の有無を含め、対応する束縛が成功したときのこの性質を示します。`rest.shift` の結果や `Hash` のメソッド探索についての条件は残ります。
+
+したがって呼び出し時の束縛を使うと、77 本中 **64 本**では入口の引数の値を個別に指定する必要がありません。残る **13 本**にはそれぞれ 1 個の条件があります。この数は現在の十分条件での集計です。もっと弱い条件での一致が不可能だと示すものではありません。`open_uri` にも任意に構成した VM 状態から直接入る場合は `options` の条件が必要です。
+
+### 引数の束縛を実機と照合する
+
+MRI 4.1.0preview2 の `compile.c` では、引数情報のビット 12 が `use_block`、ビット 6 が `has_block` です。前者は `yield` を使うときにも立ちます。前者を引数表のレイアウト判定から外し、後者の明示的な `&block` 引数は保留します。両側のフレーム比較ではこの二つのビットも保持します。
+
+[計測用 MRI のテスト](../tool/flow_check/mri/bindings.rb)は、必須引数 0～2 個、省略可能引数 0～2 個、`*rest` の有無、`yield` を含むか、その他のローカル変数 0 個と 3 個を組み合わせます。この 72 通りに `open_uri` と同じ引数とローカル変数の個数の 1 通りを加えました。**294 回の呼び出し**について、初期化式の前の命令位置、各スロットの値、`*rest` の内容を、同じ IBF に対する [Lean の束縛処理](../tool/flow_check/BodyCalls.lean)と照合しました。参照は `object` と記録し、`*rest` の要素は別に比較しました。明示的なブロック引数、キーワード引数、可変長引数の後の必須引数、引数転送、無名の可変長引数の 5 種類は保留しました。ブロックに渡す値の分解はこの検査の対象外です。
+
+```sh
+jq '[.files[].file_entry.input_dependent[]? | .inputs] |
+    group_by(.binding) | map({binding: .[0].binding, bodies: length,
+                              arguments: (map(.arguments | length) | add)})' "$audit/sites.json"
+jq '.files["lib/open-uri.rb"].file_entry.input_dependent' "$audit/sites.json"
+```
+
+`slots` は束縛前提を使わずに必要なスロット、`nil_slots` は対応する束縛で `nil` となるものです。`arguments` は必要な引数の 0 始まりの番号です。番号を求められないときは `null`、引数が不要なときは `[]` です。`binding` が `raw` の場合は位置引数の束縛についての保証を使えません。

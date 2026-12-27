@@ -2,6 +2,7 @@ import BodyCaptured
 import BodyRequirements
 import BodyFile
 import BodyStandard
+import BodyProjection
 import experiments.CompositionIBF
 import experiments.Observation
 import Lean.Data.Json
@@ -219,13 +220,32 @@ private def required (a : Image) (i : Nat) : Demand → List (String × Json)
 
 private def claimsFor (a : Image) (items : List (Context.Claim Demand)) :=
   items.map fun c => Json.mkObj
-    ([("body",toJson c.index),("pc",toJson c.pc)] ++ required a c.index c.demand)
+    ([("body",toJson c.index),("pc",toJson c.pc),
+      ("entry_slots",toJson (Context.Dependencies.all.inputs [c]))] ++ required a c.index c.demand)
+
+-- This diagnostic actually runs the positional binder, so that a
+-- statement about initialised locals cannot silently use an unsupported
+-- parameter layout. A block is observed after argument destructuring.
+private def binding (b : Body) : String := Id.run do
+  let sig := Exec.signature b
+  if sig.1[0]? == some 2 then return "block"
+  let some lead := sig.1[3]? | return "raw"
+  if lead > sig.2 then return "raw"
+  let router : Router Unit := {array := fun _ _ => some (0,())}
+  if (bindMethod router sig (List.replicate lead .nil) ()).isSome then return "positional"
+  return "raw"
+
+private def projection (b : Body) (items : List (Context.Claim Demand)) :=
+  Json.mkObj [("slots",toJson (Context.Dependencies.all.inputs items)),
+    ("binding",.str (binding b)),("nil_slots",toJson (Context.Dependencies.all.fixed b items)),
+    ("arguments",toJson (Context.Dependencies.all.required b items))]
 
 def summary (args : List String) (a : Image) (maps : Exec.Maps) (root : Nat) : Json := Id.run do
   let some items := Context.all.analyze args a maps root | return .null
   let claims := claimsFor a items
   return Json.mkObj [("theorem",.str "Site.Exec.Stack.Context.Scheme.binary"),
-    ("scope",toJson (Scope.scope a root)), ("claims",toJson claims)]
+    ("scope",toJson (Scope.scope a root)), ("claims",toJson claims),
+    ("inputs",projection (Exec.atIndex a root) items)]
 
 -- The complete certificate includes unchanged owners of changed handlers.
 -- For compact output print these separately from the changed body reports.
@@ -233,16 +253,21 @@ def file (args : List String) (a b : Image) (maps : Exec.Maps) : Json := Id.run 
   let some rows := Context.all.inventory args a maps | return .null
   let mut inherited := #[]
   let mut starts := 0
+  let mut inputs := #[]
   for (claims,i) in rows.zipIdx do
     let x := Exec.atIndex a i
     let y := Exec.atIndex b i
     let pcs := ((0,0) :: (Exec.entries x).zip (Exec.entries y)).eraseDups
     starts := starts + pcs.length
+    if !(Context.Dependencies.all.inputs claims).isEmpty then
+      inputs := inputs.push (Json.mkObj [("index",toJson i),("label",toJson (label a.pool x)),
+        ("entries",toJson pcs),("inputs",projection x claims)])
     if !claims.isEmpty && x = y then
       inherited := inherited.push (Json.mkObj [("index",toJson i),("label",toJson (label a.pool x)),
         ("scope",toJson (Scope.scope a i)),("entries",toJson pcs),
         ("claims",toJson (claimsFor a claims))])
   return Json.mkObj [("theorem",.str "Site.Exec.Stack.Context.Scheme.file"),
+    ("projection",.str "Site.Exec.Stack.Context.Dependencies.file"),("input_dependent",.arr inputs),
     ("bodies",toJson rows.length),("entries",toJson starts),
     ("with_conditions",toJson (rows.countP (!·.isEmpty))),("inherited",.arr inherited)]
 

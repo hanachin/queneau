@@ -120,6 +120,7 @@ jobs:
           ruby mri/nested.rb "$RUNNER_TEMP/probe/miniruby"
           ruby mri/repeats.rb "$RUNNER_TEMP/probe/miniruby"
           ruby mri/frames.rb "$RUNNER_TEMP/probe/miniruby"
+          ruby mri/bindings.rb "$RUNNER_TEMP/probe/miniruby"
           ruby mri/predicates.rb "$RUNNER_TEMP/probe/miniruby"
           ruby mri/yield_guards.rb "$RUNNER_TEMP/probe/miniruby"
           ruby mri/check.rb "$RUNNER_TEMP/probe/miniruby" "$RUNNER_TEMP/probe"/lib/*.rb
