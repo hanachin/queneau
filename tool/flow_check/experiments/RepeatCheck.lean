@@ -110,6 +110,16 @@ def description (c : Clause) : String :=
   match c.rule with
   | some q => q.name
   | none => c.layer.action.name
+-- Use the checked parameter slot to report the exact declaration,
+-- including the method and local name, rather than just a Boolean.
+def inspect (args : List String) (l r : IBF.Input) : Option (Ticket × String) := do
+  let .ok (some a) := Site.read l | none
+  let .ok (some b) := Site.read r | none
+  let ⟨t,_⟩ ← Handlers.Pair.certify Repeat.spec args a b
+  let name ← Repeat.parameter a.pool (← a.bodies[t.index]?) t.plan.gate
+  let weak := Repeat.inputKey t.shape.visit name false
+  return (t,if t.plan.gate.saved.isSome && args.contains weak then weak
+            else Repeat.inputKey t.shape.visit name true)
 end RepeatProbe
 
 def main (args : List String) : IO Unit := do
@@ -118,9 +128,9 @@ def main (args : List String) : IO Unit := do
     | throw <| IO.userError "expected [--probe] left.stamp right.stamp [assumptions...]"
   let l ← Observation.input left
   let r ← Observation.input right
-  match Repeat.verify laws l r with
+  match RepeatProbe.inspect laws l r with
   | none => IO.println "null"
-  | some t =>
+  | some (t,inputLaw) =>
     let saved := t.plan.gate.saved.isSome
     let ls := t.shape.layout.layers
     let base := t.shape.base
@@ -128,6 +138,7 @@ def main (args : List String) : IO Unit := do
       ("conditional", .str "Repeat.binary_sound"), ("body", Lean.toJson t.index),
       ("saved", Lean.toJson saved), ("requires_non_false", Lean.toJson true),
       ("requires_nil_poll_agreement",Lean.toJson (!saved)),
+      ("requires_input",.str inputLaw),
       ("requires_sync_yield",.str t.shape.visit), ("requires_each_entry",Lean.toJson true),
       ("redo_pc",Lean.toJson t.shape.first), ("retry_pc",Lean.toJson base),
       ("actions",Lean.toJson (t.shape.clauses.map RepeatProbe.description)),

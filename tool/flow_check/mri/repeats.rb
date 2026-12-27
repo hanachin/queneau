@@ -7,10 +7,18 @@ require_relative 'nested'
 class LiveRepeats < LiveNested
   FIXTURES = 'repeat_fixtures.rb'
   DRIVER = File.expand_path('../.lake/build/bin/repeat-check', __dir__)
-  LAWS = (LiveBranches::LAWS + %w[sync-yield:visit]).freeze
+  LAWS = (LiveBranches::LAWS + %w[sync-yield:visit yield-truthy:visit:x]).freeze
   INJECT = (LiveNested::INJECT + %w[rescue-skip rescue-skip-2 block-leave-2
                                     redo-pass redo-pass-2 redo-jump redo-jump-2]).freeze
   PER_RUN = RepeatFixtures::MODES.size * 4 * RepeatFixtures::TESTS.size
+
+  # Stored nil is inside the contract. Direct nil and false on the
+  # second yield deliberately test the boundary of the stronger one.
+  def self.predictions(pair, driver, laws)
+    saved = File.basename(pair.first).split('-')[1] == 'true'
+    selected = saved ? laws.map { |law| law.sub('yield-truthy:', 'yield-non-false:') } : laws
+    super(pair, driver, selected)
+  end
 
   def self.category(saved, test, events)
     return 'within premises' unless events.any? { |event| event.match?(/\Aentry \d+ [fn]\b/) }

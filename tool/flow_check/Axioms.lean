@@ -1,4 +1,4 @@
-import SiteMeaning
+import YieldLaw
 import ReturnLaw
 import StringConversion
 import Flow
@@ -50,3 +50,8 @@ import Flow
 #print axioms Site.same_slice
 #print axioms Site.binary
 #print axioms Site.binary_windows
+#print axioms YieldLaw.gate_ready
+#print axioms YieldLaw.arm_join
+#print axioms YieldLaw.body_join
+#print axioms YieldLaw.sound
+#print axioms YieldLaw.binary

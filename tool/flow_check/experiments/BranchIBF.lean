@@ -1,7 +1,7 @@
 import experiments.Branches
 import experiments.CompositionIBF
 
-/-! Development-only recognizer for a whole method. Reconstruct both
+/-! Recognizer for a whole method. Reconstruct both
     paths from physical IBF destinations before matching the proved trees.
     Matching label sequences alone would lose the distinction between a
     jump to the next test and one directly to the false arm. -/

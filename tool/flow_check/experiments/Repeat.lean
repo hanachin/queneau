@@ -352,9 +352,14 @@ def Requires (pg : Program) (p : Branches.Plan) (w : W) : Prop :=
 def Agreement (a b : Program) (w : W) : Prop :=
   ∀ i, ∃ state, run r env a w i = some state ∧ run r env b w i = some state
 
-theorem all_rounds (p : Branches.Plan) (s : Scope) (w : W) {n m : Nat}
-    (ln : 0 < n) (lm : 0 < m) (ready : Requires r env (code p s n false) p w) :
-    Agreement r env (code p s n false) (code p s m true) w := by
+-- Lift any pair of joined body executions through this same caller,
+-- including edits to only part of the condition and raise expression.
+theorem rounds_of_join (a b : Region) (s : Scope) (w : W) {n m : Nat}
+    (ln : 0 < n) (lm : 0 < m)
+    (join : ∀ i k u, run r env ⟨a,s,n⟩ w i = some (.entry k u) →
+      ∀ v, start r s k u = .body v →
+        Branches.Joined (Handlers.runBody env a (r.enter k v)) (Handlers.runBody env b (r.enter k v))) :
+    Agreement r env ⟨a,s,n⟩ ⟨b,s,m⟩ w := by
   intro i
   induction i with
   | zero => exact ⟨request r s none w,rfl,rfl⟩
@@ -364,12 +369,19 @@ theorem all_rounds (p : Branches.Plan) (s : Scope) (w : W) {n m : Nat}
     cases o with
     | done out => exact ⟨.done out,rfl,rfl⟩
     | entry k u =>
-      simp only [step,code]
+      simp only [step]
       cases hs : start r s k u with
       | resolved t => exact ⟨t,rfl,rfl⟩
       | body v =>
-        exact protect_joined r s (Handlers.body_join env p _ (ready i k u l v hs))
+        exact protect_joined r s (join i k u l v hs)
           ln (Nat.le_refl _) lm (Nat.le_refl _)
+
+theorem all_rounds (p : Branches.Plan) (s : Scope) (w : W) {n m : Nat}
+    (ln : 0 < n) (lm : 0 < m) (ready : Requires r env (code p s n false) p w) :
+    Agreement r env (code p s n false) (code p s m true) w := by
+  apply rounds_of_join r env _ _ s w ln lm
+  intro i k u l v hs
+  exact Handlers.body_join env p _ (ready i k u l v hs)
 
 def Terminates (p : Program) (w : W) (out : Outcome W E) :=
   ∃ i, run r env p w i = some (.done out)

@@ -3,7 +3,7 @@ import Machine
 /-! A small semantics for *finite* expressions. W contains all observable
     state and history. E identifies an abrupt exit, including its payload
     and target. Calls are arbitrary deterministic functions of their input.
-    This experiment has no IBF recognizer and changes no CLI decisions. -/
+    The IBF recognizers and their authorization checks live in separate modules. -/
 namespace Contexts
 open Flow.Machine
 

@@ -8,6 +8,26 @@ module Queneau
       STRING_CONVERSION = 16
       COMBINED = 4096
       KINDS = { 4 => 'flow', 8 => 'guards', COMBINED => 'combined' }.merge(Assumptions::MODES.invert).freeze
+      YIELD_PROBE = <<~RUBY
+        # frozen_string_literal: true
+        def check
+          result = visit do |x, arg|
+            begin
+              v = x && x.ok?
+              if v
+                raise ArgumentError.new("bad: " + arg)
+              else
+                nil
+              end
+            rescue ArgumentError
+              retry if recover
+            ensure
+              cleanup
+            end
+          end
+          finish(result)
+        end
+      RUBY
       CONTROLS = {
         32 => ['def f(x); x.a&.b; end', 'def f(x); x.a.b; end', 'non-nil:a'],
         64 => ['raise ArgumentError.new("a")', 'raise ArgumentError, "a"'],
@@ -16,13 +36,15 @@ module Queneau
         512 => ['p $0', 'p $PROGRAM_NAME'],
         1024 => ['def f(x); x.has_key?(:a); end', 'def f(x); x.key?(:a); end'],
         2048 => ['def f(x,i); x[i..-1]; end', 'def f(x,i); x[i..]; end'],
+        Assumptions::SYNC_YIELD => [YIELD_PROBE, YIELD_PROBE.sub('x && x.', 'x&.').freeze,
+                                    'sync-yield:visit', 'yield-non-false:visit:x'],
         COMBINED => ['x.has_key?($0)', 'x.key?($PROGRAM_NAME)', 'program-name-alias', 'hash-key-alias']
       }.transform_values(&:freeze).freeze
 
       def initialize(binary, timeout: 30, assume: [])
         @args = assume.flat_map { |value| Assumptions.parse(value) }
         @extra = Assumptions.modes(@args)
-        @extra << COMBINED if @extra.size > 1
+        @extra << COMBINED if (@extra - [Assumptions::SYNC_YIELD]).size > 1
         @timeout = timeout
         @sequence = @checks = @changed = 0
         @input, @output, @process = Open3.popen2([binary, 'flow-check'], '--ibf', pgroup: true)
@@ -111,6 +133,9 @@ module Queneau
         before, after, *args = CONTROLS.fetch(flag)
         options = flag >= 64 ? { specialized_instruction: false } : {}
         a, b, c = [before, after, "#{after}; other"].map { |s| Binary.compile(s, 'probe.rb', **options) }
+        if flag == Assumptions::SYNC_YIELD && args.any? { |arg| query(a, b, flag, [arg]) }
+          raise Error, 'Lean checker accepted an incomplete sync-yield contract'
+        end
         return if query(a, b, flag, args) == 1 && !query(a, c, flag, args)
 
         raise Error, "Lean checker failed #{KINDS.fetch(flag)} controls"
@@ -146,9 +171,8 @@ module Queneau
         when "#{id}:no" then nil
         when /\A#{id}:([a-z-]+):([1-9]\d*)\z/
           kind, count = Regexp.last_match.captures
-          unless kind == KINDS[flags] && (flags != STRING_CONVERSION || count == '1')
-            raise Error, "unexpected Lean checker #{kind} reply"
-          end
+          single = [STRING_CONVERSION, Assumptions::SYNC_YIELD].include?(flags)
+          raise Error, "unexpected Lean checker #{kind} reply" unless kind == KINDS[flags] && (!single || count == '1')
 
           count.to_i
         when /\A#{id}:error:(\w+)\z/ then raise Error, "Lean checker rejected IBF: #{Regexp.last_match(1)}"

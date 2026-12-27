@@ -4,7 +4,35 @@
 
 **最初の呼び出しで成立した前提が、次の呼び出しで崩れることがあります。** そこで、修正箇所に実際に到達するたびに前提が成立するなら、何回繰り返しても修正前後で同じ状態に到達することを Lean 4 で証明しました。途中で例外が発生した場合や、割り込みで再試行が取り消された場合も含みます。
 
-MRI 4.1.0preview2（`30054fe83a`、Prism、`specialized_instruction: false`）、RuboCop 1.93.0、Lean 4.24.0 での実験です。開発用の `repeat-check` を追加しました。Queneau の通常の採用判定は変わりません。
+MRI 4.1.0preview2（`30054fe83a`、Prism、`specialized_instruction: false`）、RuboCop 1.93.0、Lean 4.24.0 での実験です。Queneau の `--assume` から使えます。既定ではこの前提を使いません。
+
+## 呼び出し方と引数の値を指定する
+
+```sh
+queneau --assume=sync-yield:visit,yield-non-false:visit:x --diff
+```
+
+`sync-yield:visit` は、`visit` が通常のブロックを同期的に 0 回以上呼ぶという指定です。定義元のメソッドが有効な間に呼び出しを終え、ブロックを持ち出さず、前回の呼び出し中に同じブロックを再び呼ばず、脱出や未処理の例外を途中で捕捉・変更しないと仮定します。
+
+同期的に呼んでも `false` は渡せます。そこで、`visit` に渡したブロックの仮引数 `x` を読むたびに成立する前提を併せて選びます。
+
+| 判定の形 | `sync-yield:visit` と組み合わせる指定 | `nil` の扱い |
+| --- | --- | --- |
+| `v = x && x.ok?` の後に `if v` | `yield-non-false:visit:x` | `nil` でも割り込み確認が一致する |
+| `if x && x.ok?` | `yield-truthy:visit:x` | `nil` のときだけ割り込み確認が増えるため、`nil` も除外する |
+
+`yield-truthy` はどちらの形にも使えます。`non-false:x` は引数なしのメソッド `x` の戻り値を指し、ブロックの引数には適用しません。判定をやり直す時点でも前提が必要です。実行中に値が書き換わる場合、最初に渡した値だけでは判断できません。
+
+対象は下の例のように、引数なしの呼び出しに 2 引数のブロックを渡し、戻り値を別のメソッドに渡す形です。ブロックには 1 層以上の `rescue` と `ensure` があり、真の側で文字列を組み立てて例外を発生させ、偽の側で `nil` を返します。`retry`、`redo`、先頭の `redo if repeat?` はそれぞれ省けます。この検査は 1 ファイルの比較につき、1 つのブロック内の変更を扱います。
+
+条件式に加えて文字列連結と例外生成も一緒に変える場合は、変える部分の前提を追加できます。
+
+```sh
+queneau --assume=sync-yield:visit,yield-non-false:visit:x \
+  --assume=string-concatenation,string:arg,exception-construction --diff
+```
+
+この検査で採用したとき、`--preview` と `--verify` の `matched_by` に `prism_sync_yield` が出ます。`--verify` と `--verify=all` はコマンドで指定した前提を使います。コミットに記録した前提は自動で有効になりません。
 
 ## 再開先とローカル変数
 
@@ -80,9 +108,23 @@ MRI 4.1.0preview2（`30054fe83a`、Prism、`specialized_instruction: false`）�
 2. `Repeat.binary_sound` は、検査した IBF の組に `all_rounds` を適用します。修正前の実行で本体に到達するたびに [分岐](branch-composition.ja.md)と[文字列・例外生成](composition.ja.md)の前提が成立すれば、任意のステップ数で修正前後の状態が一致します。本体に入る前に再開したり終了したりする回には、その前提は不要です。
 3. `same_termination` と `same_infinite` により、片方だけが終了することはありません。終了するなら返り値または例外と最終状態が一致します。`retries_forever` と `still_retries` は、述語が常に真で毎回 `retry` する例について両側が無限に繰り返すことを示します。
 
-**呼び出し側と各回の入力には前提があります。** 開発用検査器の `sync-yield:visit` は、定義元のメソッドが有効な間に `visit` が通常のブロックを同期的に 0 回以上呼ぶという指定です。ブロックを持ち出さず、同時に再入せず、脱出や未処理の例外を途中で捕捉・変更しないことも必要です。`named_call` は指定と呼び出し名の対応を確認します。実際のメソッドがこの契約を守ることや、毎回 `x` が `false` でないことを IBF から推論する機能はありません。
+[Queneau 本体の検査](../tool/flow_check/YieldLaw.lean)では、`YieldLaw.binary` と `YieldLaw.sound` が IBF の組とこの証明をつなぎます。ブロック付き呼び出しの名前と、条件式が実際に読む仮引数のスロットを IBF から取得し、指定した名前との一致を要求します。`gate_ready` は引数の前提から分岐の一致を導きます。`arm_join` は文字列生成と例外生成の各部分が変更前のまま、既に修正済み、今回の差分で変更、のいずれでも扱います。変更しない式はモデル内で同じ操作を実行できることを仮定し、変更した部分にだけ対応する変換の前提を要求します。
+
+`sync-yield` に対応する呼び出し方は `Repeat.Runtime` のモデルで表します。実際のメソッドがこの呼び出し方を守るか、指定した値の条件が毎回成立するかは Queneau が実行時に検査するものではありません。
 
 各ステップ内の呼び出しや割り込み処理は終了し、同じ入力と状態に同じ作用を返すと仮定します。履歴を状態に含めると、そこに記録した副作用の順序も一致します。任意の Ruby バイトコード、`while` の `redo`、`ensure` 内の `redo`、別スレッドや実時間の割り込み、MRI の C 実装全体の正しさは証明の対象外です。
+
+## 配布用 gem での確認
+
+下の実機照合に使った修正前の 30 ファイルを使い、ビルドした gem の `queneau --only Style/SafeNavigation --preview -j2` で比較しました。判定結果を変数に保存する例が 15 件、直接 `if` に渡す例が 15 件です。
+
+| `--assume` の指定 | 採用したファイル数 |
+| --- | ---: |
+| `sync-yield:visit` | 0 / 30 |
+| `sync-yield:visit,yield-non-false:visit:x` | 15 / 30 |
+| `sync-yield:visit,yield-truthy:visit:x` | 30 / 30 |
+
+この差は、明示した前提の下で証明できる範囲を示しています。どの入力でも実際にその前提が成立するかは、次の実験で別に調べています。
 
 ## MRI との照合
 
@@ -105,7 +147,8 @@ MRI 4.1.0preview2（`30054fe83a`、Prism、`specialized_instruction: false`）�
 ```sh
 (
   cd tool/flow_check
-  lake build repeat-check
+  lake build flow-check repeat-check
+  lake env lean Axioms.lean
   lake env lean experiments/RepeatTests.lean
 )
 bundle exec ruby test/lean_repeat_check.rb

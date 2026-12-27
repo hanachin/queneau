@@ -80,11 +80,32 @@ def decode (a : Image) (i : Nat) : Option Program := do
   guard (b.frame.handlers == s.table stop)
   return ⟨body,s,stop⟩
 
+-- Bind an input declaration to both the yielding method and the
+-- actual positional parameter read by the condition. A call-return
+-- contract or a same-named temporary cannot serve as evidence.
+def parameter (pool : Pool) (b : Body) (g : Branches.Gate) : Option String := do
+  guard (b.frame.locals.size + 2 - g.slot < 2)
+  let name ← producer pool b (word "getlocal_WC_0" g.slot)
+  guard (!name.isEmpty && !name.contains ':')
+  return name
+
+def inputKey (visit name : String) (truthy : Bool) :=
+  (if truthy then "yield-truthy:" else "yield-non-false:") ++ visit ++ ":" ++ name
+
+def permits (args : List String) (visit name : String) (saved : Option Nat) : Bool :=
+  args.contains (inputKey visit name true) ||
+    (saved.isSome && args.contains (inputKey visit name false))
+
+def inputAllowed (args : List String) (pool : Pool) (b : Body) (g : Branches.Gate) (s : Scope) : Bool :=
+  (parameter pool b g).any fun name => permits args s.visit name g.saved
+
 def spec : Pair.Spec Scope where
   readBody := decode
   raw := Scope.table
   plan := fun b => hint (stripHeader b)
   allow := fun args s => args.contains ("sync-yield:" ++ s.visit)
+  policy := fun args pool b p s =>
+    Branches.policy args pool b p && inputAllowed args pool b p.gate s
 
 abbrev Ticket := Pair.Ticket Scope
 abbrev verify := Pair.verify spec

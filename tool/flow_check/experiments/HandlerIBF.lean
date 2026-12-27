@@ -1,7 +1,7 @@
 import experiments.Handlers
 import experiments.BranchIBF
 
-/-! Closed, development-only IBF fragment. Check both child ISeqs, the
+/-! Closed IBF fragment. Check both child ISeqs, the
     inline cleanup, the branch edges and every catch entry (including
     retry, although throwing TAG_RETRY is not part of these semantics). -/
 namespace Handlers
@@ -102,6 +102,9 @@ structure Spec (S : Type) where
   raw : S → Nat → Array Nat
   allow : List String → S → Bool
   plan : Body → Option Branches.Plan := hint
+  policy : List String → Pool → Body → Branches.Plan → S → Bool :=
+    fun args pool b p _ => Branches.policy args pool b p
+  makeRegion : Branches.Plan → Bool → Region := region
 
 variable {S : Type}
 
@@ -112,8 +115,9 @@ structure Ticket (S : Type) where
   left : Nat
   right : Nat
 
-def Ticket.program (t : Ticket S) (after : Bool) : Protected S :=
-  ⟨region t.plan after,t.shape,if after then t.right else t.left⟩
+def Ticket.program (t : Ticket S) (after : Bool)
+    (makeRegion : Branches.Plan → Bool → Region := region) : Protected S :=
+  ⟨makeRegion t.plan after,t.shape,if after then t.right else t.left⟩
 
 variable (spec : Spec S)
 
@@ -128,9 +132,9 @@ def Covered (args : List String) (a b : Image) (t : Ticket S) : Prop :=
   a.pool = b.pool ∧ a.bodies.size = b.bodies.size ∧
   (∀ j : Fin a.bodies.size, j.val ≠ t.index → a.bodies[j.val]? = b.bodies[j.val]?) ∧
   ∃ x y, a.bodies[t.index]? = some x ∧ b.bodies[t.index]? = some y ∧
-    Branches.sameFrame (frameOnly x) (frameOnly y) ∧ Branches.policy args a.pool x t.plan ∧
+    Branches.sameFrame (frameOnly x) (frameOnly y) ∧ spec.policy args a.pool x t.plan t.shape ∧
     spec.allow args t.shape ∧
-    Checked spec a x t.index (t.program false) ∧ Checked spec b y t.index (t.program true)
+    Checked spec a x t.index (t.program false spec.makeRegion) ∧ Checked spec b y t.index (t.program true spec.makeRegion)
 
 def certify (args : List String) (a b : Image) : Option {t : Ticket S // Covered spec args a b t} := do
   let i := (a.bodies.zip b.bodies).findIdx (fun (x,y) => decide (x ≠ y))
@@ -142,9 +146,9 @@ def certify (args : List String) (a b : Image) : Option {t : Ticket S // Covered
     let t : Ticket S := ⟨i,p,l.shape,l.stop,r.stop⟩
     if h : a.pool = b.pool ∧ a.bodies.size = b.bodies.size ∧
         (∀ j : Fin a.bodies.size, j.val ≠ i → a.bodies[j.val]? = b.bodies[j.val]?) ∧
-        Branches.sameFrame (frameOnly x) (frameOnly y) ∧ Branches.policy args a.pool x p ∧
+        Branches.sameFrame (frameOnly x) (frameOnly y) ∧ spec.policy args a.pool x p t.shape ∧
         spec.allow args t.shape ∧
-        Checked spec a x i (t.program false) ∧ Checked spec b y i (t.program true) then
+        Checked spec a x i (t.program false spec.makeRegion) ∧ Checked spec b y i (t.program true spec.makeRegion) then
       return ⟨t,h.1,h.2.1,h.2.2.1,x,y,hx,hy,h.2.2.2⟩
     else none
   | _, _ => none
@@ -171,7 +175,10 @@ theorem images {args l r t} (ok : verify spec args l r = some t) :
 end Pair
 
 abbrev Ticket := Pair.Ticket Shape
-def spec : Pair.Spec Shape := ⟨decode,table,(fun _ _ => true),hint⟩
+def spec : Pair.Spec Shape where
+  readBody := decode
+  raw := table
+  allow := fun _ _ => true
 abbrev verify := Pair.verify spec
 abbrev Covered := Pair.Covered spec
 

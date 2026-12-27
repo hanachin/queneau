@@ -5,7 +5,7 @@ require_relative 'lean_pair'
 require_relative '../tool/flow_check/mri/repeats'
 
 # Decode whole RuboCop edits, including the caller and both rescue ISeqs.
-class LeanRepeatTest < Minitest::Test
+class LeanRepeatTest < RepoTest
   include LeanPair
 
   LAWS = LiveRepeats::LAWS
@@ -62,8 +62,86 @@ class LeanRepeatTest < Minitest::Test
     assert_nil check(*pair, LiveNested::LAWS)
     renamed = pair.map { |source| source.sub('visit do', 'each_item do') }
     assert_nil check(*renamed)
-    result = check(*renamed, LiveBranches::LAWS + %w[sync-yield:each_item])
+    result = check(*renamed, LiveBranches::LAWS + %w[sync-yield:each_item yield-truthy:each_item:x])
     assert_equal 'each_item', result.fetch('requires_sync_yield')
+  end
+
+  def test_contract_binds_the_method_and_the_actual_block_parameter
+    weaker = LiveBranches::LAWS + %w[sync-yield:visit yield-non-false:visit:x]
+    assert_equal 'yield-non-false:visit:x', check(*pair, weaker).fetch('requires_input')
+    assert_equal 'yield-truthy:visit:x', check(*pair(saved: false)).fetch('requires_input')
+    assert_nil check(*pair(saved: false), weaker)
+    %w[non-false:x truthy:x yield-truthy:visit:v yield-truthy:visit:arg yield-truthy:other:x].each do |arg|
+      assert_nil check(*pair, LiveBranches::LAWS + ['sync-yield:visit', arg])
+    end
+    renamed = pair.map { |src| src.gsub(/\bx\b/, 'item') }
+    assert_nil check(*renamed)
+    assert check(*renamed, LiveBranches::LAWS + %w[sync-yield:visit yield-non-false:visit:item])
+  end
+
+  def test_packaged_checker_handles_only_the_edits_that_were_authorized
+    inspector = Queneau::Inspector.new(COPS)
+    versions = (0..7).map do |bits|
+      COPS.each_with_index.reduce(pair('outerredo').first) do |src, (cop, i)|
+        bits[i] == 1 ? inspector.propose('example.rb', src, cop).text : src
+      end
+    end
+    # bit 0 changes the guard, bit 1 the message, bit 2 the factory.
+    [[[], 0], [%w[string-concatenation], 0], [%w[string-concatenation string:arg], 2],
+     [%w[exception-construction], 4], [LiveBranches::LAWS, 6]].each do |args, mask|
+      laws = %w[sync-yield:visit yield-non-false:visit:x] + args
+      Queneau::VerificationPool.open(1, assume: laws) do |pool|
+        pool.map([0, 2, 4, 6]) do |first, worker|
+          verifier = worker.verifier(versions[first], 'example.rb')
+          [1, 3, 5, 7].each do |last|
+            got = verifier.compare(versions[last])
+            if last.allbits?(first) && (first | mask | 1).allbits?(last)
+              assert_equal 'prism_sync_yield', got.matched_by
+            else
+              assert got.reason, "#{first} to #{last} with #{args}"
+            end
+          end
+          assert verifier.compare(versions.last.sub('cleanup', 'other')).reason
+        end
+      end
+    end
+  end
+
+  def test_cli_preserves_the_input_contract_when_rechecking_a_commit
+    before, = pair('headerretry')
+    call = '--assume=sync-yield:visit'
+    value = '--assume=yield-non-false:visit:x'
+    only = %w[--only Style/SafeNavigation -j1]
+    project({ 'example.rb' => before }) do
+      assert_equal 0, cli(call, *only, '--preview').last[:changed]
+      assert_equal 0, cli(call, '--assume=truthy:x', *only, '--preview').last[:changed]
+      assert_equal 1, cli(value, call, *only, '--commit').last[:commits]
+      assert_equal before.sub('x && x.', 'x&.'), File.read('example.rb')
+      assert_includes git('log', '-1', '--format=%B'), 'Assumptions: yield-non-false:visit:x,sync-yield:visit'
+      assert_includes cli(call, '--verify', 'HEAD~1..HEAD', exit_code: 2), 'verification failed'
+      verified = cli('--lean', call, value, '--verify', 'HEAD~1..HEAD')
+      assert_equal 'prism_sync_yield', verified.first[:matched_by][:'example.rb']
+    end
+  end
+
+  def test_cli_requires_truthy_for_direct_condition_and_rechecks_the_whole_edit
+    before, after = pair('headerredo', saved: false)
+    call = '--assume=sync-yield:visit'
+    value = '--assume=yield-truthy:visit:x'
+    text = '--assume=string-concatenation,string:arg'
+    factory = '--assume=exception-construction'
+    flags = [call, value, text, factory]
+    project({ 'example.rb' => before }) do
+      result = cli(call, '--assume=yield-non-false:visit:x', '--only', COPS.first, '--preview', '-j1')
+      assert_equal 0, result.last[:changed]
+      assert_equal 1, cli('--lean', *flags, '--only', COPS.join(','), '--commit=all', '-j2').last[:commits]
+      assert_equal after, File.read('example.rb')
+      verify = %w[--verify=all HEAD~1..HEAD]
+      assert_equal 'prism_sync_yield', cli(*flags, *verify).first[:matched_by][:'example.rb']
+      [value, text, factory].each do |missing|
+        assert_includes cli(*(flags - [missing]), *verify, exit_code: 2), 'verification failed'
+      end
+    end
   end
 
   def test_guard_must_keep_its_method_and_branches

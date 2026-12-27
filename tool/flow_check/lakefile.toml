@@ -4,7 +4,7 @@ defaultTargets = ["flow-check"]
 
 [[lean_lib]]
 name = "Flow"
-roots = ["Flow", "Wire", "Images", "Indexed", "Opcodes", "Compact", "IBFReader", "Literals", "IBF", "IBFWriter", "Roundtrip", "Linear", "Machine", "Facts", "GuardFlow", "GuardIBF", "CallContracts", "StringConversion", "SiteProgram", "SiteGuard", "SiteLaws", "SiteMeaning", "ReturnLaw"]
+roots = ["Flow", "Wire", "Images", "Indexed", "Opcodes", "Compact", "IBFReader", "Literals", "IBF", "IBFWriter", "Roundtrip", "Linear", "Machine", "Facts", "GuardFlow", "GuardIBF", "CallContracts", "StringConversion", "SiteProgram", "SiteGuard", "SiteLaws", "SiteMeaning", "ReturnLaw", "YieldLaw"]
 
 [[lean_exe]]
 name = "flow-check"

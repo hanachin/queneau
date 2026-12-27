@@ -9,11 +9,13 @@ module Queneau
     # target checkout. Publish a complete binary by a same-filesystem rename.
     module Build
       ROOT = File.expand_path('../../../tool/flow_check', __dir__).freeze
-      FILES = %w[lean-toolchain lakefile.toml lake-manifest.json Flow.lean Indexed.lean
-                 Compact.lean IBFReader.lean Literals.lean IBF.lean IBFWriter.lean Roundtrip.lean Linear.lean
-                 Opcodes.lean Images.lean Machine.lean Facts.lean GuardFlow.lean GuardIBF.lean
-                 CallContracts.lean StringConversion.lean ReturnLaw.lean SiteProgram.lean SiteGuard.lean
-                 SiteLaws.lean SiteMeaning.lean Wire.lean Main.lean].freeze
+      CONTEXTS = %w[Contexts Composition CompositionIBF Branches BranchIBF Handlers HandlerIBF
+                    Nested NestedIBF Repeat RepeatIBF].map { |name| "experiments/#{name}.lean".freeze }.freeze
+      FILES = (%w[lean-toolchain lakefile.toml lake-manifest.json Flow.lean Indexed.lean
+                  Compact.lean IBFReader.lean Literals.lean IBF.lean IBFWriter.lean Roundtrip.lean Linear.lean
+                  Opcodes.lean Images.lean Machine.lean Facts.lean GuardFlow.lean GuardIBF.lean
+                  CallContracts.lean StringConversion.lean ReturnLaw.lean SiteProgram.lean SiteGuard.lean
+                  SiteLaws.lean SiteMeaning.lean YieldLaw.lean Wire.lean Main.lean] + CONTEXTS).freeze
 
       module_function
 
@@ -26,7 +28,8 @@ module Queneau
 
         FileUtils.mkdir_p(dir, mode: 0o700)
         Dir.mktmpdir('build-', dir) do |tmp|
-          FILES.each { |name| FileUtils.cp(File.join(ROOT, name), tmp) }
+          FileUtils.mkdir_p(File.join(tmp, 'experiments'))
+          FILES.each { |name| FileUtils.cp(File.join(ROOT, name), File.join(tmp, name)) }
           compile(tmp)
           File.rename(File.join(tmp, '.lake/build/bin/flow-check'), path)
         end

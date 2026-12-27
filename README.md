@@ -275,12 +275,16 @@ queneau --assume=string-concatenation,utf8:path --diff
 | --- | --- | --- |
 | `exception-construction` | The supported exception classes and `raise` follow Ruby’s standard exception protocol | `raise ArgumentError.new(msg)` → `raise ArgumentError, msg` |
 | `non-false:lstat!` | A zero-argument call to `lstat!` may return `nil` but never `false` | After `s = lstat!`, `s && s.file?` → `s&.file?` |
+| `sync-yield:visit,yield-non-false:visit:x` | `visit` yields synchronously and `x` is never `false` when tested | `v = x && x.ok?` → `v = x&.ok?` |
+| `sync-yield:visit,yield-truthy:visit:x` | `visit` yields synchronously and `x` is neither `nil` nor `false` when tested | `if x && x.ok?` → `if x&.ok?` |
 | `numeric-predicates` | Results of calls such as `size` follow ordinary numeric comparison rules | `xs.size > 0` → `xs.size.positive?` |
 | `string-concatenation,utf8:path` | `path` is a UTF-8 string and interpolation preserves the result and effects of concatenation | `path + "/"` → `"#{path}/"` |
 | `program-name-alias` | `$0` and `$PROGRAM_NAME` read the same global variable | `File.basename($0)` → `File.basename($PROGRAM_NAME)` |
 | `hash-key-alias` | `has_key?` and `key?` call the same Hash implementation and the method name is unobserved | `h.has_key?(k)` → `h.key?(k)` |
 | `endless-slice` | An Array or String is sliced from an integer index and building the range has no side effects | `a[i..-1]` → `a[i..]` |
 | `string-conversion` | `to_s` returns a string and returns its receiver without side effects on plain strings | `x.to_s&.strip` → `x.to_s.strip`, `'hello'.to_s` → `'hello'` |
+
+`sync-yield:visit` assumes that `visit` calls the block zero or more times, waits for each call to finish, never lets the block escape and propagates block exits and exceptions unchanged. The argument assumption must hold on every test, including after `retry` or `redo`. The checker supports [a specific block structure with `rescue` and `ensure` (Japanese)](doc/repeated-yields.ja.md).
 
 Assumptions can be combined within one file. Both `--commit=all` and `--verify=all` compare the original files directly with the final versions. [Verifying 234 standard library corrections in one commit (Japanese)](doc/aliases-and-slices.ja.md#234-件を-1-コミットで検証)
 
