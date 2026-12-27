@@ -60,6 +60,7 @@ inductive Mark where
   | poll (input : List Value)
   | handler (kind child sp : Nat) (token : Value) (saved : List Value)
   | unwind (token : Value)
+  | call (caller callee methodId : Nat) (receiver : Value) (arguments : List Value)
   deriving DecidableEq, Repr
 
 abbrev History := List Mark

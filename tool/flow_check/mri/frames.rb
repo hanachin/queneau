@@ -10,9 +10,10 @@ module LiveFrames
   INJECT = %w[none branch rescue-skip rescue-miss rescue-leave method-leave
               rescue-pop ensure-pop method-pop].freeze
 
-  def self.capture(ruby, dir, injection)
+  def self.capture(ruby, dir, injection, calls)
     env = { 'QUENEAU_TEST_VM' => '1', 'QUENEAU_TEST_BRANCH_INTERRUPT' => injection == 'branch' ? '1' : '0',
             'QUENEAU_TEST_UNWIND' => injection, 'QUENEAU_TEST_NESTED' => nil,
+            'QUENEAU_TEST_CALLS' => calls ? '1' : nil,
             'QUENEAU_SNAPSHOT' => nil, 'RUBYOPT' => nil }
     files, trace, status = Open3.capture3(env, ruby, '--disable-gems', File.join(__dir__, 'frame_fixtures.rb'), dir)
     abort trace unless status.success?
@@ -20,8 +21,9 @@ module LiveFrames
     [files.lines(chomp: true), trace]
   end
 
-  def self.predict(files)
-    out, err, status = Open3.capture3(DRIVER, *files)
+  def self.predict(files, calls)
+    args = calls ? ['--calls', *files] : files
+    out, err, status = Open3.capture3(DRIVER, *args)
     abort err unless status.success?
 
     JSON.parse(out).to_h do |row|
@@ -40,7 +42,7 @@ module LiveFrames
 
   def self.observe(lines)
     lines.filter_map do |line|
-      next if line.start_with?('I ')
+      next if line.start_with?('I ', 'L ')
 
       line.sub(/\A(H (?:rescue|ensure)) \d+\z/, '\1')
     end
@@ -60,18 +62,24 @@ module LiveFrames
     abort "unpaired samples #{pairs.keys}" unless pairs.empty?
   end
 
-  def self.verify(ruby, dir)
+  def self.verify(ruby, dir, calls: false)
     expected = nil
-    samples = FrameFixtures::CASES.size * (INJECT.size + 1)
+    samples = FrameFixtures::CASES.size * (calls ? FrameFixtures::DEPTHS.size * 2 * INJECT.size : INJECT.size + 1)
     INJECT.each do |injection|
-      files, trace = capture(ruby, dir, injection)
-      expected ||= predict(files).tap { |rows| abort 'incomplete prediction' unless rows.size == 2 * samples }
+      files, trace = capture(ruby, dir, injection, calls)
+      expected ||= predict(files, calls).tap { |rows| abort 'incomplete prediction' unless rows.size == 2 * samples }
       compare_samples(trace, injection, expected)
     end
     abort "missing samples #{expected.keys}" unless expected.empty?
 
-    puts "#{2 * samples} executions match MRI on PCs, stacks, handler entries, effects, polls and results"
+    detail = calls ? 'recursive calls, parent PCs, locals' : 'handler entries'
+    puts "#{2 * samples} executions match MRI on #{detail}, PCs, stacks, effects, polls and results"
   end
 end
 
-Dir.mktmpdir { |dir| LiveFrames.verify(ARGV.fetch(0), dir) } if $PROGRAM_NAME == __FILE__
+if $PROGRAM_NAME == __FILE__
+  Dir.mktmpdir do |dir|
+    LiveFrames.verify(ARGV.fetch(0), dir)
+    LiveFrames.verify(ARGV.fetch(0), dir, calls: true)
+  end
+end

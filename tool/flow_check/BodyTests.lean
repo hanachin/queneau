@@ -50,6 +50,8 @@ private def change (i v : Nat) :=
 #guard !check (set 6 ⟨send "positive?" 0,13,none⟩)
 #guard !check (set 7 ⟨send "new" 0,16,none⟩)
 #guard !check {b with frame := {b.frame with optional := optional 13}}
+#guard !check {b with frame := {b.frame with metadata := b.frame.metadata.setIfInBounds 3 2}}
+#guard !check {b with frame := {b.frame with locals := b.frame.locals.push 0}}
 #guard !check {b with frame := {b.frame with optional := ⟨#[0]⟩}}
 #guard !check (change 0 2) -- another handler
 #guard !check (change 1 5) -- ensure in place of rescue

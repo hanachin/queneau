@@ -94,23 +94,33 @@ theorem permitted {t : Point} {r : Links} (ok : checkPoint m args p a b r t) :
     rw [h.1.1.1]
     exact ⟨_,q.proof⟩
 
-theorem point {t : Point} {r : Links} (closed : Closed r a b)
+-- Only common instructions can switch to an explicit method frame.
+-- Reject a routing policy at a visit if it would intercept a primitive
+-- used in that local proof, including calls on the other side.
+def localOnly (allow : Label → Bool) : Part → Bool
+  | .law _ full _ _ => (core full).old.toList.all allow && (core full).new.toList.all allow
+  | .guard _ g h _ _ => Region.permitted allow g && Region.permitted allow h
+  | _ => true
+
+theorem unrestricted (part : Part) : localOnly (fun _ => true) part := by
+  cases part <;> simp [localOnly,Region.permitted]
+
+theorem point {allow : Label → Bool} {t : Point} {r : Links} (closed : Closed r a b)
     (ok : checkPoint m args p a b r t) (need : Need args p rt.vm s log t.part) :
-    Hop p rt a b r t.x t.y s log := by
+    localOnly allow t.part → Transit p rt a b r allow t.x t.y s log := by
+  intro pass
   obtain ⟨i,j,part⟩ := t
-  cases part <;> simp only [checkPoint,Need,Bool.and_eq_true,decide_eq_true_eq] at ok need
+  cases part <;> simp only [checkPoint,Need,Bool.and_eq_true,decide_eq_true_eq,localOnly] at ok need pass
   · split at ok
     · rename_i x y hx hy
       simp only [Bool.and_eq_true,decide_eq_true_eq] at ok
-      exact common p rt closed hx hy ok.1.1.2 ok.1.2 ok.2 s log
+      exact .shared hx hy ok.1.1.2 ok.1.2 ok.2
     · contradiction
   · simp only [Option.isNone_iff_eq_none] at ok
-    apply Hop.one
-    simp only [tick,ok.1.2,ok.2]
-    exact .done
-  · exact straight_progress ok.1.2 ok.2 ok.1.1.2 (closed _ _ ok.1.1.1.2)
-      ok.1.1.1.2 (local_sound need)
-  · exact Region.sound closed ok.2 need log
+    exact .missing ok.1.2 ok.2
+  · exact .localSteps (straight_progress ok.1.2 ok.2 ok.1.1.2 pass (closed _ _ ok.1.1.1.2)
+      ok.1.1.1.2 (local_sound need))
+  · exact .localSteps (Region.sound closed ok.2 pass need log)
 
 def validate (m : Nat) (args : List String) (p : Pool) (a b : Body) (plan : Plan) :=
   frameCheck a b plan && protectedPCs a b plan &&
@@ -142,7 +152,7 @@ theorem sound (ok : validate m args p a b plan) : Verified m args p a b plan := 
   | trap rows => exact .one (trapping p rt hs rows _ _ _)
   | pc same =>
     obtain ⟨t,mem,rfl,rfl⟩ := link_iff.mp same
-    exact (point hs (ok.2 t mem) (conditions t mem _ _ reach)).progress
+    exact (point hs (ok.2 t mem) (conditions t mem _ _ reach) (unrestricted _)).progress hs
 
 theorem Verified.agreement (cert : Verified m args p a b plan)
     (need : Conditions args p rt a plan ⟨.pc 0 s,log⟩) :

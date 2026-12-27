@@ -94,20 +94,31 @@ theorem Pair.closed (h : Pair m args p x y w) : Closed (links w) x y := by
     simp only [validate,Bool.and_eq_true] at ok
     exact Exec.closed ok.1.2
 
-theorem Pair.hop (h : Pair m args p x y w) {i j : Nat} (cor : links w i j)
-    {s : State H} {log : History}
-    (need : ∀ t ∈ w, t.x = i → Need args p rt.vm s log t.part) :
-    Hop p rt x y (links w) i j s log := by
+theorem Pair.signature_eq (h : Pair m args p x y w) : signature x = signature y := by
+  cases h with
+  | same => rfl
+  | changed v =>
+    have ok := v.checked
+    simp only [validate,Bool.and_eq_true] at ok
+    exact same_signature ok.1.1
+
+theorem Pair.transit (h : Pair m args p x y w) {i j : Nat} (cor : links w i j)
+    {s : State H} {log : History} {allow : Label → Bool}
+    (need : ∀ t ∈ w, t.x = i → Need args p rt.vm s log t.part ∧ localOnly allow t.part) :
+    Transit p rt x y (links w) allow i j s log := by
   cases h with
   | same =>
     simp [links] at cor
     subst j
-    exact .one (.refl _)
+    cases here : fetch x i with
+    | none => exact .missing here here
+    | some op => exact .shared here here rfl (by cases op.dest <;> simp [targets,links]) (by simp [links])
   | changed v =>
     rw [v.links_eq] at cor ⊢
     obtain ⟨t,mem,rfl,rfl⟩ := link_iff.mp cor
     have ok := v.checked
     simp only [validate,Bool.and_eq_true,List.all_eq_true] at ok
-    exact point (Exec.closed ok.1.2) (ok.2 t mem) (need t mem rfl)
+    obtain ⟨premises,pass⟩ := need t mem rfl
+    exact point (Exec.closed ok.1.2) (ok.2 t mem) premises pass
 
 end Site.Exec

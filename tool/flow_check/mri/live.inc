@@ -5,6 +5,7 @@ static const char *q_unwind;
 static const char *q_point;
 static bool q_nested;
 static bool q_repeat;
+static bool q_calls;
 static int q_skip;
 
 static bool
@@ -16,6 +17,7 @@ q_fixture(const rb_control_frame_t *cfp)
         q_unwind = getenv("QUENEAU_TEST_UNWIND");
         q_nested = q_unwind && getenv("QUENEAU_TEST_NESTED");
         q_repeat = q_nested && getenv("QUENEAU_TEST_REPEAT");
+        q_calls = q_unwind && getenv("QUENEAU_TEST_CALLS");
     }
     if (!enabled || !cfp || !VM_FRAME_RUBYFRAME_P(cfp)) return false;
     const rb_iseq_t *iseq = CFP_ISEQ(cfp);
@@ -101,6 +103,18 @@ q_enter(const rb_control_frame_t *cfp, const VALUE *pc, const VALUE *base, const
         }
     }
     long offset = (long)(pc - ISEQ_BODY(CFP_ISEQ(cfp))->iseq_encoded);
+    if (q_calls && type == ISEQ_TYPE_METHOD) {
+        /* Fixed methods with no escaped environment, including calls
+         * that skip one or more optional argument initializers. */
+        const rb_control_frame_t *parent = RUBY_VM_PREVIOUS_CONTROL_FRAME(cfp);
+        if (q_fixture(parent)) {
+            fprintf(stderr, "L %ld", (long)(parent->pc - ISEQ_BODY(CFP_ISEQ(parent))->iseq_encoded));
+        }
+        else fputs("L -", stderr);
+        unsigned int size = ISEQ_BODY(CFP_ISEQ(cfp))->local_table_size;
+        for (unsigned int j = 0; j < size; j++) q_value(cfp->ep[-3-(int)j]);
+        fputc('\n', stderr);
+    }
     if (q_repeat && type == ISEQ_TYPE_BLOCK && !strcmp(name, "getlocal_WC_0") &&
         (offset <= 1 || offset == 9)) {
         /* Only the fixed |x, arg| blocks, possibly with one saved local. */

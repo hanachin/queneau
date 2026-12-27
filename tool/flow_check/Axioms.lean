@@ -54,6 +54,7 @@ import Flow
 #print axioms Flow.Machine.successor
 #print axioms Site.Exec.trapping
 #print axioms Site.Exec.Cofinal.agreement
+#print axioms Site.Exec.Path.embed
 #print axioms Site.Exec.following
 #print axioms Site.Exec.Region.sound
 #print axioms Site.Exec.local_sound
@@ -62,6 +63,8 @@ import Flow
 #print axioms Site.Exec.sound
 #print axioms Site.Exec.binary
 #print axioms Site.Exec.linked_image
+#print axioms Site.Exec.Stack.prepare_same
+#print axioms Site.Exec.Stack.entry_at
 #print axioms Site.Exec.Stack.simulation
 #print axioms Site.Exec.Stack.agreement
 #print axioms Site.Exec.Stack.binary

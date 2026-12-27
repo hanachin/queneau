@@ -61,6 +61,7 @@ def marker (name : String) (n : Bool) (s : S) : Effect :=
     if w.mode == "miss" then .error (.raised interrupt t)
     else if ["positive","cleanup"].contains w.mode || w.attempts > 0 then .ok (put t .nil)
     else .error (.raised runtimeError t)
+  | "caught" => .ok (put t (.bool n))
   | "again?" => .ok (put t (.bool (w.mode == "retry")))
   | "recover" =>
     if ["reraised","double"].contains w.mode then .error (.raised argumentError t)
@@ -72,6 +73,7 @@ def marker (name : String) (n : Bool) (s : S) : Effect :=
 
 def dispatch (name : String) (s : S) : Effect :=
   match name,s.stack with
+  | "-", .integer i :: .integer j :: xs => .ok {s with stack := .integer (j-i) :: xs}
   | "==", .integer i :: .integer j :: xs => .ok {s with stack := .bool (j == i) :: xs}
   | ">", .integer i :: .integer j :: xs => .ok {s with stack := .bool (j > i) :: xs}
   | "<", .integer i :: .integer j :: xs => .ok {s with stack := .bool (j < i) :: xs}
@@ -107,10 +109,10 @@ def poll (whereAt : String) (s : S) : Except S S :=
 
 def checkpoint (kind : String) (s : S) : Effect :=
   let name := match kind,s.world.stage with
-    | "rescue","recover" => "rescue-leave"
+    | "rescue","recover" | "rescue","caught" => "rescue-leave"
     | "rescue","again?" => "rescue-skip"
     | "rescue",_ => "rescue-miss"
-    | "method","finish" => "method-leave"
+    | "method","finish" | "method","caught" => if s.stack.isEmpty then "method-leave" else "jump"
     | "method","mark" => "jump"
     | _,_ => "branch"
   match poll name s with
@@ -124,29 +126,60 @@ def host (image : Image) : Stack.Host World where
   pop := fun i v s => match poll (role image i ++ "-pop") s with
     | .ok t => .ok (.raised v t)
     | .error t => .error (interrupt,t)
-  capture := fun _ _ _ s => {s.world with outer := s.locals}
+  -- Reset only the probe's phase on entry. An interrupted leave can
+  -- enter another rescue in the caller before any marker is executed.
+  capture := fun _ _ _ s => {s.world with outer := s.locals, stage := ""}
   restore := fun _ _ _ s t => (s.locals,{t.world with outer := s.world.outer})
+
+def methodName (a : Image) (x : Body) : Option String := do
+  guard (x.frame.metadata[0]? == some 1)
+  String.fromUTF8? (← a.pool[← x.frame.metadata[9]?]?).bytes
+
+def method (a : Image) (name : String) : Option Nat := do
+  let [(_,i)] := a.bodies.toList.zipIdx.filter (fun (b,_) => methodName a b == some name) | none
+  return i
+
+def targetName (p : Site.Pool) (l : Label) : Option String := do
+  let ⟨"send",_,[.call (i+1) _ _ [],.word 0]⟩ := l | none
+  sym p i
+
+def methods (a : Image) : Stack.Router World where
+  selected := fun p _ l => ["check","drive"].contains ((targetName p l).getD "")
+  lookup := fun p _ l v _ => do
+    guard (v == .ref 2000)
+    method a (← targetName p l)
+
+def runtime (a : Image) (calls : Bool) :=
+  if calls then {host a with router := methods a} else host a
 
 def world (x : Stack.Process World) : Option World :=
   match x.top.place with
   | .pc _ s | .trap _ _ s | .done (.returned _ s) | .done (.raised _ s) => some s.world
   | .done .invalid => none
 
-def instruction (a : Image) (x : Stack.Process World) : Option (List String) := do
+def instruction (a : Image) (calls : Bool) (x : Stack.Process World) : Option (List String) := do
   match x.top.place with
   | .pc pc s =>
     let op ← fetch (atIndex a x.index) pc
-    return [String.intercalate " " ([s!"I {pc} {op.label.opcode}"] ++ s.stack.map value)]
+    let here := String.intercalate " " ([s!"I {pc} {op.label.opcode}"] ++ s.stack.map value)
+    if calls && role a x.index == "method" then
+      let parent := (x.rest.head?.map fun f => toString f.pc).getD "-"
+      return [String.intercalate " " (["L " ++ parent] ++ s.locals.toList.map value),here]
+    return [here]
   | _ => return []
 
-def initial (a : Image) (mode fault : String) (provided : Bool) :
+def initial (a : Image) (mode fault : String) (provided : Bool) (depth : Option Nat) :
     Option (Stack.Process World) := do
   let n := if mode == "negative" then -1 else if mode == "zero" then 0 else 1
-  let s : S := ⟨[],#[if provided then .bool true else .nil,.integer n],.ref 2000,⟨mode,fault,0,"",#[],[]⟩⟩
-  let pc ← (entries (atIndex a 1))[if provided then 1 else 0]?
-  return Stack.start 1 pc s
+  let w : World := ⟨mode,fault,0,"",#[],[]⟩
+  let i ← method a (if depth.isSome then "drive" else "check")
+  if let some d := depth then
+    return Stack.start i 0 ⟨[],#[.integer d,.bool provided,.integer n],.ref 2000,w⟩
+  let s : S := ⟨[],#[if provided then .bool true else .nil,.integer n],.ref 2000,w⟩
+  let pc ← (entries (atIndex a i))[if provided then 1 else 0]?
+  return Stack.start i pc s
 
-def laws := ["numeric-predicates","number:n"]
+def laws := ["numeric-predicates","number:n","number:depth"]
 
 -- A bad predicate changes an effect even if its value stays the same.
 -- This only runs in the probe, never in the production verifier.
@@ -157,28 +190,37 @@ def broken (a : Image) : Stack.Host World :=
       if l == (Site.send "positive?" 0) then primitive p l {s with world := {s.world with stage := "effect"}}
       else primitive p l s}}
 
-def audit (a b : Image) (mode fault : String) (provided : Bool) : Option Unit := do
-  let x ← initial a mode fault provided
-  let atPC ← (entries (atIndex b 1))[if provided then 1 else 0]?
+def audit (a b : Image) (mode fault : String) (provided : Bool) (depth : Option Nat) : Option Unit := do
+  let x ← initial a mode fault provided depth
+  let y ← initial b mode fault provided depth
   let .pc pc _ := x.top.place | none
-  guard ((pc,atPC) ∈ (entries (atIndex a 1)).zip (entries (atIndex b 1)))
+  let .pc pc' _ := y.top.place | none
+  guard (x.index == y.index)
+  guard ((pc,pc') ∈ (entries (atIndex a x.index)).zip (entries (atIndex b x.index)))
   let check := FrameVisits.check laws a (plans 128 laws a b)
-  guard (check (host a) 300 x)
-  guard (!check (host a) 1 x)
-  guard (!check (broken a) 300 x)
+  let rt := runtime a depth.isSome
+  guard (check rt 300 x)
+  guard (!check rt 1 x)
+  guard (!check {broken a with router := rt.router} 300 x)
+  -- Intercept only positive? on the edited side. Even the successful
+  -- original run cannot discharge that visit with a primitive summary.
+  let route := rt.router
+  let intercept := fun p i l => route.selected p i l || targetName p l == some "positive?"
+  let intercepted := {route with selected := intercept}
+  guard (!check {rt with router := intercepted} 300 x)
 
 -- Bound only the fixture run. Running out of steps, an unsupported
 -- operation and an invalid result all fail the probe.
-def observe (services : Stack.Host World) (a : Image) (mode fault : String) (provided : Bool) :
-    Option (List String) := do
-  let mut x ← initial a mode fault provided
+def observe (services : Stack.Host World) (a : Image) (mode fault : String) (provided : Bool)
+    (depth : Option Nat) : Option (List String) := do
+  let mut x ← initial a mode fault provided depth
   let mut events := []
   for _ in [:300] do
     if let .done v := x.top.place then
       if x.rest.isEmpty then return events ++ ["R " ++ (← out v)]
     let y := Stack.advance a services x
-    events := events ++ (← instruction a x)
-    if y.rest.length > x.rest.length then
+    events := events ++ (← instruction a depth.isSome x)
+    if y.rest.length > x.rest.length && role a y.index != "method" then
       let parent ← y.rest.head?
       events := events ++ [s!"H {role a y.index} {parent.pc}"]
     let old := (← world x).log
@@ -188,28 +230,32 @@ def observe (services : Stack.Host World) (a : Image) (mode fault : String) (pro
     x := y
   none
 
-def sample (a b : Image) : Option Json := do
+def sample (a b : Image) (calls : Bool) : Option Json := do
   let mut cases := #[]
   for (image,i) in [a,b].zipIdx do
     for mode in modes do
       for injection in injections do
-        for supplied in [false,true] do
-          if supplied && injection != "none" then continue
-          if i == 0 then audit a b mode injection supplied
-          let events ← observe (host a) image mode injection supplied
-          cases := cases.push <| Json.mkObj [("side",toJson i), ("mode",.str mode),
-            ("injection",.str injection), ("provided",.bool supplied), ("trace",toJson events)]
+        for depth in (if calls then [some 0,some 1,some 3] else [none] : List (Option Nat)) do
+          for supplied in [false,true] do
+            if !calls && supplied && injection != "none" then continue
+            if i == 0 then audit a b mode injection supplied depth
+            let events ← observe (runtime a calls) image mode injection supplied depth
+            let title := mode ++ (depth.map (fun d => s!"-{d}")).getD ""
+            cases := cases.push <| Json.mkObj [("side",toJson i), ("mode",.str title),
+              ("injection",.str injection), ("provided",.bool supplied), ("trace",toJson events)]
   return .arr cases
 
 end FrameCheck
 
 def main (argv : List String) : IO Unit := do
-  let [x,y] := argv | throw <| IO.userError "expected two IBF paths"
+  let calls := argv.head? == some "--calls"
+  let [x,y] := (if calls then argv.drop 1 else argv) | throw <| IO.userError "expected two IBF paths"
   let l ← Observation.input x
   let r ← Observation.input y
-  let .ok (some 3) := Site.Exec.verify 128 FrameCheck.laws l r
+  let .ok (some count) := Site.Exec.verify 128 FrameCheck.laws l r
     | throw <| IO.userError "missing or unverified frame"
+  unless count == (if calls then 5 else 3) do throw <| IO.userError s!"unexpected count {count}"
   let .ok (some a) := Site.read l | throw <| IO.userError "left image"
   let .ok (some b) := Site.read r | throw <| IO.userError "right image"
-  let some report := FrameCheck.sample a b | throw <| IO.userError "unhandled trace"
+  let some report := FrameCheck.sample a b calls | throw <| IO.userError "unhandled trace"
   IO.println report.compress

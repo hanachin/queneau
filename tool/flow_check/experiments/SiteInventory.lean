@@ -72,7 +72,7 @@ private def describe (m : Nat) (args : List String) (a b : Image) : Option Json 
   return Json.mkObj [("bodies",.arr bodies), ("composition",.bool single.isSome),
     ("conditional",.str "Site.Exec.Stack.binary"),
     ("observes",toJson ["outcome","locals","self","stack","world","poll-inputs",
-                         "handler-entries","frame-unwind","divergence"])]
+                         "handler-entries","frame-unwind","routed-calls","divergence"])]
 
 def main (argv : List String) : IO Unit := do
   let dir :: args := argv | throw <| IO.userError "missing IBF directory"

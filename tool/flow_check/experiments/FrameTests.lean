@@ -11,7 +11,7 @@ open Flow.Machine
 -- for a valid run of an image with no such frame.
 private def vm : Runtime Unit := ⟨fun _ _ _ => .error .invalid,fun s => .ok s⟩
 private def host : Host Unit := ⟨fun _ => vm,fun _ _ _ => .error,fun _ v _ => v,
-  fun _ v s => .ok (.raised v s),fun _ _ _ _ => (),fun _ _ _ s _ => (s.locals,())⟩
+  fun _ v s => .ok (.raised v s),fun _ _ _ _ => (),fun _ _ _ s _ => (s.locals,()),{}⟩
 private def s : State Unit := ⟨[],#[],.nil,()⟩
 private def bad := FrameVisits.check [] ⟨#[],#[]⟩ (fun _ => []) host
 
@@ -20,3 +20,31 @@ private def bad := FrameVisits.check [] ⟨#[],#[]⟩ (fun _ => []) host
 #guard !bad 40 ⟨0,[],⟨.done .invalid,[]⟩⟩
 #guard bad 0 ⟨0,[],⟨.done (.returned .nil s),[]⟩⟩
 #guard bad 0 ⟨0,[],⟨.done (.raised (.ref 1) s),[]⟩⟩
+
+-- One leading parameter and one optional followed by one non-parameter
+-- local. Cases distinguish source order, caller stack and EP ordering.
+private def sig := (#[1,3,2,1,1,0,0],3)
+#guard bindPositional sig [.integer 4] == some (0,#[.nil,.nil,.integer 4])
+#guard bindPositional sig [.integer 4,.integer 9] == some (1,#[.nil,.integer 9,.integer 4])
+#guard (bindPositional sig []).isNone
+#guard (bindPositional sig [.nil,.nil,.nil]).isNone
+#guard (bindPositional (sig.1,1) [.nil]).isNone
+#guard (bindPositional (#[1,7,2,1,1,0,0],3) [.nil]).isNone
+
+private def router : Router Unit where
+  selected := fun _ _ _ => true
+  lookup := fun _ _ _ v _ => if v == .ref 33 then some 2 else none
+
+private def call (xs : List Value) (argc := 2) (flags := 16) (block := 0) :=
+  prepare router #[] (fun _ => sig) 1 ⟨"send",0,[.call 6 flags argc [],.word block]⟩ {s with stack := xs}
+
+private def operands : List Value := [.integer 9,.integer 4,.ref 33,.bool true]
+#guard (call operands).any fun q =>
+  q.target == 2 && q.ordinal == 1 && q.callee.self == .ref 33 &&
+    q.callee.locals == #[.nil,.integer 9,.integer 4] && q.callee.stack.isEmpty &&
+    q.caller.stack == [.bool true] && q.event == .call 1 2 6 (.ref 33) [.integer 4,.integer 9]
+#guard (call operands 2 20 1).isNone -- a block
+#guard (call operands 2 32).isNone -- keywords
+#guard (call operands 2 28).isNone -- vcall with arguments
+#guard (call operands 4).isNone
+#guard (call [.integer 9,.integer 4,.ref 6]).isNone -- wrong receiver

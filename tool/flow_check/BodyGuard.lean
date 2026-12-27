@@ -107,20 +107,24 @@ private theorem boundary {d : Block}
   simp only [trace,Flow.run,last,linked id]
   cases s; simp [step,advance,sentinel,Flow.run,finished,result,record]
 
+def permitted (allow : Label → Bool) (g : Graph) := g.all fun row => allow row.2.label
+
+variable {allow : Label → Bool}
+
 private theorem follow {d : Block} {i pc n : Nat}
     (last : d.graph.lookup d.count = some ⟨sentinel,[]⟩)
-    (valid : embeds p b d n i pc) (rt : Services H)
+    (valid : embeds p b d n i pc) (ok : permitted allow d.graph) (rt : Services H)
     (m : Nat) (s : State H) (log : History) :
     let t := trace p rt d i (n+m+2) s
     finished t ∧ ∃ k, (0 < n → 0 < k) ∧
-      segment p rt b k ⟨.pc pc s,log⟩ = resume d.rows d.stop (result log t) := by
+      Path p rt b allow k ⟨.pc pc s,log⟩ (resume d.rows d.stop (result log t)) := by
   induction n generalizing i pc s log with
   | zero =>
     simp [embeds] at valid
     obtain ⟨rfl,rfl⟩ := valid
     obtain ⟨fin,out⟩ := boundary last p rt s m log
     simp only [Nat.zero_add,fin,out]
-    exact ⟨trivial,0,by simp,rfl⟩
+    exact ⟨trivial,0,by simp,.nil⟩
   | succ n ih =>
     simp only [embeds] at valid
     split at valid
@@ -128,6 +132,9 @@ private theorem follow {d : Block} {i pc n : Nat}
     rename_i op found
     simp only [Bool.and_eq_true,decide_eq_true_eq] at valid
     obtain ⟨⟨⟨⟨node,rows⟩,rel⟩,dest⟩,tail⟩ := valid
+    have allowed : allow op.label := by
+      obtain ⟨l,r,eq,_⟩ := List.lookup_eq_some_iff.mp node
+      exact List.all_eq_true.mp ok (i,edge d.count i op) (by rw [eq]; simp)
     have time : n+1+m+2 = n+m+2+1 := by omega
     have same : (edge d.count i op).label = op.label := rfl
     simp only [trace]
@@ -140,9 +147,9 @@ private theorem follow {d : Block} {i pc n : Nat}
       simp only [finished,result]
       cases move with
       | stop v =>
-        refine ⟨rfl,1,by simp,?_⟩
-        rw [segment,ticked,action,rows]
-        rfl
+        refine ⟨rfl,1,by simp,.cons found allowed ?_⟩
+        rw [ticked,action,rows]
+        exact .nil
       | take k t =>
         have choices := successor (show (step p rt.vm op.label s).2 = .take k t from congrArg Prod.snd he)
         by_cases taken : k = 0 ∧ op.dest.isSome
@@ -151,11 +158,11 @@ private theorem follow {d : Block} {i pc n : Nat}
           simp [outgoing,hz] at dest
           obtain ⟨fin,out⟩ := boundary last p rt t (n+m) (record log event)
           simp only [edge,hz,Option.isSome_some,if_true,List.getElem?_cons_zero]
-          refine ⟨fin,1,by simp,?_⟩
-          rw [segment,ticked,action,hz]
+          refine ⟨fin,1,by simp,.cons found allowed ?_⟩
+          rw [ticked,action,hz]
           unfold trace at out
           rw [out,dest]
-          rfl
+          exact .nil
         have pass : (edge d.count i op).edges[k]? = some (i+1) ∧
             (if k == 0 then op.dest.getD (nextPC op) else nextPC op) = nextPC op := by
           cases hd : op.dest with
@@ -170,8 +177,8 @@ private theorem follow {d : Block} {i pc n : Nat}
             simp [edge,hd,one]
         simp only [pass.1]
         obtain ⟨fin,u,_,eq⟩ := ih tail t (record log event)
-        refine ⟨fin,u+1,by simp,?_⟩
-        rw [segment,ticked,action,pass.2]
+        refine ⟨fin,u+1,by simp,.cons found allowed ?_⟩
+        rw [ticked,action,pass.2]
         exact eq
 
 def block (b : Body) (g : Graph) (endPC : Nat) (via : Bool) : Block :=
@@ -196,11 +203,11 @@ def check (args : List String) (p : Pool) (a b : Body) (r : Links)
       ok p b (block b h v q.need.isNone) j
 
 private theorem transfer {d : Block} {i : Nat} (checked : ok p b d i)
-    (rt : Services H) (s : State H) (log : History) {n : Nat} (enough : d.count ≤ n) :
-    ∃ k, 0 < k ∧ segment p rt b k ⟨.pc i s,log⟩ =
-      resume d.rows d.stop (result log (trace p rt d 0 (n+2) s)) := by
+    (pass : permitted allow d.graph) (rt : Services H) (s : State H) (log : History) {n : Nat} (enough : d.count ≤ n) :
+    ∃ k, 0 < k ∧ Path p rt b allow k ⟨.pc i s,log⟩
+      (resume d.rows d.stop (result log (trace p rt d 0 (n+2) s))) := by
   simp only [ok,Bool.and_eq_true,decide_eq_true_eq] at checked
-  obtain ⟨_,k,pos,eq⟩ := follow checked.1.2 checked.2 rt (n-d.count) s log
+  obtain ⟨_,k,pos,eq⟩ := follow checked.1.2 checked.2 pass rt (n-d.count) s log
   rw [Nat.add_sub_of_le enough] at eq
   exact ⟨k,pos checked.1.1,eq⟩
 
@@ -228,8 +235,9 @@ private theorem same {args : List String} {h : Graph} {kind : Nat} {c : Option C
 theorem sound {args : List String} {h : Graph} {kind : Nat}
     {a : Body} {r : Links} {i j u v : Nat} {s : State H} (closed : Closed r a b)
     (valid : check args p a b r kind g h i j u v)
+    (perms : permitted allow g ∧ permitted allow h)
     (needed : pre args p rt.vm g h s) (log : History) :
-    Hop p rt a b r i j s log := by
+    Hop p rt a b r allow i j s log := by
   unfold pre at needed
   unfold check at valid
   cases eq : Guard.proveGraphs args p g h <;> rw [eq] at valid needed
@@ -240,10 +248,10 @@ theorem sound {args : List String} {h : Graph} {kind : Nat}
   let d := block a g u false
   let e := block b h v q.need.isNone
   let n := d.count + e.count + 2*GuardIBF.depth + Contracts.limit + 3*StringConversion.depth
-  obtain ⟨k,hk,l⟩ := transfer left rt s log (n := n) (by change d.count ≤ n; unfold n; omega)
-  obtain ⟨m,hm,w⟩ := transfer right rt s log (n := n) (by change e.count ≤ n; unfold n; omega)
-  refine ⟨k,m,hk,hm,?_⟩
-  rw [l,w,same q.proof needed log (n+2) (by unfold n; omega) (by unfold n; omega)]
+  obtain ⟨k,hk,l⟩ := transfer left perms.1 rt s log (n := n) (by change d.count ≤ n; unfold n; omega)
+  obtain ⟨m,hm,w⟩ := transfer right perms.2 rt s log (n := n) (by change e.count ≤ n; unfold n; omega)
+  refine ⟨k,m,_,_,hk,hm,l,w,?_⟩
+  rw [same q.proof needed log (n+2) (by unfold n; omega) (by unfold n; omega)]
   cases result log (trace p rt (block b h v q.need.isNone) 0 (n+2) s) with
   | live => exact .pc uv
   | stop => exact .finish (closed _ _ uv) _ _

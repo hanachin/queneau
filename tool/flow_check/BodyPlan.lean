@@ -155,12 +155,17 @@ def tables (r : Links) : List Handler → List Handler → Bool
       r x.stop y.stop && r x.cont y.cont && tables r xs ys
   | _,_ => false
 
+-- Type, parameter flags, parameter size, leading/optional/post counts
+-- and block position all precede the source identity in IBF metadata.
+def signature (b : Body) := (b.frame.metadata.extract 0 7,b.frame.locals.size)
+
 def frameCheck (a b : Body) (plan : Plan) : Bool :=
   let r := link plan
   let xs := entries a
   let ys := entries b
   r 0 0 && a.frame.optional.size % 8 == 0 && b.frame.optional.size % 8 == 0 &&
     xs.length == ys.length && (xs.zip ys).all (fun pair => r pair.1 pair.2) &&
+    decide (signature a = signature b) &&
     match table a.frame.handlers.toList, table b.frame.handlers.toList with
     | some l,some k => tables r l k
     | _,_ => false
@@ -169,6 +174,11 @@ theorem inputs {a b : Body} {plan : Plan} (ok : frameCheck a b plan) :
     link plan 0 0 ∧ (entries a).length = (entries b).length ∧
       ∀ xy ∈ (entries a).zip (entries b), link plan xy.1 xy.2 := by
   simp only [frameCheck,Bool.and_eq_true,beq_iff_eq,List.all_eq_true] at ok
-  exact ⟨ok.1.1.1.1.1,ok.1.1.2,ok.1.2⟩
+  exact ⟨ok.1.1.1.1.1.1,ok.1.1.1.2,ok.1.1.2⟩
+
+theorem same_signature {a b : Body} {plan : Plan} (ok : frameCheck a b plan) :
+    signature a = signature b := by
+  simp only [frameCheck,Bool.and_eq_true,decide_eq_true_eq] at ok
+  exact ok.1.2
 
 end Site.Exec

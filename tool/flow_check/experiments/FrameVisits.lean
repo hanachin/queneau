@@ -34,7 +34,8 @@ def visit (args : List String) (a : Image) (maps : Maps) (host : Host H)
     (x : Process H) : Bool :=
   match x.top.place with
   | .pc pc s => (maps x.index).all fun row =>
-    row.x != pc || (discharge args a.pool (host.vm x.index) s x.top.history row.part).isSome
+    row.x != pc || ((discharge args a.pool (host.vm x.index) s x.top.history row.part).isSome &&
+      localOnly (host.router.allow a.pool x.index) row.part)
   | _ => true
 
 def complete : Process H → Bool
@@ -80,9 +81,9 @@ theorem conditions {n : Nat} {x : Process H} (ok : check args a maps host n x) :
   rw [eq] at h
   simp only [visit,List.all_eq_true] at h
   have used := h _ member
-  simp only [here,bne_self_eq_false,Bool.false_or,Option.isSome_iff_exists] at used
-  obtain ⟨proof,_⟩ := used
-  exact proof.down
+  simp only [here,bne_self_eq_false,Bool.false_or,Bool.and_eq_true,Option.isSome_iff_exists] at used
+  obtain ⟨⟨proof,_⟩,pass⟩ := used
+  exact ⟨proof.down,pass⟩
 
 -- The trace checker uses only the pre-edit run. The second execution
 -- is a consequence of the proof. The independent MRI probe still tests

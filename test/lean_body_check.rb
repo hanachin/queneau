@@ -42,6 +42,26 @@ class LeanBodyTest < RepoTest
     end
   end
 
+  def test_calls_across_changed_methods_and_rescue
+    project({ 'calls.rb' => FrameFixtures::CALLS }) do
+      batch = Queneau::Inspector.new([COP]).propose('calls.rb', FrameFixtures::CALLS, COP)
+      assert_equal 10, batch.pending
+      assert_equal FrameFixtures::EDITED_CALLS, batch.text
+      File.write('calls.rb', batch.text)
+      git('commit', '-qam', 'recursive predicates')
+      laws = [NUMBER, 'number:n', 'number:depth']
+      report = SiteInventory.new(Dir.pwd, laws.join(',')).run.fetch(:files).fetch('calls.rb')
+      assert_equal 'Site.Exec.Stack.binary', report.fetch(:conditional)
+      bodies = report.fetch(:bodies)
+      assert_equal 5, bodies.size
+      expected = { 'check' => 5, 'drive' => 2, 'rescue in check' => 2, 'ensure in check' => 1, 'rescue in drive' => 1 }
+      assert_equal(expected, bodies.to_h { |row| [row.fetch(:label), row.fetch(:on_each_visit).size] })
+      verify = ["--lean=#{SiteInventory::CHECKER}", '--verify=all', 'HEAD^..HEAD', '-j1']
+      assert_equal 'verified', cli("--assume=#{laws.join(',')}", *verify).first.fetch(:event)
+      assert_includes cli("--assume=#{laws.take(2).join(',')}", *verify, exit_code: 2), 'verification failed'
+    end
+  end
+
   def test_branch_destination_handler_and_effect_changes_are_held
     edited = FrameFixtures::AFTER
     controls = [edited.sub('if n.positive?', 'unless n.positive?'),

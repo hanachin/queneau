@@ -71,60 +71,44 @@ theorem Progress.one {x y : Cursor H}
     (eq : Aligned r (tick p rt a x) (tick p rt b y)) :
     Progress p rt a b r x y := ⟨1,1,Nat.one_pos,Nat.one_pos,eq⟩
 
--- Reuse a word-PC proof inside a larger machine. Stop before a trap
--- or return. These steps must be performed by the enclosing machine,
--- which may push a real child frame instead of invoking a callback.
-def segment (p : Pool) (rt : Services H) (a : Body) : Nat → Cursor H → Cursor H
-  | 0, c => c
-  | n+1, ⟨.pc pc s,log⟩ => segment p rt a n (tick p rt a ⟨.pc pc s,log⟩)
-  | _+1, c => c
+-- A path lists exactly the instructions stepped before handing control
+-- back to the embedding machine. It cannot silently run a handler or
+-- pass through a call delegated to another ISeq.
+inductive Path (p : Pool) (rt : Services H) (a : Body) (allow : Label → Bool) :
+    Nat → Cursor H → Cursor H → Prop where
+  | nil {x} : Path p rt a allow 0 x x
+  | cons {i s log n v op} :
+      fetch a i = some op → allow op.label →
+      Path p rt a allow n (tick p rt a ⟨.pc i s,log⟩) v →
+      Path p rt a allow (n+1) ⟨.pc i s,log⟩ v
 
-variable {T : Type} {move : T → T}
+variable {T : Type} {move : T → T} {allow : Label → Bool}
 
-def Embeds (p : Pool) (rt : Services H) (a : Body) (move : T → T) (embed : Cursor H → T) :=
-  ∀ i s log, move (embed ⟨.pc i s,log⟩) = embed (tick p rt a ⟨.pc i s,log⟩)
+def Embeds (p : Pool) (rt : Services H) (a : Body) (allow : Label → Bool)
+    (move : T → T) (embed : Cursor H → T) :=
+  ∀ i s log op, fetch a i = some op → allow op.label →
+    move (embed ⟨.pc i s,log⟩) = embed (tick p rt a ⟨.pc i s,log⟩)
 
-private theorem embed_some {embed : Cursor H → T} (step : Embeds p rt a move embed)
-    (n : Nat) (c : Cursor H) :
-    ∃ k, walk move k (embed c) = embed (segment p rt a n c) := by
-  induction n generalizing c with
-  | zero => exact ⟨0,rfl⟩
-  | succ n ih =>
-    obtain ⟨place,log⟩ := c
-    cases place with
-    | pc i s =>
-      obtain ⟨k,h⟩ := ih (tick p rt a ⟨.pc i s,log⟩)
-      exact ⟨k+1,by rw [walk,step,segment,h]⟩
-    | _ => exact ⟨0,rfl⟩
+theorem Path.embed {embed : Cursor H → T} {n : Nat} {u v : Cursor H}
+    (h : Path p rt a allow n u v) (step : Embeds p rt a allow move embed) :
+    walk move n (embed u) = embed v := by
+  induction h with
+  | nil => rfl
+  | cons found ok _ ih => rw [walk,step _ _ _ _ found ok,ih]
 
-theorem embed_progress {embed : Cursor H → T} (step : Embeds p rt a move embed)
-    {n : Nat} (pos : 0 < n) (i : Nat) (s : State H) (log : History) :
-    ∃ k, 0 < k ∧ walk move k (embed ⟨.pc i s,log⟩) = embed (segment p rt a n ⟨.pc i s,log⟩) := by
-  cases n with
-  | zero => contradiction
-  | succ n =>
-    obtain ⟨k,h⟩ := embed_some step n (tick p rt a ⟨.pc i s,log⟩)
-    exact ⟨k+1,Nat.succ_pos _,by rw [walk,step,segment,h]⟩
+theorem Path.execute {n : Nat} {u v : Cursor H} (h : Path p rt a allow n u v) :
+    atTime p rt a n u = v :=
+  h.embed (show Embeds p rt a allow (tick p rt a) id from fun _ _ _ _ _ _ => rfl)
 
-def Hop (p : Pool) (rt : Services H) (a b : Body) (r : Links) (x y : Nat) (s : State H) (log : History) :=
-  ∃ n m, 0 < n ∧ 0 < m ∧ Aligned r (segment p rt a n ⟨.pc x s,log⟩)
-    (segment p rt b m ⟨.pc y s,log⟩)
-
-theorem Hop.one {i j : Nat} {s : State H} {log : History}
-    (eq : Aligned r (tick p rt a ⟨.pc i s,log⟩) (tick p rt b ⟨.pc j s,log⟩)) :
-    Hop p rt a b r i j s log := ⟨1,1,Nat.one_pos,Nat.one_pos,eq⟩
+def Hop (p : Pool) (rt : Services H) (a b : Body) (r : Links)
+    (allow : Label → Bool) (x y : Nat) (s : State H) (log : History) :=
+  ∃ n m u v, 0 < n ∧ 0 < m ∧ Path p rt a allow n ⟨.pc x s,log⟩ u ∧
+    Path p rt b allow m ⟨.pc y s,log⟩ v ∧ Aligned r u v
 
 theorem Hop.progress {i j : Nat} {s : State H} {log : History}
-    (h : Hop p rt a b r i j s log) : Progress p rt a b r ⟨.pc i s,log⟩ ⟨.pc j s,log⟩ := by
-  obtain ⟨n,m,hn,hm,aligned⟩ := h
-  obtain ⟨u,hu,left⟩ := embed_progress (show Embeds p rt a (tick p rt a) id from fun _ _ _ => rfl) hn i s log
-  obtain ⟨v,hv,right⟩ := embed_progress (show Embeds p rt b (tick p rt b) id from fun _ _ _ => rfl) hm j s log
-  simp only [id_eq] at left right
-  refine ⟨u,v,hu,hv,?_⟩
-  unfold atTime
-  rw [left,right]
-  exact aligned
-
+    (h : Hop p rt a b r allow i j s log) : Progress p rt a b r ⟨.pc i s,log⟩ ⟨.pc j s,log⟩ := by
+  obtain ⟨n,m,_,_,hn,hm,left,right,aligned⟩ := h
+  exact ⟨n,m,hn,hm,by rw [left.execute,right.execute]; exact aligned⟩
 
 def Cofinal (p : Pool) (rt : Services H) (a b : Body) (r : Links) (x y : Cursor H) :=
   Sync (tick p rt a) (tick p rt b) (Aligned r) x y

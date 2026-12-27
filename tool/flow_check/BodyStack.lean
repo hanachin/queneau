@@ -1,4 +1,4 @@
-import BodyImage
+import BodyCalls
 
 /-! An explicit stack of active ISeqs. Rescue and ensure use the
     one-based child reference in the original exception table. The
@@ -17,12 +17,14 @@ structure Host (H : Type) where
   pop : Nat → Value → State H → Except (Value × State H) (Result H)
   capture : Nat → Nat → Value → State H → H
   restore : Nat → Nat → Value → State H → State H → Array Value × H
+  router : Router H := {}
 
 structure Saved (H : Type) where
   index : Nat
   pc : Nat
   reserved : Bool
-  token : Value
+  -- Only handlers carry an exception token and capture their parent.
+  token : Option Value
   state : State H
 
 structure Process (H : Type) where
@@ -48,24 +50,42 @@ def enter (image : Image) (host : Host H) (i : Nat) (rest : List (Saved H))
       let j := h.child-1
       let saved := {s with stack := base}
       let arg : State H := ⟨[],#[v],s.self,host.capture i j v saved⟩
-      ⟨j,⟨i,h.cont,decide (s.stack.length < h.sp),v,saved⟩ :: rest,⟨.pc 0 arg,log'⟩⟩
+      ⟨j,⟨i,h.cont,decide (s.stack.length < h.sp),some v,saved⟩ :: rest,⟨.pc 0 arg,log'⟩⟩
   else
     ⟨i,rest,handle (service host i) (atIndex image i) h v s log⟩
 
 def back (image : Image) (host : Host H) (i : Nat) (saved : Saved H)
     (r : Result H) (log : History) : Cursor H :=
-  let restore := fun t =>
-    let (locals,world) := host.restore saved.index i saved.token saved.state t
-    {saved.state with locals,world}
+  let restore := fun (t : State H) =>
+    match saved.token with
+    | none => {saved.state with world := t.world}
+    | some token =>
+      let (locals,world) := host.restore saved.index i token saved.state t
+      {saved.state with locals,world}
   match r with
   | .returned v t =>
     if saved.reserved then ⟨.done .invalid,log⟩ else ⟨.pc saved.pc (put (restore t) v),log⟩
   | .raised v t => ⟨.trap (active (atIndex image saved.index) saved.pc) v (restore t),log⟩
   | .invalid => ⟨.done .invalid,log⟩
 
+def invoke (image : Image) (host : Host H) (i : Nat) (rest : List (Saved H))
+    (op : Op) (s : State H) (log : History) : Process H :=
+  match prepare host.router image.pool (signatures image) i op.label s with
+  | none => ⟨i,rest,⟨.done .invalid,log⟩⟩
+  | some q =>
+    match (entries (atIndex image q.target))[q.ordinal]? with
+    | none => ⟨i,rest,⟨.done .invalid,log⟩⟩
+    | some pc =>
+      ⟨q.target,⟨i,nextPC op,false,none,q.caller⟩ :: rest,⟨.pc pc q.callee,q.event :: log⟩⟩
+
 def advance (image : Image) (host : Host H) : Process H → Process H
   | ⟨i,rest,⟨.pc x s,log⟩⟩ =>
-    ⟨i,rest,tick image.pool (service host i) (atIndex image i) ⟨.pc x s,log⟩⟩
+    match fetch (atIndex image i) x with
+    | none => ⟨i,rest,⟨.done .invalid,log⟩⟩
+    | some op =>
+      if host.router.allow image.pool i op.label then
+        ⟨i,rest,tick image.pool (service host i) (atIndex image i) ⟨.pc x s,log⟩⟩
+      else invoke image host i rest op s log
   | ⟨i,rest,⟨.trap rows v s,log⟩⟩ =>
     match rows.find? (catches (host.reason i v s)) with
     | none =>
@@ -83,7 +103,8 @@ def run (image : Image) (host : Host H) := walk (advance image host)
 def Conditions (args : List String) (image : Image) (maps : Maps) (host : Host H)
     (initial : Process H) :=
   ∀ n i rest pc s log, run image host n initial = ⟨i,rest,⟨.pc pc s,log⟩⟩ →
-    ∀ t ∈ maps i, t.x = pc → Need args image.pool (host.vm i) s log t.part
+    ∀ t ∈ maps i, t.x = pc → Need args image.pool (host.vm i) s log t.part ∧
+      localOnly (host.router.allow image.pool i) t.part
 
 inductive Pending (maps : Maps) : List (Saved H) → List (Saved H) → Prop where
   | nil : Pending maps [] []
@@ -122,7 +143,7 @@ private theorem enter_pair (linked : LinkedImage m args a b maps) (host : Host H
     exact ⟨rest,handle_same (linked.bodies i).closed row _ v s log⟩
 
 private theorem resume_pair (linked : LinkedImage m args a b maps) (host : Host H)
-    {i j x y : Nat} {gap : Bool} {s : State H} {v : Value} (pc : links (maps j) x y)
+    {i j x y : Nat} {gap : Bool} {s : State H} {v : Option Value} (pc : links (maps j) x y)
     (out : Result H) (log : History) :
     Aligned (links (maps j)) (back a host i ⟨j,x,gap,v,s⟩ out log) (back b host i ⟨j,y,gap,v,s⟩ out log) := by
   cases out with
@@ -130,9 +151,28 @@ private theorem resume_pair (linked : LinkedImage m args a b maps) (host : Host 
   | raised => exact .trap ((linked.bodies j).closed x y pc)
   | invalid => exact .done
 
+private theorem invoke_pair (linked : LinkedImage m args a b maps) (host : Host H)
+    {i : Nat} {l r : List (Saved H)} {x y : Op} (rest : Pending maps l r)
+    (same : x.label = y.label) (next : links (maps i) (nextPC x) (nextPC y))
+    (s : State H) (log : History) :
+    Together maps (invoke a host i l x s log) (invoke b host i r y s log) := by
+  simp only [invoke,same,prepare_same linked]
+  cases prepare host.router b.pool (signatures b) i y.label s with
+  | none => exact ⟨rest,.done⟩
+  | some q =>
+    simp only
+    have entries := entry_at linked q.target q.ordinal
+    generalize (Exec.entries (atIndex a q.target))[q.ordinal]? = left at *
+    generalize (Exec.entries (atIndex b q.target))[q.ordinal]? = right at *
+    cases entries with
+    | none => exact ⟨rest,.done⟩
+    | some pc => exact ⟨.cons next rest,.pc pc⟩
+
 private theorem embeds (a : Image) (host : Host H) (i : Nat) (rest : List (Saved H)) :
-    Embeds a.pool (service host i) (atIndex a i) (advance a host) (Process.mk i rest) :=
-  fun _ _ _ => by simp only [advance]
+    Embeds a.pool (service host i) (atIndex a i) (host.router.allow a.pool i)
+      (advance a host) (Process.mk i rest) := by
+  intro pc s log op here yes
+  simp only [advance,here,yes,if_true]
 
 theorem simulation (linked : LinkedImage m args a b maps)
     {host : Host H} {x y : Process H} (entry : Together maps x y)
@@ -144,13 +184,25 @@ theorem simulation (linked : LinkedImage m args a b maps)
   cases top with
   | @pc j k s log entryPC =>
     have conditions := need n i l j s log reach
-    have hop := (linked.bodies i).hop (rt := service host i) entryPC conditions
-    obtain ⟨steps,steps',forward,forward',aligned⟩ := hop
-    obtain ⟨n,hn,left⟩ := embed_progress (embeds a host i l) forward j s log
-    obtain ⟨m,hm,right⟩ := embed_progress (embeds b host i r) forward' k s log
-    refine ⟨n,m,hn,hm,?_⟩
-    rw [left,right,← linked.pool]
-    exact ⟨rest,aligned⟩
+    have step := (linked.bodies i).transit (rt := service host i) entryPC conditions
+    cases step with
+    | missing hx hy =>
+      refine ⟨1,1,Nat.one_pos,Nat.one_pos,?_⟩
+      simp only [walk,advance,hx,hy]
+      exact ⟨rest,.done⟩
+    | @shared x y hx hy same targets cont =>
+      refine ⟨1,1,Nat.one_pos,Nat.one_pos,?_⟩
+      simp only [walk,advance,hx,hy,same,← linked.pool]
+      split
+      · exact ⟨rest,common a.pool (service host i) (linked.bodies i).closed hx hy same targets cont s log⟩
+      · exact invoke_pair linked host rest same cont s log
+    | localSteps hop =>
+      obtain ⟨n,m,_,_,hn,hm,left,right,aligned⟩ := hop
+      refine ⟨n,m,hn,hm,?_⟩
+      rw [left.embed (embeds a host i l)]
+      rw [linked.pool] at right
+      rw [right.embed (embeds b host i r)]
+      exact ⟨rest,aligned⟩
   | @trap ls rs v s log rows =>
     refine ⟨1,1,Nat.one_pos,Nat.one_pos,?_⟩
     simp only [walk,advance]
@@ -175,7 +227,12 @@ private theorem more {a : Image} {host : Host H} (x : Process H) :
   cases place with
   | pc pc s =>
     simp only [advance]
-    exact Exec.more (p := a.pool) (rt := service host i) (a := atIndex a i) ⟨.pc pc s,log⟩
+    split
+    · exact List.suffix_rfl
+    split
+    · exact Exec.more (p := a.pool) (rt := service host i) (a := atIndex a i) ⟨.pc pc s,log⟩
+    · simp only [invoke]
+      repeat' first | split | exact List.suffix_cons _ _ | exact List.suffix_rfl
   | done out =>
     cases rest <;> cases out <;> simp only [advance,back] <;>
       repeat' first | split | exact List.suffix_rfl
