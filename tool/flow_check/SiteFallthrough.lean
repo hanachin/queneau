@@ -53,7 +53,7 @@ def Change.permitted (c : Change) (m : Nat) (args : List String) (p : Pool) :=
     (if c.conversion then args.contains "string-conversion" && StringConversion.conversion p c.call
      else decide ((c.name,c.given) ∈ args.filterMap ReturnLaw.parse)) &&
     ReturnLaw.matchesCall p c.name c.call && passes c.given c.left && passes c.given c.right &&
-    decide (c.left ≠ c.right)
+    decide (c.left ≠ [] ∨ c.right ≠ [])
 
 structure Edit where
   start : Nat
@@ -67,12 +67,26 @@ def Edit.check (e : Edit) (m : Nat) (args : List String) (p : Pool) (a b : Body)
 def Edit.left (e : Edit) (a : Body) := collapse a e.start (e.start+e.change.old.length) .fallthrough
 def Edit.right (e : Edit) (b : Body) := collapse b e.start (e.start+e.change.new.length) .fallthrough
 
+-- In a chain, inserting a later guard can redirect an earlier one.
+-- First consume label changes so the address maps on the two sides
+-- agree. Only then consider a retained test with different targets.
+-- The checker must still prove that neither target is taken.
+def redirected (a b : Body) (i : Nat) : Option Nat := do
+  guard (i == a.code.size && i == b.code.size)
+  let k ← (Array.range i).find? fun k =>
+    (a.code[k]?.bind Op.dest) != (b.code[k]?.bind Op.dest)
+  guard (2 ≤ k && decide ((← a.code[k-1]?).label = plain "dup"))
+  guard (["branchunless","branchnil"].contains (← a.code[k]?).label.opcode)
+  return k-1
+
 def search (m : Nat) (args : List String) (p : Pool) (a b : Body) (i : Nat) : Option Edit := do
+  let target := redirected a b i
+  let i := target.getD i
   guard (0 < i)
   let l := (← a.code[i-1]?).label
   let left := scan a i
   let right := scan b i
-  guard (left ≠ right)
+  guard (left != right || target.isSome)
   if m != Guard.conversionMode then
     if let some (name,r) := (args.filterMap ReturnLaw.parse).find? (fun (name,r) =>
         ReturnLaw.matchesCall p name l && passes r left && passes r right) then

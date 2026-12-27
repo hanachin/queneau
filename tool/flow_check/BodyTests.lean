@@ -971,6 +971,17 @@ private def endpoints (a : Nat := 0) (b : Nat := 0) (exclude : Nat := 0) :=
 private def invoke (flags n block : Nat) : Label :=
   ⟨"send",0,[.call (atoms.size+1) flags n [],.word block]⟩
 
+#guard ReturnLaw.matchesCall pool "n/0/blockarg" (invoke 2 0 0)
+#guard ReturnLaw.matchesCall pool "n/1/blockarg" (invoke 6 1 0)
+#guard !ReturnLaw.matchesCall pool "n/0/blockarg" (invoke 2 0 1)
+#guard !ReturnLaw.matchesCall pool "n/0/blockarg" (invoke 0 0 1)
+#guard !ReturnLaw.matchesCall pool "n/0/block" (invoke 2 0 0)
+#guard !ReturnLaw.matchesCall pool "n" (invoke 2 0 0)
+#guard !ReturnLaw.matchesCall pool "n/1" (invoke 6 1 0)
+#guard !ReturnLaw.matchesCall pool "n/1/blockarg" (invoke 7 1 0)
+#guard !ReturnLaw.matchesCall pool "n/1/blockarg" (invoke 2 0 0)
+#guard !ReturnLaw.matchesCall #[symbol "n/0/blockarg"] "n/0/blockarg" ⟨"send",0,[.call 1 16 0 [],.word 0]⟩
+#guard (Reads.positional pool (invoke 2 0 0)).isNone
 #guard ReturnLaw.matchesCall pool "n" (invoke 28 0 0)
 #guard ReturnLaw.matchesCall pool "n/2" (invoke 20 2 0)
 #guard ReturnLaw.matchesCall pool "n/0/block" (invoke 4 0 2)
@@ -983,6 +994,55 @@ private def invoke (flags n block : Nat) : Label :=
 #guard !ReturnLaw.matchesCall pool "n/1/block" (invoke 1 1 2)
 #guard !ReturnLaw.matchesCall #[symbol "n/2"] "n/2" ⟨"send",0,[.call 1 16 0 [],.word 0]⟩
 #guard !ReturnLaw.matchesCall pool "n/2" ⟨"send",0,[.call (atoms.size+1) 16 2 [0],.word 0]⟩
+
+namespace Redirected
+
+-- Removing the second dup/branchnil changes the address of the first
+-- nil edge. Each skipped target requires its own normal return.
+private def first := invoke 28 0 0
+private def second : Label := ⟨"send",0,[.call (atoms.size+2) 16 0 [],.word 0]⟩
+private def headOps : Array Op := #[
+  ⟨plain "putself",0,none⟩,⟨first,1,none⟩,⟨plain "dup",4,none⟩,
+  ⟨plain "branchnil",5,some 10⟩,⟨second,7,none⟩]
+private def base : Body :=
+  ⟨#[],{frame 0 0 0 with optional := .empty,handlers := #[],locals := #[]},headOps ++
+    #[⟨send "to_s" 0,10,none⟩,⟨plain "leave",13,none⟩],14⟩
+private def extra : Body :=
+  {base with size := 17,code := headOps.setIfInBounds 3 ⟨plain "branchnil",5,some 16⟩ ++ #[
+    ⟨plain "dup",10,none⟩,⟨plain "branchnil",11,some 16⟩,
+    ⟨send "to_s" 0,13,none⟩,⟨plain "leave",16,none⟩]}
+private def laws := ["non-nil:n","non-nil:condition"]
+private def route (left right : Body) :=
+  ((Site.pair Fallthrough.mode laws pool left right).bind fun c =>
+    schedule left right c.hints).getD []
+private def proofPlan := route base extra
+private def ok (body := extra) (args := laws) :=
+  Exec.validate Fallthrough.mode args pool base body proofPlan
+private def alter (i : Nat) (v : Op) :=
+  {extra with code := extra.code.setIfInBounds i v}
+
+#guard ok extra
+#guard Exec.validate Fallthrough.mode laws pool extra base (route extra base)
+#guard !ok extra ["non-nil:n"]
+#guard !ok extra ["non-nil:condition"]
+#guard !ok extra ["non-false:n","non-nil:condition"]
+#guard !ok (alter 1 ⟨second,1,none⟩)
+#guard !ok (alter 3 ⟨plain "branchunless",5,some 16⟩)
+#guard !ok (alter 3 ⟨plain "branchnil",5,none⟩)
+#guard !ok (alter 4 ⟨first,7,none⟩)
+#guard !ok (alter 5 ⟨plain "nop",10,none⟩)
+#guard !ok (alter 6 ⟨plain "branchif",11,some 16⟩)
+#guard !ok (alter 7 ⟨second,13,none⟩)
+#guard !ok {extra with frame := {extra.frame with optional := optional 4}}
+#guard !ok {extra with frame := {extra.frame with handlers := #[1,3,0,11,16,0]}}
+-- A changed destination can also be the only difference. Evidence
+-- from the second call cannot justify this edge.
+private def moved :=
+  {base with code := base.code.setIfInBounds 3 ⟨plain "branchnil",5,some 13⟩}
+#guard Exec.validate Fallthrough.mode ["non-nil:n"] pool base moved (route base moved)
+#guard !Exec.validate Fallthrough.mode ["non-nil:condition"] pool base moved (route base moved)
+
+end Redirected
 
 private def nestedBlock (parent : Nat) : Body :=
   {a with frame := {a.frame with metadata :=

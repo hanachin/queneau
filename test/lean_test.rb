@@ -73,7 +73,8 @@ class LeanTest < RepoTest
   end
 
   def test_qualified_returns_distinguish_positional_arguments_and_literal_blocks
-    entries = %w[non-nil:read/1 truthy:[]/2 non-false:visit/0/block non-nil:fetch/10/block]
+    entries = %w[non-nil:read/1 truthy:[]/2 non-false:visit/0/block non-nil:fetch/10/block
+                 non-nil:+/1 non-false://1 truthy:[]=/2 non-nil:fetch/1/blockarg truthy:apply/0/blockarg]
     assert_equal entries, Queneau::Lean::Assumptions.parse(entries.join(','))
     assert_equal [32], Queneau::Lean::Assumptions.modes(entries)
     reads = %w[pure:[]/1 pure:fetch/2 pure:match?/1]
@@ -81,7 +82,9 @@ class LeanTest < RepoTest
     assert_equal [262_144], Queneau::Lean::Assumptions.modes(reads)
     %w[non-nil:a/0 non-nil:a/00/block truthy:foo/01 non-false:foo/block truthy:foo/1/block/1
        non-nil:@arg/1 non-nil:local:arg/0/block non-nil:foo/-1 pure:read/0/block pure:read/1/block
-       pure:@x/1 pure:fetch/0 pure:[] pure:[]/01 unobserved-repeat:fetch/1].each do |arg|
+       pure:@x/1 pure:fetch/0 pure:[] pure:[]/01 unobserved-repeat:fetch/1 pure:read/0/blockarg
+       non-nil:read/blockarg non-nil:read/1/blockarg/block non-nil:read/0/block/arg truthy:+ non-false:+++*/1
+       non-nil:read/01/blockarg non-nil:read/-1/blockarg pure:+/1].each do |arg|
       assert_raises(Queneau::Error) { Queneau::Lean::Assumptions.parse(arg) }
     end
   end

@@ -453,8 +453,13 @@ def certify (mode : Nat) (args : List String) (p : Pool) (a b : Body) :
     Option (Certificate (Corresponds mode args p 0 a b)) :=
   collect mode args p (a.code.size+b.code.size+1) 0 [] 0 a b id
 
+-- Destination changes count only as a reason to start the search.
+-- A claimed unreachable edge is rechecked against its actual producer.
+def differs (a b : Body) : Bool :=
+  decide (labels a ≠ labels b) || a.code.map Op.dest != b.code.map Op.dest
+
 def Related (mode : Nat) (args : List String) (p : Pool) (a b : Body) :=
-  a = b ∨ (labels a ≠ labels b ∧ Corresponds mode args p 0 a b)
+  a = b ∨ (differs a b ∧ Corresponds mode args p 0 a b)
 
 def Evidence (mode : Nat) (args : List String) (a b : Image) : Prop :=
   a.pool = b.pool ∧ a.bodies.size = b.bodies.size ∧ a.bodies ≠ b.bodies ∧
@@ -464,7 +469,7 @@ def Evidence (mode : Nat) (args : List String) (a b : Image) : Prop :=
 def pair (mode : Nat) (args : List String) (p : Pool) (x y : Body) :
     Option (Certificate (Related mode args p x y)) := do
   if eq : x = y then return ⟨0,[],.inl eq⟩
-  if diff : labels x ≠ labels y then
+  if diff : differs x y then
     let proof ← certify mode args p x y
     return ⟨proof.used,proof.hints,.inr ⟨diff,proof.proof⟩⟩
   else none

@@ -115,6 +115,8 @@ mkdir "$out/enabled"
 )
 ```
 
+[連続する `&.` の測定](../../doc/spec-entries.ja.md#連続する--の測定)では、`entry_report.rb` に渡す `"$laws"` を `"$laws,$(paste -sd, "$tool/navigation-assumptions.txt")"` に置き換えました。
+
 `trials` は空集合を除く部分集合を試した結果です。空集合の結果は最初の比較で得ています。指定自体が無効な組は `invalid` で区別します。宣言が 9 個以上なら全指定と一つずつ外した場合に限り、`exhaustive` が偽になります。`smaller` には採用できた真部分集合を記録します。別に `truthy` を `non-nil` または `non-false` に、`pure` を `unobserved-repeat` に、`utf8` を `string` に一つずつ置き換え、採用できた指定を `alternatives` に記録します。考え得るすべての宣言から最小の組を探す検査ではありません。
 
 [本体と拡張での測定結果](../../doc/spec-entries.ja.md)には、前提を変えた場合と、同じ組に複数の証明がある場合を記録しています。

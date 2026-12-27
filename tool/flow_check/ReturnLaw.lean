@@ -1,8 +1,8 @@
 import CallContracts
 
 /-! An explicit postcondition on the normal return of a retained
-    call. The method, number of positional arguments and presence
-    of a literal block must agree with the declaration. -/
+    call. The method, number of positional arguments
+    and block form must agree with the declaration. -/
 namespace ReturnLaw
 open Flow Flow.Machine Contracts
 
@@ -17,20 +17,32 @@ def simple (flags n block : Nat) : Bool :=
   else if n != 0 then [16,20].contains flags
   else [16,20,28].contains flags
 
-def target (p : Pool) (i flags n block : Nat) : Option String := do
-  guard (simple flags n block)
+def method (p : Pool) (i : Nat) : Option String := do
   let lit ← p[i]?
   guard (lit.tag == 84 && lit.fields == #[2,1])
   let name ← String.fromUTF8? lit.bytes
-  guard (!name.isEmpty && !name.contains '/' && !name.contains ':')
-  return key name n block
+  guard (!name.isEmpty && (!name.contains '/' || name == "/") && !name.contains ':')
+  return name
+
+def target (p : Pool) (i flags n block : Nat) : Option String := do
+  guard (simple flags n block)
+  return key (← method p i) n block
+
+-- VM_CALL_ARGS_BLOCKARG passes an extra stack value (possibly nil).
+-- It cannot authorize a repeated read or a literal child ISeq. Retain
+-- the exact send and all evaluation of the block argument on both sides.
+def retained (p : Pool) (i flags n block : Nat) : Option String := do
+  if flags == 2 || flags == 6 then
+    guard (block == 0)
+    return (← method p i) ++ "/" ++ toString n ++ "/blockarg"
+  target p i flags n block
 
 def matchesCall (p : Pool) (name : String) (op : Label) : Bool :=
   match op with
   | ⟨"opt_send_without_block",_,[.call (i+1) f n []]⟩ =>
     decide (target p i f n 0 = some name)
   | ⟨"send",_,[.call (i+1) f n [],.word block]⟩ =>
-    decide (target p i f n block = some name)
+    decide (retained p i f n block = some name)
   | _ => false
 
 -- The child reference uses a one-based index in IBF.

@@ -281,6 +281,7 @@ queneau --assume=string-concatenation,utf8:path --diff
 | `non-false:lstat!` | 引数なしの `lstat!` は `nil` を返すことがあっても `false` は返さない | `s = lstat!` の後の `s && s.file?` → `s&.file?` |
 | [`non-nil:fetch/1`](doc/repeated-reads.ja.md#引数とブロックを区別する) | 位置引数が一つでブロックのない `fetch` は `nil` を返さない | `x.fetch(k)&.run` → `x.fetch(k).run` |
 | [`non-nil:one/0/block`](doc/repeated-reads.ja.md#引数とブロックを区別する) | 位置引数がなくブロックを直接渡した `one` は `nil` を返さない | `x.one { work }&.run` → `x.one { work }.run` |
+| [`non-nil:one/0/blockarg`](doc/repeated-reads.ja.md#先にある分岐の飛び先が変わる場合) | 位置引数がなく `&` で引数を渡した `one` は `&nil` の場合も `nil` を返さない | `x.one(&callback)&.run` → `x.one(&callback).run` |
 | `sync-yield:map,yield-non-false:map:x` | `map` は同期的にブロックを呼び、引数 `x` は毎回 `false` 以外 | `x && x.foo` → `x&.foo` |
 | `sync-yield:map,yield-truthy:map:x` | 同じ呼び出し方で、`x` は毎回 `nil` でも `false` でもない | `x.foo if x` → `x&.foo` |
 | [`integer-order:mon`](doc/integer-order.ja.md) | `mon` は整数で、整数リテラルとの比較が通常の整数の順序に従う | `12 < mon` → `mon > 12` |

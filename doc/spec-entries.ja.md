@@ -92,6 +92,10 @@ laws="$(paste -sd, "$tool/spec-assumptions.txt"),pure:baz,non-false:baz,non-nil:
 
 同じ採用でも最初に使う証明が変わります。`Lint/RedundantTypeConversion` の 343 組のうち 31 組は、型の宣言だけの測定では `Typed.binary` の範囲に入り、今回は `string-conversion` だけで通りました。宣言が実際のコードに合うかは別の問題です。[同名の定数が別のクラスを指す例](safe-autocorrection.ja.md#定数の参照先と戻り値の型)では、誤った宣言で結果の変わる修正を通せます。
 
+## 連続する `&.` の測定
+
+さらに[戻り値に関する 14 個の宣言](../tool/cop_audit/navigation-assumptions.txt)を加えた場合は、`-a` が 6,885 組中 3,838 組、`-A` が 10,231 組中 **4,427 組**になりました。95 個で採用した組は残り、[`Lint/SafeNavigationChain` の 66 組](repeated-reads.ja.md#先にある分岐の飛び先が変わる場合)が加わりました。前提なしから増えた 927 組のすべてで全入口の条件が取れ、抽出した宣言だけで再検査と候補選択を再現できました。
+
 ## 別の前提で通る場合
 
 | 一つだけ変更した指定 | RuboCop 本体の採用が維持された組 |

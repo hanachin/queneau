@@ -281,6 +281,7 @@ queneau --assume=string-concatenation,utf8:path --diff
 | `non-false:lstat!` | A zero-argument call to `lstat!` may return `nil` but never `false` | After `s = lstat!`, `s && s.file?` → `s&.file?` |
 | [`non-nil:fetch/1`](doc/repeated-reads.ja.md#引数とブロックを区別する) | A call to `fetch` with one positional argument and no block never returns `nil` | `x.fetch(k)&.run` → `x.fetch(k).run` |
 | [`non-nil:one/0/block`](doc/repeated-reads.ja.md#引数とブロックを区別する) | A call to `one` with a literal block and no positional arguments never returns `nil` | `x.one { work }&.run` → `x.one { work }.run` |
+| [`non-nil:one/0/blockarg`](doc/repeated-reads.ja.md#先にある分岐の飛び先が変わる場合) | A call to `one` with an explicit `&` argument, including `&nil`, and no positional arguments never returns `nil` | `x.one(&callback)&.run` → `x.one(&callback).run` |
 | `sync-yield:map,yield-non-false:map:x` | `map` yields synchronously and the block argument `x` is never `false` | `x && x.foo` → `x&.foo` |
 | `sync-yield:map,yield-truthy:map:x` | `map` yields synchronously and `x` is neither `nil` nor `false` | `x.foo if x` → `x&.foo` |
 | [`integer-order:mon`](doc/integer-order.ja.md) | `mon` is an integer and comparisons with an integer literal follow ordinary integer ordering | `12 < mon` → `mon > 12` |

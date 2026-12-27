@@ -21,7 +21,8 @@ module Queneau
                    'utf8' => 'string-concatenation', 'string' => 'string-concatenation' }.freeze
       METHOD = /[a-zA-Z_]\w*[!?]?/
       POSITIONAL = %r{(?:#{METHOD}|\[\])/[1-9]\d*}
-      CALL = %r{(?:#{METHOD}|#{POSITIONAL}(?:/block)?|(?:#{METHOD}|\[\])/0/block)}
+      OPERATOR = %r{(?:\[\]=?|[-+]@?|\*\*?|/|%|[&|^~]|<<|>>|<=>|[<>]=?|===?|!=|[=!]~|!)}
+      CALL = %r{(?:#{METHOD}|(?:#{METHOD}|#{OPERATOR})/(?:[1-9]\d*(?:/block(?:arg)?)?|0/block(?:arg)?))}
       TYPE = /(?!(?:NilClass|TrueClass|FalseClass)\b)[A-Z]\w*/
       IDENTITY = /\Aidentity:#{TYPE}:#{METHOD}\z/
       KEY = /[a-zA-Z_]\w*(?:=(?:true|false|nil))?/

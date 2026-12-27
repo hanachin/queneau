@@ -13,6 +13,7 @@ require_relative '../tool/flow_check/mri/prepared'
 require_relative '../tool/flow_check/mri/filters'
 require_relative '../tool/flow_check/mri/read_chain'
 require_relative '../tool/flow_check/mri/retained_call'
+require_relative '../tool/flow_check/mri/redirected_tests'
 require_relative '../tool/flow_check/mri/array_offsets'
 require_relative '../tool/flow_check/mri/interpolation'
 require_relative '../tool/flow_check/mri/forward_jumps'
@@ -948,6 +949,30 @@ class LeanBodyTest < RepoTest
       nested = files.fetch('nested.rb').fetch(:bodies).find { |b| b.fetch(:label) == 'probe' }
       used = nested.fetch(:on_each_visit).flat_map { |point| point.fetch(:requires) }
       assert_equal %w[pure:fetch/2 pure:id pure:index/1 truthy:fetch/2], used.sort
+    end
+  end
+
+  def test_redirected_nil_exits_compose_during_selection_and_across_the_whole_commit
+    laws = RedirectedTests::LAWS
+    files = RedirectedTests::FORMS.keys.to_h { |kind| ["#{kind}.rb", RedirectedTests.definition(kind, 0)] }
+    project(files) do
+      flags = ['-j2', "--lean=#{SiteInventory::CHECKER}"]
+      cli(*flags, '--only=Lint/SafeNavigationChain', "--assume=#{laws.join(',')}", '--commit=all')
+      RedirectedTests::FORMS.each_key do |kind|
+        assert_equal RedirectedTests.definition(kind, 1), File.read("#{kind}.rb")
+      end
+      verify = [*flags, '--verify=all', 'HEAD^..HEAD']
+      assert_equal 'verified', cli(*verify, "--assume=#{laws.join(',')}").first.fetch(:event)
+      laws.each do |law|
+        assert_includes cli(*verify, "--assume=#{(laws - [law]).join(',')}", exit_code: 2), 'verification failed'
+      end
+      checked = SiteInventory.new(Dir.pwd, laws.join(',')).run(require_entries: true).fetch(:files)
+      assert_equal files.keys.sort, checked.keys.sort
+      checked.each_value { |file| assert file.fetch(:file_entry) }
+      body = checked.fetch('earlier.rb').fetch(:bodies).find { |b| b.fetch(:label) == 'probe' }
+      assert body.fetch(:handlers)
+      used = body.fetch(:on_each_visit).flat_map { |point| point.fetch(:requires) }
+      assert_equal %w[non-nil:middle non-nil:pick non-nil:source], used.sort
     end
   end
 

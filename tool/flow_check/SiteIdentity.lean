@@ -197,7 +197,7 @@ def Change.meaningful (q : Change) :=
   | _ => (q.left ++ q.right).any Piece.isCall
 
 def Change.permitted (q : Change) (m : Nat) (args : List String) (p : Pool) :=
-  (m == mode || m == 4096 && enabled args) && q.meaningful && consistent args && decide (q.left ≠ q.right) &&
+  (m == mode || m == 4096 && enabled args) && q.meaningful && consistent args && decide (q.left ≠ [] ∨ q.right ≠ []) &&
     q.info.valid args p q.load && q.left.all (Piece.valid args p q.info.type) &&
     q.right.all (Piece.valid args p q.info.type)
 
@@ -248,14 +248,15 @@ def search (args : List String) (p : Pool) (a b : Body) (i : Nat) : Option Edit 
   -- A common &. immediately before the mismatch can still be
   -- justified by the last result. Re-include the entire test, with its
   -- real target. The validator never treats a common prefix as typed.
-  let mut j := i
+  let target := Fallthrough.redirected a b i
+  let mut j := target.getD i
   for _ in [:i] do
     guard (0 < j)
     let load := (← a.code[j-1]?).label
     if let some info := source args p a (j-1) load then
       let left := scan args p info.type a j
       let right := scan args p info.type b j
-      if left ≠ right then return ⟨j-1,load,info,left,right⟩
+      if left != right || target.isSome then return ⟨j-1,load,info,left,right⟩
     if ["branchunless","branchnil"].contains load.opcode then
       guard (2 ≤ j && decide ((← a.code[j-2]?).label = plain "dup"))
       j := j-2

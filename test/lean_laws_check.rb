@@ -528,6 +528,44 @@ class LeanLawsTest < RepoTest
     ], %w[non-nil:one non-nil:other]
   end
 
+  def test_changing_a_shared_nil_exit_requires_a_proof_for_each_producer
+    pair = ['reader&.foo.bar', 'reader&.foo&.bar']
+    two = [pair, ['reader&.foo.bar || reader&.foo.baz', 'reader&.foo&.bar || reader&.foo&.baz'],
+           ['reader&.foo.bar && reader&.foo.baz', 'reader&.foo&.bar && reader&.foo.baz']]
+    laws = %w[non-nil:reader non-nil:foo]
+    check_pairs('return_guards', two + two.map(&:reverse), laws)
+    laws.each { |law| held(two, laws - [law]) }
+    held two, %w[non-false:reader non-nil:foo]
+    held two, %w[non-nil:reader non-false:foo]
+    check_pairs('identity', two + two.map(&:reverse), %w[returns:reader:Array returns:foo:Array])
+    held two, %w[returns:foo:Array]
+    held two, %w[returns:reader:Array]
+    check_pairs('combined', two, %w[returns:reader:Array non-nil:foo])
+    check_pairs('combined', two, %w[non-nil:reader returns:foo:Array])
+    held [
+      ['reader&.foo.bar', 'reader&.foo&.bar(1)'],
+      ['reader&.foo.bar', 'reader&.bar&.foo'],
+      ['reader&.foo.bar', 'reader&.foo&.other'],
+      ['reader&.foo.bar', 'reader&.foo&.bar if ready'],
+      ['reader&.foo.bar', 'reader&.foo&.bar; other']
+    ], laws
+  end
+
+  def test_redirected_tests_include_earlier_exits_and_leave_reachable_paths_intact
+    laws = %w[non-nil:reader non-nil:foo non-nil:bar]
+    pairs = ['reader&.foo.bar.baz', 'reader&.foo&.bar.baz'].map { |before| [before, 'reader&.foo&.bar&.baz'] }
+    check_pairs('return_guards', pairs + pairs.map(&:reverse), laws)
+    laws.each { |law| held(pairs, laws - [law]) }
+    many = (1..12).map do |count|
+      prefix = "reader#{'&.foo' * count}"
+      ["#{prefix}.bar", "#{prefix}&.bar"]
+    end
+    check_pairs('return_guards', many + many.map(&:reverse), laws.first(2))
+    held many, %w[non-nil:foo]
+    held many, %w[non-nil:reader]
+    held [['reader&.foo[bar] = baz', 'reader&.foo&.[]=(bar, baz)']], laws
+  end
+
   def test_lexical_addresses_are_preserved_at_each_block_depth
     laws = %w[pure:[]/1 non-false:[]/1]
     one = ['outer { x[n] && x[n].run }', 'outer { x[n]&.run }']
@@ -598,6 +636,32 @@ class LeanLawsTest < RepoTest
     rejected = ['x.one { break nil }', 'x.one { return nil }', 'x.one(&blk)', 'x.one(1, 2) { b }']
     held rejected.map { |call| ["#{call}&.run", "#{call}.run"] }, laws
     held [['x.one { |a| a }&.run', 'x.one { |a| other }.run']], laws
+  end
+
+  def test_retained_block_arguments_cannot_substitute_for_literal_blocks_or_positional_calls
+    calls = ['reader.select(&:ok?)', 'reader.select(&callback)', 'select(&callback)', 'select(&nil)']
+    pairs = calls.map { |call| ["#{call}.run", "#{call}&.run"] }
+    check_pairs('return_guards', pairs + pairs.map(&:reverse), %w[non-nil:select/0/blockarg])
+    held pairs, %w[non-nil:select/0/block non-nil:select non-nil:select/1/blockarg]
+    held pairs, %w[non-false:select/0/blockarg]
+    bad = ['reader.select { true }', 'reader.select', 'reader.select(1)', 'reader.select(*args, &callback)',
+           'reader.select(arg: work, &callback)', 'reader.select(work, &callback)']
+    held bad.map { |call| ["#{call}.run", "#{call}&.run"] }, %w[non-nil:select/0/blockarg]
+    held [
+      ['reader.select(&:ok?).run', 'reader.select(&:changed?)&.run'],
+      ['reader.select(&callback).run', 'reader.select(&other)&.run'],
+      ['reader.select(&:ok?).run', 'reader.select { true }&.run']
+    ], %w[non-nil:select/0/blockarg non-nil:select/0/block]
+  end
+
+  def test_retained_operator_match_includes_the_actual_name_and_arity
+    pairs = %w[+ - / * % != <=> <<].map { |op| ["(x #{op} 1).run", "(x #{op} 1)&.run"] }
+    laws = %w[non-nil:+/1 non-nil:-/1 non-nil://1 non-nil:*/1 non-nil:%/1
+              non-nil:!=/1 non-nil:<=>/1 non-nil:<</1]
+    check_pairs('return_guards', pairs + pairs.map(&:reverse), laws)
+    pairs.zip(laws).each { |pair, law| held([pair], laws - [law]) }
+    held(pairs, laws.map { |law| law.sub('/1', '/2') })
+    held [['(x + 1).run', '(x - 1)&.run'], ['(x + 1).run', '(x + 2)&.run']], laws
   end
 
   def test_a_block_result_can_follow_a_short_circuit

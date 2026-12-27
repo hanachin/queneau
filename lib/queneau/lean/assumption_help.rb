@@ -8,6 +8,7 @@ module Queneau
               'exception-construction: standard raise and exception protocol (extend with exception:Class)',
               'non-false:method, non-nil:method, truthy:method: normal return of a call with no arguments or block',
               '  use method/2 for two positional arguments, method/0/block or method/2/block with a literal block',
+              '  use method/0/blockarg for an explicit & argument, +/1 for a binary operator',
               'sync-yield:method: synchronous, non-escaping block calls with no reentry or interception of exits',
               'yield-non-false:method:param or yield-truthy:method:param: on every entry, including retry and redo',
               'numeric-predicates: ordinary numeric comparisons (extend with number:NAME)',

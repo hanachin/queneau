@@ -185,14 +185,67 @@ queneau --diff --assume='pure:source,non-false:source,non-nil:one/1/block'
 | `non-nil:one/1` | `x.one(key)`、`one(key)` |
 | `non-nil:one/0/block` | `x.one { work }` |
 | `non-nil:one/1/block` | `x.one(key) { work }` |
+| `non-nil:one/1/blockarg` | `x.one(key, &callback)`、`x.one(key, &:value)`、`x.one(key, &nil)` |
+| `non-nil:+/1` | `x + y`、`x.+(y)`。`/` 演算子なら `non-nil://1` |
 
-キーワード引数、`*args`、`&block` は対象外です。前提は同じ指定に合うすべての受け手と引数に適用します。`non-nil:fetch/1` を指定すると、`Hash#fetch` でキーに対応する値が `nil` の場合に前提が崩れます。引数やブロックの評価中に例外が出ることは許しています。
+`/blockarg` は `&` で引数を渡す呼び出しです。`&nil` も含むので、実行時にブロックが必ずあるとは限りません。`/block` と `/blockarg` の一方の指定で他方は通りません。キーワード引数と `*args` はこの指定の対象外です。前提は同じ指定に合うすべての受け手と引数に適用します。`non-nil:fetch/1` を指定すると、`Hash#fetch` でキーに対応する値が `nil` の場合に前提が崩れます。引数やブロックの評価中に例外が出ることは許しています。
 
-[呼び出しの照合](../tool/flow_check/ReturnLaw.lean)では、実際の命令のフラグ、引数の個数、ブロックの有無を読みます。ブロック付きの呼び出しでは、[`block_bodies`](../tool/flow_check/BodyImage.lean) が[親の参照と子孫の範囲](../tool/flow_check/BodyBlocks.lean)を確認します。修正前後どちらから辿っても、ブロックとその内側にある ISeq の正規化後のコードとフレームは同じです。メソッドの呼び出しは引数の評価後に両側で同じ操作を行い、同じ作用や例外を生じるというモデルです。実際のメソッドの定義や Ruby VM のブロックの実装までは検証しません。
+[呼び出しの照合](../tool/flow_check/ReturnLaw.lean)では、実際の命令のフラグ、引数の個数、ブロックの有無を読みます。ブロックを直接書いた呼び出しでは、[`block_bodies`](../tool/flow_check/BodyImage.lean) が[親の参照と子孫の範囲](../tool/flow_check/BodyBlocks.lean)を確認します。修正前後どちらから辿っても、ブロックとその内側にある ISeq の正規化後のコードとフレームは同じです。メソッドの呼び出しは引数の評価後に両側で同じ操作を行い、同じ作用や例外を生じるというモデルです。実際のメソッドの定義や Ruby VM のブロックの実装までは検証しません。
 
 [計測用の例](../tool/flow_check/mri/retained_call.rb)を MRI で 432 回実行しました。引数の途中での割り込み、2 回目の `yield` 中の例外、入れ子のブロック、`next` を含めて、作用の順序と `ensure` の実行を照合しました。`one` が `nil` を返すと元の式だけが `nil.perform` で失敗します。`one { break nil }` でも差があり、この例は分岐先の検査で保留になりました。
 
 同じ 6 組を別々のファイルに入れ、`Style/SafeNavigation` で 5 組の変更を `--commit=all` でまとめて `--verify=all` で検証できました。`break nil` のファイルは変更しませんでした。`source` の二つの条件と `one` の四つの条件のうち、いずれを外しても一括検証は通りません。
+
+### 先にある分岐の飛び先が変わる場合
+
+`source&.pick.finish(last)` を `source&.pick&.finish(last)` にすると、二つの呼び出しに条件が必要です。
+
+* `source` が `nil` なら `pick` は両方で呼ばれません。元の式だけが `last` を評価し、`nil.finish` を呼びます。
+* `source` が `nil` でなくても、`pick` が `nil` を返せば同じ差が出ます。
+
+```sh
+queneau --diff --assume=non-nil:source,non-nil:pick
+```
+
+この例の `source` は引数なしのメソッド呼び出しです。同名のローカル変数にはこの宣言は適用されません。
+
+先頭の `&.` は修正前後にあります。命令名が同じでも、`nil` のときにジャンプする先が変わります。[候補の探索](../tool/flow_check/SiteFallthrough.lean)では命令の追加や削除による番地のずれをそろえてから、残った飛び先の差を調べます。[`Skip.sound`](../tool/flow_check/BodyFallthrough.lean) は元の各命令を読み、戻り値の条件から、その分岐が両方で通過するだけで割り込み確認も行わないことを導きます。呼び出しの途中での例外や割り込みは残ります。
+
+2026 年 12 月 27 日、MRI 4.1.0preview2 と RuboCop 1.93.0 の `Lint/SafeNavigationChain` で、`-A` による 67 組を調べました。`-a` による修正はありません。`--lean` 単独では 0 組、[14 個の宣言](../tool/cop_audit/navigation-assumptions.txt)のうち演算子と `/blockarg` を除くと 64 組、すべて加えると **66 組**が通りました。66 組とも `Uniform.binary` の条件を取り出せ、必要な宣言だけで完成案を再現できました。候補の比較は 59 組が 1 回、7 組が 2 回です。`&.` を使うコードでは実際に `nil` を許すこともあるため、これらは検証の範囲を測る仮定です。
+
+[固定した 6 組](../tool/flow_check/mri/redirected_tests.rb)を実際の Cop で直して `--commit=all` と `--verify=all` を通しました。`source`、`pick` の 3 種類の呼び方、`middle`、`+` の計 6 個の条件のどれを取り除いても一括検証を通りませんでした。計測用の MRI では 13 種類の入力、特殊化の有無、割り込みなしと 1・2・3 回目の分岐への注入、前後の両方で **1,248 回**実行しました。前提を満たす入力では値、例外、引数の評価、`to_proc`、2 回の `yield`、`ensure`、分岐での割り込み確認が一致しました。前提を外すと、先に `nil` が出た位置によって、確認地点と実行される引数が変わりました。
+
+### 代入の値とメソッドの戻り値
+
+残る 1 組は `x&.foo[bar] = baz` から `x&.foo&.[]=(bar, baz)` への変更です。代入式の値と `[]=` の戻り値が異なる場合があります。`nil` が現れない入力で差を確認するため、次の例を作りました。
+
+```ruby
+class Store
+  def foo = self
+  def []=(key, value)
+    @entry = [key, value]
+    :stored
+  end
+end
+
+x = Store.new
+p(x&.foo[:key] = 42)
+```
+
+上のコードを実行すると `42` を出力します。`rubocop -A --only Lint/SafeNavigationChain` で最後の行が `p(x&.foo&.[]=(:key, 42))` になり、出力は `:stored` になりました。これは Unsafe の修正です。Queneau は既定設定でも、`nil` に関する前提を加えても変更を保留しました。
+
+[実行手順](../tool/cop_audit/README.md)で抽出した 4 ファイルの `"$@"` と `enabled` を使って再計測できます。
+
+```sh
+jq -c 'select(.cop == "Lint/SafeNavigationChain")' "$@" > "$out/chain.jsonl"
+(
+  cd "$out/enabled" || exit 1
+  BUNDLE_GEMFILE="$root/Gemfile" bundle exec ruby "$tool/entry_report.rb" \
+    "$(paste -sd, "$tool/navigation-assumptions.txt")" example.rb "$out/chain.jsonl" > "$out/chain.json" || exit 1
+  jq '.summary' "$out/chain.json"
+)
+ruby tool/flow_check/mri/redirected_tests.rb "$MRI/miniruby"
+```
 
 ### 引数を含む呼び出しを読み直す場合
 
