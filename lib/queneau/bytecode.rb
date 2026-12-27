@@ -32,13 +32,16 @@ module Queneau
       Image.new(bytes, **).read
     end
 
-    def check!(parsers: %i[prism parsey])
+    def check!(parsers: %i[prism parsey], flow: false)
       unless RUBY_ENGINE == 'ruby' && RUBY_VERSION.start_with?('4.1.') && defined?(Ruby::Prism) &&
              RubyVM::InstructionSequence.method_defined?(:source_hash)
         raise Error, 'Queneau requires MRI 4.1 with Ruby::Prism and ISeq#source_hash'
       end
 
-      parsers.each { |parser| check_parser!(parser) }
+      parsers.each do |parser|
+        check_parser!(parser)
+        check_flow!(parser) if flow
+      end
     end
 
     def check_parser!(parser)
@@ -91,6 +94,14 @@ module Queneau
       return if a == b && b != c && strict.first != strict.last
 
       raise Error, 'ISeq local variable self-test failed'
+    end
+
+    def check_flow!(parser)
+      sources = ['if x; k; else; k; end', 'if x; else; end; k', 'if x; else; k; end; k']
+      split, shared, extra = sources.map { |s| capture(s, 'probe.rb', parser: parser) }
+      return if split != shared && Bisimulation.match?(split, shared) && !Bisimulation.match?(split, extra)
+
+      raise Error, "control-flow self-test failed for #{parser}"
     end
 
     # The number of trailing zero bits in the first byte tells us how many
@@ -383,3 +394,6 @@ end
 require_relative 'bytecode/objects'
 require_relative 'bytecode/scopes'
 require_relative 'bytecode/tables'
+require_relative 'bytecode/control_flow'
+require_relative 'bytecode/bisimulation'
+require_relative 'bytecode/comparison'

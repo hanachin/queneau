@@ -106,10 +106,6 @@ module Queneau
       parents.first
     end
 
-    def changed_paths(before, after)
-      git('diff', '--name-only', '--no-renames', '-z', before, after, '--').split("\0")
-    end
-
     # Re-read Git objects. A clean filter, hook or different file mode must
     # never silently change the patch that passed the in-memory checks.
     def verify_trees(before, after, expected = nil, pool: VerificationPool.new, **verification, &report)

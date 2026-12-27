@@ -77,6 +77,23 @@ class LocalVariableNamesTest < RepoTest
     assert_equal 'local-variable-names', compare(original, renamed, compare_local_variable_names: true).reason
   end
 
+  def test_parentheses_do_not_reorder_sibling_local_tables
+    source = 'a = ->(x) { x }; b = ->(y) { y }'
+    grouped = 'a = (->(x) { x }); b = ->(y) { y }'
+    assert_equal 'prism_iseq', compare(source, grouped, compare_local_variable_names: true).matched_by
+  end
+
+  def test_optimized_out_names_still_belong_to_their_scopes
+    source = 'if false; def f(x) = 1; def g(y) = 1; end'
+    [
+      'if false; (def f(y) = 1); def g(x) = 1; end',
+      'if false; def g(x) = 1; def f(y) = 1; end'
+    ].each do |candidate|
+      assert_nil compare(source, candidate).reason
+      assert_equal 'local-variable-names', compare(source, candidate, compare_local_variable_names: true).reason
+    end
+  end
+
   def test_combined_changes_still_check_literals_comments_and_line_numbers
     source = "def f(x) = [__LINE__, +0.0, 'YARVInstructionSequence/SimpleDataFormat']\n"
     renamed = "\n#{source.sub('(x)', '(_x)')}"

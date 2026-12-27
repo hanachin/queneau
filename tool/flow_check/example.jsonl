@@ -1,0 +1,1 @@
+{"path": "demo.rb", "versions": ["def f(x)\n  return local_variables\nend\np f(42)\n", "def f(_x)\n  local_variables\nend\np f(42)\n"]}

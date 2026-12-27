@@ -5,9 +5,11 @@ module Queneau
   class Verifier
     Result = Data.define(:reason, :matched_by)
 
-    SOURCES = %w[ast iseq].freeze
+    DEFAULT_SOURCES = %w[ast iseq].freeze
+    SOURCES = (DEFAULT_SOURCES + %w[flow]).freeze
+    ALL_SOURCES = (SOURCES + %w[guards]).freeze
     PARSERS = %w[prism parse.y].freeze
-    DEFAULTS = { sources: SOURCES, parsers: %w[prism].freeze, compare_node_ids: false, compare_warnings: false,
+    DEFAULTS = { sources: DEFAULT_SOURCES, parsers: %w[prism].freeze, compare_node_ids: false, compare_warnings: false,
                  compare_trace_events: false, compare_comment_whitespace: false, compare_empty_comments: false,
                  compare_line_numbers: false, compare_local_variable_names: false, compare_vcall: true }.freeze
 
@@ -16,7 +18,7 @@ module Queneau
       raise ArgumentError, "unknown comparison: #{unknown.first}" unless unknown.empty?
 
       policy = DEFAULTS.merge(options)
-      policy[:sources] = ordered(policy[:sources], SOURCES, 'sources')
+      policy[:sources] = ordered(policy[:sources], ALL_SOURCES, 'sources')
       policy[:parsers] = ordered(policy[:parsers], PARSERS, 'parsers')
       if policy[:compare_node_ids] || policy[:compare_trace_events]
         raise Error, 'node-ids and trace-events require iseq in --sources' unless policy[:sources].include?('iseq')
@@ -33,7 +35,7 @@ module Queneau
     end
 
     def self.compilers(sources:, parsers:, **)
-      return [] unless sources.include?('iseq')
+      return [] unless sources.intersect?(%w[iseq flow])
 
       parser_ids(parsers)
     end
@@ -108,16 +110,26 @@ module Queneau
     end
 
     def first_match(other, lines)
+      comparisons = {}
       @policy[:sources].each do |source|
-        parser = if source == 'ast'
-                   @parsers.find { |name| ast_match?(other, name) }
-                 else
-                   lines ||= SourceLines.new(other)
-                   @parsers.find { |name| iseq_match?(lines, name) }
-                 end
+        parser = @parsers.find do |name|
+          if source == 'ast'
+            ast_match?(other, name)
+          else
+            lines ||= SourceLines.new(other)
+            comparisons[name] ||= bytecode_comparison(lines, name)
+            comparisons[name].match?(source)
+          end
+        end
         return Result.new(nil, "#{parser}_#{source}") if parser
       end
-      Result.new(@policy[:sources].include?('iseq') ? 'ISeq' : 'AST', nil)
+      Result.new(failure_reason, nil)
+    end
+
+    def failure_reason
+      return 'ISeq' if @policy[:sources].include?('iseq')
+
+      @policy[:sources].include?('flow') ? 'flow' : 'AST'
     end
 
     def mismatch(other)
@@ -125,14 +137,8 @@ module Queneau
       return 'warnings' if @warnings && @warnings != warnings(other)
       return unless @policy[:compare_local_variable_names]
 
-      'local-variable-names' unless local_names(@original.value) == local_names(other.value)
-    end
-
-    # Keep strict checks for names in scopes eliminated by the compiler too.
-    # BlockParametersNode#locals holds AST nodes instead of a symbol table.
-    def local_names(ast)
-      scopes = ast.find_all { |node| node.respond_to?(:locals) && node.type != :block_parameters_node }
-      scopes.map(&:locals).reject(&:empty?)
+      @original_names ||= SyntaxTree.local_names(@original.value)
+      'local-variable-names' unless @original_names == SyntaxTree.local_names(other.value)
     end
 
     def capture(text, parser)
@@ -143,27 +149,19 @@ module Queneau
       @original_lines ||= SourceLines.new(@original)
     end
 
-    def iseq_match?(candidate, parser)
-      original = @original_images[parser] ||= capture(original_lines.source, parser)
-      return original == capture(candidate.source, parser) unless original_lines.shifted?(candidate)
-
-      # Require the same compiler to agree at both sets of __LINE__ values.
-      # A coincidentally equal integer on one side is insufficient.
-      original == capture(candidate.with_numbers(original_lines.numbers), parser) &&
-        capture(candidate.source, parser) == capture(original_lines.with_numbers(candidate.numbers), parser)
-    rescue SyntaxError
-      # A parser that cannot compile either side provides no evidence.
-      false
+    def bytecode_comparison(candidate, parser, flow: Bytecode::Bisimulation)
+      Bytecode::Comparison.new(original_lines, candidate, flow: flow) do |text|
+        if text.equal?(original_lines.source)
+          @original_images[parser] ||= capture(text, parser)
+        else
+          capture(text, parser)
+        end
+      end
     end
 
     def ast_match?(other, parser)
-      return @original.value === other.value if parser == :prism # rubocop:disable Style/CaseEquality
-
-      @parsey_ast = ParseyAST.parse(@original.source.source) unless defined?(@parsey_ast)
-      return false unless @parsey_ast && ParseyAST.match?(@parsey_ast, ParseyAST.parse(other.source.source))
-
-      @literal_modes ||= ParseyAST.literal_modes(@original)
-      @literal_modes == ParseyAST.literal_modes(other)
+      @syntax_tree ||= SyntaxTree.new(@original)
+      @syntax_tree.match?(other, parser)
     end
 
     def comments(parsed)

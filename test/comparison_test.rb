@@ -355,12 +355,16 @@ class ComparisonTest < RepoTest
       assert_includes both, '-  return b'
       assert_equal both, cli(*args, '--sources=iseq', '--diff')
       grouped = cli(*args, '--commit', '--branch', 'grouped')
-      single = cli(*args, '--commit=all', '--branch', 'single')
       assert_equal 2, grouped.last[:commits]
-      assert_equal grouped.last[:tree], single.last[:tree]
       assert_equal(%w[prism_iseq parsey_iseq], grouped.filter_map { |row| row[:matched_by] })
-      error = cli('--parsers=prism,parse.y', '--compare=trace-events', '--verify=all', 'main..single', exit_code: 2)
+      checks = %w[--parsers=prism,parse.y --compare=trace-events]
+      assert_equal 2, cli(*checks, '--verify=cop', 'main..grouped').size
+      error = cli(*checks, '--verify=all', 'main..grouped', exit_code: 2)
       assert_includes error, 'f.rb: ISeq'
+      failure = cli(*args, '--commit=all', '--branch', 'single', exit_code: 2)
+      assert_includes failure, 'f.rb: ISeq'
+      assert_empty git('branch', '--list', 'single')
+      assert_equal TERNARY, File.read('f.rb')
     end
   end
 

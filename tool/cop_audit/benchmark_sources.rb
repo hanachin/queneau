@@ -9,13 +9,19 @@ module CopAudit
     Pair = Data.define(:path, :before, :after, :safe)
 
     def self.read(files)
+      each_pair(files).map { |pair, _row| pair }
+    end
+
+    def self.each_pair(files)
+      return enum_for(__method__, files) unless block_given?
+
       seen = Set.new
-      files.flat_map do |file|
-        File.foreach(file).filter_map do |line|
+      files.each do |file|
+        File.foreach(file) do |line|
           row = JSON.parse(line, symbolize_names: true)
           versions = row[:versions] || row.fetch(:versions_b64).map { |v| v.unpack1('m0').force_encoding('UTF-8') }
           pair = Pair.new(row.fetch(:path, 'example.rb'), versions.first, versions.last, row[:safe])
-          pair if row[:path] || seen.add?([row.fetch(:cop), pair])
+          yield pair, row if row[:path] || seen.add?([row.fetch(:cop), pair])
         end
       end
     end
@@ -27,9 +33,9 @@ module CopAudit
       @matches = {}
     end
 
-    def run(rounds: 3, seed: 12_345)
+    def run(rounds: 3, seed: 12_345, sources: Queneau::Verifier::DEFAULT_SOURCES, parsers: Queneau::Verifier::PARSERS)
       random = Random.new(seed)
-      configurations = orders(Queneau::Verifier::SOURCES).product(orders(Queneau::Verifier::PARSERS))
+      configurations = orders(sources).product(orders(parsers))
       configurations.each { |sources, parsers| compare(@pairs.first(8), sources, parsers) }
       rounds.times do |round|
         configurations.shuffle(random: random).each do |sources, parsers|
@@ -87,10 +93,12 @@ module CopAudit
 end
 
 if $PROGRAM_NAME == __FILE__
-  abort 'Usage: ruby benchmark_sources.rb FILE.jsonl [...]' if ARGV.empty?
+  flow = !ARGV.delete('--flow').nil?
+  options = flow ? { sources: Queneau::Verifier::SOURCES, parsers: %w[prism] } : {}
+  abort 'Usage: ruby benchmark_sources.rb [--flow] FILE.jsonl [...]' if ARGV.empty?
   $VERBOSE = nil
   $stdout.sync = true
-  Queneau::Bytecode.check!
+  Queneau::Bytecode.check!(flow: flow)
   benchmark = CopAudit::SourceBenchmark.new(CopAudit::SourceBenchmark.read(ARGV))
-  benchmark.run { |row| puts JSON.generate(row) }
+  benchmark.run(**options) { |row| puts JSON.generate(row) }
 end

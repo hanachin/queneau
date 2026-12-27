@@ -11,12 +11,32 @@ module Queneau
       @parsers = []
       @checks = []
       @ignored = []
+      @assume = []
     end
 
+    attr_reader :lean, :assume
+
     def register(cli)
+      cli.on('--lean[=PATH]', 'Require Lean for every match (Prism, local names, __LINE__ and VCALL)',
+             'Defaults to iseq,flow. No AST, parse.y or --ignore',
+             'Build on first use with Lake, or specify a checker executable') do |path|
+        raise Error, 'empty --lean path' if path == ''
+
+        @lean = path ? File.expand_path(path) : true
+      end
+      cli.on('--assume=LIST', String, 'Try additional Lean proofs under explicit assumptions',
+             *Lean::Assumptions::HELP) do |list|
+        @assume |= Lean::Assumptions.parse(list)
+      end
+      register_sources(cli)
+    end
+
+    def register_sources(cli)
       cli.separator 'Try each source with each parser in order. Stop at the first match.'
-      cli.on('--sources=LIST', String, 'Ordered sources (default: ast,iseq)') do |list|
-        @sources |= names('--sources', list, Verifier::SOURCES)
+      cli.on('--sources=LIST', String, 'Ordered sources: ast, iseq, flow, guards (default: ast,iseq)',
+             'flow compares reachable instructions, including jumps (experimental)',
+             'guards tracks nil and false through branches (experimental, requires --lean)') do |list|
+        @sources |= names('--sources', list, Verifier::ALL_SOURCES)
       end
       cli.on('--parsers=LIST', String, 'Ordered parsers: prism, parse.y (default: prism)') do |list|
         @parsers |= names('--parsers', list, Verifier::PARSERS + ['parsey']).map { |p| p == 'parsey' ? 'parse.y' : p }
@@ -50,13 +70,37 @@ module Queneau
     end
 
     def policy
+      raise Error, 'guards requires --lean' if !@lean && @sources.include?('guards')
+
       extra = @checks.to_h { |name| [:"compare_#{name.tr('-', '_')}", true] }
       extra[:sources] = @sources unless @sources.empty?
       extra[:parsers] = @parsers unless @parsers.empty?
-      Verifier.policy(compare_vcall: !@ignored.include?('vcall'), **extra)
+      extra.merge!(lean_policy) if @lean
+      result = Verifier.policy(compare_vcall: !@ignored.include?('vcall'), **extra)
+      validate_assumptions(result) if @assume.any?
+      result
     end
 
     private
+
+    def validate_assumptions(policy)
+      Lean::Assumptions.validate(@assume)
+      if policy[:compare_node_ids] || policy[:compare_trace_events]
+        raise Error, '--assume cannot be combined with node-ids or trace-events'
+      end
+      return if policy[:parsers].include?('prism') && policy[:sources].intersect?(%w[iseq flow guards])
+
+      raise Error, '--assume requires Prism with iseq, flow or guards'
+    end
+
+    def lean_policy
+      unless (@sources - %w[iseq flow guards]).empty? && (@parsers - %w[prism]).empty? && @ignored.empty?
+        raise Error, '--lean requires Prism with iseq, flow or guards and does not allow --ignore'
+      end
+
+      sources = @sources.empty? ? %w[iseq flow] : @sources
+      { sources: sources, compare_line_numbers: true, compare_local_variable_names: true }
+    end
 
     def names(option, list, allowed)
       values = list.split(',', -1).map(&:strip)
@@ -65,7 +109,7 @@ module Queneau
       unknown = (values - allowed).first
       return values unless unknown
 
-      if option == '--compare' && Verifier::SOURCES.include?(unknown)
+      if option == '--compare' && Verifier::ALL_SOURCES.include?(unknown)
         raise Error, "move #{unknown} from --compare to --sources"
       end
       if unknown.start_with?('iseq:', 'ast:') || %w[parse.y parsey prism].include?(unknown)

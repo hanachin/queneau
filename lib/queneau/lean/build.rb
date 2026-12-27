@@ -1,0 +1,50 @@
+# frozen_string_literal: true
+
+require 'digest/sha2'
+require 'fileutils'
+
+module Queneau
+  module Lean
+    # Build from the installed gem in a private directory, never in the
+    # target checkout. Publish a complete binary by a same-filesystem rename.
+    module Build
+      ROOT = File.expand_path('../../../tool/flow_check', __dir__).freeze
+      FILES = %w[lean-toolchain lakefile.toml lake-manifest.json Flow.lean Indexed.lean
+                 Compact.lean IBFReader.lean Literals.lean IBF.lean IBFWriter.lean Roundtrip.lean Linear.lean
+                 Opcodes.lean Images.lean Machine.lean Facts.lean GuardFlow.lean GuardIBF.lean
+                 CallContracts.lean StringConversion.lean ReturnLaw.lean SiteProgram.lean SiteGuard.lean
+                 SiteLaws.lean SiteMeaning.lean Wire.lean Main.lean].freeze
+
+      module_function
+
+      def binary
+        cache = ENV.fetch('XDG_CACHE_HOME', nil)
+        cache = File.join(Dir.home, '.cache') unless cache&.start_with?('/')
+        dir = File.join(cache, 'queneau', RUBY_PLATFORM, fingerprint)
+        path = File.join(dir, 'flow-check')
+        return path if File.executable?(path)
+
+        FileUtils.mkdir_p(dir, mode: 0o700)
+        Dir.mktmpdir('build-', dir) do |tmp|
+          FILES.each { |name| FileUtils.cp(File.join(ROOT, name), tmp) }
+          compile(tmp)
+          File.rename(File.join(tmp, '.lake/build/bin/flow-check'), path)
+        end
+        path
+      end
+
+      def fingerprint
+        digest = Digest::SHA256.new
+        FILES.each { |name| digest << name << "\0" << File.binread(File.join(ROOT, name)) << "\0" }
+        digest.hexdigest
+      end
+
+      def compile(dir)
+        output, status = Open3.capture2e('lake', 'build', chdir: dir)
+        raise Error, "Lean build failed: #{output.strip}" unless status.success?
+      rescue Errno::ENOENT
+        raise Error, '--lean requires Lake (Lean 4.24.0) for the first build or --lean=PATH to a built checker'
+      end
+    end
+  end
+end

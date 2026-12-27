@@ -19,7 +19,7 @@ class SourceOrderTest < Minitest::Test
       super
     end
 
-    def iseq_match?(candidate, parser)
+    def bytecode_comparison(candidate, parser)
       attempts << "#{parser}_iseq"
       super
     end
@@ -62,10 +62,10 @@ class SourceOrderTest < Minitest::Test
     assert_equal %i[parsey parsey prism prism], verifier.captures
   end
 
-  def test_later_source_can_succeed_after_both_compilers_miss
+  def test_a_later_ast_comparison_cannot_erase_a_float_sign_change
     verifier = RecordingVerifier.new('+0.0', 'sample.rb', sources: %w[iseq ast], parsers: %w[prism parse.y])
-    assert_equal 'prism_ast', verifier.compare('-0.0').matched_by
-    assert_equal %w[prism_iseq parsey_iseq prism_ast], verifier.attempts
+    assert_equal 'ISeq', verifier.difference('-0.0')
+    assert_equal %w[prism_iseq parsey_iseq prism_ast parsey_ast], verifier.attempts
   end
 
   def test_iseq_first_skips_ast_and_reuses_the_original
@@ -75,6 +75,30 @@ class SourceOrderTest < Minitest::Test
     assert_equal %i[prism prism], verifier.captures
     assert_equal 'prism_iseq', verifier.compare('p   1').matched_by
     assert_equal %i[prism prism prism], verifier.captures
+  end
+
+  def test_exact_and_flow_share_compilations_only_for_the_same_candidate_and_parser
+    before = 'def f; return 42; end'
+    verifier = RecordingVerifier.new(before, 'sample.rb', sources: %w[iseq flow])
+    assert_equal 'prism_flow', verifier.compare('def f; 42; end').matched_by
+    assert_equal %i[prism prism], verifier.captures
+    assert_equal 'ISeq', verifier.difference('def f; 43; end')
+    assert_equal %i[prism prism prism], verifier.captures
+    assert_equal 'prism_iseq', verifier.compare(before).matched_by
+
+    reversed = RecordingVerifier.new(before, 'sample.rb', sources: %w[flow iseq], parsers: %w[parse.y prism])
+    assert_equal 'parsey_flow', reversed.compare(before).matched_by
+    assert_equal %i[parsey parsey], reversed.captures
+    assert_equal 'ISeq', reversed.difference('def f; 43; end')
+    assert_equal %i[parsey parsey parsey prism prism], reversed.captures
+  end
+
+  def test_flow_can_reuse_the_first_projection_and_require_the_second
+    before = "p __LINE__\ndef f; return 1; end"
+    after = "\np __LINE__\ndef f; 1; end"
+    verifier = RecordingVerifier.new(before, 'sample.rb', sources: %w[iseq flow])
+    assert_equal 'prism_flow', verifier.compare(after).matched_by
+    assert_equal 4, verifier.captures.size
   end
 
   def test_single_parser_is_used_for_both_versions

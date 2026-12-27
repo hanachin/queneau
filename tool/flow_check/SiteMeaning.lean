@@ -1,0 +1,244 @@
+import SiteLaws
+
+/-! Local semantics of the templates. S includes the value stack, external
+    state and exceptional exits (absorbing). No axiom about the whole
+    replacement is used. The assumptions below concern dispatch, typed
+    operands, and evaluation in the presence of saved temporaries. -/
+namespace Site
+open Flow
+
+abbrev Step (S : Type) := Label → S → S
+variable {S : Type} (step : Step S)
+
+def run (code : Array Label) (s : S) := code.foldl (fun t l => step l t) s
+
+theorem append (a b : Array Label) (s : S) :
+    run step (a ++ b) s = run step b (run step a s) := by simp [run]
+
+-- A normal, effect-free instance exception() returns its receiver.
+-- Both constructor entry points must also agree on exceptional exits.
+structure ExceptionProtocol (n : Nat) (s : S) where
+  create : S
+  fromClass : S
+  asException : S → S
+  deliver : S → S
+  constructor : step (send "new" n) s = create
+  factory : fromClass = create
+  identity : asException create = create
+  direct : step (send "raise" (n+1) 20) s = deliver fromClass
+  indirect : step (send "raise" 1 20) create = deliver (asException create)
+
+-- none covers unordered comparisons including Float::NAN.
+def compareZero (ord : Option Ordering) : Test → Bool
+  | .zero => ord == some .eq
+  | .positive => ord == some .gt
+  | .negative => ord == some .lt
+
+def predicate : Option Ordering → Test → Bool
+  | some .eq,.zero | some .gt,.positive | some .lt,.negative => true
+  | _,_ => false
+
+structure NumericProtocol (t : Test) (s : S) where
+  ord : Option Ordering
+  result : Bool → S
+  zero : S
+  push : step (plain "putobject_INT2FIX_0_") s = zero
+  op : step (send t.op 1) zero = result (compareZero ord t)
+  pred : step (send t.pred 0) s = result (predicate ord t)
+
+structure ReverseProtocol (l : Label) (e : Nat) (t : Test) (s : S) where
+  ord : Option Ordering
+  result : Bool → S
+  loaded : S
+  withZero : S
+  read : step {l with event := e} s = loaded
+  readAfterZero : step l (step (plain "putobject_INT2FIX_0_" e) s) = withZero
+  op : step (send t.op 1) withZero = result (compareZero (ord.map Ordering.swap) t)
+  pred : step (send t.reverse.pred 0) loaded = result (predicate ord t.reverse)
+
+-- The byte model applies to compatible operands with the same result
+-- encoding and fresh mutable result. Intermediate allocations, method
+-- tracing and resource exhaustion are outside this observation.
+abbrev Bytes := List UInt8
+
+structure Strings where
+  push : Bytes → S → S
+  bytes : Label → Bytes
+  literal : Label → Prop
+  load : ∀ l s, literal l → step l s = push (bytes l) s
+  frozen : ∀ l s, literal l → step (literalPart l) s = push (bytes l) s
+  empty : ∀ e s, step (word "putobject" (atoms.size-1) e) s = push [] s
+  identity : ∀ b s, run step convert (push b s) = push b s
+  add : ∀ a b s, step (send "+" 1) (push b (push a s)) = push (a ++ b) s
+  two : ∀ a b s, step (word "concatstrings" 2) (push b (push a s)) = push (a ++ b) s
+  three : ∀ a b c s, step (word "concatstrings" 3) (push c (push b (push a s))) =
+    push (a ++ (b ++ c)) s
+  four : ∀ a b c d s, step (word "concatstrings" 4) (push d (push c (push b (push a s)))) =
+    push (a ++ (b ++ (c ++ d))) s
+
+-- Both names resolve to the same storage location or callable. Effects,
+-- including exceptional exits, may depend on that target but not its name.
+structure AliasProtocol (target : Alias) (s : S) where
+  resolve : Bool → Nat
+  access : Nat → S → S
+  shared : resolve false = resolve true
+  dispatch : ∀ b, step (target.label b) s = access (resolve b) s
+
+-- Slice coordinates are elements for Array, characters for String.
+-- none as a result denotes an out-of-range start. A valid start at
+-- length returns an empty slice. Only inclusive ranges are admitted.
+def sliceBounds (len : Nat) (start : Int) (stop : Option Int) : Option (Nat × Nat) :=
+  let first := if start < 0 then len + start else start
+  let limit : Int := match stop with
+    | none => len
+    | some i => min (len : Int) ((if i < 0 then len + i else i) + 1)
+  if first < 0 || first > (len : Int) then none
+  else some (first.toNat, (limit - first).toNat)
+
+theorem same_slice (len : Nat) (start : Int) :
+    sliceBounds len start (some (-1)) = sliceBounds len start none := by
+  have h : min (len : Int) (((len : Int) + -1) + 1) = len := by omega
+  simp [sliceBounds, h]
+
+-- Constructing the ranges must have the same effects apart from the
+-- endpoint, and [] must observe only the derived bounds. Neither follows
+-- from a method name or the type of a literal in the instruction stream.
+structure SliceProtocol (src : Slice) (s : S) where
+  len : Nat
+  start : Int
+  rangeState : Option Int → S
+  result : Option (Nat × Nat) → S
+  closed : run step (src.range false) s = rangeState (some (-1))
+  endless : run step (src.range true) s = rangeState none
+  index : ∀ stop, step (send "[]" 1) (rangeState stop) = result (sliceBounds len start stop)
+
+-- For the trailing form the expression runs above an additional empty
+-- literal. Preserve its effects and the byte sequence it returns.
+def Ready (s : S) : Rule → Prop
+  | .aliasRead target _ => Nonempty (AliasProtocol step target s)
+  | .slice src => Nonempty (SliceProtocol step src s)
+  | .exception load n => Nonempty (ExceptionProtocol step n (run step load s))
+  | .number load t => Nonempty (NumericProtocol step t (run step load s))
+  | .reversed l e t => Nonempty (ReverseProtocol step l e t s)
+  | .leading l v w =>
+    ∃ d : Strings step, d.literal l ∧ (∀ x, w = some x → d.literal x) ∧ ∃ b s',
+      run step v (d.push (d.bytes l) s) = d.push b (d.push (d.bytes l) s')
+  | .trailing v l w =>
+    ∃ d : Strings step, d.literal l ∧ ∃ b s',
+      run step v s = d.push b s' ∧
+      run step (v.modify 0 (fun x => {x with event := 0})) (d.push [] s) =
+        d.push b (d.push [] s') ∧
+      ∀ x, w = some x → ∃ c,
+        step x (d.push (b ++ d.bytes l) s') = d.push c (d.push (b ++ d.bytes l) s') ∧
+        step x (d.push (d.bytes l) (d.push b (d.push [] s'))) =
+          d.push c (d.push (d.bytes l) (d.push b (d.push [] s')))
+
+theorem local_sound (s : S) (r : Rule) (ok : Ready step s r) :
+    run step r.old s = run step r.new s := by
+  have single (x : Label) (z : S) : run step #[x] z = step x z := rfl
+  have two (x y : Label) (z : S) : run step #[x,y] z = step y (step x z) := rfl
+  have three (x y t : Label) (z : S) : run step #[x,y,t] z = step t (step y (step x z)) := rfl
+  have push (xs : Array Label) (l : Label) (z : S) :
+      run step (xs.push l) z = step l (run step xs z) := by simp [run]
+  cases r with
+  | aliasRead target back =>
+    obtain ⟨d⟩ := ok
+    cases back <;> simp only [Rule.old,Rule.new,single,d.dispatch,Bool.not_false,Bool.not_true,d.shared]
+  | slice src =>
+    obtain ⟨d⟩ := ok
+    simp only [Rule.old,Rule.new,append,single,d.closed,d.endless,d.index,same_slice]
+  | exception load n =>
+    obtain ⟨d⟩ := ok
+    simp only [Rule.old,Rule.new,append,single,two]
+    rw [d.constructor,d.indirect,d.identity,d.direct,d.factory]
+  | number load t =>
+    obtain ⟨d⟩ := ok
+    simp only [Rule.old,Rule.new,append,two,push]
+    rw [d.push,d.op,d.pred]
+    cases d.ord with
+    | none => cases t <;> rfl
+    | some o => cases o <;> cases t <;> rfl
+  | reversed l e t =>
+    obtain ⟨d⟩ := ok
+    simp only [Rule.old,Rule.new,two,three]
+    rw [d.readAfterZero,d.op,d.read,d.pred]
+    cases d.ord with
+    | none => cases t <;> rfl
+    | some o => cases o <;> cases t <;> rfl
+  | leading l v tail =>
+    obtain ⟨d,lit,tailLit,b,s',eval⟩ := ok
+    cases tail with
+    | none =>
+      simp only [Rule.old,Rule.new,append, single, d.load l s lit,d.frozen l _ lit,eval,d.identity]
+      exact (d.add _ _ _).trans (d.two _ _ _).symm
+    | some x =>
+      have xl := tailLit x rfl
+      simp only [Rule.old,Rule.new,append,single,d.load l s lit,d.frozen l _ lit,eval,d.identity,d.add]
+      simp only [two]
+      rw [d.load _ _ xl,d.add,d.frozen _ _ xl,d.three,List.append_assoc]
+  | trailing v l tail =>
+    obtain ⟨d,lit,b,s',eval,under,last⟩ := ok
+    cases tail with
+    | none =>
+      simp only [Rule.old,Rule.new,append,single,two,d.empty,eval,under,d.load _ _ lit,d.identity,
+        d.add,d.frozen l _ lit,d.three,List.nil_append]
+      rfl
+    | some x =>
+      obtain ⟨c,one,other⟩ := last x rfl
+      simp only [Rule.old,Rule.new,append,single,two,d.empty,eval,under,d.load _ _ lit,d.identity,
+        d.add,d.frozen l _ lit,one,other,d.four,List.nil_append,List.append_assoc]
+
+-- Relate the two actual instruction slices to the local execution theorem.
+-- The precondition is about the state at entry, including the environment.
+def Window (b : Body) (i n : Nat) := (labels b).extract i (i+n)
+
+theorem validated {m args p a b e} (valid : validate m args p a b e) :
+    e.rule.mode ∈ modes m args ∧ authorized args p a e.rule ∧
+    ∀ s, Ready step s e.rule →
+      run step (Window a e.start e.rule.old.size) s =
+      run step (Window b e.start e.rule.new.size) s := by
+  simp [validate, fits, Bool.and_eq_true] at valid
+  obtain ⟨⟨⟨mode,allowed⟩,old⟩,new⟩ := valid
+  refine ⟨mode,allowed,?_⟩
+  intro s ready
+  unfold Window
+  rw [old,new]
+  exact local_sound step s e.rule ready
+
+-- This witness includes all windows, including repeated edits in a method.
+-- The common context is still required to match after the last collapse.
+inductive Checked (m : Nat) (args : List String) (p : Pool) : Nat → Body → Body → Prop where
+  | last {slack a b} : equivalent a b slack → Checked m args p slack a b
+  | site {slack a b x y} (e : Edit) : e.rule.mode ∈ modes m args → authorized args p a e.rule →
+    (∀ s, Ready step s e.rule →
+      run step (Window a e.start e.rule.old.size) s =
+      run step (Window b e.start e.rule.new.size) s) →
+    collapse a e.start (e.start + e.rule.old.size) e.rule.mark = some x →
+    collapse b e.start (e.start + e.rule.new.size) e.rule.mark = some y →
+    Checked m args p (max slack e.rule.slack) x y → Checked m args p slack a b
+
+  | guarded {slack a b x y r kind} : m = 4096 → Guard.Evidence args p a b r kind →
+    collapse a r.start r.left .guarded = some x →
+    collapse b r.start r.right .guarded = some y →
+    Checked m args p (max slack 1) x y → Checked m args p slack a b
+
+theorem checked {m args p slack x y} (h : Corresponds m args p slack x y) : Checked step m args p slack x y := by
+  induction h with
+  | last eq => exact .last eq
+  | guarded mixed proof a b _ ih => exact .guarded mixed proof a b ih
+  | site ok a b _ ih =>
+    obtain ⟨m,allowed,proof⟩ := validated step ok
+    exact .site _ m allowed proof a b ih
+
+theorem binary_windows {m args left right n} (ok : verify m args left right = .ok (some n)) :
+    ∃ a b, read left = .ok (some a) ∧ read right = .ok (some b) ∧
+      a.pool = b.pool ∧ a.bodies.size = b.bodies.size ∧ a.bodies ≠ b.bodies ∧
+      ∀ i : Fin a.bodies.size, ∃ x y, a.bodies[i.val]? = some x ∧ b.bodies[i.val]? = some y ∧
+        (x = y ∨ Checked step m args a.pool 0 x y) := by
+  obtain ⟨a,b,l,r,pool,size,diff,all⟩ := binary ok
+  refine ⟨a,b,l,r,pool,size,diff,?_⟩
+  intro i
+  obtain ⟨x,y,h,k,eq⟩ := all i
+  exact ⟨x,y,h,k,eq.imp_right (fun pair => checked step pair.2)⟩
+
+end Site

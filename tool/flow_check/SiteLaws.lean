@@ -1,0 +1,412 @@
+import SiteGuard
+
+/-! Certificates for contiguous, single-entry replacements. Search uses
+    the first differing label as a hint. Validation checks both full
+    instruction templates, all other records and every incoming edge. -/
+namespace Site
+open Flow
+
+def sym (p : Pool) (i : Nat) : Option String := do
+  let v ← p[i]?
+  guard (v.tag == 84 && v.fields == #[2,1])
+  String.fromUTF8? v.bytes
+
+def plain (op : String) (event : Nat := 0) : Label := ⟨op,event,[]⟩
+def word (op : String) (i : Nat) (event : Nat := 0) : Label := ⟨op,event,[.word i]⟩
+def send (name : String) (argc : Nat) (flags : Nat := 16) : Label :=
+  ⟨"send",0,[.call (atomId (symbol name) + 1) flags argc [],.word 0]⟩
+
+def convert : Array Label :=
+  #[plain "dup", ⟨"objtostring",0,[(send "to_s" 0 20).operands.headD (.word 0)]⟩, plain "anytostring"]
+
+-- A stack island consumes no input from below its entry and produces
+-- exactly one value. In particular it cannot steal a receiver, mutate a
+-- saved argument with setn, or forward a block.
+def effect (l : Label) : Option (Nat × Nat) := do
+  if ["putobject","putnil","putself","putobject_INT2FIX_0_","putobject_INT2FIX_1_",
+      "getlocal_WC_0","getlocal_WC_1","getlocal","getinstancevariable","getglobal",
+      "opt_getconstant_path","dupstring","dupchilledstring","duparray","duphash"].contains l.opcode then
+    return (0,1)
+  match l.opcode, l.operands with
+  | "checked-value", [] => return (0,1)
+  | "dup", [] => return (1,2)
+  | "anytostring", [] => return (2,1)
+  | "objtostring", [.call _ 20 0 []] => return (1,1)
+  | "send", [.call (_+1) flags n [],.word 0] =>
+    guard ([16,20,28].contains flags)
+    return (n+1,1)
+  | "concatstrings", [.word n] | "newarray", [.word n] | "newhash", [.word n] => return (n,1)
+  | _, _ => none
+
+def expression (xs : Array Label) : Bool := Id.run do
+  let mut h := 0
+  for op in xs do
+    let some (take,give) := effect op | return false
+    if take > h then return false
+    h := h - take + give
+  return h == 1
+
+def pathName (p : Pool) (f : Body) (l : Label) : Option String := do
+  let ⟨"opt_getconstant_path",_,[.word i]⟩ := l | none
+  let (root,parts) ← (← paths f.frame.paths)[i]?
+  let names ← parts.mapM (sym p)
+  guard (!names.isEmpty && names.all (fun n => !n.isEmpty && !n.contains ':'))
+  return (if root == 1 then "::" else "") ++ String.intercalate "::" names.toList
+
+def builtin (name : String) : Bool :=
+  ["ArgumentError","StandardError","NotImplementedError","RuntimeError","TypeError",
+   "IndexError","RangeError","ZeroDivisionError","IOError","EOFError"].contains
+    (name.stripPrefix "::")
+
+def producer (p : Pool) (f : Body) (l : Label) : Option String := do
+  match l with
+  | ⟨"getlocal_WC_0",_,[.word i]⟩ =>
+    guard (3 ≤ i && i < f.frame.locals.size + 3)
+    sym p (← f.frame.locals[f.frame.locals.size+2-i]?)
+  | ⟨"getlocal_WC_1",_,[.word i]⟩ =>
+    guard (3 ≤ i && i < f.outer.size + 3)
+    sym p (← f.outer[f.outer.size+2-i]?)
+  | ⟨"getinstancevariable",_,[.word id,.word _]⟩ => sym p id
+  | ⟨"send",_,[.call (i+1) flags _ [],.word 0]⟩ =>
+    guard ([16,20,28].contains flags)
+    sym p i
+  | _ => none
+
+def numeric (args : List String) (p : Pool) (f : Body) (l : Label) : Bool := Id.run do
+  if ["putobject_INT2FIX_0_","putobject_INT2FIX_1_"].contains l.opcode then return true
+  if let ⟨"putobject",_,[.word i]⟩ := l then
+    return p[i]?.any fun v => [4,10,21].contains (v.tag % 32)
+  let some name := producer p f l | return false
+  return args.contains ("number:" ++ name) ||
+    (l.opcode == "send" && ["size","length","bytesize","arity","to_i"].contains name)
+
+def text (args : List String) (p : Pool) (f : Body) (xs : Array Label) (leading : Bool) : Bool := Id.run do
+  unless expression xs do return false
+  let some l := xs.back? | return false
+  let some name := producer p f l | return false
+  return args.contains ("utf8:" ++ name) || (leading && args.contains ("string:" ++ name)) ||
+    (leading && l.opcode == "send" && ["to_s","join","sub","gsub","ljust","rjust","tr"].contains name)
+
+def utf8 (p : Pool) (l : Label) : Option Nat := do
+  guard (["putobject","dupstring","dupchilledstring"].contains l.opcode)
+  let [.word i] := l.operands | none
+  let v ← p[i]?
+  guard (v.tag == 69 && v.fields[0]? == some 1 && (String.fromUTF8? v.bytes).isSome)
+  return i
+
+inductive Test where
+  | zero | negative | positive
+  deriving DecidableEq
+
+def Test.op : Test → String
+  | .zero => "==" | .negative => "<" | .positive => ">"
+def Test.reverse : Test → Test
+  | .zero => .zero | .negative => .positive | .positive => .negative
+
+def Test.pred : Test → String
+  | .zero => "zero?" | .negative => "negative?" | .positive => "positive?"
+
+inductive Alias where
+  | programName (event : Nat)
+  | hashKey
+
+def Alias.label (second : Bool) : Alias → Label
+  | .programName e => word "getglobal" (atomId (symbol (if second then "$PROGRAM_NAME" else "$0"))) e
+  | .hashKey => send (if second then "key?" else "has_key?") 1
+
+inductive Slice where
+  | dynamic (load : Label)
+  | literal (slot event : Nat)
+
+def Slice.range (endless : Bool) : Slice → Array Label
+  | .dynamic l => #[l, if endless then plain "putnil" else word "putobject" (atomId minusOne),
+                    word "newrange" 0]
+  | .literal i e => #[word "putobject" (if endless then i+1 else i) e]
+
+-- The right-hand instruction stream is constructed, not taken from the
+-- proposed program. A Match can only use one of these templates.
+inductive Rule where
+  | aliasRead (target : Alias) (back : Bool)
+  | slice (source : Slice)
+  | exception (load : Array Label) (argc : Nat)
+  | number (load : Array Label) (test : Test)
+  | reversed (load : Label) (event : Nat) (test : Test)
+  | leading (lit : Label) (value : Array Label) (tail : Option Label)
+  | trailing (value : Array Label) (lit : Label) (tail : Option Label)
+
+def Rule.old : Rule → Array Label
+  | .aliasRead target back => #[target.label back]
+  | .slice src => src.range false ++ #[send "[]" 1]
+  | .exception load n => load ++ #[send "new" n,send "raise" 1 20]
+  | .number load t => load ++ #[plain "putobject_INT2FIX_0_",send t.op 1]
+  | .reversed l event t => #[plain "putobject_INT2FIX_0_" event,l,send t.op 1]
+  | .leading l v w => #[l] ++ v ++ #[send "+" 1] ++
+      (match w with | none => #[] | some x => #[x,send "+" 1])
+  | .trailing v l w => v ++ #[l,send "+" 1] ++
+      (match w with | none => #[] | some x => #[x,send "+" 1])
+
+def literalPart (l : Label) := {l with opcode := "putobject"}
+
+def Rule.new : Rule → Array Label
+  | .aliasRead target back => #[target.label (!back)]
+  | .slice src => src.range true ++ #[send "[]" 1]
+  | .exception load n => load ++ #[send "raise" (n+1) 20]
+  | .number load t => load.push (send t.pred 0)
+  | .reversed l event t => #[{l with event},send t.reverse.pred 0]
+  | .leading l v w => #[literalPart l] ++ v ++ convert ++
+      (match w with
+       | none => #[word "concatstrings" 2]
+       | some x => #[literalPart x,word "concatstrings" 3])
+  | .trailing v l w =>
+    let event := (v[0]?.map Label.event).getD 0
+    let rest := v.modify 0 (fun x => {x with event := 0})
+    #[word "putobject" (atoms.size-1) event] ++ rest ++ convert ++ #[literalPart l] ++
+      (match w with
+       | none => #[word "concatstrings" 3]
+       | some x => #[x] ++ convert ++ #[word "concatstrings" 4])
+
+def Rule.mode : Rule → Nat
+  | .exception .. => 64
+  | .number .. | .reversed .. => 128
+  | .leading .. | .trailing .. => 256
+  | .aliasRead (.programName _) _ => 512
+  | .aliasRead .hashKey _ => 1024
+  | .slice .. => 2048
+
+def authorized (args : List String) (p : Pool) (f : Body) : Rule → Bool
+  | .aliasRead .. => true
+  | .slice (.dynamic l) => (producer p f l).isSome
+  | .slice (.literal i _) => p[i]?.any fun v =>
+    sliceStop p v == some false && decide (p[i+1]? = some (withStop v nilValue))
+  | .exception load n => Id.run do
+    let some self := load[0]? | return false
+    unless self.opcode == "putself" do return false
+    let some l := load[1]? | return false
+    let some name := pathName p f l | return false
+    unless builtin name || args.contains ("exception:" ++ name) do return false
+    return (n == 0 && load.size == 2) || (n == 1 && expression (load.extract 2 load.size))
+  | .number load _ => Id.run do
+    let some first := load[0]? | return false
+    unless numeric args p f first do return false
+    return load.size == 1 || (load.size == 3 && load[1]? = some (plain "dup") &&
+      load[2]?.any fun l => l.opcode == "setlocal_WC_0")
+  | .reversed l _ _ =>
+    l.opcode == "getlocal_WC_0" && l.event == 0 && numeric args p f l
+  | .leading l v w =>
+    (utf8 p l).isSome && text args p f v true &&
+      w.all (fun x => x.event == 0 && (utf8 p x).isSome)
+  | .trailing v l w =>
+    text args p f v false && l.event == 0 && (utf8 p l).isSome &&
+      w.all (fun x => x.opcode == "getlocal_WC_0" && text args p f #[x] false)
+
+structure Edit where
+  start : Nat
+  rule : Rule
+
+def labels (b : Body) := b.code.map Op.label
+
+def fits (b : Body) (i : Nat) (xs : Array Label) : Bool :=
+  decide ((labels b).extract i (i + xs.size) = xs)
+
+-- The mixed check is a fallback for a whole-file comparison. Admit
+-- only explicitly selected families. Operand declarations refine a family.
+def modes (mode : Nat) (args : List String) : List Nat :=
+  if mode != 4096 then [mode] else
+    [("exception-construction",64), ("numeric-predicates",128), ("string-concatenation",256),
+     ("program-name-alias",512), ("hash-key-alias",1024), ("endless-slice",2048)].filterMap
+      fun (name,flag) => if args.contains name then some flag else none
+
+-- Outside the window all instructions and addresses must agree. No
+-- handler, dispatch table or jump may enter the middle of either side.
+def validate (mode : Nat) (args : List String) (p : Pool) (a b : Body) (e : Edit) : Bool :=
+  let i := e.start
+  let r := e.rule
+  decide (r.mode ∈ modes mode args) && authorized args p a r && fits a i r.old && fits b i r.new
+
+def searchOne (mode : Nat) (args : List String) (p : Pool) (a b : Body)
+    (xs : Array Label) (j : Nat) : Option Edit := do
+  let atSite := validate mode args p a b
+  match mode with
+  | 64 =>
+    let op ← xs[j]?
+    for n in [0,1] do
+      if op = send "new" n then
+        for i in [j-96:j] do
+          if xs[i]?.any (·.opcode == "putself") then
+            let e := Edit.mk i (.exception (xs.extract i j) n)
+            if atSite e then return e
+  | 128 =>
+    for test in [Test.zero,.positive,.negative] do
+      if let some z := xs[j]? then
+        if let some load := xs[j+1]? then
+          let rev := Edit.mk j (.reversed load z.event test)
+          if atSite rev then return rev
+      for n in [1,3] do
+        let e := Edit.mk (j-n) (.number (xs.extract (j-n) j) test)
+        if atSite e then return e
+  | 256 =>
+    for k in [j:min xs.size (j+96)] do
+      unless xs[k]? = some (send "+" 1) do continue
+      let tail := if xs[k+2]? = some (send "+" 1) then xs[k+1]? else none
+      for i in [k-96:k] do
+        let lit ← xs[i]?
+        if (utf8 p lit).isSome then
+          for w in [tail,none] do
+            let e := Edit.mk i (.leading lit (xs.extract (i+1) k) w)
+            if atSite e then return e
+      let lit ← xs[k-1]?
+      if (utf8 p lit).isSome then
+        for w in [tail,none] do
+          let e := Edit.mk j (.trailing (xs.extract j (k-1)) lit w)
+          if atSite e then return e
+  | 512 | 1024 =>
+    let op ← xs[j]?
+    let target := if mode == 512 then Alias.programName op.event else Alias.hashKey
+    for back in [false,true] do
+      let e := Edit.mk j (.aliasRead target back)
+      if atSite e then return e
+  | 2048 =>
+    let op ← xs[j]?
+    if let [.word i] := op.operands then
+      let e := Edit.mk j (.slice (.literal i op.event))
+      if atSite e then return e
+    let e := Edit.mk (j-1) (.slice (.dynamic (← xs[j-1]?)))
+    if atSite e then return e
+  | _ => none
+  none
+
+def firstDiff (a b : Body) : Nat :=
+  ((labels a).zip (labels b)).findIdx (fun (x,y) => decide (x ≠ y))
+
+def search (mode : Nat) (args : List String) (p : Pool) (a b : Body) : Option Edit :=
+  let xs := labels a
+  let j := firstDiff a b
+  (modes mode args).findSome? fun m => searchOne m args p a b xs j
+
+-- A body may use only the largest temporary stack change justified
+-- by a site actually checked in that body. Other enabled laws add none.
+def Rule.slack (r : Rule) : Nat := match r with
+  | .leading .. | .trailing .. => 3
+  | .aliasRead .. | .slice .. => 0
+  | _ => 1
+
+-- Only these expressions consume nothing below entry and push one
+-- result. They can be an argument of a surrounding checked expression.
+-- A marker can never establish a named operand or an inferred type.
+def Rule.mark : Rule → Marker
+  | .leading .. | .trailing .. => .value
+  | _ => .site
+
+inductive Corresponds (mode : Nat) (args : List String) (p : Pool) : Nat → Body → Body → Prop where
+  | last {slack a b} : equivalent a b slack → Corresponds mode args p slack a b
+  | site {slack a b x y e} : validate mode args p a b e →
+    collapse a e.start (e.start + e.rule.old.size) e.rule.mark = some x →
+    collapse b e.start (e.start + e.rule.new.size) e.rule.mark = some y →
+    Corresponds mode args p (max slack e.rule.slack) x y → Corresponds mode args p slack a b
+
+  | guarded {slack a b x y r kind} : mode = 4096 → Guard.Evidence args p a b r kind →
+    collapse a r.start r.left .guarded = some x →
+    collapse b r.start r.right .guarded = some y →
+    Corresponds mode args p (max slack 1) x y → Corresponds mode args p slack a b
+
+-- Retain the families used, even when the proof itself is erased.
+structure Certificate (P : Prop) where
+  used : Nat
+  proof : P
+
+def certify (mode : Nat) (args : List String) (p : Pool) :
+    Nat → (slack : Nat) → (a b : Body) → Option (Certificate (Corresponds mode args p slack a b))
+  | 0, _, _, _ => none
+  | fuel+1, slack, a, b => do
+    if done : equivalent a b slack then return ⟨0,.last done⟩
+    let some e := search mode args p a b | do
+      if mixed : mode = 4096 then
+        let r ← Guard.locate a (firstDiff a b)
+        let ⟨kind,proof⟩ ← Guard.prove args p a b r
+        match h : collapse a r.start r.left .guarded, k : collapse b r.start r.right .guarded with
+        | some x, some y =>
+          let rest ← certify mode args p fuel (max slack 1) x y
+          return ⟨kind ||| rest.used,.guarded mixed proof h k rest.proof⟩
+        | _, _ => none
+      else none
+    if ok : validate mode args p a b e then
+      match h : collapse a e.start (e.start + e.rule.old.size) e.rule.mark,
+            k : collapse b e.start (e.start + e.rule.new.size) e.rule.mark with
+      | some x, some y =>
+        let rest ← certify mode args p fuel (max slack e.rule.slack) x y
+        return ⟨e.rule.mode ||| rest.used,.site ok h k rest.proof⟩
+      | _, _ => none
+    else none
+
+def Related (mode : Nat) (args : List String) (p : Pool) (a b : Body) :=
+  a = b ∨ (labels a ≠ labels b ∧ Corresponds mode args p 0 a b)
+
+def Evidence (mode : Nat) (args : List String) (a b : Image) : Prop :=
+  a.pool = b.pool ∧ a.bodies.size = b.bodies.size ∧ a.bodies ≠ b.bodies ∧
+    ∀ i : Fin a.bodies.size, ∃ x y, a.bodies[i.val]? = some x ∧ b.bodies[i.val]? = some y ∧
+      Related mode args a.pool x y
+
+def pair (mode : Nat) (args : List String) (p : Pool) (x y : Body) :
+    Option (Certificate (Related mode args p x y)) := do
+  if eq : x = y then return ⟨0,.inl eq⟩
+  if diff : labels x ≠ labels y then
+    let proof ← certify mode args p 129 0 x y
+    return ⟨proof.used,.inr ⟨diff,proof.proof⟩⟩
+  else none
+
+def result (mode : Nat) (args : List String) (a b : Image) (i : Fin a.bodies.size) : Option Nat := do
+  let x ← a.bodies[i.val]?
+  let y ← b.bodies[i.val]?
+  return (← pair mode args a.pool x y).used
+
+-- An unrelated opt-in must not widen the single-family check.
+def mixedEnough (rows : List (Option Nat)) : Bool :=
+  let mask := rows.foldl (fun n x => n ||| x.getD 0) 0
+  mask &&& (mask-1) != 0
+
+def check (mode : Nat) (args : List String) (a b : Image) : Bool :=
+  decide (a.pool = b.pool ∧ a.bodies.size = b.bodies.size ∧ a.bodies ≠ b.bodies) &&
+    (let rows := (List.finRange a.bodies.size).map (result mode args a b)
+     rows.all Option.isSome && (mode != 4096 || mixedEnough rows))
+
+theorem evidence {m args a b} (ok : check m args a b) : Evidence m args a b := by
+  simp only [check,Bool.and_eq_true,decide_eq_true_eq,List.all_map,List.all_eq_true,Function.comp_apply] at ok
+  refine ⟨ok.1.1,ok.1.2.1,ok.1.2.2,?_⟩
+  intro i
+  have hi : i ∈ List.finRange a.bodies.size := by
+    apply List.mem_iff_getElem.mpr
+    exact ⟨i.val, by simp, by simp⟩
+  have found := ok.2.1 i hi
+  unfold result at found
+  cases hx : a.bodies[i.val]? <;> cases hy : b.bodies[i.val]? <;>
+    rw [hx,hy] at found <;> try contradiction
+  rename_i x y
+  cases h : pair m args a.pool x y with
+  | none => simp [h] at found
+  | some cert => exact ⟨x,y,rfl,rfl,cert.proof⟩
+
+def read (x : IBF.Input) : Except String (Option Image) := do return image (← IBF.decode x)
+
+def verify (mode : Nat) (args : List String) (left right : IBF.Input) : Except String (Option Nat) := do
+  let some a ← read left | return none
+  let some b ← read right | return none
+  if check mode args a b then
+    return some ((a.bodies.zip b.bodies).filter (fun (x,y) => decide (x ≠ y))).size
+  return none
+
+theorem binary {mode : Nat} {args : List String} {left right : IBF.Input} {n : Nat}
+    (ok : verify mode args left right = .ok (some n)) :
+    ∃ a b, read left = .ok (some a) ∧ read right = .ok (some b) ∧ Evidence mode args a b := by
+  cases hl : read left <;> simp [verify,hl,bind,Except.bind,pure,Except.pure] at ok
+  rename_i a
+  cases a <;> simp at ok
+  rename_i a
+  cases hr : read right <;> simp [hr] at ok
+  rename_i b
+  cases b <;> simp at ok
+  rename_i b
+  by_cases h : check mode args a b
+  · exact ⟨a,b,rfl,rfl,evidence h⟩
+  · simp [h] at ok
+
+end Site

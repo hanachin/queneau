@@ -1,0 +1,153 @@
+# frozen_string_literal: true
+
+require_relative 'test_helper'
+
+# Exercise the production transport and rollback paths without requiring Lake.
+# Real checker tests live in lean_flow_check.rb.
+class LeanTest < RepoTest
+  SOURCE = "def f(x)\n  return local_variables\nend\n"
+  COP = %w[--only Style/RedundantReturn].freeze
+
+  def test_lean_cannot_be_bypassed_by_another_source_or_parser
+    %w[--sources=ast,flow --ast --parsers=parse.y --ignore=vcall].each do |flag|
+      assert_includes cli(flag, '--lean', '--preview', exit_code: 2), '--lean requires'
+      assert_includes cli('--lean', flag, '--preview', exit_code: 2), '--lean requires'
+    end
+    assert_includes cli('--lean=', exit_code: 2), 'empty --lean path'
+  end
+
+  def test_guard_source_needs_lean_and_rejects_unrequested_protocol_replies
+    assert_includes cli('--sources=guards', exit_code: 2), 'requires --lean'
+    assert_includes cli('--lean', '--sources=guards', '--compare=node-ids', exit_code: 2), 'require iseq'
+    controlled('puts index.to_s + ":guards:1"') do |program|
+      project({ 'a.rb' => SOURCE }) do
+        assert_includes cli("--lean=#{program}", *COP, '-j1', exit_code: 2), 'unexpected Lean checker'
+        assert_empty git('status', '--porcelain')
+      end
+    end
+  end
+
+  def test_string_conversion_rejects_unknown_or_incompatible_options
+    assume = '--assume=string-conversion'
+    ['--assume=bogus', '--assume=string-conversion,', '--assume=,string-conversion'].each do |flag|
+      assert_includes cli(flag, exit_code: 2), '--assume'
+    end
+    %w[--sources=ast --parsers=parse.y --compare=node-ids --compare=trace-events].each do |flag|
+      assert_includes cli(assume, flag, exit_code: 2), '--assume'
+      assert_includes cli(flag, assume, exit_code: 2), '--assume'
+    end
+    controlled('puts index.to_s + ":string-conversion:1"') do |program|
+      project({ 'a.rb' => SOURCE }) do
+        assert_includes cli("--lean=#{program}", *COP, '-j1', exit_code: 2), 'unexpected Lean checker'
+        assert_includes cli(assume, "--lean=#{program}", *COP, '-j1', exit_code: 2), 'string-conversion controls'
+        assert_empty git('status', '--porcelain')
+      end
+    end
+  end
+
+  def test_assumption_syntax_and_dependencies
+    %w[returns non-nil: truthy:@field non-false:a:b exception:MyError number:amount string:arg utf8:name
+       numeric-predicates,number: exception-construction,exception:foo non-nil:bad/name].each do |list|
+      assert_includes cli("--assume=#{list}", exit_code: 2), '--assume'
+    end
+    assert_includes cli("--assume=non-nil:x\nunsafe", exit_code: 2), '--assume'
+    assert_includes cli('--assume=numeric-predicates', '--compare=trace-events', exit_code: 2), '--assume'
+  end
+
+  def test_missing_program_or_invalid_self_test_stops_before_reading_input
+    assert_includes cli('--lean=/missing/queneau-flow-check', exit_code: 2), '/missing/queneau-flow-check'
+    helper('puts "1:invalid"') do |program|
+      assert_includes cli("--lean=#{program}", exit_code: 2), 'invalid Lean checker reply'
+    end
+    helper('puts index.to_s + ":iseq:0"') do |program|
+      assert_includes cli("--lean=#{program}", exit_code: 2), 'negative control'
+    end
+  end
+
+  def test_failed_reply_is_fatal_without_retry_or_partial_writes
+    ['exit 0', 'puts "wrong"', 'puts "1:invalid"', 'puts index.to_s + ":error:invalid"'].each do |reply|
+      controlled(reply) do |program|
+        project({ 'a.rb' => SOURCE, 'b.rb' => SOURCE }) do
+          error = cli("--lean=#{program}", *COP, '-j2', exit_code: 2)
+          assert_includes error, 'Lean checker'
+          assert_empty git('status', '--porcelain')
+        end
+      end
+    end
+  end
+
+  def test_checker_timeout_is_bounded
+    helper('sleep 60') do |program|
+      error = assert_raises(Queneau::Error) { Queneau::Lean::Checker.new(program, timeout: 0.3) }
+      assert_includes error.message, 'timed out'
+    end
+  end
+
+  def test_a_failed_shutdown_does_not_report_a_verified_commit
+    controlled('puts index.to_s + ":iseq:0"', 'exit 1') do |program|
+      project({ 'a.rb' => SOURCE }) do
+        File.write('a.rb', SOURCE.sub('return ', ''))
+        git('commit', '-qam', 'edit')
+        out = StringIO.new
+        err = StringIO.new
+        assert_equal 2, Queneau::CLI.run(["--lean=#{program}", '--verify'], out: out, err: err)
+        assert_empty out.string
+        assert_includes err.string, 'Lean checker exited unsuccessfully'
+      end
+    end
+  end
+
+  def test_a_failed_shutdown_does_not_publish_files_stdout_or_commits
+    ['exit 1', 'puts "unexpected extra output"'].each do |ending|
+      controlled('puts index.to_s + ":iseq:0"', ending) do |program|
+        project({ 'a.rb' => SOURCE }) do
+          head = git('rev-parse', 'HEAD')
+          [[], ['--commit'], ['--commit=all', '--branch', 'cleanup']].each do |flags|
+            error = cli("--lean=#{program}", *COP, '-j1', *flags, exit_code: 2)
+            assert_includes error, 'Lean'
+            assert_equal head, git('rev-parse', 'HEAD')
+            assert_empty git('branch', '--list', 'cleanup')
+            assert_empty git('status', '--porcelain')
+          end
+          out = StringIO.new
+          args = ["--lean=#{program}", *COP, '-j1', '-']
+          assert_equal 2, Queneau::CLI.run(args, out: out, input: StringIO.new(SOURCE), err: StringIO.new)
+          assert_empty out.string
+        end
+      end
+    end
+  end
+
+  private
+
+  def controlled(reply, ending = '', &)
+    helper(<<~CODE, ending, &)
+      case index
+      when 1 then puts '1:iseq:0'
+      when 2 then puts '2:no'
+      when 3 then puts '3:flow:1'
+      else #{reply}
+      end
+    CODE
+  end
+
+  def helper(reply, ending = '')
+    Dir.mktmpdir('checker') do |dir|
+      program = File.join(dir, 'checker with spaces')
+      File.write(program, <<~RUBY)
+        #!#{RbConfig.ruby}
+        $stdout.sync = true
+        names = RubyVM::INSTRUCTION_NAMES.take_while { |op| !op.start_with?('trace_') }
+        puts 'ibf-v1 ' + names.join(' ')
+        $stdin.binmode.each_line.with_index(1) do |line, index|
+          id, _, left, _, right, = line.split.map(&:to_i)
+          abort unless id == index && $stdin.read(left).start_with?("YARB") && $stdin.read(right).start_with?("YARB")
+          #{reply}
+        end
+        #{ending}
+      RUBY
+      File.chmod(0o700, program)
+      yield program
+    end
+  end
+end

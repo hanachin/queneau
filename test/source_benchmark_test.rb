@@ -37,5 +37,13 @@ class SourceBenchmarkTest < Minitest::Test
     assert_equal({ 'prism_ast' => 1, 'parsey_iseq' => 1 }, full[:matches])
     assert_equal({ 'parsey_iseq' => 2 }, results.fetch([%w[iseq ast], %w[parse.y prism]])[:matches])
     assert_equal 1, results.fetch([%w[iseq], %w[prism]])[:accepted]
+
+    results.clear
+    CopAudit::SourceBenchmark.new(inputs).run(rounds: 1, sources: Queneau::Verifier::SOURCES) do |row|
+      results[[row[:sources], row[:parsers]]] = row[:matches]
+    end
+    assert_equal 60, results.size
+    assert_equal({ 'prism_flow' => 2 }, results.fetch([%w[flow iseq ast], %w[prism parse.y]]))
+    assert_equal({ 'prism_ast' => 1, 'prism_flow' => 1 }, results.fetch([%w[ast iseq flow], %w[prism]]))
   end
 end

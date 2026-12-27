@@ -48,16 +48,19 @@ class VerifierTest < Minitest::Test
     refute_equal Queneau::Bytecode.capture(src, 'f.rb'), Queneau::Bytecode.capture(shifted.sub('1.25', '1.5'), 'f.rb')
   end
 
-  def test_ast_alone_can_match_even_if_numeric_signs_change
-    left = '+0.0'
-    right = '-0.0'
-    assert_equal 'prism_ast', Queneau::Verifier.new(left, 'f.rb').compare(right).matched_by
-    assert_nil difference(left, right, sources: %w[ast], parsers: %w[prism])
-    assert_equal 'ISeq', difference(left, right, compare_node_ids: true)
-    PARSERS.each do |parsers|
-      assert_equal 'ISeq', difference(left, right, sources: %w[iseq], parsers: parsers)
-      assert_nil difference(left, right, sources: %w[iseq ast], parsers: parsers) if parsers.include?('prism')
+  def test_signed_zero_is_preserved_by_each_comparison
+    [['+0.0', '-0.0'], ['p 0e3', 'p -0e3'], ['def f = [0.0i]', 'def f = [-0.0i]'],
+     ['[0.0, -0.0]', '[-0.0, 0.0]']].each do |left, right|
+      assert_equal 'ISeq', difference(left, right)
+      assert_equal 'ISeq', difference(right, left)
+      PARSERS.each do |parsers|
+        assert_equal 'AST', difference(left, right, sources: %w[ast], parsers: parsers)
+        assert_equal 'ISeq', difference(left, right, sources: %w[iseq], parsers: parsers)
+        assert_equal 'ISeq', difference(left, right, sources: %w[iseq ast], parsers: parsers)
+      end
     end
+    assert_nil difference('-0.0', '-0.00', sources: %w[ast])
+    assert_nil difference('1.25', '1.250', sources: %w[ast])
     refute_equal Queneau::Bytecode.capture('a + b', 'f.rb'), Queneau::Bytecode.capture('a - b', 'f.rb')
     refute_equal Queneau::Bytecode.capture('p 12', 'f.rb'), Queneau::Bytecode.capture("\np 13", 'f.rb')
   end

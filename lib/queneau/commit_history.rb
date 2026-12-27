@@ -14,7 +14,7 @@ module Queneau
         matches = {}
         paths = @repo.verify_trees(base, commit, pool: pool, **settings) { |path, match| matches[path] = match }
         yield({ event: 'verified', mode: mode, base: base, commit: commit,
-                paths: paths, matched_by: matches, **settings })
+                paths: paths, matched_by: matches, **settings, **pool.mode })
       rescue Error => e
         raise Error, "#{base}..#{commit}: #{e.message}"
       end

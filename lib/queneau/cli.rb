@@ -29,9 +29,10 @@ module Queneau
       end
 
       validate(args)
-      @options[:verification] = @comparison.policy
-      Bytecode.check!(parsers: Verifier.compilers(**@options[:verification]))
-      VerificationPool.open(@options[:jobs]) { |pool| execute(pool) }
+      @options[:verification] = checked_policy
+      VerificationPool.open(@options[:jobs], lean: @comparison.lean, assume: @comparison.assume) do |pool|
+        execute(pool)
+      end
       0
     rescue StandardError, SyntaxError, LoadError => e
       @err.puts "queneau: #{e.message}"
@@ -41,17 +42,34 @@ module Queneau
 
     private
 
+    def checked_policy
+      policy = @comparison.policy
+      parsers = @comparison.lean ? [] : Verifier.compilers(**policy)
+      Bytecode.check!(parsers: parsers, flow: policy[:sources].intersect?(%w[flow guards]))
+      policy
+    end
+
     def execute(pool)
       if (mode = @options[:verify])
-        history = CommitHistory.new(Repository.open)
-        history.verify(@options[:range], mode: mode, pool: pool, **@options[:verification]) do |row|
-          @out.puts JSON.generate(row)
-        end
+        verify_history(pool, mode)
       else
         io = @options[:diff] || @options[:stdin] ? @err : @out
         result = Runner.new(workspace(pool), @options, pool: pool) { |row| io.puts JSON.generate(row) }.run
         @out.write(result) if result
       end
+    end
+
+    # A late error from the checker invalidates the run. Do not print
+    # "verified" before the process has acknowledged EOF and exited cleanly.
+    def verify_history(pool, mode)
+      pending = pool.mode.empty? ? nil : []
+      history = CommitHistory.new(Repository.open)
+      history.verify(@options[:range], mode: mode, pool: pool, **@options[:verification]) do |row|
+        line = JSON.generate(row)
+        pending ? pending << line : @out.puts(line)
+      end
+      pool.finish!
+      @out.puts(pending) if pending
     end
 
     def workspace(pool)

@@ -17,7 +17,7 @@ module Queneau
     def run
       output = @work.open do
         @report.call(event: 'start', **@work.origin, ruby: RUBY_DESCRIPTION, prism: Ruby::Prism::VERSION,
-                     rubocop: RuboCop::Version::STRING, autocorrect: '-A', **@verification)
+                     rubocop: RuboCop::Version::STRING, autocorrect: '-A', **@verification, **@pool.mode)
         inspector = Inspector.new(@options.fetch(:only))
         @paths = @work.targets(inspector)
         @seen = Set[@work.state]
@@ -27,7 +27,7 @@ module Queneau
         end
       end
       @report.call(event: 'complete', files: @paths.size, skipped: @skipped.size, steps: @steps,
-                   passes: @pass, **@work.summary)
+                   passes: @pass, **@work.summary, **@pool.stats)
       output
     end
 

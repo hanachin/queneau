@@ -1,0 +1,234 @@
+import GuardIBF
+
+/-! Comparison of single-entry instruction intervals. Compile both versions
+    with specialized_instruction=false so send has a uniform CS operand.
+    Keep exception ranges, entry PCs, flags, slots and nested ISeq references.
+    Everything except the selected interval has to compare in full. -/
+namespace Site
+open Flow
+
+abbrev Pool := Array IBF.Literal
+def symbol (s : String) : IBF.Literal := ⟨84, #[2,1], s.toUTF8⟩
+def blank : IBF.Literal := ⟨69, #[1,1], ByteArray.empty⟩
+
+-- A fixed slot does not erase any use of a literal. All references,
+-- including nested objects and method IDs, are relocated below.
+def minusOne : IBF.Literal := ⟨245, #[2^64 - 1], ByteArray.empty⟩
+def nilValue : IBF.Literal := ⟨241, #[4], ByteArray.empty⟩
+def atoms : Pool :=
+  (#["new","raise","==","<",">","zero?","negative?","positive?","+","to_s",
+     "$0","$PROGRAM_NAME","has_key?","key?","[]"]).map symbol ++ #[minusOne,nilValue,blank]
+
+def atomId (v : IBF.Literal) := atoms.findIdx (fun x => decide (x = v))
+
+-- Frozen, inclusive ranges with a small integer start. Distinguish the
+-- two stops, even when the same range is used outside a slice.
+def sliceStop (p : Pool) (v : IBF.Literal) : Option Bool := do
+  guard (v.tag == 73 && v.bytes.isEmpty)
+  let [0,3,a,b,0] := v.fields.toList | none
+  let ⟨245,raw,_⟩ ← p[a]? | none
+  guard (raw.size == 1 && (← raw[0]?) % 2 == 1)
+  let stop ← p[b]?
+  if stop = minusOne then return false
+  guard (stop = nilValue)
+  return true
+
+def withStop (v stop : IBF.Literal) : IBF.Literal :=
+  {v with fields := v.fields.setIfInBounds 3 (atomId stop)}
+
+def relocate (ids : Array Nat) (v : IBF.Literal) : Option IBF.Literal := do
+  if v.tag &&& 32 != 0 then return v
+  let kind := v.tag % 32
+  let mut f := v.fields
+  for i in [:f.size] do
+    let x ← f[i]?
+    if [5,20].contains kind && i == 0 && x > 12 then
+      f := f.setIfInBounds i (12 + (← ids[x-12]?))
+    if [7,8,14,15].contains kind || (kind == 6 && i == 1) ||
+        (kind == 9 && (i == 2 || i == 3)) || (kind == 26 && i % 2 == 1) then
+      f := f.setIfInBounds i (← ids[x]?)
+  return {v with fields := f}
+
+-- Reserve both alternatives for each eligible literal range. Their
+-- indices are distinct. Only a checked [] window can exchange them.
+def slots (p : Pool) : Option (Array Nat × Pool) := do
+  let mut ids := #[]
+  let mut rest := #[]
+  let mut seen := #[]
+  let mut ranges := #[]
+  for lit in p do
+    if let some i := atoms.findIdx? (fun v => decide (v = lit)) then
+      guard (!seen.contains i)
+      seen := seen.push i
+      ids := ids.push i
+    else if let some endless := sliceStop p lit then
+      ranges := ranges.push rest.size
+      ids := ids.push (atoms.size + rest.size + (if endless then 1 else 0))
+      rest := (rest.push lit).push lit
+    else
+      ids := ids.push (atoms.size + rest.size)
+      rest := rest.push lit
+  let mut pool ← rest.mapM (relocate ids)
+  for i in ranges do
+    let v ← pool[i]?
+    pool := pool.setIfInBounds i (withStop v minusOne)
+    pool := pool.setIfInBounds (i+1) (withStop v nilValue)
+  return (ids, atoms ++ pool)
+
+structure Op where
+  label : Label
+  pc : Nat
+  dest : Option Nat
+  deriving DecidableEq
+
+structure Body where
+  outer : Array Nat
+  frame : IBF.Frame
+  code : Array Op
+  size : Nat
+  deriving DecidableEq
+
+def paths (xs : Array Nat) : Option (Array (Nat × Array Nat)) := do
+  let mut out := #[]
+  let mut i := 0
+  for _ in [:xs.size] do
+    if i == xs.size then break
+    let n ← xs[i]?
+    let stop := i+1+n/2
+    guard (n ≥ 2 && stop ≤ xs.size)
+    out := out.push (n%2,xs.extract (i+1) stop)
+    i := stop
+  return out
+
+def frame (ids : Array Nat) (f : IBF.Frame) : Option IBF.Frame := do
+  let ref := fun (i : Nat) => ids[i]?
+  let mut info := f.metadata
+  for i in [7,9] do info := info.setIfInBounds i (← ref (← info[i]?))
+  let mut table := #[]
+  for (root,seq) in ← paths f.paths do
+    table := (table.push (2*seq.size+root)) ++ (← seq.mapM ref)
+  let captures ← f.captures.mapM fun (i,v) => do pure (← ref i,v)
+  let locals ← f.locals.mapM ref
+  let keywords ← f.keywords.mapM ref
+  return {f with metadata := info, paths := table, locals, keywords, captures := captures.qsort (fun a b => a.1 < b.1)}
+
+def program (ids : Array Nat) (b : IBF.Body) : Option Body := do
+  let mut code := #[]
+  let mut i := 0
+  let mut j := 0
+  let mut pc := 0
+  let mut calls := 0
+  for _ in [:b.size] do
+    if i == b.code.size then break
+    let (name,types) ← IBF.opcodes[← b.code[i]?]?
+    let event ← b.code[i+1]?
+    i := i + 2
+    let mut args := #[]
+    let mut dst := none
+    let next := pc + 1 + types.length
+    for t in types.toList do
+      if t == 'C' then
+        calls := calls + 1
+        let mid ← b.calls[j]?
+        j := j + 1
+        if mid == 0 then
+          args := args.push (Operand.call 0 0 0 [])
+        else
+          let flags ← b.calls[j]?
+          let argc ← b.calls[j+1]?
+          let n ← b.calls[j+2]?
+          j := j + 3
+          let keys ← (b.calls.extract j (j+n)).mapM fun k => ids[k]?
+          args := args.push (.call ((← ids[mid-1]?) + 1) flags argc keys.toList)
+          j := j+n
+      else
+        let val ← b.code[i]?
+        i := i+1
+        if t == 'O' then
+          guard dst.isNone
+          let target := (next : Int) + Linear.signed val
+          guard (0 ≤ target && target ≤ (b.size : Int))
+          dst := some target.toNat
+        else
+          let v ← if "IVH".contains t then ids[val]? else some val
+          args := args.push (.word v)
+    code := code.push (Op.mk ⟨name,event,args.toList⟩ pc dst)
+    pc := next
+  guard (i == b.code.size && j == b.calls.size && pc == b.size && calls == b.count)
+  return ⟨#[], ← frame ids b.frame, code, pc⟩
+
+structure Image where
+  pool : Pool
+  bodies : Array Body
+
+def image (a : IBF.Raw) : Option Image := do
+  let (ids,pool) ← slots a.literals
+  let bodies ← a.records.toArray.mapM (program ids)
+  let linked ← bodies.mapM fun b => do
+    match b.frame.metadata[11]? with
+    | some (i+1) => return {b with outer := (← bodies[i]?).frame.locals}
+    | _ => return b
+  return ⟨pool, linked⟩
+
+-- Map all destinations to the common code with one atomic interval.
+-- An interior entry (including a rescue or optional argument) is fatal.
+structure Span where
+  first : Nat
+  stop : Nat
+
+def Span.map (s : Span) (pc : Nat) : Option Nat :=
+  if pc ≤ s.first then some pc else
+  if pc < s.stop then none else some (s.first + 1 + (pc - s.stop))
+
+def addresses (s : Span) (f : IBF.Frame) : Option IBF.Frame := do
+  let mut hs := f.handlers
+  for i in [:hs.size] do
+    if [2,3,4].contains (i%6) then hs := hs.setIfInBounds i (← s.map (← hs[i]?))
+  guard (f.optional.size % 8 == 0)
+  let mut opt := ByteArray.empty
+  for i in [:f.optional.size/8] do
+    let mut pc := 0
+    for j in [:8] do pc := pc + f.optional[8*i+j]!.toNat * 256^j
+    let addr ← s.map pc
+    for j in [:8] do opt := opt.push (addr / 256^j).toUInt8
+  return {f with handlers := hs, optional := opt}
+
+structure Context where
+  frame : IBF.Frame
+  before : Array Op
+  after : Array Op
+  size : Nat
+  deriving DecidableEq
+
+inductive Marker where
+  | site | value | guarded
+  deriving DecidableEq
+
+def context (b : Body) (start stop : Nat) (mark : Marker) : Option Context := do
+  guard (start < stop && stop ≤ b.code.size)
+  let s : Span := ⟨(← b.code[start]?).pc, (b.code[stop]?.map Op.pc).getD b.size⟩
+  let mut kept := #[]
+  for i in [:b.code.size] do
+    let item ← b.code[i]?
+    guard (item.label.opcode != "opt_case_dispatch")
+    if start ≤ i && i < stop then
+      guard (item.dest.isNone || (mark == .guarded && item.dest == some s.stop))
+    else
+      let dst ← item.dest.mapM s.map
+      kept := kept.push {item with pc := ← s.map item.pc, dest := dst}
+  return ⟨← addresses s b.frame, kept.extract 0 start, kept.extract start kept.size, ← s.map b.size⟩
+
+def collapse (b : Body) (start stop : Nat) (mark : Marker := .site) : Option Body := do
+  let c ← context b start stop mark
+  let name := if mark == .value then "checked-value" else "checked-site"
+  let op : Op := ⟨⟨name,0,[]⟩,(← b.code[start]?).pc,none⟩
+  return ⟨b.outer,c.frame,c.before.push op ++ c.after,c.size⟩
+
+-- The only derived field allowed to vary after collapsing a site.
+def equivalent (a b : Body) (extra : Nat) : Bool :=
+  let x := a.frame.metadata[19]?.getD 0
+  let y := b.frame.metadata[19]?.getD 0
+  x > 0 && y > 0 && x ≤ y+extra && y ≤ x+extra &&
+    decide ({a with frame := {a.frame with metadata := a.frame.metadata.setIfInBounds 19 y}} = b)
+
+end Site

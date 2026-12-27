@@ -28,6 +28,7 @@ module Queneau
         commit_all if @single && @initial != @state
         work.check_worktree!(@state)
       end
+      @pool.finish!
       @target.publish(@tip) if @commits.positive?
       @repo.patch(@base, @state) if @diff
     end
@@ -46,6 +47,9 @@ module Queneau
 
     def stage(edits)
       @state = @work.stage(@state, edits, pool: @pool, **@verification)
+      # A single edit already checked the two stored blobs. Several edits
+      # can agree in pairs without agreeing across the commit boundary.
+      verify_commit if @target && !@single && edits.values.any? { |versions| versions.size > 2 }
     end
 
     def record(cop, files, unsafe)
@@ -67,8 +71,14 @@ module Queneau
 
     private
 
+    def verify_commit
+      @work.verify_trees(@tip, @state, pool: @pool, **@verification)
+    rescue Error => e
+      raise Error, "combined changes fail verification for --commit=#{@single ? 'all' : 'cop'}: #{e.message}"
+    end
+
     def commit_all
-      paths = @work.changed_paths(@initial, @state)
+      paths = verify_commit
       title = "Fix RuboCop offenses\n\nCops: #{@cops.to_a.join(', ')}"
       commit_tree(title, paths.size, paths.count { |path| @unsafe.include?(path) })
     end
@@ -81,7 +91,7 @@ module Queneau
     end
 
     def commit_message(title, files, unsafe_files)
-      <<~MSG
+      message = <<~MSG
         #{title}
 
         Queneau: #{VERSION}
@@ -99,14 +109,24 @@ module Queneau
         Line-Number-Comparison: #{@verification.fetch(:compare_line_numbers) ? 'enabled' : 'disabled'}
         Local-Variable-Name-Comparison: #{@verification.fetch(:compare_local_variable_names) ? 'enabled' : 'disabled'}
         Warning-Comparison: #{@verification.fetch(:compare_warnings) ? 'enabled' : 'disabled'}
-        Verification-Scope: each accepted edit
+        Verification-Scope: each accepted edit and the commit diff
         Verification: comments#{', warnings' if @verification[:compare_warnings]} and #{verification_rule}
       MSG
+      message + checker_trailer
+    end
+
+    def checker_trailer
+      trailer = @pool.mode[:lean] ? "Flow-Checker: Lean (ibf-v1)\n" : ''
+      assumptions = @pool.mode[:assume]
+      trailer += "Assumptions: #{assumptions.join(',')}\n" if assumptions
+      trailer
     end
 
     def verification_rule
       matches = @verification.fetch(:sources).product(@verification.fetch(:parsers))
-      matches.map { |source, parser| "#{parser} #{source}" }.join(' or ').then { |list| "(#{list})" }
+      rules = matches.map { |source, parser| "#{parser} #{source}" }
+      rules << 'Lean under the listed assumptions' if @pool.mode[:assume]
+      "(#{rules.join(' or ')})"
     end
   end
 end

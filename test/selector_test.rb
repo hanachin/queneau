@@ -3,12 +3,40 @@
 require_relative 'test_helper'
 
 class SelectorTest < RepoTest
+  def test_individual_search_resumes_on_fresh_fixes_and_wraps_before_stopping
+    proposals = {
+      'p 1' => ['p 2', 'p 3', 'p  1', 'p 4'],
+      'p  1' => ['p 2', 'p 3', 'p   1'],
+      'p   1' => ['p    1', 'p 2', 'p 3'],
+      'p    1' => ['p 2', 'p 3']
+    }
+    order = []
+    inspector = Object.new
+    inspector.define_singleton_method(:propose) do |_path, text, _cop|
+      edits = proposals.fetch(text)
+      indices = []
+      order << indices
+      rewrite = lambda do |index|
+        indices << index
+        edits.fetch(index)
+      end
+      Queneau::Inspector::Batch.new('p 99', edits.size, false, rewrite)
+    end
+    result = Queneau::Selector.new(inspector, 12).select('f.rb', 'p 1', 'Test/Retry')
+    assert_equal [[0, 1, 2], [2], [2, 0], [0, 1]], order
+    assert_equal proposals.keys, result.versions
+    assert_equal 12, result.attempts
+    assert_equal 2, result.pending
+    assert_equal 'partial', result.status
+  end
+
   def test_repeated_edits_by_one_cop_can_switch_between_ast_and_bytecode
-    # Prism compares signed zeros as equal, while the VM retains the sign bit.
-    first = "if active?\n  run\nend\np +0.0\n"
-    second = first.sub('+0.0', '-0.0')
-    third = second.sub("if active?\n  run\nend", 'run if active?')
-    fourth = third.sub('-0.0', '+0.0')
+    # A line shift matches by AST, then __LINE__ and the current integer
+    # have identical bytecode. The initial and final values still differ.
+    first = "p __LINE__\n"
+    second = "\n#{first}"
+    third = "\np 2\n"
+    fourth = "\np  2\n"
     edits = { first => second, second => third, third => fourth }
     inspector = Object.new
     inspector.define_singleton_method(:propose) do |_path, text, _cop|

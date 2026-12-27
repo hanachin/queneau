@@ -1,0 +1,348 @@
+# frozen_string_literal: true
+
+require_relative 'test_helper'
+
+# Real MRI binaries and the packaged checker. No RuboCop names participate
+# in the verifier-level tests.
+class LeanLawsTest < RepoTest
+  BASE = %w[exception-construction non-false:lstat! numeric-predicates string-concatenation].freeze
+  ALIASES_AND_SLICES = %w[program-name-alias hash-key-alias endless-slice].freeze
+  DECLARED = (BASE + ALIASES_AND_SLICES + %w[exception:App::Error non-nil:value truthy:ready? number:n number:@offset
+                                             string:user utf8:path]).freeze
+
+  def test_exception_arguments_and_whole_image
+    check_pairs('exception_construction', [
+                  ['raise ArgumentError.new(msg)', 'raise ArgumentError, msg'],
+                  ['raise ::StandardError.new(detail(x))', 'raise ::StandardError, detail(x)'],
+                  ['raise NotImplementedError.new', 'raise NotImplementedError'],
+                  ['raise App::Error.new("hi")', 'raise App::Error, "hi"'],
+                  ['if ok; raise ArgumentError.new(msg); else; a; end',
+                   'if ok; raise ArgumentError, msg; else; a; end'],
+                  ['begin; raise ArgumentError.new(msg); rescue; recover; end',
+                   'begin; raise ArgumentError, msg; rescue; recover; end']
+                ])
+    held [
+      ['raise Other::Error.new(msg)', 'raise Other::Error, msg'],
+      ['raise ArgumentError.new(msg)', 'raise ArgumentError, other'],
+      ['raise ArgumentError.new(msg)', 'raise RuntimeError, msg'],
+      ['raise ArgumentError.new(msg)', 'fail ArgumentError, msg'],
+      ['raise ArgumentError.new(msg, x)', 'raise ArgumentError, msg, x'],
+      ['raise ArgumentError.new(msg) { foo }', 'raise ArgumentError, msg'],
+      ['raise ArgumentError.new(*args)', 'raise ArgumentError, *args'],
+      ['obj.raise(ArgumentError.new(msg))', 'obj.raise(ArgumentError, msg)'],
+      ['if x; raise ArgumentError.new(msg); end', 'unless x; raise ArgumentError, msg; end'],
+      ['raise ArgumentError.new(msg); def g = 1', 'raise ArgumentError, msg; def g = 2'],
+      ['raise ArgumentError.new(msg) rescue a', 'raise ArgumentError, msg rescue b']
+    ]
+  end
+
+  def test_declared_returns_constrain_only_the_named_normal_return
+    check_pairs('returns', [
+                  ['s = lstat!; s && s.file?', 's = lstat!; s&.file?'],
+                  ['x.value&.strip', 'x.value.strip'], ['x.ready?&.foo', 'x.ready?.foo']
+                ])
+    held [
+      ['s = other!; s && s.file?', 's = other!; s&.file?'],
+      ['s = x.value; s && s.foo', 's = x.value; s&.foo'],
+      ['x.lstat!&.file?', 'x.lstat!.file?'],
+      ['x.value(1)&.strip', 'x.value(1).strip'],
+      ['x.value { foo }&.strip', 'x.value { foo }.strip'],
+      ['x.value&.strip', 'x.value.upcase'],
+      ['x.value', 'x']
+    ]
+  end
+
+  def test_program_name_read_only
+    check_pairs('program_name_alias', [
+                  ['$0', '$PROGRAM_NAME'], ['File.basename($PROGRAM_NAME)', 'File.basename($0)'],
+                  ['[$0, $0]', '[$PROGRAM_NAME, $PROGRAM_NAME]']
+                ])
+    held [
+      ['$0 = x', '$PROGRAM_NAME = x'], ['$!', '$ERROR_INFO'], ['$~', '$LAST_MATCH_INFO'],
+      ['$0', 'require "English"; $PROGRAM_NAME'], ['$0', '$other'],
+      ['[$0, :$0]', '[$PROGRAM_NAME, :$PROGRAM_NAME]'],
+      ['if x; $0; end', 'unless x; $PROGRAM_NAME; end']
+    ]
+  end
+
+  def test_hash_key_alias_requires_same_ordinary_send
+    check_pairs('hash_key_alias', [
+                  ['x.has_key?(n)', 'x.key?(n)'], ['x.key?(k())', 'x.has_key?(k())'],
+                  ['x.has_key?(:a) && x.has_key?(:b)', 'x.key?(:a) && x.key?(:b)']
+                ])
+    held [
+      ['x.has_value?(n)', 'x.value?(n)'], ['x.has_key?(:a)', 'x.key?(:b)'],
+      ['x.has_key?(n)', 'user.key?(n)'], ['x.has_key?(n)', 'x.fetch(n)'],
+      ['x.has_key?(*n)', 'x.key?(*n)'], ['x.has_key?(a: n)', 'x.key?(a: n)'],
+      ['x.has_key?(n) { 1 }', 'x.key?(n) { 1 }'], ['x.has_key?(n, user)', 'x.key?(n, user)'],
+      ['has_key?(n)', 'key?(n)'], ['x.has_key?(n); :has_key?', 'x.key?(n); :key?']
+    ]
+  end
+
+  def test_endless_slice_requires_direct_inclusive_indexing
+    check_pairs('endless_slice', [
+                  ['x[n..-1]', 'x[n..]'], ['x[user.length..-1]', 'x[user.length..]'],
+                  ['x[offset..-1]', 'x[offset..]'], ['x[2..-1]', 'x[2..]'], ['x[-1..-1]', 'x[-1..]'],
+                  ['[x[1..-1], x[1..-1]]', '[x[1..], x[1..-1]]'],
+                  ['[x[2..-1], x[n..-1]]', '[x[2..], x[n..]]']
+                ])
+    held [
+      ['n..-1', 'n..'], ['1..-1', '1..'], ['x[0..-1]', 'x'],
+      ['x[n...-1]', 'x[n...]'], ['x[1...-1]', 'x[1...]'], ['x[n..-2]', 'x[n..]'],
+      ['x[n..-1]', 'x[user..]'], ['x[1..-1]', 'x[2..]'], ['x[1.5..-1]', 'x[1.5..]'],
+      ['x.slice(n..-1)', 'x.slice(n..)'], ['x[n..-1] = user', 'x[n..] = user'],
+      ['x[n..-1, 1]', 'x[n.., 1]'], ['x[n..-1]', 'user[n..]'],
+      ['[1..-1, x[n..-1]]', '[1.., x[n..]]'], ['[x[1..-1], -1]', '[x[1..], nil]'],
+      ['[x[1..-1], [1..-1]]', '[x[1..], [1..]]']
+    ]
+  end
+
+  def test_mixed_windows_require_every_assumption
+    changes = [['x.has_key?($0) && user[n..-1]', 'x.key?($PROGRAM_NAME) && user[n..]']]
+    check_pairs('combined', changes)
+    ALIASES_AND_SLICES.each { |law| held changes, ALIASES_AND_SLICES - [law] }
+    held [['x.has_key?($0); user[n..-1]', 'x.key?($PROGRAM_NAME); user[path..]']]
+    check_pairs('combined', [['x.has_key?($0); n > 0', 'x.key?($PROGRAM_NAME); n.positive?']])
+  end
+
+  def test_mri_slice_bounds_with_ordinary_receivers
+    [[], [1, 2, 3], '', 'あいう', "a\xFF".b].each do |receiver|
+      (-5..5).each do |index|
+        closed = receiver[index..-1] # rubocop:disable Style/SlicingWithRange
+        endless = receiver[index..]
+        assert_equal [closed], [endless]
+        assert_equal closed.encoding, endless.encoding if closed.is_a?(String)
+      end
+    end
+  end
+
+  def test_independent_opt_ins_and_reverification
+    pairs = [['$0', '$PROGRAM_NAME'], ['x.has_key?(n)', 'x.key?(n)'], ['x[n..-1]', 'x[n..]']]
+    held pairs, BASE
+    ALIASES_AND_SLICES.each_with_index { |law, i| held pairs - [pairs[i]], [law] }
+    files = { 'names.rb' => "p $0\n", 'hash.rb' => "x.has_key?(:a)\n", 'slice.rb' => "def f(x, i)\n  x[i..-1]\nend\n" }
+    project(files) do
+      flag = "--assume=#{ALIASES_AND_SLICES.join(',')}"
+      only = %w[--only Style/SpecialGlobalVars,Style/PreferredHashMethods,Style/SlicingWithRange]
+      expected = ALIASES_AND_SLICES.map { |name| "prism_#{name.tr('-', '_')}" }.sort
+      preview = cli('--lean', flag, *only, '--preview', '-j1')
+      assert_equal expected, preview.filter_map { |row| row[:matched_by] }.sort
+      assert_equal 3, cli(flag, *only, '--commit', '-j2').last[:commits]
+      assert_includes cli('--verify', 'HEAD~3..HEAD', exit_code: 2), 'verification failed'
+      checks = cli(flag, '--verify', 'HEAD~3..HEAD')
+      assert_equal expected, checks.flat_map { |row| row[:matched_by].values }.sort
+    end
+  end
+
+  def test_all_commit_verifies_mixed_changes_in_one_file
+    project({ 'mixed.rb' => "def f(x, i)\n  x.has_key?($0) && user[i..-1]\nend\n" }) do
+      flag = "--assume=#{ALIASES_AND_SLICES.join(',')}"
+      only = %w[--only Style/SpecialGlobalVars,Style/PreferredHashMethods,Style/SlicingWithRange]
+      assert_equal 1, cli(flag, *only, '--commit=all', '-j1').last[:commits]
+      assert_includes File.read('mixed.rb'), 'x.key?($PROGRAM_NAME) && user[i..]'
+      check = cli(flag, '--verify=all', 'HEAD~1..HEAD').first
+      assert_equal 'prism_combined', check[:matched_by][:'mixed.rb']
+      assert_includes cli('--assume=program-name-alias,hash-key-alias', '--verify=all', 'HEAD~1..HEAD',
+                          exit_code: 2), 'verification failed'
+    end
+  end
+
+  def test_numeric_type_evidence_and_direction
+    check_pairs('numeric_predicates', [
+                  ['n == 0', 'n.zero?'], ['n < 0', 'n.negative?'], ['0 < n', 'n.positive?'],
+                  ['@offset > 0', '@offset.positive?'], ['xs.size > 0', 'xs.size.positive?'],
+                  ['23 > 0', '23.positive?'], ['n < 0 || n > 0', 'n.negative? || n.positive?']
+                ])
+    held [
+      ['n < 0', 'n.positive?'], ['n == 0', 'n.negative?'], ['0 < n', 'n.negative?'],
+      ['n > 1', 'n.positive?'], ['x == 0', 'x.zero?'], ['x.casecmp(y) == 0', 'x.casecmp(y).zero?'],
+      ['0 > sec', 'sec.negative?'], ['Complex(1, 2) > 0', 'Complex(1, 2).positive?'],
+      ['nil == 0', 'nil.zero?'], ['x.size > 0', 'y.size.positive?']
+    ]
+  end
+
+  # The Ruby source under test contains literal interpolation syntax.
+  # rubocop:disable Lint/InterpolationCheck
+  def test_nested_and_sequential_sites_need_all_their_laws
+    before = 'x.has_key?($0); user[n..-1]; raise ArgumentError.new("why " + user) if n > 0; ' \
+             's = lstat!; s && s.file?'
+    after = 'x.key?($PROGRAM_NAME); user[n..]; raise ArgumentError, "why #{user}" if n.positive?; ' \
+            's = lstat!; s&.file?'
+    pairs = [[before, after]]
+    check_pairs('combined', pairs)
+    (BASE + ALIASES_AND_SLICES).each { |law| held pairs, (BASE + ALIASES_AND_SLICES - [law]) + operands(law) }
+    held pairs, DECLARED - ['string:user']
+    held pairs, DECLARED - ['number:n']
+    held [[before, after.sub('why ', 'how ')], [before, after.sub('file?', 'directory?')],
+          [before, after.sub('ArgumentError', 'TypeError')], [before, after.sub('user[n..]', 'x[n..]')]]
+  end
+
+  def test_nested_argument_cannot_consume_the_exception_or_drop_effects
+    check_pairs('combined', [['raise ArgumentError.new("why " + user)', 'raise ArgumentError, "why #{user}"']])
+    held [
+      ['raise ArgumentError.new("why " + user)', 'raise ArgumentError, "why #{user}#{user}"'],
+      ['raise ArgumentError.new(log("why " + user))', 'raise ArgumentError, "why #{user}"'],
+      ['raise ArgumentError.new("why " + user)', 'fail ArgumentError, "why #{user}"']
+    ]
+  end
+
+  def test_conversion_and_return_contracts_can_share_a_method
+    laws = DECLARED + ['string-conversion']
+    pairs = [
+      ['[x.value&.strip, "a".to_s]', '[x.value.strip, "a"]'],
+      ['n > 0 || x.to_s&.strip', 'n.positive? || x.to_s.strip'],
+      ['[n > 0, "s"&.to_s]', '[n.positive?, "s"]'],
+      ['[x.value&.strip, x.value&.strip, n == 0]', '[x.value.strip, x.value.strip, n.zero?]']
+    ]
+    check_pairs('combined', pairs, laws)
+    held pairs.take(3), DECLARED
+    held [
+      ['[x.value&.strip, "a".to_s]', '[x.value.upcase, "a"]'],
+      ['[x.value&.strip, user.to_s]', '[x.value.strip, user]'],
+      ['[x.value&.strip, "a".to_s]', '[x.other.strip, "a"]'],
+      ['[x.value(1)&.strip, "a".to_s]', '[x.value(1).strip, "a"]'],
+      ['[x.value&.strip, "a".to_s]', '[x.value.strip, "b"]'],
+      ['s = x.value; n == 0; s && s.strip', 's = x.value; n.zero?; s&.strip']
+    ], laws
+  end
+
+  def test_all_commit_with_nested_arguments_and_return_contracts
+    source = <<~RUBY
+      def report(n, user)
+        raise ArgumentError.new("bad " + user) if n == 0
+      end
+
+      def check_file
+        s = lstat!
+        s && s.file?
+      end
+    RUBY
+    project({ 'mixed.rb' => source }) do
+      laws = BASE + %w[number:n string:user]
+      flag = "--assume=#{laws.join(',')}"
+      only = %w[--only Style/RaiseArgs,Style/StringConcatenation,Style/NumericPredicate,Style/SafeNavigation]
+      assert_equal 1, cli(flag, *only, '--commit=all', '-j2').last[:commits]
+      result = File.read('mixed.rb')
+      assert_includes result, 'raise ArgumentError, "bad #{user}" if n.zero?'
+      assert_includes result, 's&.file?'
+      verify = %w[--verify=all HEAD~1..HEAD]
+      assert_equal 'prism_combined', cli(flag, *verify).first[:matched_by][:'mixed.rb']
+      assert_equal 'prism_combined', cli('--lean', flag, *verify).first[:matched_by][:'mixed.rb']
+      assert_includes cli("--assume=#{(laws - ['non-false:lstat!']).join(',')}", *verify, exit_code: 2),
+                      'verification failed'
+    end
+  end
+
+  def test_line_shifts_use_both_projections_unless_line_numbers_are_required
+    check_pairs('numeric_predicates', [['p __LINE__; n < 0', "\np __LINE__; n.negative?"]])
+    held [['p __LINE__; n < 0', 'p 2; n.negative?'],
+          ['p __LINE__, 2; n < 0', "\np 2, __LINE__; n.negative?"]]
+    project({ 'a.rb' => "p __LINE__\np $0\nh.has_key?(k)\n" }) do
+      File.write('a.rb', "\np __LINE__\np $PROGRAM_NAME\nh.key?(k)\n")
+      git('commit', '-am', 'shift')
+      args = %w[--assume=program-name-alias,hash-key-alias --verify=all HEAD~1..HEAD]
+      assert_equal 'prism_combined', cli(*args).first[:matched_by][:'a.rb']
+      assert_includes cli(*args, '--compare=line-numbers', exit_code: 2), 'line-numbers'
+      assert_includes cli(*args, '--lean', exit_code: 2), 'line-numbers'
+    end
+  end
+
+  def test_string_order_encoding_and_arity
+    check_pairs('string_concatenation', [
+                  ['"ab" + user', '"ab#{user}"'], ['"[" + user + "]"', '"[#{user}]"'],
+                  ['path + "/"', '"#{path}/"'], ['"/" + path', '"/#{path}"'],
+                  ['"[" + xs.join(",")', '"[#{xs.join(",")}"'],
+                  ['path + "/" + path', '"#{path}/#{path}"']
+                ])
+    held [
+      ['"ab" + user', '"xy#{user}"'], ['"ab" + user', '"ab#{other}"'],
+      ['"a" + user', '"#{user}a"'], ['"a" + user', '"a#{user}#{user}"'],
+      ['"a" + nil', '"a#{nil}"'], ['"#<" + obj.class.name', '"#<#{obj.class.name}"'],
+      ['user + "/"', '"#{user}/"'], ['"ab".b + "/"', '"#{"ab".b}/"'],
+      ['1.to_s + "/"', '"#{1.to_s}/"'], ['xs.join + "/"', '"#{xs.join}/"'],
+      ['path + "/"', '"#{path}/".freeze'], ['"a" + path; y', '"a#{path}"; z']
+    ]
+  end
+
+  def test_dynamic_prefix_requires_an_encoding_promise
+    user = '1.0.0.127'.encode(Encoding::US_ASCII)
+    concatenated = user + '.in-addr.arpa' # rubocop:disable Style/StringConcatenation
+    interpolated = "#{user}.in-addr.arpa"
+    assert_equal concatenated.bytes, interpolated.bytes
+    assert_equal Encoding::US_ASCII, concatenated.encoding
+    assert_equal Encoding::UTF_8, interpolated.encoding
+    held [['user + ".in-addr.arpa"', '"#{user}.in-addr.arpa"']]
+  end
+
+  def test_laws_do_not_leak_across_modes_or_between_scopes
+    held [['raise App::Error.new(msg)', 'raise App::Error, msg'], ['n == 0', 'n.zero?'],
+          ['"a" + user', '"a#{user}"']], BASE
+    held [['xs.size > 0', 'xs.size.positive?'], ['raise ArgumentError.new(msg)', 'raise ArgumentError, msg']],
+         ['non-false:lstat!']
+    held [['s = lstat!; s && s.file?', 's = lstat!; s&.file?']], ['numeric-predicates']
+    held [['p n; n < 0', 'p 0; n.negative?'], ['n < 0 # same', 'n.negative? # changed']]
+  end
+
+  # rubocop:enable Lint/InterpolationCheck
+
+  def test_strict_lean_and_fallback_use_identical_declared_laws
+    project({ 'test.rb' => "def test(n)\n  n == 0\nend\n" }) do
+      args = %w[--only Style/NumericPredicate --assume=number:n --assume=numeric-predicates --preview -j1]
+      regular = cli(*args)
+      strict = cli('--lean', *args)
+      [regular, strict].each do |rows|
+        assert_equal %w[number:n numeric-predicates], rows.first[:assume]
+        assert_equal(['prism_numeric_predicates'], rows.filter_map { |r| r[:matched_by] })
+      end
+    end
+  end
+
+  def test_multiple_sites_and_reverification
+    files = { 'a.rb' => "def a(n)\n  n > 0 || n < 0\nend\n",
+              'b.rb' => "raise ArgumentError.new('a') if x\nraise StandardError.new('b') if y\n",
+              'c.rb' => "s = lstat!\ns && s.file?\n",
+              'd.rb' => "def d(user)\n  'name=' + user\nend\n" }
+    project(files) do
+      options = ["--assume=#{BASE.join(',')}", '--assume=number:n,string:user',
+                 '--only', 'Style/RaiseArgs,Style/StringConcatenation,Style/NumericPredicate,Style/SafeNavigation']
+      assert_equal 0, cli(*options.drop(2), '--preview', '-j1').last[:changed]
+      result = cli(*options, '--commit', '-j2')
+      assert_equal 4, result.last[:commits]
+      assert_includes git('log', '-1', '--format=%B'), 'Assumptions: exception-construction,non-false:lstat!'
+      assert_includes cli('--verify', 'HEAD~4..HEAD', exit_code: 2), 'verification failed'
+      checks = cli(*options.take(2), '--verify', 'HEAD~4..HEAD')
+      assert_equal %w[prism_exception_construction prism_numeric_predicates prism_returns prism_string_concatenation],
+                   checks.flat_map { |row| row[:matched_by].values }.sort
+    end
+  end
+
+  private
+
+  def compare(pairs, args)
+    Queneau::VerificationPool.open(2, assume: args) do |pool|
+      pool.map(pairs) do |(old, replacement), worker|
+        before, after = [old, replacement].map { |s| "def f(n,user,path,x)\n#{s}\nend\n" }
+        worker.verifier(before, 'example.rb').compare(after)
+      end
+    end
+  end
+
+  def operands(excluded)
+    extra = []
+    extra << 'number:n' unless excluded == 'numeric-predicates'
+    extra << 'string:user' unless excluded == 'string-concatenation'
+    extra
+  end
+
+  def check_pairs(law, pairs, args = DECLARED)
+    pairs.zip(compare(pairs, args)).each do |pair, result|
+      assert_equal "prism_#{law}", result.matched_by, pair.inspect
+    end
+  end
+
+  def held(pairs, args = DECLARED)
+    pairs.zip(compare(pairs, args)).each do |pair, result|
+      assert result.reason, pair.inspect
+    end
+  end
+end

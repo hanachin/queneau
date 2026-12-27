@@ -18,6 +18,7 @@ module Queneau
 
     def open
       yield
+      @pool.finish!
       return @current.fetch(@stdin) if @stdin
       return patch if @options[:diff]
 

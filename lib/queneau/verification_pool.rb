@@ -10,36 +10,59 @@ module Queneau
         Verifier.parse(...)
       end
 
-      def self.verifier(...)
-        Verifier.new(...)
+      def self.verifier(text, path, verifier_class: Verifier, **)
+        verifier_class.new(text, path, **)
       end
     end
 
-    def self.open(jobs)
-      pool = new(jobs)
+    def self.open(jobs, **)
+      pool = new(jobs, **)
       begin
-        yield pool
+        yield(pool).tap { pool.finish! }
       ensure
         pool.close
       end
     end
 
-    def initialize(jobs = 1)
+    attr_reader :mode
+
+    def initialize(jobs = 1, lean: nil, assume: [])
+      @mode = {}
+      @mode[:lean] = true if lean
+      @mode[:assume] = assume.uniq.freeze if assume.any?
+      unless @mode.empty?
+        binary = lean.is_a?(String) ? lean : Lean::Build.binary
+        @checker = Lean::Checker.new(binary, assume: assume)
+      end
       @jobs = jobs
       @workers = []
     end
 
     def map(items, &block)
-      return items.map { |item| block.call(item, Local, 0) } if @jobs == 1
+      return items.map { |item| block.call(item, checked(Local), 0) } if @jobs == 1
 
       items.each_slice(@jobs).flat_map { |batch| run_batch(batch, &block) }
     end
 
+    def finish!
+      @checker&.finish!
+    end
+
+    def stats
+      @checker ? @checker.stats : {}
+    end
+
     def close
       @workers.each(&:close)
+    ensure
+      @checker&.close
     end
 
     private
+
+    def checked(worker)
+      @checker ? Lean::Worker.new(worker, @checker, strict: @mode[:lean]) : worker
+    end
 
     # Fibers stay on the main Ractor. A file yields while awaiting a
     # verifier or RuboCop reply. Resume and report in input order.
@@ -49,7 +72,7 @@ module Queneau
       tasks = batch.each_with_index.map do |item, index|
         worker = @workers[index] ||= Worker.new
         Fiber.new do
-          results[index] = yield(item, worker, index)
+          results[index] = yield(item, checked(worker), index)
         rescue StandardError, SyntaxError, LoadError => e
           errors[index] = e
         end
@@ -65,7 +88,7 @@ module Queneau
       results
     end
 
-    # Only source strings, paths and comparison flags cross the Ractor boundary.
+    # The Lean process stays on the main Ractor. A worker returns a packet or a rejection.
     class Worker
       def self.serve(port)
         verifier = nil
@@ -76,7 +99,7 @@ module Queneau
             when :parse
               Verifier.parse(text, path)
             when :prepare
-              verifier = Verifier.new(text, path, **options)
+              verifier = Local.verifier(text, path, **options)
             when :compare
               port.send(verifier.compare(text))
               next

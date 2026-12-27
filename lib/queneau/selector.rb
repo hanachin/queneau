@@ -27,13 +27,14 @@ module Queneau
       seen = Set[original]
       versions = [original]
       attempts = 0
+      start = 0
       unsafe = false
       matched_by = nil
       loop do
         batch = @inspector.propose(path, versions.last, cop)
         unsafe ||= batch.unsafe
         verifier = worker.verifier(versions.last, path, **@verification) if batch.pending.positive?
-        picked, comparison = pick(batch, verifier) do |candidate|
+        picked, comparison, start = pick(batch, verifier, start) do |candidate|
           attempts += 1
           check_candidate!(candidate, seen, attempts, path, cop)
         end
@@ -52,25 +53,30 @@ module Queneau
       raise Error, "#{path} #{cop} correction cycle" if seen.include?(candidate)
     end
 
-    def pick(batch, verifier)
+    def pick(batch, verifier, start)
       rejection = nil
-      candidates(batch).each do |candidate|
+      candidates(batch, start) do |candidate, index|
         yield candidate
         comparison = verifier.compare(candidate)
-        return [candidate, comparison] unless comparison.reason
+        return [candidate, comparison, index] unless comparison.reason
 
         rejection ||= comparison
       end
       [nil, rejection]
     end
 
-    # Don't split a single offense's multi-range edit into arbitrary hunks.
-    def candidates(batch)
-      Enumerator.new do |out|
-        next if batch.pending.zero?
+    # Always try the whole batch. After an individual edit, resume at its
+    # ordinal in the fresh list, wrapping around to revisit earlier rejects.
+    # No ranges or previous verdicts survive a change of source.
+    def candidates(batch, start)
+      return if batch.pending.zero?
 
-        out << batch.text
-        batch.pending.times { |i| out << batch.rewrite.call(i) } if batch.pending > 1
+      yield batch.text, 0
+      return if batch.pending == 1
+
+      batch.pending.times do |step|
+        index = (start + step) % batch.pending
+        yield batch.rewrite.call(index), index
       end
     end
   end

@@ -12,7 +12,7 @@ module CopAudit
       @paths = @inspector.targets.to_set
     end
 
-    def extract(log, output)
+    def extract(log, output, batch: false)
       records = File.readlines(log).map { |line| JSON.parse(line, symbolize_names: true) }
       unless records.first&.values_at(:event, :mode) == %w[start preview] &&
              records.last&.values_at(:event, :changed, :steps) == ['complete', 0, 0]
@@ -20,20 +20,33 @@ module CopAudit
       end
 
       records.each do |row|
-        write_offenses(row, output) if row[:event] == 'decision'
+        write_offenses(row, output, batch) if row[:event] == 'decision'
       end
     end
 
     private
 
-    def write_offenses(row, output)
+    def corrections(row)
       path, cop = row.values_at(:path, :cop)
       raise ArgumentError, "not a target: #{path}" unless @paths.include?(path)
 
       source = File.read(path)
-      _, fixes = @inspector.send(:investigate, path, source, [cop])
+      corrected, fixes = @inspector.send(:investigate, path, source, [cop])
       unless fixes.length == row.fetch(:pending) && fixes.all? { |fix| fix.cop_name == cop }
         raise ArgumentError, "different corrections for #{cop} in #{path}"
+      end
+
+      [source, corrected, fixes]
+    end
+
+    def write_offenses(row, output, batch)
+      path, cop = row.values_at(:path, :cop)
+      source, corrected, fixes = corrections(row)
+      if batch
+        raise ArgumentError, "missing batch for #{cop} in #{path}" unless corrected
+
+        return output.puts JSON.generate(path: path, cop: cop, safe: fixes.all?(&:correction_safe),
+                                         count: fixes.size, versions: [source, corrected])
       end
 
       fixes.each_with_index do |fix, i|
@@ -44,4 +57,8 @@ module CopAudit
   end
 end
 
-CopAudit::Remaining.new.extract(ARGV.fetch(0), $stdout) if $PROGRAM_NAME == __FILE__
+if $PROGRAM_NAME == __FILE__
+  batch = ARGV.delete('--batch')
+  abort 'Usage: ruby remaining.rb [--batch] PREVIEW.jsonl' unless ARGV.one?
+  CopAudit::Remaining.new.extract(ARGV.first, $stdout, batch: batch)
+end

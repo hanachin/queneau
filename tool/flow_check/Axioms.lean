@@ -1,0 +1,52 @@
+import SiteMeaning
+import ReturnLaw
+import StringConversion
+import Flow
+#print axioms Flow.sound
+#print axioms Flow.manifest
+#print axioms Flow.graph_complete
+#print axioms Flow.Strong.trans
+#print axioms Flow.Strong.observations
+#print axioms Flow.Strong.runs
+#print axioms Flow.Images.images_sound
+#print axioms Flow.Images.binary_sound
+#print axioms Flow.Indexed.check_eq
+#print axioms Flow.Images.binary_runs
+#print axioms Flow.Images.exact_sound
+#print axioms IBF.roundtrip
+#print axioms IBF.byte_roundtrip
+#print axioms IBF.record_roundtrip
+#print axioms IBF.normalize_iff
+#print axioms IBF.restore_normalize
+#print axioms IBF.restore_bytes
+#print axioms IBF.no_other_loss
+#print axioms IBF.Compact.roundtrip
+#print axioms IBF.read_orders
+#print axioms IBF.parse_spec
+#print axioms Flow.Images.exact_preserves
+#print axioms IBF.Native.roundtrip
+#print axioms Flow.Linear.one_sound
+#print axioms Flow.Linear.decode_sound
+#print axioms Flow.Linear.target_iff
+#print axioms Flow.Linear.node_correct
+#print axioms Flow.Linear.graph_sound
+#print axioms Flow.Linear.program
+#print axioms Flow.Linear.simulation
+#print axioms Flow.Linear.direct
+#print axioms Flow.Images.binary_programs
+#print axioms Flow.Machine.machine_match
+#print axioms Flow.Machine.binary_machine
+#print axioms Flow.Facts.infer
+#print axioms Flow.GuardFlow.walk
+#print axioms Flow.GuardIBF.guarded_sound
+#print axioms Flow.GuardIBF.binary
+#print axioms Flow.GuardFlow.effects_project
+#print axioms Flow.GuardIBF.binary_effects
+#print axioms StringConversion.satisfies
+#print axioms StringConversion.binary
+#print axioms ReturnLaw.implies
+#print axioms ReturnLaw.binary
+#print axioms Site.Guard.requires
+#print axioms Site.same_slice
+#print axioms Site.binary
+#print axioms Site.binary_windows
