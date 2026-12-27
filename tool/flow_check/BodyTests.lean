@@ -460,6 +460,10 @@ private def once (exit : Nat := 8) : Body :=
     ⟨load,0,none⟩,⟨plain "dup",2,none⟩,⟨plain "branchnil",3,some exit⟩,
     ⟨send "to_s" 0,5,none⟩,⟨plain "leave",8,none⟩],9⟩
 
+#guard Guard.allowed Fallthrough.mode 32 && !Guard.allowed Fallthrough.mode 16
+#guard Guard.allowed Guard.conversionMode 16 && !Guard.allowed Guard.conversionMode 32
+#guard !Guard.allowed 131072 16 && !Guard.allowed 131072 32
+
 private def repeatPlan : Plan :=
   [⟨0,0,.read ⟨.local 0 0,[],[],false,false⟩ 3 3 8 5⟩,⟨8,5,.same⟩,⟨11,8,.same⟩,⟨12,9,.endPC⟩]
 

@@ -8,11 +8,14 @@ module Queneau
     # header followed by two length-delimited strings from ISeq#to_binary.
     class Checker
       STRING_CONVERSION = 16
+      RETURNS = 32
       COMBINED = 4096
       YIELD_GUARDS = 16_384
       RETURN_GUARDS = 524_288
+      CONVERSION_GUARDS = 1_048_576
       KINDS = { 4 => 'flow', 8 => 'guards', COMBINED => 'combined',
-                YIELD_GUARDS => 'yield-guards', RETURN_GUARDS => 'return-guards' }
+                YIELD_GUARDS => 'yield-guards', RETURN_GUARDS => 'return-guards',
+                CONVERSION_GUARDS => 'conversion-guards' }
               .merge(Assumptions::MODES.invert).freeze
 
       def initialize(binary, timeout: 30, assume: [])
@@ -78,7 +81,10 @@ module Queneau
       def additional_checks
         checks = Assumptions.modes(@args)
         checks << COMBINED if (checks - [Assumptions::SYNC_YIELD]).size > 1
-        checks << RETURN_GUARDS if @args.any? { |arg| Assumptions::NON_NIL.match?(arg) }
+        # Prefer proofs that link every changed region to the surrounding
+        # frames. The specialized single-record checks remain fallbacks.
+        checks.insert(checks.index(RETURNS), RETURN_GUARDS) if checks.include?(RETURNS)
+        checks.insert(checks.index(STRING_CONVERSION), CONVERSION_GUARDS) if checks.include?(STRING_CONVERSION)
         checks.unshift(YIELD_GUARDS) if checks.include?(Assumptions::SYNC_YIELD)
         checks
       end

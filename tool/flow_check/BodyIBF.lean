@@ -16,7 +16,7 @@ def result (m : Nat) (args : List String) (a b : Image) (i : Fin a.bodies.size) 
 def check (m : Nat) (args : List String) (a b : Image) : Bool :=
   decide (a.pool = b.pool ∧ a.bodies.size = b.bodies.size ∧ a.bodies ≠ b.bodies) &&
     (let rows := (List.finRange a.bodies.size).map (result m args a b)
-     rows.all Option.isSome && (m != 4096 || mixedEnough rows))
+     rows.all Option.isSome && familiesOK m a b rows)
 
 def verify (m : Nat) (args : List String) (x y : IBF.Input) : Except String (Option Nat) := do
   let some a ← readFor args x | return none

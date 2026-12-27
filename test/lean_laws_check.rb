@@ -270,7 +270,7 @@ class LeanLawsTest < RepoTest
   end
 
   def test_declared_returns_constrain_only_the_named_normal_return
-    check_pairs('returns', [
+    check_pairs('return_guards', [
                   ['s = lstat!; s && s.file?', 's = lstat!; s&.file?'],
                   ['x.value&.strip', 'x.value.strip'], ['x.ready?&.foo', 'x.ready?.foo']
                 ])
@@ -544,8 +544,9 @@ class LeanLawsTest < RepoTest
       assert_includes git('log', '-1', '--format=%B'), 'Assumptions: exception-construction,non-false:lstat!'
       assert_includes cli('--verify', 'HEAD~4..HEAD', exit_code: 2), 'verification failed'
       checks = cli(*options.take(2), '--verify', 'HEAD~4..HEAD')
-      assert_equal %w[prism_exception_construction prism_numeric_predicates prism_returns prism_string_concatenation],
-                   checks.flat_map { |row| row[:matched_by].values }.sort
+      expected = %w[prism_exception_construction prism_numeric_predicates
+                    prism_return_guards prism_string_concatenation]
+      assert_equal expected, checks.flat_map { |row| row[:matched_by].values }.sort
     end
   end
 

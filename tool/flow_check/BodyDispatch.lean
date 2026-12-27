@@ -161,7 +161,7 @@ theorem conditions {a b : Image} {maps : Maps} {initial : Process H}
   obtain ⟨u,v,part⟩ := t
   cases part with
   | same | endPC | terminal => trivial
-  | guard => exact False.elim (by have h := valid.1; contradiction)
+  | guard => exact False.elim (by have h := valid.1; simp [Guard.allowed,Fallthrough.mode,Guard.conversionMode] at h)
   | law _ rule _ _ =>
     have mode : rule.mode = 131072 := by simpa [modes] using valid.1
     cases rule with

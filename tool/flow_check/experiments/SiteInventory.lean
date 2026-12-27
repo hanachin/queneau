@@ -97,10 +97,10 @@ private def returnClause : Predicate.Source → Option String
 -- Several paths may justify the same name change. Removing each
 -- declaration in isolation can then report an empty set. Retain one
 -- sufficient subset, preferring earlier declarations.
-private def witness (args : List String) (p : Pool) (q : Methods.Call) :=
+private def witness (args : List String) (valid : List String → Bool) :=
   args.foldr (fun arg keep =>
     let less := keep.erase arg
-    if q.valid less p then less else keep) args
+    if valid less then less else keep) args
 
 private def obligation (args : List String) (a : Image) (i : Nat) (x y : Body) (t : Exec.Point) :
     Option Json := do
@@ -109,7 +109,7 @@ private def obligation (args : List String) (a : Image) (i : Nat) (x y : Body) (
     | .same | .endPC | .terminal _ => none
     | .law _ rule u v =>
       let contracts := match rule with
-        | .aliasRead (.method q) _ => witness args p q
+        | .aliasRead (.method q) _ => witness args (q.valid · p)
         | _ => name rule :: args.filter fun arg => !authorized (args.erase arg) p x rule
       pure (u,v,rule.mode,subject p x rule,contracts)
     | .skip c u v =>
@@ -129,7 +129,8 @@ private def obligation (args : List String) (a : Image) (i : Nat) (x y : Body) (
     | .guard kind g h u v => do
       let q ← Guard.proveGraphs args p g h
       let source := q.need.bind fun c => producer p x c.label
-      let required := args.filter fun arg => (Guard.proveGraphs (args.erase arg) p g h).isNone
+      let required := witness args fun keep =>
+        (Guard.proveGraphs keep p g h).any (fun proof => proof.kind == kind)
       pure (u,v,kind,source,required)
   return Json.mkObj [("before",toJson [t.x,u]), ("after",toJson [t.y,v]),
     ("numeric_source",origin a i t), ("exception_source",factory args a i t),

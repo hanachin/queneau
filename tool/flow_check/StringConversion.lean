@@ -1,4 +1,5 @@
 import CallContracts
+import SiteProgram
 
 /-! Optional conventions for explicit, zero-argument to_s. A retained
     conversion may raise or have effects. Erasing a conversion needs the
@@ -286,6 +287,7 @@ private def retained (a b : IBF.Raw) (idx : Nat) : Option (PLift (Retained a b))
 
 def check (a b : IBF.Raw) : Option (PLift (Deleted a b ∨ Retained a b)) := do
   guard (a.records.length == b.records.length && a.literals.any (fun v => decide (v = toS)))
+  guard (!Site.mayRefine a && !Site.mayRefine b)
   let idx := (a.records.zip b.records).findIdx (fun (u,v) => decide (u ≠ v))
   if let some proof := deleted a b idx then return ⟨.inl proof.down⟩
   let x ← a.records[idx]?

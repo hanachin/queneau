@@ -82,7 +82,7 @@ def checkUsing (left right : Nat → Option Op) (m : Nat) (args : List String) (
   | .read c i j u v => c.permitted m args p a && Replay.check a b r t.x t.y i j u v c
   | .skip c u v => c.permitted m args p && Skip.check a b r t.x t.y u v c
   | .observed c i j => c.permitted m args p && Pred.check a b r t.x t.y i j c
-  | .guard kind g h u v => m == 4096 && Region.check args p a b r kind g h t.x t.y u v
+  | .guard kind g h u v => Guard.allowed m kind && Region.check args p a b r kind g h t.x t.y u v
 
 abbrev checkPoint (m : Nat) (args : List String) (p : Pool) (a b : Body) :=
   checkUsing (fetch a) (fetch b) m args p a b
@@ -95,7 +95,7 @@ def Permitted (m : Nat) (args : List String) (p : Pool) (a : Body) (t : Point) :
   | .read c .. => c.permitted m args p a
   | .skip c _ _ => c.permitted m args p
   | .observed c _ _ => c.permitted m args p
-  | .guard kind g h _ _ => m = 4096 ∧ Guard.Agrees args p g h kind
+  | .guard kind g h _ _ => Guard.allowed m kind ∧ Guard.Agrees args p g h kind
   | _ => True
 
 theorem permitted {t : Point} {r : Links} (ok : checkPoint m args p a b r t) :

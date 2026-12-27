@@ -171,6 +171,18 @@ def image (a : IBF.Raw) (extra : Pool := #[]) : Option Image := do
     | _ => return b
   return ⟨pool, linked⟩
 
+-- A lexical refinement can change the dispatch of a seemingly
+-- built-in operation. A symbol literal named :using is harmless.
+def Image.invokes (a : Image) (name : String) : Bool :=
+  a.bodies.any fun b => b.code.any fun op =>
+    op.label.operands.any fun operand => match operand with
+    | .call (i+1) .. => (a.pool[i]?).any (fun v => decide (v = symbol name))
+    | _ => false
+
+def mayRefine (a : IBF.Raw) : Bool :=
+  a.literals.any (fun v => decide (v = symbol "using")) &&
+    ((image a).map (·.invokes "using")).getD true
+
 -- Map all destinations to the common code with one atomic interval.
 -- An interior entry (including a rescue or optional argument) is fatal.
 structure Span where

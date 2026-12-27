@@ -311,6 +311,46 @@ class LeanBodyTest < RepoTest
     end
   end
 
+  def test_single_family_proofs_cover_multiple_returns_and_handlers
+    text = <<~RUBY
+      def text(x)
+        x.to_s&.strip
+        'ok'.to_s
+      rescue Problem
+        'error'.to_s
+      ensure
+        record
+      end
+    RUBY
+    calls = <<~RUBY
+      def calls
+        s = lstat!
+        first = s && s.file?
+        [first, other&.run]
+      end
+    RUBY
+    laws = %w[string-conversion non-false:lstat! truthy:lstat! non-nil:other]
+    project({ 'text.rb' => text, 'calls.rb' => calls }) do
+      File.write('text.rb', text.sub('&.', '.').gsub("'.to_s", "'"))
+      File.write('calls.rb', calls.sub('s && s.', 's&.').sub('other&.', 'other.'))
+      git('commit', '-qam', 'simplify three conversions and two guarded calls')
+      verify = ['-j1', "--lean=#{SiteInventory::CHECKER}", '--verify=all', 'HEAD^..HEAD']
+      assert_equal 'verified', cli(*verify, "--assume=#{laws.join(',')}").first.fetch(:event)
+      files = SiteInventory.new(Dir.pwd, laws.join(',')).run(require_entries: true).fetch(:files)
+      assert_equal 'prism_conversion_guards', files.dig('text.rb', :matched_by)
+      assert_equal 'prism_return_guards', files.dig('calls.rb', :matched_by)
+      text_sites = files.dig('text.rb', :bodies).flat_map { |b| b.fetch(:on_each_visit) }
+      assert_equal 3, text_sites.length
+      assert_equal [%w[string-conversion]], text_sites.map { |site| site[:requires] }.uniq
+      calls_sites = files.dig('calls.rb', :bodies).flat_map { |b| b.fetch(:on_each_visit) }
+      assert_equal([%w[non-false:lstat!], %w[non-nil:other]], calls_sites.map { |s| s[:requires] })
+      File.write('text.rb', File.read('text.rb').sub('record', 'different'))
+      git('commit', '-qam', 'change the effect in ensure')
+      failed = [*verify.take(3), 'HEAD~2..HEAD', "--assume=#{laws.join(',')}"]
+      assert_includes cli(*failed, exit_code: 2), 'verification failed'
+    end
+  end
+
   def test_safe_navigation_proves_the_common_return_and_checks_the_entry
     before = <<~RUBY
       def example(x)

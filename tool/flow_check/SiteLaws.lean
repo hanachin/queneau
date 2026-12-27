@@ -267,6 +267,13 @@ def Rule.mark : Rule → Marker
   | .leading .. | .trailing .. => .value
   | _ => .site
 
+-- The same proof of a guarded region is usable on its own or
+-- alongside other families. Recheck the selected kind in the plan.
+def Guard.conversionMode := 1048576
+
+def Guard.allowed (m kind : Nat) :=
+  m == 4096 || (m == Fallthrough.mode && kind == 32) || (m == conversionMode && kind == 16)
+
 inductive Corresponds (mode : Nat) (args : List String) (p : Pool) : Nat → Body → Body → Prop where
   | last {slack a b} : equivalent a b slack → Corresponds mode args p slack a b
   | site {slack a b x y e} : validate mode args p a b e →
@@ -288,7 +295,7 @@ inductive Corresponds (mode : Nat) (args : List String) (p : Pool) : Nat → Bod
     collapse b e.start (e.start + e.new.length) e.change.consumer.mark = some y →
     Corresponds mode args p (max slack 1) x y → Corresponds mode args p slack a b
 
-  | guarded {slack a b x y r kind} : mode = 4096 → Guard.Evidence args p a b r kind →
+  | guarded {slack a b x y r kind} : Guard.allowed mode kind → Guard.Evidence args p a b r kind →
     collapse a r.start r.left .guarded = some x →
     collapse b r.start r.right .guarded = some y →
     Corresponds mode args p (max slack 1) x y → Corresponds mode args p slack a b
@@ -355,12 +362,13 @@ private def advance (mode : Nat) (args : List String) (p : Pool) (hints : List H
               k : collapse b t.start (t.start+t.new.length) t.change.consumer.mark with
         | some x, some y => return ⟨.observed t,max slack 1,x,y,.observed t ok h k⟩
         | _, _ => none
-    if mixed : mode = 4096 then
-      let r ← Guard.locate a (firstDiff a b)
-      let ⟨kind,proof⟩ ← Guard.prove args p a b r
+    guard (Guard.allowed mode 32 || Guard.allowed mode 16)
+    let r ← Guard.locate a (firstDiff a b)
+    let ⟨kind,proof⟩ ← Guard.prove args p a b r
+    if auth : Guard.allowed mode kind then
       match h : collapse a r.start r.left .guarded, k : collapse b r.start r.right .guarded with
       | some x, some y =>
-        return ⟨.guarded r kind,max slack 1,x,y,.guarded mixed proof h k⟩
+        return ⟨.guarded r kind,max slack 1,x,y,.guarded auth proof h k⟩
       | _, _ => none
     else none
   if ok : validate mode args p a b e then
@@ -411,14 +419,17 @@ def result (mode : Nat) (args : List String) (a b : Image) (i : Fin a.bodies.siz
   return (← pair mode args a.pool x y).used
 
 -- An unrelated opt-in must not widen the single-family check.
-def mixedEnough (rows : List (Option Nat)) : Bool :=
+def familiesOK (m : Nat) (a b : Image) (rows : List (Option Nat)) : Bool :=
   let mask := rows.foldl (fun n x => n ||| x.getD 0) 0
-  mask &&& (mask-1) != 0
+  -- Apply this veto to proofs which actually rely on the conversion
+  -- contract. Supplying an unused law must not disable another proof.
+  (m != 4096 || mask &&& (mask-1) != 0) &&
+    (mask &&& 16 == 0 || !(a.invokes "using" || b.invokes "using"))
 
 def check (mode : Nat) (args : List String) (a b : Image) : Bool :=
   decide (a.pool = b.pool ∧ a.bodies.size = b.bodies.size ∧ a.bodies ≠ b.bodies) &&
     (let rows := (List.finRange a.bodies.size).map (result mode args a b)
-     rows.all Option.isSome && (mode != 4096 || mixedEnough rows))
+     rows.all Option.isSome && familiesOK mode a b rows)
 
 theorem evidence {m args a b} (ok : check m args a b) : Evidence m args a b := by
   simp only [check,Bool.and_eq_true,decide_eq_true_eq,List.all_map,List.all_eq_true,Function.comp_apply] at ok

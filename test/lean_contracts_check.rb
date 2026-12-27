@@ -82,7 +82,7 @@ end
 class StringConversionTest < RepoTest
   ENABLED = "#{CONFIG}Lint/RedundantTypeConversion:\n  Enabled: true\n".freeze
   ASSUME = '--assume=string-conversion'
-  PROOF = 'prism_string_conversion'
+  PROOF = 'prism_conversion_guards'
   COPS = %w[--only Lint/RedundantTypeConversion,Lint/RedundantSafeNavigation].freeze
 
   def test_assumption_only_adds_matches_in_both_modes
@@ -144,6 +144,20 @@ class StringConversionTest < RepoTest
       assert_equal PROOF, decision(pool, "s = 'x'.to_s", "s = 'x'").matched_by
       assert_equal 'comments', decision(pool, "'x'.to_s # a", "'x' # b").reason
       assert_equal 'ISeq', decision(pool, 'x.to_s', 'x').reason
+    end
+  end
+
+  def test_using_blocks_conversion_even_when_guarded_regions_are_combined
+    args = %w[string-conversion program-name-alias]
+    Queneau::VerificationPool.open(1, assume: args) do |pool|
+      assert_equal PROOF, decision(pool, "p :using; 'x'.to_s", "p :using; 'x'").matched_by
+      ['using Examples', 'module App; using Examples; end', 'using Examples; p $0'].each do |prefix|
+        old = "#{prefix}; 'hello'.to_s"
+        replacement = "#{prefix.sub('$0', '$PROGRAM_NAME')}; 'hello'"
+        assert_equal 'ISeq', decision(pool, old, replacement).reason
+      end
+      unchanged = decision(pool, 'using Examples; p $0', 'using Examples; p $PROGRAM_NAME')
+      assert_equal 'prism_program_name_alias', unchanged.matched_by
     end
   end
 

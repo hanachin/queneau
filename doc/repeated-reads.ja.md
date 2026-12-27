@@ -76,6 +76,8 @@ queneau --diff --assume=pure:source,non-false:source,non-nil:one
 
 反対に、`source && source&.two` から `source&.two` に変わるとき、読み直しまで到達した値は既に真と扱われています。`source` が `nil` を返すことを禁止する必要はありません。
 
+`prism_return_guards` は、これらの分岐や `s = lstat!; s && s.file?` から `s = lstat!; s&.file?` への変更を、[命令列全体の検査](whole-iseq.ja.md)で確かめた結果です。戻り値の条件だけを指定した場合も適用できます。以前からある各命令列での個別の検査が通ると、`prism_returns` と表示される場合があります。
+
 [通過する分岐の検査](../tool/flow_check/BodyFallthrough.lean)では、分岐が何個続いても、一つずつ元の命令で確かめます。受け取る値が `nil` ではないと分かれば `branchnil` を、真と分かれば `branchunless` も通過すると示せます。この検査は呼び出しの後ろで `&.` が増える場合と減る場合の両方に適用します。途中の別の分岐から飛び込める場合は保留します。
 
 ## `nil` を許すと保留になる例
@@ -114,3 +116,23 @@ queneau --diff --assume=pure:source,non-false:source,non-nil:one
 一方、[標準ライブラリの保留 125 件](after-laws.ja.md)のうち、この Cop の 14 件はいずれも元の条件分岐で値を複製しません。`nil` を許す前提だけでは、今回の検査で新しく採用できるものは 0 件です。
 
 これは spec の例に登場する名前について前提を置いた計測です。実プロジェクトでその前提が成り立つ割合や修正できる割合を表す数値ではありません。
+
+## 標準ライブラリで強い前提を試す
+
+[単独で検査した 229 件](after-laws.ja.md)のうち、`Style/SafeNavigation` は 21 件です。`s = lstat!; s && s.file?` などの 7 件には `non-false:lstat!` があれば足ります。残り 14 件のうち、次の**測定用の仮定**を加えると 7 件が通りました。`7bfb458` の時点の記録です。
+
+```sh
+extra='unobserved-repeat:lstat,unobserved-repeat:lstat!,truthy:lstat,truthy:lstat!,pure:@short,pure:@long,truthy:@short,truthy:@long,truthy:local:single_options,truthy:local:not_style,truthy:local:s,truthy:local:now'
+```
+
+| ファイル | 追加採用 | 元の式 |
+| --- | ---: | --- |
+| `fileutils.rb` | 2 | `lstat && lstat.symlink?` と `lstat!` を使う同様の式 |
+| `optparse.rb` | 4 | `if @long` の中の `@long.each` が 2 件、`single_options.scan` と `s.to_f if s` が各 1 件 |
+| `time.rb` | 1 | `if now && now.respond_to?(:getlocal)` |
+
+[35 ファイルでの測定](aliases-and-slices.ja.md#234-件を一括で検査する)で `laws` に `,$extra` を追加し、`--lean` を付けて `--commit=all` と `--verify=all` を実行しました。入力の Git tree は `ec37ad9861b2d1080bf618978057e7048badf0f0`、出力は `57e99e8b83e352beb680f79d51d2ff2e4f750fbc` で、18 ファイルを一括検証できました。
+
+元の Unsafe 347 件のうち、[同じ条件で追加前に通った 233 件](semantic-coverage.ja.md)と合わせて 240 件です。RuboCop の再集計では 112 件から 106 件に減りました。別の指摘と重複して消えた 2 件に加えて、変更後の `now&.respond_to?(:getlocal)` に `Lint/RedundantSafeNavigation` が 1 件新しく出るため、単純な引き算とは一致しません。
+
+**実際の呼び出しではこの仮定が崩れます。** 例えば `Time.parse` は `now` に `nil` を受け取れます。`lstat!` も失敗時には `nil` を返すことがあり、メモ化されていても 2 回目に割り込み確認が入る場合があります。[実行例と前提が崩れる理由](stdlib-observations.ja.md)に詳しく記録しています。
