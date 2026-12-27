@@ -1,0 +1,81 @@
+# frozen_string_literal: true
+
+require_relative '../../../lib/queneau'
+
+# Measure the proof obligations of a single --lean --commit=all snapshot.
+# Recheck both Git trees under explicitly supplied assumptions. No sources
+# from the measured repository are executed or used as configuration.
+class SiteInventory
+  ROOT = File.expand_path('..', __dir__).freeze
+  CHECKER = File.join(ROOT, '.lake/build/bin/flow-check').freeze
+  KINDS = Queneau::Lean::Checker::KINDS
+  SITE_MODES = [64, 128, 256, 512, 1024, 2048, 4096].freeze
+
+  def initialize(repo, assumptions)
+    @repo = Queneau::Repository.new(repo)
+    @tip = @repo.resolve('HEAD')
+    @base = @repo.parent(@tip)
+    @options = Queneau::ComparisonOptions.new
+    parser = OptionParser.new
+    @options.register(parser)
+    parser.parse(['--lean', "--assume=#{assumptions}"])
+  end
+
+  def run
+    files = {}
+    policy = @options.policy
+    Queneau::VerificationPool.open(1, lean: CHECKER, assume: @options.assume) do |pool|
+      @repo.verify_trees(@base, @tip, pool: pool, **policy) do |path, match|
+        files[path] = { matched_by: match }
+      end
+    end
+    Dir.mktmpdir('site-inventory') { |dir| describe(dir, files) }
+    { before: @repo.tree(@base), after: @repo.tree(@tip), assume: @options.assume, files: files }
+  end
+
+  private
+
+  def describe(dir, files)
+    pairs = []
+    File.open(File.join(dir, 'pairs'), 'w') do |io|
+      files.each do |path, row|
+        mode = KINDS.key(row[:matched_by].delete_prefix('prism_').tr('_', '-'))
+        next unless SITE_MODES.include?(mode)
+
+        names = [@base, @tip].map.with_index { |rev, i| write(dir, rev, path, "#{pairs.size}-#{i}") }
+        io.puts [mode, *names].join(' ')
+        pairs << row
+      end
+    end
+    results = replay(dir)
+    raise 'incomplete inventory' unless results.size == pairs.size
+
+    pairs.zip(results) { |row, result| row.merge!(result) }
+  end
+
+  def write(dir, rev, path, id)
+    source = @repo.git('cat-file', 'blob', "#{rev}:#{path}")
+    image = Queneau::Lean::Binary.compile(source, path, specialized_instruction: false)
+    name = "#{id}.#{image.stamp}"
+    File.binwrite(File.join(dir, name), image.bytes)
+    name
+  end
+
+  def replay(dir)
+    output, status = Open3.capture2('lake', 'env', 'lean', '--run', 'experiments/SiteInventory.lean',
+                                    dir, *@options.assume, chdir: ROOT)
+    raise "inventory failed: #{output}" unless status.success?
+
+    output.lines.map do |line|
+      row = JSON.parse(line, symbolize_names: true)
+      row.fetch(:bodies).each { |body| body.fetch(:rules).map! { |id| KINDS.fetch(id) } }
+      row
+    end
+  end
+end
+
+if $PROGRAM_NAME == __FILE__
+  abort 'Usage: ruby site_inventory.rb REPOSITORY ASSUMPTIONS' unless ARGV.size == 2
+  Queneau::Bytecode.check!(parsers: [:prism], flow: true)
+  puts JSON.generate(SiteInventory.new(*ARGV).run)
+end

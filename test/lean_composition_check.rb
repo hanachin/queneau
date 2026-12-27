@@ -1,9 +1,10 @@
 # frozen_string_literal: true
 
 require_relative 'test_helper'
+require_relative '../tool/flow_check/experiments/site_inventory'
 
 # This experiment uses the development binary and the pinned MRI sources.
-class LeanCompositionTest < Minitest::Test
+class LeanCompositionTest < RepoTest
   CHECK = File.expand_path('../tool/flow_check/.lake/build/bin/composition-check', __dir__)
   LAWS = %w[exception-construction string-concatenation string:arg].freeze
   COPS = %w[Style/StringConcatenation Style/RaiseArgs].freeze
@@ -54,6 +55,29 @@ class LeanCompositionTest < Minitest::Test
     full = check(original, original.sub(OLD, NEW))
     assert_equal 'Composition.binary_sound', full.fetch('conditional')
     assert_equal [78, 68, 7, 9], full.values_at('body', 'start', 'before', 'after')
+  end
+
+  def test_inventory_distinguishes_local_checks_from_the_single_site_proof
+    one = source(OLD)
+    two = one + one.sub('create', 'other')
+    project({ 'one.rb' => one, 'two.rb' => two, 'equal.rb' => "x = 1\n" }) do
+      File.write('one.rb', source(NEW))
+      File.write('two.rb', two.gsub(OLD) { NEW })
+      File.write('equal.rb', "x = (1)\n")
+      git('commit', '-qam', 'edit')
+
+      files = SiteInventory.new(Dir.pwd, LAWS.join(',')).run.fetch(:files)
+      assert_equal({ matched_by: 'prism_iseq' }, files.fetch('equal.rb'))
+      assert files.fetch('one.rb').fetch(:composition)
+      refute files.fetch('two.rb').fetch(:composition)
+      bodies = files.fetch('two.rb').fetch(:bodies)
+      assert_equal([1, 2], bodies.map { |body| body.fetch(:index) })
+      bodies.each do |body|
+        assert_equal %w[string-concatenation exception-construction], body.fetch(:rules)
+        assert_equal 1, body.fetch(:nested)
+      end
+      assert_raises(Queneau::Error) { SiteInventory.new(Dir.pwd, 'exception-construction').run }
+    end
   end
 
   def test_reject_missing_laws_different_operands_and_unrelated_changes
