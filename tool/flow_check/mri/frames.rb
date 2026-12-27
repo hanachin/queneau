@@ -1,0 +1,77 @@
+# frozen_string_literal: true
+
+require_relative 'branches'
+require_relative 'frame_fixtures'
+
+# Match the original PCs and all input stacks separately against MRI.
+# The two versions need not have equal instruction counts.
+module LiveFrames
+  DRIVER = File.expand_path('../.lake/build/bin/frame-check', __dir__)
+  INJECT = %w[none branch rescue-skip rescue-miss rescue-leave method-leave
+              rescue-pop ensure-pop method-pop].freeze
+
+  def self.capture(ruby, dir, injection)
+    env = { 'QUENEAU_TEST_VM' => '1', 'QUENEAU_TEST_BRANCH_INTERRUPT' => injection == 'branch' ? '1' : '0',
+            'QUENEAU_TEST_UNWIND' => injection, 'QUENEAU_TEST_NESTED' => nil,
+            'QUENEAU_SNAPSHOT' => nil, 'RUBYOPT' => nil }
+    files, trace, status = Open3.capture3(env, ruby, '--disable-gems', File.join(__dir__, 'frame_fixtures.rb'), dir)
+    abort trace unless status.success?
+
+    [files.lines(chomp: true), trace]
+  end
+
+  def self.predict(files)
+    out, err, status = Open3.capture3(DRIVER, *files)
+    abort err unless status.success?
+
+    JSON.parse(out).to_h do |row|
+      key = row.values_at('side', 'mode', 'provided', 'injection')
+      [key, row.fetch('trace')]
+    end
+  end
+
+  def self.compare(key, actual, expected)
+    want = expected.delete(key) { abort "unexpected sample #{key.inspect}" }
+    return if actual == want
+
+    i = (0...[want.size, actual.size].max).find { |j| actual[j] != want[j] }
+    abort "#{key.inspect} at event #{i}, MRI #{actual[i].inspect}, Lean #{want[i].inspect}"
+  end
+
+  def self.observe(lines)
+    lines.filter_map do |line|
+      next if line.start_with?('I ')
+
+      line.sub(/\A(H (?:rescue|ensure)) \d+\z/, '\1')
+    end
+  end
+
+  def self.compare_samples(trace, injection, expected)
+    pairs = {}
+    trace.lines(chomp: true).slice_before(/^A /).each do |header, *events|
+      tag, side, mode, given = header.split
+      abort header if tag != 'A'
+      key = [Integer(side), mode, given == 'true', injection]
+      compare(key, events, expected)
+      values = observe(events)
+      pairs[[mode, given]] = values if side == '0'
+      abort "observable mismatch #{key.inspect}" if side == '1' && pairs.delete([mode, given]) != values
+    end
+    abort "unpaired samples #{pairs.keys}" unless pairs.empty?
+  end
+
+  def self.verify(ruby, dir)
+    expected = nil
+    samples = FrameFixtures::CASES.size * (INJECT.size + 1)
+    INJECT.each do |injection|
+      files, trace = capture(ruby, dir, injection)
+      expected ||= predict(files).tap { |rows| abort 'incomplete prediction' unless rows.size == 2 * samples }
+      compare_samples(trace, injection, expected)
+    end
+    abort "missing samples #{expected.keys}" unless expected.empty?
+
+    puts "#{2 * samples} executions match MRI on PCs, stacks, handler entries, effects, polls and results"
+  end
+end
+
+Dir.mktmpdir { |dir| LiveFrames.verify(ARGV.fetch(0), dir) } if $PROGRAM_NAME == __FILE__

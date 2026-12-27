@@ -1,0 +1,113 @@
+import BodyIBF
+
+/-! A single family of relocations for every frame in a binary pair.
+    Unchanged bodies use identity. A missing body has no executable
+    words, so an attempt to enter it produces an invalid execution. -/
+namespace Site.Exec
+open Flow Flow.Machine
+
+def missing : Body := ⟨#[],⟨#[],.empty,#[],.empty,#[],.empty,#[],#[],#[]⟩,#[],0⟩
+def atIndex (x : Image) (i : Nat) := x.bodies[i]?.getD missing
+
+abbrev Maps := Nat → Plan
+
+def links (w : Plan) : Links := if w.isEmpty then (· == ·) else link w
+
+inductive Pair (m : Nat) (args : List String) (p : Pool) : Body → Body → Plan → Prop where
+  | same {x} : Pair m args p x x []
+  | changed {x y w} : Verified m args p x y w → Pair m args p x y w
+
+structure LinkedImage (m : Nat) (args : List String) (a b : Image) (maps : Maps) : Prop where
+  pool : a.pool = b.pool
+  size : a.bodies.size = b.bodies.size
+  bodies : ∀ i, Pair m args a.pool (atIndex a i) (atIndex b i) (maps i)
+
+variable {m : Nat} {args : List String} {a b : Image} {p : Pool} {x y : Body} {w : Plan}
+  {H : Type} {rt : Services H}
+
+def plans (m : Nat) (args : List String) (a b : Image) : Maps :=
+  fun i => selected m args a.pool (atIndex a i) (atIndex b i)
+
+theorem linked_image {left right : IBF.Input} {n : Nat}
+    (ok : verify m args left right = .ok (some n)) :
+    ∃ a b, read left = .ok (some a) ∧ read right = .ok (some b) ∧
+      LinkedImage m args a b (plans m args a b) := by
+  obtain ⟨_,a,b,l,r,ev,all⟩ := binary ok
+  refine ⟨a,b,l,r,ev.1,ev.2.1,?_⟩
+  unfold plans
+  ·
+    intro i
+    by_cases hi : i < a.bodies.size
+    · obtain ⟨x,y,ha,hb,rel⟩ := all ⟨i,hi⟩
+      simp only [atIndex,ha,hb,Option.getD_some]
+      rcases rel with rfl | h
+      · simp only [selected,if_true]; exact .same
+      · exact .changed h
+    · have hb : ¬ i < b.bodies.size := ev.2.1 ▸ hi
+      simp only [atIndex,Array.getElem?_eq_none (Nat.le_of_not_lt hi),
+        Array.getElem?_eq_none (Nat.le_of_not_lt hb)]
+      simp only [selected,if_true]; exact .same
+
+theorem Rows.refl (xs : List Handler) : Rows (· == ·) xs xs := by
+  induction xs with
+  | nil => exact .nil
+  | cons _ _ ih => exact .cons ⟨rfl,rfl,rfl,by simp⟩ ih
+
+theorem Aligned.refl (c : Cursor H) : Aligned (· == ·) c c := by
+  obtain ⟨place,log⟩ := c
+  cases place with
+  | done => exact .done
+  | pc => exact .pc (by simp)
+  | trap => exact .trap (Rows.refl _)
+
+theorem Verified.links_eq (v : Verified m args p x y w) : links w = link w := by
+  cases w with
+  | nil => exact False.elim (by simpa [link] using v.main)
+  | cons => rfl
+
+theorem Pair.entry (h : Pair m args p x y w) : links w 0 0 := by
+  cases h with
+  | same => rfl
+  | changed v => rw [v.links_eq]; exact v.main
+
+theorem Pair.optional (h : Pair m args p x y w) :
+    (entries x).length = (entries y).length ∧
+      ∀ xy ∈ (entries x).zip (entries y), links w xy.1 xy.2 := by
+  cases h with
+  | same =>
+    refine ⟨rfl,?_⟩
+    intro xy member
+    obtain ⟨i,hi,rfl⟩ := List.mem_iff_getElem.mp member
+    simp [links]
+  | changed v => rw [v.links_eq]; exact ⟨v.arity,v.optional⟩
+
+theorem Pair.closed (h : Pair m args p x y w) : Closed (links w) x y := by
+  cases h with
+  | same =>
+    intro i j eq
+    simp [links] at eq
+    subst j
+    exact Rows.refl _
+  | changed v =>
+    rw [v.links_eq]
+    have ok := v.checked
+    simp only [validate,Bool.and_eq_true] at ok
+    exact Exec.closed ok.1.2
+
+theorem Pair.hop (h : Pair m args p x y w) {i j : Nat} (cor : links w i j)
+    {s : State H} {log : History}
+    (need : ∀ t ∈ w, t.x = i → Need args p rt.vm s log t.part) :
+    Hop p rt x y (links w) i j s log := by
+  cases h with
+  | same =>
+    simp [links] at cor
+    subst j
+    exact .one (.refl _)
+  | changed v =>
+    rw [v.links_eq] at cor ⊢
+    obtain ⟨t,mem,rfl,rfl⟩ := link_iff.mp cor
+    have ok := v.checked
+    simp only [validate,Bool.and_eq_true,List.all_eq_true] at ok
+    exact point (Exec.closed ok.1.2) (ok.2 t mem) (need t mem rfl)
+
+end Site.Exec

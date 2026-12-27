@@ -1,3 +1,4 @@
+import BodyStack
 import Wire
 import StringConversion
 import ReturnLaw
@@ -30,7 +31,7 @@ private def verdict (flags : Nat) (args : List String) (a b : IBF.Input) : Strin
   let result := match flags with
     | 16384 => YieldGuards.verify args a b
     | 8192 => YieldLaw.verify args a b
-    | 64 | 128 | 256 | 512 | 1024 | 2048 | 4096 => Site.verify flags args a b
+    | 64 | 128 | 256 | 512 | 1024 | 2048 | 4096 => Site.Exec.verify flags args a b
     | 32 => ReturnLaw.verify args a b
     | 16 => StringConversion.verify a b
     | 8 => GuardIBF.verify a b

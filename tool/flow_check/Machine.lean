@@ -24,11 +24,13 @@ structure State (H : Type) where
   locals : Array Value
   self : Value
   world : H
+  deriving DecidableEq
 
 inductive Result (H : Type) where
   | returned (value : Value) (state : State H)
   | raised (exception : Value) (state : State H)
   | invalid
+  deriving DecidableEq
 
 structure Event where
   label : Label
@@ -137,6 +139,17 @@ def advance (pool : Pool) (rt : Runtime H) (l : Label) (s : State H) : Bool × M
 def step (pool : Pool) (rt : Runtime H) (l : Label) (s : State H) : Event × Move H :=
   let (poll, action) := advance pool rt l s
   (⟨l, s.stack, poll⟩, action)
+
+-- A plain instruction never selects a second edge. This is needed
+-- when lifting a short path proof back into a larger method.
+theorem successor {pool : Pool} {rt : Runtime H} {l : Label} {s t : State H} {k : Nat}
+    (go : (step pool rt l s).2 = .take k t) :
+    k = 0 ∨ k = 1 ∧ (l.opcode = "branchif" ∨ l.opcode = "branchunless" ∨ l.opcode = "branchnil") := by
+  rcases l with ⟨op,e,xs⟩
+  simp only [step,advance,applyEffect,localSlot] at go
+  simp only
+  repeat' first | split at go | simp only [Action.take.injEq,reduceCtorEq] at go
+  all_goals first | contradiction | exact .inl go.1.symm | exact .inr ⟨go.1.symm, by simp⟩
 
 abbrev Log (H : Type) := Trace (State H) (Result H) Event
 

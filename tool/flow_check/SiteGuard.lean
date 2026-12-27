@@ -61,32 +61,44 @@ theorem requires {args p need kind} (ok : Authorized args p need kind)
   · exact StringConversion.satisfies (laws.1 mem) conv s
   · exact ReturnLaw.implies call covers (laws.2 name given mem) s
 
-def Agrees (args : List String) (p : Pool) (g h : Graph) (kind : Nat) : Prop :=
-  (∃ c, c.pc = 0 ∧ Contracts.Site g h c ∧ Authorized args p c kind ∧
-    ∀ {H : Type} (rt : Runtime H), Facts.Allocations p rt → Assumed args p rt →
-      ∀ s n, 2*GuardIBF.depth + Contracts.limit < n →
-        project (Flow.run g (step p rt) n (some 0) s) =
-        project (Flow.run h (step p rt) n (some 0) s)) ∨
-  (kind = 16 ∧ "string-conversion" ∈ args ∧
-    StringConversion.Same p p g h StringConversion.depth 0 0 false)
+def Agreement (args : List String) (p : Pool) (g h : Graph) (kind : Nat) :
+    Option Contracts.Need → Prop
+  | some c => c.pc = 0 ∧ Contracts.Site g h c ∧ Authorized args p c kind ∧
+      Contracts.Same p g h 0 Contracts.limit c
+  | none => kind = 16 ∧ "string-conversion" ∈ args ∧
+      StringConversion.Same p p g h StringConversion.depth 0 0 false
+
+def Agrees (args : List String) (p : Pool) (g h : Graph) (kind : Nat) :=
+  ∃ need, Agreement args p g h kind need
+
+structure Decision (args : List String) (p : Pool) (g h : Graph) where
+  kind : Nat
+  need : Option Contracts.Need
+  proof : Agreement args p g h kind need
 
 def Evidence (args : List String) (p : Pool) (a b : Body) (r : Region) (kind : Nat) : Prop :=
   ∃ g h, graph a r.start r.left = some g ∧ graph b r.start r.right = some h ∧
     Agrees args p g h kind
 
+-- Keep the call's postcondition local to a single invocation. A caller
+-- with a global promise can always discharge it via requires.
+def proveGraphs (args : List String) (p : Pool) (g h : Graph) :
+    Option (Decision args p g h) := do
+  if let some ⟨c,site,ok⟩ := Contracts.search p g h 0 Contracts.limit then
+    if entry : c.pc = 0 then
+      if let some ⟨k,allowed⟩ := authorize args p c then
+        return ⟨k,some c,⟨entry,site,allowed,ok⟩⟩
+  if enabled : "string-conversion" ∈ args then
+    let proof ← StringConversion.walk p p g h StringConversion.depth 0 0 false false
+    return ⟨16,none,⟨rfl,enabled,proof.down⟩⟩
+  none
+
 def prove (args : List String) (p : Pool) (a b : Body) (r : Region) :
     Option {k : Nat // Evidence args p a b r k} := do
   match x : graph a r.start r.left, y : graph b r.start r.right with
   | some g, some h =>
-    if let some ⟨c,site,ok⟩ := Contracts.search p g h 0 Contracts.limit then
-      if entry : c.pc = 0 then
-        if let some ⟨k,allowed⟩ := authorize args p c then
-          return ⟨k,g,h,x,y,.inl ⟨c,entry,site,allowed,fun rt alloc laws s n enough =>
-            ok rt alloc s (requires allowed laws g s) s .entry n enough⟩⟩
-    if enabled : "string-conversion" ∈ args then
-      let proof ← StringConversion.walk p p g h StringConversion.depth 0 0 false false
-      return ⟨16,g,h,x,y,.inr ⟨rfl,enabled,proof.down⟩⟩
-    none
+    let ⟨k,c,ok⟩ ← proveGraphs args p g h
+    return ⟨k,g,h,x,y,c,ok⟩
   | _, _ => none
 
 -- Candidate bounds are hints only. No opcode or destination is skipped

@@ -15,7 +15,10 @@ module Queneau
                   Compact.lean IBFReader.lean Literals.lean IBF.lean IBFWriter.lean Roundtrip.lean Linear.lean
                   Opcodes.lean Images.lean Machine.lean Facts.lean GuardFlow.lean GuardIBF.lean
                   CallContracts.lean StringConversion.lean ReturnLaw.lean SiteProgram.lean SiteGuard.lean
-                  SiteLaws.lean SiteMeaning.lean YieldLaw.lean YieldGuards.lean Wire.lean Main.lean] + CONTEXTS).freeze
+                  SiteLaws.lean SiteMeaning.lean BodySteps.lean BodyMachine.lean BodySimulation.lean
+                  BodySegments.lean BodyPlan.lean BodyGuard.lean BodyLaws.lean BodyText.lean BodyCheck.lean
+                  BodyIBF.lean BodyImage.lean BodyStack.lean YieldLaw.lean YieldGuards.lean
+                  Wire.lean Main.lean] + CONTEXTS).freeze
 
       module_function
 

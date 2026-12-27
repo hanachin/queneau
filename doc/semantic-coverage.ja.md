@@ -2,11 +2,11 @@
 
 [意味論の設計と次の課題](semantics.ja.md) · [234 件の測定条件](aliases-and-slices.ja.md#234-件を-1-コミットで検証) · [例外生成の合成](composition.ja.md)
 
-**`--lean` と測定用の前提を使うと、標準ライブラリの Unsafe 候補 347 件中 233 件が通りました。** その変更を 1 コミットにまとめて比較すると、18 ファイルのうち 6 ファイルは正規化した ISeq が一致しました。残り 12 ファイルでは、変更区間ごとに規則を適用しています。この 12 ファイルで、区間をつないで実行全体を検証するために必要な作業を調べました。
+**`--lean` と測定用の前提を使うと、標準ライブラリの Unsafe 候補 347 件中 233 件が通りました。** その変更を 1 コミットにまとめて比較すると、18 ファイルのうち 6 ファイルは正規化した ISeq が一致しました。残り 12 ファイルでは、変更区間ごとに規則を適用しています。これらのファイルで変更された 76 本すべてを、[各区間の前提から入口以降の実行の一致を導く定理](whole-iseq.ja.md)で検査しました。
 
 ## 同じ条件で修正と検証を行う
 
-Queneau `29f09a8`、MRI 4.1.0preview2（`30054fe83a`、Prism 2.1.0）、RuboCop 1.93.0、Lean 4.24.0、Linux x86_64 で測定しました。`lib/*.rb` 35 ファイルのうち、US-ASCII 指定の 3 ファイルを除く 32 ファイルを集計しました。起点は `rubocop -a` が収束した状態です。
+初回は Queneau `29f09a8`、MRI 4.1.0preview2（`30054fe83a`、Prism 2.1.0）、RuboCop 1.93.0、Lean 4.24.0、Linux x86_64 で測定しました。`lib/*.rb` 35 ファイルのうち、US-ASCII 指定の 3 ファイルを除く 32 ファイルを集計しました。起点は `rubocop -a` が収束した状態です。
 
 | 比較の設定 | 採用した Unsafe | 収束後の Unsafe | 同じ設定での `--verify=all` |
 | --- | ---: | ---: | ---: |
@@ -31,11 +31,11 @@ Queneau `29f09a8`、MRI 4.1.0preview2（`30054fe83a`、Prism 2.1.0）、RuboCop 
 
 前提付きの 12 ファイルでは [`Site.binary_windows`](../tool/flow_check/SiteMeaning.lean) が、許可された規則、照合した区間、区間を置き換えた後の共通部分の対応を示します。例えば、数値判定を変える区間では、入口の状態が `Ready` の条件を満たすと局所的な結果が等しくなります。区間内に分岐のある一部の変更には[呼び出しと割り込み確認を含む検査](../tool/flow_check/SiteGuard.lean)があります。
 
-**残る課題は、元の命令列を実行したとき、各区間に入るたびに必要な条件が成立し、そこから先の観測も一致することです。** 例えば内側の文字列生成を `checked-value` という印に置き換えると、外側の `raise` の引数の形を検査できます。その印だけから、変換途中の例外で残る副作用や、正常に生成されたオブジェクトが後続に渡ることは導けません。
+当初の [`Composition.binary_sound`](../tool/flow_check/experiments/CompositionIBF.lean) は、他の ISeq がすべて不変であるときに、特定の文字列生成と例外生成の組を検証できました。一括検証では `resolv.rb` だけでも 37 本の ISeq が変わり、12 ファイルのどれにもこの専用検査をそのまま適用できませんでした。
 
-[開発用の `Composition.binary_sound`](../tool/flow_check/experiments/CompositionIBF.lean) はこの問題を特定の文字列生成と例外生成の組について解いています。`resolv.rb` の該当箇所だけを変更した[対照例](../test/lean_composition_check.rb)では通ります。一括検証では `resolv.rb` だけでも 37 本の ISeq が変わるため、他の ISeq がすべて不変であるという専用検査の条件を満たしません。12 ファイルのどれにもこの専用検査をそのまま適用できませんでした。複数の変更を含む一般の ISeq に対して、実行の一致を一つの定理で示せる本数は、まだ集計できません。
+[`Site.Exec.Stack.binary`](../tool/flow_check/BodyStack.lean) による再測定では、12 ファイルの 76 本すべてを、別の変更を含んだまま検証しました。先頭と省略可能引数の入口が計 86 組、終端を含む位置の対応が計 4,541 組あります。**実行時に各区間に入るたびにその条件が成立すれば**、元の命令列の入口から実行した結果が一致します。実際の入力で前提が成り立つかは別の問題です。[前提の検査と実機との照合](whole-iseq.ja.md)も行いました。再測定の入力・出力ツリーは初回と同一です。
 
-## 次に検証する 76 本の ISeq
+## 前提付きの 76 本の ISeq
 
 前提付きの検査に使う `specialized_instruction: false` の IBF から、[リテラル参照を揃えた後](../tool/flow_check/SiteProgram.lean)に変化した ISeq を数えました。規則の適用回数には、同じ式の内側と外側を別々に検査する場合も含みます。
 
@@ -83,7 +83,7 @@ jq '[.files[].bodies[]?] | {iseqs: length, applications: ([.[].rules[]] | length
     simple_entry: (map(select((.handlers or .optional) | not)) | length)}' "$audit/sites.json"
 ```
 
-[集計ツール](../tool/flow_check/experiments/site_inventory.rb)は、明示した前提で親と HEAD の Git オブジェクトを再検査します。[Lean 側](../tool/flow_check/experiments/SiteInventory.lean)では `Site.check` の成功を確認し、本体と同じ探索をたどって各規則を数え、使った規則の種類が本体の検査結果と一致することを確認します。この集計は Queneau の採否に影響しません。
+[集計ツール](../tool/flow_check/experiments/site_inventory.rb)は、明示した前提で親と HEAD の Git オブジェクトを再検査します。[Lean 側](../tool/flow_check/experiments/SiteInventory.lean)では 本体の `Site.Exec.check` を通した上で、元のワード位置に戻した規則、到達時に必要な宣言、例外処理の再開位置を出力します。この集計は Queneau の採否に影響しません。
 
 - 入力ツリーは `ec37ad9861b2d1080bf618978057e7048badf0f0`
 - 出力ツリーは `47625c6e2d1260d635302ca31c8e7b2e8c353013`

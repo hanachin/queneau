@@ -1,0 +1,158 @@
+import BodyGuard
+import BodyText
+
+/-! Validate an entire ISeq against the two uncollapsed bodies. Each
+    point is checked independently. The search algorithm is not trusted
+    to have found a correct partition or a correct relocation. -/
+namespace Site.Exec
+open Flow Flow.Machine
+
+variable {H : Type} {p : Pool} {rt : Services H} {s : State H} {log : History}
+  {m : Nat} {args : List String} {a b : Body} {plan : Plan}
+
+def Local (p : Pool) (vm : Runtime H) (s : State H) (log : History) : Rule → Prop
+  | .number _ t => Numeric p vm t s log
+  | .reversed l _ t => Reversed p vm l t s log
+  | .exception _ n => Nonempty (Factory p vm n s log)
+  | .leading l v w => Text.lead p vm l v w (.live s log)
+  | .trailing v l w => Text.trail p vm v l w (.live s log)
+  | other => Ready (scalar p vm) (.live s log) other
+
+theorem local_sound {vm : Runtime H} {full : Rule} (h : Local p vm s log full) :
+    run (scalar p vm) (core full).old (.live s log) =
+    run (scalar p vm) (core full).new (.live s log) := by
+  cases full with
+  | number => exact Site.local_sound _ _ (.number #[] _) (numeric h)
+  | reversed => exact Site.local_sound _ _ (.reversed _ _ _) (reversed h)
+  | exception =>
+    obtain ⟨d⟩ := h
+    obtain ⟨_,_,left,right⟩ := factory d
+    exact left.trans right.symm
+  | leading => exact Text.leading h
+  | trailing => exact Text.trailing h
+  | aliasRead => exact Site.local_sound _ _ (.aliasRead _ _) h
+  | slice => exact Site.local_sound _ _ (.slice _) h
+
+-- Only obligations on actual entries to changed intervals. Repeated
+-- visits quantify over fresh states. An unreachable arm imposes none.
+def Need (args : List String) (p : Pool) (vm : Runtime H) (s : State H) (log : History) :
+    Part → Prop
+  | .law _ full _ _ => Local p vm s log full
+  | .guard _ g h _ _ => Region.pre args p vm g h s
+  | _ => True
+
+def Conditions (args : List String) (p : Pool) (rt : Services H) (a : Body)
+    (plan : Plan) (start : Cursor H) : Prop :=
+  ∀ t ∈ plan, ∀ s log, Reaches p rt a start ⟨.pc t.x s,log⟩ → Need args p rt.vm s log t.part
+
+-- Only offsets whose meaning the word machine supports. In particular
+-- a case dispatch has an additional set of edges stored in a hash.
+def supported (op : Op) : Bool :=
+  if op.dest.isSome then
+    ["jump","branchif","branchunless","branchnil"].contains op.label.opcode && op.label.operands.isEmpty
+  else !["opt_case_dispatch","checked-value","checked-site"].contains op.label.opcode
+
+def checkPoint (m : Nat) (args : List String) (p : Pool) (a b : Body) (r : Links)
+    (t : Point) : Bool :=
+  match t.part with
+  | .endPC => t.x == a.size && t.y == b.size && (fetch a t.x).isNone && (fetch b t.y).isNone
+  | .same =>
+    match fetch a t.x, fetch b t.y with
+    | some x,some y =>
+      supported x && supported y && decide (x.label = y.label) && targets r x.dest y.dest &&
+        r (nextPC x) (nextPC y)
+    | _,_ => false
+  | .law first full u v =>
+    let rule := core full
+    decide (full.mode ∈ modes m args) && authorized args p a full &&
+      straight a (active a u) t.x first (setup full).toList &&
+      r u v && decide (rule.old.toList ≠ [] ∧ rule.new.toList ≠ []) &&
+      straight a (active a u) u t.x rule.old.toList &&
+      straight b (active b v) v t.y rule.new.toList
+  | .guard kind g h u v => m == 4096 && Region.check args p a b r kind g h t.x t.y u v
+
+-- Tie each conditional rule to its own family and actual producer.
+def Permitted (m : Nat) (args : List String) (p : Pool) (a : Body) (t : Point) : Prop :=
+  match t.part with
+  | .law first full u _ => full.mode ∈ modes m args ∧ authorized args p a full ∧
+      straight a (active a u) t.x first (setup full).toList
+  | .guard kind g h _ _ => m = 4096 ∧ Guard.Agrees args p g h kind
+  | _ => True
+
+theorem permitted {t : Point} {r : Links} (ok : checkPoint m args p a b r t) :
+    Permitted m args p a t := by
+  obtain ⟨i,j,part⟩ := t
+  cases part <;> simp only [checkPoint,Permitted,Bool.and_eq_true,decide_eq_true_eq,beq_iff_eq] at ok ⊢
+  · exact ⟨ok.1.1.1.1.1.1,ok.1.1.1.1.1.2,ok.1.1.1.1.2⟩
+  · refine ⟨ok.1,?_⟩
+    have h := ok.2
+    unfold Region.check at h
+    split at h
+    · contradiction
+    rename_i q _
+    simp only [Bool.and_eq_true,beq_iff_eq] at h
+    rw [h.1.1.1]
+    exact ⟨_,q.proof⟩
+
+theorem point {t : Point} {r : Links} (closed : Closed r a b)
+    (ok : checkPoint m args p a b r t) (need : Need args p rt.vm s log t.part) :
+    Hop p rt a b r t.x t.y s log := by
+  obtain ⟨i,j,part⟩ := t
+  cases part <;> simp only [checkPoint,Need,Bool.and_eq_true,decide_eq_true_eq] at ok need
+  · split at ok
+    · rename_i x y hx hy
+      simp only [Bool.and_eq_true,decide_eq_true_eq] at ok
+      exact common p rt closed hx hy ok.1.1.2 ok.1.2 ok.2 s log
+    · contradiction
+  · simp only [Option.isNone_iff_eq_none] at ok
+    apply Hop.one
+    simp only [tick,ok.1.2,ok.2]
+    exact .done
+  · exact straight_progress ok.1.2 ok.2 ok.1.1.2 (closed _ _ ok.1.1.1.2)
+      ok.1.1.1.2 (local_sound need)
+  · exact Region.sound closed ok.2 need log
+
+def validate (m : Nat) (args : List String) (p : Pool) (a b : Body) (plan : Plan) :=
+  frameCheck a b plan && protectedPCs a b plan &&
+    plan.all (checkPoint m args p a b (link plan))
+
+-- The declaration is static. The operational conclusion ranges over
+-- arbitrary initial states and services meeting the per-visit contracts.
+structure Verified (m : Nat) (args : List String) (p : Pool) (a b : Body) (plan : Plan) : Prop where
+  checked : validate m args p a b plan
+  main : link plan 0 0
+  arity : (entries a).length = (entries b).length
+  optional : ∀ xy ∈ (entries a).zip (entries b), link plan xy.1 xy.2
+  permissions : ∀ t ∈ plan, Permitted m args p a t
+  run : ∀ {H : Type} (rt : Services H) (x y : Nat), link plan x y →
+    ∀ (s : State H) log, Conditions args p rt a plan ⟨.pc x s,log⟩ →
+      Cofinal p rt a b (link plan) ⟨.pc x s,log⟩ ⟨.pc y s,log⟩
+
+theorem sound (ok : validate m args p a b plan) : Verified m args p a b plan := by
+  have checked := ok
+  simp only [validate,Bool.and_eq_true,List.all_eq_true] at ok
+  obtain ⟨start,len,opt⟩ := inputs ok.1.1
+  have hs := closed ok.1.2
+  refine ⟨checked,start,len,opt,fun t h => permitted (ok.2 t h),?_⟩
+  intro H rt x y link s log conditions
+  apply cofinal (.pc link)
+  intro i j reach eq
+  cases eq with
+  | done => exact .one .done
+  | trap rows => exact .one (trapping p rt hs rows _ _ _)
+  | pc same =>
+    obtain ⟨t,mem,rfl,rfl⟩ := link_iff.mp same
+    exact (point hs (ok.2 t mem) (conditions t mem _ _ reach)).progress
+
+theorem Verified.agreement (cert : Verified m args p a b plan)
+    (need : Conditions args p rt a plan ⟨.pc 0 s,log⟩) :
+    Agreement p rt a b ⟨.pc 0 s,log⟩ ⟨.pc 0 s,log⟩ :=
+  (cert.run rt _ _ cert.main s log need).agreement
+
+theorem Verified.argument (cert : Verified m args p a b plan) {x y : Nat}
+    (entry : (x,y) ∈ (entries a).zip (entries b))
+    (need : Conditions args p rt a plan ⟨.pc x s,log⟩) :
+    Agreement p rt a b ⟨.pc x s,log⟩ ⟨.pc y s,log⟩ :=
+  (cert.run rt x y (cert.optional _ entry) s log need).agreement
+
+end Site.Exec

@@ -1,0 +1,122 @@
+import BodyStack
+
+/-! Word-PC and execution controls. Mutate the target *after* the search.
+    No malformed example is passed to MRI. -/
+namespace BodyTests
+open Flow Flow.Machine Site Site.Exec
+
+private def pool := atoms ++ #[symbol "n",symbol "condition"]
+private def args := ["numeric-predicates","number:n"]
+
+private def optional (v : Nat) : ByteArray :=
+  ⟨#[0,0,0,0,0,0,0,0,v.toUInt8,0,0,0,0,0,0,0]⟩
+
+private def frame (stop alternative resume : Nat) : IBF.Frame :=
+  ⟨(Array.replicate 20 0).setIfInBounds 19 2,optional alternative,#[],.empty,
+    #[atoms.size+1,atoms.size],.empty,#[1,3,0,stop,resume,0,0,7,stop,resume,0,0],#[],#[]⟩
+
+private def flag := word "getlocal_WC_0" 4
+private def load := word "getlocal_WC_0" 3
+private def zero := plain "putobject_INT2FIX_0_"
+
+private def a : Body :=
+  ⟨#[],frame 10 12 18,#[
+    ⟨flag,0,none⟩,⟨plain "branchunless",2,some 12⟩,
+    ⟨load,4,none⟩,⟨zero,6,none⟩,⟨send ">" 1,7,none⟩,⟨plain "jump",10,some 18⟩,
+    ⟨load,12,none⟩,⟨zero,14,none⟩,⟨send "<" 1,15,none⟩,⟨plain "leave",18,none⟩],19⟩
+
+private def b : Body :=
+  ⟨#[],frame 9 11 16,#[
+    ⟨flag,0,none⟩,⟨plain "branchunless",2,some 11⟩,
+    ⟨load,4,none⟩,⟨send "positive?" 0,6,none⟩,⟨plain "jump",9,some 16⟩,
+    ⟨load,11,none⟩,⟨send "negative?" 0,13,none⟩,⟨plain "leave",16,none⟩],17⟩
+
+private def plan : Plan :=
+  ((Site.pair 128 args pool a b).bind fun cert => schedule a b cert.hints).getD []
+
+private def check (rhs : Body) (w := plan) := Exec.validate 128 args pool a rhs w
+private def set (i : Nat) (op : Op) := {b with code := b.code.setIfInBounds i op}
+private def change (i v : Nat) :=
+  {b with frame := {b.frame with handlers := b.frame.handlers.setIfInBounds i v}}
+
+#guard check b
+#guard entries a == [0,12] && entries b == [0,11]
+#guard link plan 10 9 && link plan 18 16 && !link plan 7 6
+#guard !Exec.validate 128 ["numeric-predicates"] pool a b plan
+#guard !Exec.validate 4096 ["number:n"] pool a b plan
+#guard !check (set 1 ⟨plain "branchunless",2,some 13⟩) -- a different valid entry
+#guard !check (set 1 ⟨plain "branchunless",2,some 14⟩) -- an operand
+#guard !check (set 4 ⟨plain "jump",9,some 11⟩)
+#guard !check (set 6 ⟨send "positive?" 0,13,none⟩)
+#guard !check (set 7 ⟨send "new" 0,16,none⟩)
+#guard !check {b with frame := {b.frame with optional := optional 13}}
+#guard !check {b with frame := {b.frame with optional := ⟨#[0]⟩}}
+#guard !check (change 0 2) -- another handler
+#guard !check (change 1 5) -- ensure in place of rescue
+#guard !check (change 3 8) -- interior of a call
+#guard !check (change 4 11) -- wrong continuation
+#guard !check (change 5 1) -- wrong stack depth
+#guard !check (change 10 4) -- wrong retry
+#guard !check b (plan.filter (·.x != 14))
+#guard !check b (plan.map fun t => if t.x == 6 then {t with part := .same} else t)
+#guard !check b (plan.map fun t => if t.x == 6 then {t with y := 13} else t)
+
+-- A real primitive model with a visible counter and a possible exception
+-- at any poll. The rescue body can request a retry at the updated PC.
+private def number (l : Label) (stack : List Value) : Option (List Value) := do
+  match stack with
+  | .integer 0 :: .integer n :: tail =>
+    if l = send ">" 1 then return .bool (n > 0) :: tail
+    if l = send "<" 1 then return .bool (n < 0) :: tail
+    none
+  | .integer n :: tail =>
+    if l = send "positive?" 0 then return .bool (n > 0) :: tail
+    if l = send "negative?" 0 then return .bool (n < 0) :: tail
+    none
+  | _ => none
+
+private def runtime (fault : Nat) (again : Bool) : Services Nat where
+  vm.primitive := fun _ l s =>
+    match number l s.stack with
+    | some vs => .ok {s with stack := vs}
+    | none => .error .invalid
+  vm.interrupt := fun s =>
+    let t := {s with world := s.world+1}
+    if t.world == fault then .error (.raised (.ref 10) t) else .ok t
+  reason := fun v _ => if v == .ref 11 then .retry else .error
+  payload := fun v _ => v
+  child := fun _ _ t =>
+    if again then .raised (.ref 11) t else .returned (.ref 12) t
+  pop := fun v t => .raised v t
+
+private def observe (body : Body) (pc : Nat) (flag : Bool) (i : Int) (fault : Nat) (again : Bool) :
+    Option (Bool × Value × Nat × History) :=
+  let s : State Nat := ⟨[],#[.integer i,.bool flag],.nil,0⟩
+  match atTime pool (runtime fault again) body 50 ⟨.pc pc s,[]⟩ with
+  | ⟨.done (.returned v t),events⟩ => some (true,v,t.world,events.reverse)
+  | ⟨.done (.raised v t),events⟩ => some (false,v,t.world,events.reverse)
+  | _ => none
+
+#guard observe a 0 true 3 0 false == some (true,.bool true,2,[.poll [.bool true],.poll [.bool true]])
+#guard observe b 0 false 3 1 false == some (true,.ref 12,2,
+  [.poll [.bool false],.handler 3 1 0 (.ref 10) [],.poll [.ref 12]])
+#guard observe a 0 false 3 1 true == some (true,.bool false,3,
+  [.poll [.bool false],.handler 3 1 0 (.ref 10) [],.handler 7 0 0 (.ref 11) [],
+   .poll [.bool false],.poll [.bool false]])
+#guard observe b 0 true 3 2 false == some (false,.ref 10,2,
+  [.poll [.bool true],.poll [.bool true],.unwind (.ref 10)])
+
+private def casesMatch : Bool := Id.run do
+  for (x,y) in (entries a).zip (entries b) do
+    for n in [-1,0,1] do
+      for condition in [true,false] do
+        for fault in [0,1,2,3] do
+          for retry in [false,true] do
+            let l := observe a x condition n fault retry
+            let r := observe b y condition n fault retry
+            if l.isNone || l != r then return false
+  return true
+
+#guard casesMatch
+
+end BodyTests

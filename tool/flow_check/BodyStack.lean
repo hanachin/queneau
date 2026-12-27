@@ -1,0 +1,239 @@
+import BodyImage
+
+/-! An explicit stack of active ISeqs. Rescue and ensure use the
+    one-based child reference in the original exception table. The
+    parent's updated PC and saved stack survive arbitrary child steps. -/
+namespace Site.Exec.Stack
+open Flow Flow.Machine
+
+-- Captured environments, exception state and unmodelled primitives
+-- remain parameters. Neither a capture nor a restore chooses a PC.
+structure Host (H : Type) where
+  vm : Nat → Runtime H
+  reason : Nat → Value → State H → Reason
+  payload : Nat → Value → State H → Value
+  -- Interrupting a pop changes the reason and retries lookup in the
+  -- same frame. There is no bound on the number of such interruptions.
+  pop : Nat → Value → State H → Except (Value × State H) (Result H)
+  capture : Nat → Nat → Value → State H → H
+  restore : Nat → Nat → Value → State H → State H → Array Value × H
+
+structure Saved (H : Type) where
+  index : Nat
+  pc : Nat
+  reserved : Bool
+  token : Value
+  state : State H
+
+structure Process (H : Type) where
+  index : Nat
+  rest : List (Saved H)
+  top : Cursor H
+
+variable {H : Type}
+
+-- The callback is unreachable. An actual child runs in the same machine.
+def service (host : Host H) (i : Nat) : Services H :=
+  ⟨host.vm i,host.reason i,host.payload i,fun _ _ _ => .invalid,fun _ _ => .invalid⟩
+
+def start (i pc : Nat) (s : State H) : Process H := ⟨i,[],⟨.pc pc s,[]⟩⟩
+
+def enter (image : Image) (host : Host H) (i : Nat) (rest : List (Saved H))
+    (h : Handler) (v : Value) (s : State H) (log : History) : Process H :=
+  if h.kind == 3 || h.kind == 5 then
+    let base := s.stack.drop (s.stack.length - h.sp)
+    let log' := Mark.handler h.kind h.child h.sp v base :: log
+    if !depthOK h s.stack.length || h.child == 0 then ⟨i,rest,⟨.done .invalid,log'⟩⟩
+    else
+      let j := h.child-1
+      let saved := {s with stack := base}
+      let arg : State H := ⟨[],#[v],s.self,host.capture i j v saved⟩
+      ⟨j,⟨i,h.cont,decide (s.stack.length < h.sp),v,saved⟩ :: rest,⟨.pc 0 arg,log'⟩⟩
+  else
+    ⟨i,rest,handle (service host i) (atIndex image i) h v s log⟩
+
+def back (image : Image) (host : Host H) (i : Nat) (saved : Saved H)
+    (r : Result H) (log : History) : Cursor H :=
+  let restore := fun t =>
+    let (locals,world) := host.restore saved.index i saved.token saved.state t
+    {saved.state with locals,world}
+  match r with
+  | .returned v t =>
+    if saved.reserved then ⟨.done .invalid,log⟩ else ⟨.pc saved.pc (put (restore t) v),log⟩
+  | .raised v t => ⟨.trap (active (atIndex image saved.index) saved.pc) v (restore t),log⟩
+  | .invalid => ⟨.done .invalid,log⟩
+
+def advance (image : Image) (host : Host H) : Process H → Process H
+  | ⟨i,rest,⟨.pc x s,log⟩⟩ =>
+    ⟨i,rest,tick image.pool (service host i) (atIndex image i) ⟨.pc x s,log⟩⟩
+  | ⟨i,rest,⟨.trap rows v s,log⟩⟩ =>
+    match rows.find? (catches (host.reason i v s)) with
+    | none =>
+      match host.pop i v s with
+      | .ok out => ⟨i,rest,⟨.done out,.unwind v :: log⟩⟩
+      | .error (e,t) => ⟨i,rest,⟨.trap rows e t,.unwind v :: log⟩⟩
+    | some h => enter image host i rest h v s log
+  | ⟨i,[],⟨.done r,log⟩⟩ => ⟨i,[],⟨.done r,log⟩⟩
+  | ⟨i,k :: rest,⟨.done r,log⟩⟩ => ⟨k.index,rest,back image host i k r log⟩
+
+def run (image : Image) (host : Host H) := walk (advance image host)
+
+-- Conditions range over visits made by this run only, including visits
+-- after retry and visits inside a nested rescue or ensure.
+def Conditions (args : List String) (image : Image) (maps : Maps) (host : Host H)
+    (initial : Process H) :=
+  ∀ n i rest pc s log, run image host n initial = ⟨i,rest,⟨.pc pc s,log⟩⟩ →
+    ∀ t ∈ maps i, t.x = pc → Need args image.pool (host.vm i) s log t.part
+
+inductive Pending (maps : Maps) : List (Saved H) → List (Saved H) → Prop where
+  | nil : Pending maps [] []
+  | cons {i x y gap v s l r} : links (maps i) x y → Pending maps l r →
+      Pending maps (⟨i,x,gap,v,s⟩ :: l) (⟨i,y,gap,v,s⟩ :: r)
+
+inductive Together (maps : Maps) : Process H → Process H → Prop where
+  | intro {i l r x y} : Pending maps l r → Aligned (links (maps i)) x y →
+      Together maps ⟨i,l,x⟩ ⟨i,r,y⟩
+
+variable {m : Nat} {args : List String} {a b : Image} {maps : Maps}
+
+private theorem catching {r : Links} {x y : List Handler} (same : Rows r x y) (why : Reason) :
+    Option.Rel (Row r) (x.find? (catches why)) (y.find? (catches why)) := by
+  induction same with
+  | nil => exact .none
+  | @cons l k _ _ row _ ih =>
+    have eq : catches why l = catches why k := by simp only [catches,row.2.1]
+    rw [List.find?_cons,List.find?_cons,eq]
+    cases catches why k
+    · exact ih
+    · exact .some row
+
+private theorem enter_pair (linked : LinkedImage m args a b maps) (host : Host H)
+    {i : Nat} {l r : List (Saved H)} {x y : Handler} (rest : Pending maps l r)
+    (row : Row (links (maps i)) x y) (v : Value) (s : State H) (log : History) :
+    Together maps (enter a host i l x v s log) (enter b host i r y v s log) := by
+  by_cases child : (x.kind == 3 || x.kind == 5) = true
+  · have right : (y.kind == 3 || y.kind == 5) = true := by rw [← row.2.1]; exact child
+    simp only [enter,depthOK,right,if_true,row.1,row.2.1,row.2.2.1]
+    split
+    · exact ⟨rest,.done⟩
+    · exact ⟨.cons row.2.2.2 rest,.pc (linked.bodies _).entry⟩
+  · have right : ¬(y.kind == 3 || y.kind == 5) = true := by rw [← row.2.1]; exact child
+    simp only [enter,if_neg child,if_neg right]
+    exact ⟨rest,handle_same (linked.bodies i).closed row _ v s log⟩
+
+private theorem resume_pair (linked : LinkedImage m args a b maps) (host : Host H)
+    {i j x y : Nat} {gap : Bool} {s : State H} {v : Value} (pc : links (maps j) x y)
+    (out : Result H) (log : History) :
+    Aligned (links (maps j)) (back a host i ⟨j,x,gap,v,s⟩ out log) (back b host i ⟨j,y,gap,v,s⟩ out log) := by
+  cases out with
+  | returned => cases gap; exact .pc pc; exact .done
+  | raised => exact .trap ((linked.bodies j).closed x y pc)
+  | invalid => exact .done
+
+private theorem embeds (a : Image) (host : Host H) (i : Nat) (rest : List (Saved H)) :
+    Embeds a.pool (service host i) (atIndex a i) (advance a host) (Process.mk i rest) :=
+  fun _ _ _ => by simp only [advance]
+
+theorem simulation (linked : LinkedImage m args a b maps)
+    {host : Host H} {x y : Process H} (entry : Together maps x y)
+    (need : Conditions args a maps host x) :
+    Sync (advance a host) (advance b host) (Together maps) x y := by
+  apply synchronize entry
+  rintro u v ⟨n,reach⟩ eq
+  obtain @⟨i,l,r,_,_,rest,top⟩ := eq
+  cases top with
+  | @pc j k s log entryPC =>
+    have conditions := need n i l j s log reach
+    have hop := (linked.bodies i).hop (rt := service host i) entryPC conditions
+    obtain ⟨steps,steps',forward,forward',aligned⟩ := hop
+    obtain ⟨n,hn,left⟩ := embed_progress (embeds a host i l) forward j s log
+    obtain ⟨m,hm,right⟩ := embed_progress (embeds b host i r) forward' k s log
+    refine ⟨n,m,hn,hm,?_⟩
+    rw [left,right,← linked.pool]
+    exact ⟨rest,aligned⟩
+  | @trap ls rs v s log rows =>
+    refine ⟨1,1,Nat.one_pos,Nat.one_pos,?_⟩
+    simp only [walk,advance]
+    have picked := catching rows (host.reason i v s)
+    generalize ls.find? _ = first at *
+    generalize rs.find? _ = second at *
+    cases picked with
+    | none =>
+      cases host.pop i v s with
+      | ok => exact ⟨rest,.done⟩
+      | error pair => cases pair; exact ⟨rest,.trap rows⟩
+    | some row => exact enter_pair linked host rest row v s log
+  | @done out log =>
+    refine ⟨1,1,Nat.one_pos,Nat.one_pos,?_⟩
+    cases rest with
+    | nil => exact ⟨.nil,.done⟩
+    | cons pc tail => exact ⟨tail,resume_pair linked host pc out log⟩
+
+private theorem more {a : Image} {host : Host H} (x : Process H) :
+    x.top.history <:+ (advance a host x).top.history := by
+  obtain ⟨i,rest,⟨place,log⟩⟩ := x
+  cases place with
+  | pc pc s =>
+    simp only [advance]
+    exact Exec.more (p := a.pool) (rt := service host i) (a := atIndex a i) ⟨.pc pc s,log⟩
+  | done out =>
+    cases rest <;> cases out <;> simp only [advance,back] <;>
+      repeat' first | split | exact List.suffix_rfl
+  | trap rows v s =>
+    simp only [advance,enter,handle,finish]
+    repeat' first | split | exact List.suffix_cons _ _
+
+def Returns (a : Image) (host : Host H) (x : Process H) (i : Nat) (v : Result H) (log : History) :=
+  ∃ k, run a host k x = ⟨i,[],⟨.done v,log⟩⟩
+
+def Observes (a : Image) (host : Host H) (x : Process H) (events : List Mark) :=
+  ∃ k, events.reverse <:+ (run a host k x).top.history
+
+def Diverges (a : Image) (host : Host H) (x : Process H) :=
+  ∀ i v log, ¬Returns a host x i v log
+
+def Valid (a : Image) (host : Host H) (x : Process H) :=
+  ∀ i log, ¬Returns a host x i .invalid log
+
+structure Agreement (a b : Image) (host : Host H) (x y : Process H) : Prop where
+  returns : ∀ i v log, Returns a host x i v log ↔ Returns b host y i v log
+  diverges : Diverges a host x ↔ Diverges b host y
+  valid : Valid a host x ↔ Valid b host y
+  observes : ∀ events, Observes a host x events ↔ Observes b host y events
+
+theorem agreement (linked : LinkedImage m args a b maps)
+    {host : Host H} {x y : Process H} (entry : Together maps x y)
+    (need : Conditions args a maps host x) : Agreement a b host x y := by
+  have sync := simulation linked entry need
+  have returns : ∀ i v log, Returns a host x i v log ↔ Returns b host y i v log := by
+    intro i v log
+    apply sync.returns _ rfl rfl
+    intro _ _ h
+    obtain ⟨pending,top⟩ := h
+    cases pending <;> cases top <;> simp
+  refine ⟨returns,by simp only [Diverges,returns],by simp only [Valid,returns],?_⟩
+  apply sync.observes (fun x => x.top.history) more more
+  rintro _ _ ⟨_,eq⟩
+  exact eq.history
+
+-- All frames use their own checked PCs, including changed handler
+-- bodies. The input to the theorem is the production IBF decision.
+theorem binary {left right : IBF.Input} {n : Nat}
+    (ok : verify m args left right = .ok (some n)) :
+    ∃ a b, read left = .ok (some a) ∧ read right = .ok (some b) ∧
+      LinkedImage m args a b (plans m args a b) ∧
+      ∀ {H : Type} (host : Host H) (i x y : Nat) (s : State H),
+        ((x = 0 ∧ y = 0) ∨
+          (x,y) ∈ (entries (atIndex a i)).zip (entries (atIndex b i))) →
+        Conditions args a (plans m args a b) host (start i x s) →
+        Agreement a b host (start i x s) (start i y s) := by
+  obtain ⟨a,b,l,r,proof⟩ := linked_image ok
+  refine ⟨a,b,l,r,proof,?_⟩
+  intro H host i x y s entry conditions
+  apply agreement proof _ conditions
+  refine ⟨.nil,.pc ?_⟩
+  rcases entry with ⟨rfl,rfl⟩ | option
+  · exact (proof.bodies i).entry
+  · exact (proof.bodies i).optional.2 _ option
+
+end Site.Exec.Stack

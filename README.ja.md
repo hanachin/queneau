@@ -286,7 +286,7 @@ queneau --assume=string-concatenation,utf8:path --diff
 
 `sync-yield:map` は、`map` がブロックを持ち出さず、前の呼び出しが終わってから次を呼び、脱出や例外をそのまま伝えるという前提です。メソッド名で指定するため、遅延評価する `xs.lazy.map` にも同じ前提が及びます。引数の条件は呼び出すたびに必要です。[通常のブロックと、`rescue`・`ensure` を含む場合の判定例](doc/repeated-yields.ja.md)
 
-同じファイルの中で複数の前提を組み合わせられます。`--commit=all` と `--verify=all` は変更前と最終版を直接比較します。[標準ライブラリで 234 件を一括検証した記録](doc/aliases-and-slices.ja.md#234-件を-1-コミットで検証)
+同じファイルの中で複数の前提を組み合わせられます。`--commit=all` と `--verify=all` は変更前と最終版を直接比較します。[標準ライブラリで 234 件を一括検証した記録](doc/aliases-and-slices.ja.md#234-件を-1-コミットで検証) · [複数の修正を含む命令列で Lean が証明すること](doc/whole-iseq.ja.md)
 
 名前で指定した前提は、対象ファイル内でその名前に一致するすべての該当箇所に及びます。Queneau は実行時の型や [refinement による再定義](doc/safe-autocorrection.ja.md#refinements-と-to_s)を確認しません。
 

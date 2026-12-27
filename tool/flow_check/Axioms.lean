@@ -1,3 +1,4 @@
+import BodyStack
 import YieldGuards
 import ReturnLaw
 import StringConversion
@@ -50,6 +51,20 @@ import Flow
 #print axioms Site.same_slice
 #print axioms Site.binary
 #print axioms Site.binary_windows
+#print axioms Flow.Machine.successor
+#print axioms Site.Exec.trapping
+#print axioms Site.Exec.Cofinal.agreement
+#print axioms Site.Exec.following
+#print axioms Site.Exec.Region.sound
+#print axioms Site.Exec.local_sound
+#print axioms Site.Exec.Verified.agreement
+#print axioms Site.Exec.Verified.argument
+#print axioms Site.Exec.sound
+#print axioms Site.Exec.binary
+#print axioms Site.Exec.linked_image
+#print axioms Site.Exec.Stack.simulation
+#print axioms Site.Exec.Stack.agreement
+#print axioms Site.Exec.Stack.binary
 #print axioms YieldLaw.gate_ready
 #print axioms YieldLaw.arm_join
 #print axioms YieldLaw.body_join

@@ -1,56 +1,78 @@
+import BodyIBF
 import experiments.CompositionIBF
 import experiments.Observation
 import Lean.Data.Json
 
-/-! Development audit of already accepted Site pairs. Count static applications,
-    not executions. Nothing here participates in an acceptance decision. -/
+/-! Development audit of the production comparison. Count static law
+    applications, not runtime executions. Every visit needs its own
+    evidence. The JSON describes obligations, not discharged assumptions. -/
 open Site
 open Lean (Json toJson)
 
--- Site.certify retains the set of rule families, not multiplicities.
--- Replay the same search and check that the family mask agrees.
-private def inventory (m : Nat) (args : List String) (p : Pool) (a b : Body) :
-    Option (Array Nat × Nat) := do
-  let cert ← pair m args p a b
-  let mut x := a
-  let mut y := b
-  let mut slack := 0
-  let mut rules := #[]
-  let mut nested := 0
-  for _ in [:129] do
-    if equivalent x y slack then
-      guard (cert.used == rules.foldl (· ||| ·) 0)
-      return (rules,nested)
-    if let some e := search m args p x y then
-      guard (validate m args p x y e)
-      if e.rule.old.any (·.opcode == "checked-value") then nested := nested + 1
-      rules := rules.push e.rule.mode
-      x ← collapse x e.start (e.start + e.rule.old.size) e.rule.mark
-      y ← collapse y e.start (e.start + e.rule.new.size) e.rule.mark
-      slack := max slack e.rule.slack
-    else
-      guard (m == 4096)
-      let w ← Guard.locate x (firstDiff x y)
-      let k ← Guard.prove args p x y w
-      rules := rules.push k.val
-      x ← collapse x w.start w.left .guarded
-      y ← collapse y w.start w.right .guarded
-      slack := max slack 1
-  none
+private def label (p : Pool) (x : Body) : Option String := do
+  let lit ← p[← x.frame.metadata[9]?]?
+  String.fromUTF8? lit.bytes
+
+private def subject (p : Pool) (x : Body) : Rule → Option String
+  | .number load _ => load[0]?.bind (producer p x)
+  | .reversed l .. | .slice (.dynamic l) => producer p x l
+  | .exception load _ => load[1]?.bind (pathName p x)
+  | .leading _ v _ | .trailing v .. => v.back?.bind (producer p x)
+  | _ => none
+
+private def name : Rule → String
+  | .exception .. => "exception-construction"
+  | .number .. | .reversed .. => "numeric-predicates"
+  | .leading .. | .trailing .. => "string-concatenation"
+  | .aliasRead (.programName _) _ => "program-name-alias"
+  | .aliasRead .hashKey _ => "hash-key-alias"
+  | .slice .. => "endless-slice"
+
+-- Report which supplied declarations are needed by this specific site,
+-- without attributing unrelated file-wide assumptions to it.
+private def obligation (args : List String) (p : Pool) (x y : Body) (t : Exec.Point) :
+    Option Json := do
+  let (u,v,mode,source,declared) ← match t.part with
+    | .same | .endPC => none
+    | .law _ rule u v =>
+      let required := args.filter fun arg => !authorized (args.erase arg) p x rule
+      pure (u,v,rule.mode,subject p x rule,name rule :: required)
+    | .guard kind g h u v => do
+      let q ← Guard.proveGraphs args p g h
+      let source := q.need.bind fun c => producer p x c.label
+      let required := args.filter fun arg => (Guard.proveGraphs (args.erase arg) p g h).isNone
+      pure (u,v,kind,source,required)
+  return Json.mkObj [("before",toJson [t.x,u]), ("after",toJson [t.y,v]),
+    ("rule",toJson mode), ("subject",toJson source), ("requires",toJson declared),
+    ("active",toJson ((Exec.active x u).map Exec.Handler.kind)),
+    ("resume",toJson (((Exec.active x u).zip (Exec.active y v)).map fun (l,r) => [l.cont,r.cont]))]
 
 private def describe (m : Nat) (args : List String) (a b : Image) : Option Json := do
-  guard (check m args a b)
+  guard (Exec.check m args a b)
   let mut bodies := #[]
   for ((x,y),i) in (a.bodies.zip b.bodies).toList.zipIdx do
     if x = y then continue
-    let (rules,nested) ← inventory m args a.pool x y
+    let cert ← pair m args a.pool x y
+    let plan ← Exec.schedule x y cert.hints
+    guard (Exec.validate m args a.pool x y plan)
+    let rules := cert.hints.map Hint.mode
+    let obligations := plan.filterMap (obligation args a.pool x y)
+    guard (obligations.length == rules.length)
+    let nested := cert.hints.countP fun
+      | .edit e => e.rule.old.any (·.opcode == "checked-value")
+      | _ => false
     bodies := bodies.push <| Json.mkObj [
-      ("index",toJson i), ("rules",toJson rules), ("nested",toJson nested),
+      ("index",toJson i), ("label",toJson (label a.pool x)), ("rules",toJson rules),
+      ("nested",toJson nested), ("word_pairs",toJson plan.length),
+      ("entries",toJson ((Exec.entries x).zip (Exec.entries y))),
+      ("on_each_visit",toJson obligations),
       ("branch",.bool (x.code.any (·.dest.isSome))), ("size_changed",.bool (x.size != y.size)),
       ("handlers",.bool (!x.frame.handlers.isEmpty)), ("optional",.bool (!x.frame.optional.isEmpty))]
-  -- Composition.verify after Site.read, with all other edits left in place.
   let single := (Composition.locate a b).bind (Composition.certifySite args a b)
-  return Json.mkObj [("bodies",.arr bodies), ("composition",.bool single.isSome)]
+  return Json.mkObj [("bodies",.arr bodies), ("composition",.bool single.isSome),
+    ("conditional",.str "Site.Exec.Stack.binary"),
+    ("observes",toJson ["outcome","locals","self","stack","world","poll-inputs",
+                         "handler-entries","frame-unwind","divergence"])]
 
 def main (argv : List String) : IO Unit := do
   let dir :: args := argv | throw <| IO.userError "missing IBF directory"

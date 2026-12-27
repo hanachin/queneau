@@ -309,16 +309,26 @@ inductive Corresponds (mode : Nat) (args : List String) (p : Pool) : Nat → Bod
     collapse b r.start r.right .guarded = some y →
     Corresponds mode args p (max slack 1) x y → Corresponds mode args p slack a b
 
--- Retain the families used, even when the proof itself is erased.
+-- Search positions refer to the successively collapsed arrays. These
+-- are hints only. The whole-body checker rechecks the original words.
+inductive Hint where
+  | edit (e : Edit)
+  | guarded (region : Guard.Region) (kind : Nat)
+
+def Hint.mode : Hint → Nat
+  | .edit e => e.rule.mode
+  | .guarded _ k => k
+
 structure Certificate (P : Prop) where
   used : Nat
+  hints : List Hint
   proof : P
 
 def certify (mode : Nat) (args : List String) (p : Pool) :
     Nat → (slack : Nat) → (a b : Body) → Option (Certificate (Corresponds mode args p slack a b))
   | 0, _, _, _ => none
   | fuel+1, slack, a, b => do
-    if done : equivalent a b slack then return ⟨0,.last done⟩
+    if done : equivalent a b slack then return ⟨0,[],.last done⟩
     let some e := search mode args p a b | do
       if mixed : mode = 4096 then
         let r ← Guard.locate a (firstDiff a b)
@@ -326,7 +336,7 @@ def certify (mode : Nat) (args : List String) (p : Pool) :
         match h : collapse a r.start r.left .guarded, k : collapse b r.start r.right .guarded with
         | some x, some y =>
           let rest ← certify mode args p fuel (max slack 1) x y
-          return ⟨kind ||| rest.used,.guarded mixed proof h k rest.proof⟩
+          return ⟨kind ||| rest.used,.guarded r kind :: rest.hints,.guarded mixed proof h k rest.proof⟩
         | _, _ => none
       else none
     if ok : validate mode args p a b e then
@@ -334,7 +344,7 @@ def certify (mode : Nat) (args : List String) (p : Pool) :
             k : collapse b e.start (e.start + e.rule.new.size) e.rule.mark with
       | some x, some y =>
         let rest ← certify mode args p fuel (max slack e.rule.slack) x y
-        return ⟨e.rule.mode ||| rest.used,.site ok h k rest.proof⟩
+        return ⟨e.rule.mode ||| rest.used,.edit e :: rest.hints,.site ok h k rest.proof⟩
       | _, _ => none
     else none
 
@@ -348,10 +358,10 @@ def Evidence (mode : Nat) (args : List String) (a b : Image) : Prop :=
 
 def pair (mode : Nat) (args : List String) (p : Pool) (x y : Body) :
     Option (Certificate (Related mode args p x y)) := do
-  if eq : x = y then return ⟨0,.inl eq⟩
+  if eq : x = y then return ⟨0,[],.inl eq⟩
   if diff : labels x ≠ labels y then
     let proof ← certify mode args p 129 0 x y
-    return ⟨proof.used,.inr ⟨diff,proof.proof⟩⟩
+    return ⟨proof.used,proof.hints,.inr ⟨diff,proof.proof⟩⟩
   else none
 
 def result (mode : Nat) (args : List String) (a b : Image) (i : Fin a.bodies.size) : Option Nat := do

@@ -68,7 +68,10 @@ class SiteInventory
 
     output.lines.map do |line|
       row = JSON.parse(line, symbolize_names: true)
-      row.fetch(:bodies).each { |body| body.fetch(:rules).map! { |id| KINDS.fetch(id) } }
+      row.fetch(:bodies).each do |body|
+        body.fetch(:rules).map! { |id| KINDS.fetch(id) }
+        body.fetch(:on_each_visit).each { |entry| entry[:rule] = KINDS.fetch(entry.fetch(:rule)) }
+      end
       row
     end
   end
