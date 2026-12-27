@@ -2,7 +2,7 @@
 
 [日本語](safe-autocorrection.ja.md) · [Queneau](../README.md)
 
-This record covers **57 examples across 33 RuboCop core cops**. We collected the first 34 examples, [six additional examples](#six-additional-examples), two cases involving [interpolation](#interpolation-and-frozen-strings) and [method lookup](#refinements-and-to_s), [three examples of overridden predicates](#overriding-predicates-and-negation), [three examples of array and hash interpolation](#arrays-of-symbols-and-hashes-in-interpolation), [two examples of sharing a Proc](#sharing-a-proc), [three involving constant lookup and return types](#constant-lookup-and-return-types), [one involving a repeated call](#a-repeated-call), [one involving the value of a conditional](#the-value-of-a-conditional) and [two involving operator results](#operator-results). With default settings, Queneau held back 45 edits, accepted 11 and skipped one file. See also [the RSpec and Rails results](extensions.md).
+This record covers **59 examples across 35 RuboCop core cops**. With default settings, Queneau held back 47 edits, accepted 11 and skipped one file. See also [the RSpec and Rails results](extensions.md).
 
 We ran `rubocop -a` on **34 examples across 23 cops** on **24 December 2026**. RuboCop reported each correction as safe. In one example, a method modified an array before forwarding its arguments. The next method received `[1]` before the correction and `[1, 2]` afterwards.
 
@@ -15,6 +15,17 @@ These are selected examples, including deliberately unusual uses of Ruby. They d
 | [Dynamic lookup](#dynamic-lookup) | Names visible to `eval`, `binding` and reflection | 6 |
 | [Source text](#source-text) | Line numbers, file offsets, literals, syntax and comments | 6 |
 | [Tool output](#tool-output) | Traces, coverage, diagnostic messages and RDoc pages | 4 |
+
+| Further checks | Count |
+| --- | ---: |
+| [Additional examples from 26 December](#six-additional-examples) | 6 |
+| [Overridden predicates](#overriding-predicates-and-negation) | 3 |
+| [Nested conditions](#nested-conditions) and [operator results](#operator-results) | 4 |
+| [Conditional results](#the-value-of-a-conditional) and [repeated calls](#a-repeated-call) | 2 |
+| [Constant lookup and return types](#constant-lookup-and-return-types) | 3 |
+| [Method lookup](#refinements-and-to_s) and [frozen strings](#interpolation-and-frozen-strings) | 2 |
+| [Array and hash interpolation](#arrays-of-symbols-and-hashes-in-interpolation) | 3 |
+| [Sharing a Proc](#sharing-a-proc) | 2 |
 
 ## How we reproduced the results
 
@@ -77,6 +88,42 @@ puts 'done'
 The expression `!probe` became `probe`. The original printed `negated` followed by `done`. The corrected version printed only `done`. The return value of `!` was unused, but the call produced output.
 
 Queneau held back all three edits with the defaults and with `--lean` alone. It accepted all three with `--lean --assume=nil-comparison,boolean-negation`. The overrides violate the [assumptions that these operations are pure and return the usual booleans](predicate-observations.ja.md) (Japanese).
+
+## Nested conditions
+
+On 27 December 2026 we ran `-a` on each file with only the named cop. In both files `unless flag` treats the instance of `Flag` as truthy. The new expression `!flag` calls `Flag#!`, which returns `true` here.
+
+### Style/NestedModifier
+
+```ruby
+class Flag
+  def ! = true
+end
+
+flag = Flag.new
+enabled = true
+p(:called) unless flag if enabled
+```
+
+RuboCop reported line 7, column 12. The last line became `p(:called) if enabled && !flag`.
+
+### Style/SoleNestedConditional
+
+```ruby
+class Flag
+  def ! = true
+end
+
+flag = Flag.new
+enabled = true
+if enabled
+  p(:called) unless flag
+end
+```
+
+RuboCop reported line 8, column 14. The edited file calls `p(:called)` inside `if enabled && !flag`.
+
+Neither original file printed anything. Both edited files printed `:called`. With the default settings Queneau held back both edits. With `--lean --assume=boolean-negation,unobserved-branch-polls` it accepted both. The definition of `!` here violates the assumption of standard negation.
 
 ## Operator results
 

@@ -69,6 +69,14 @@ class VerifierTest < Minitest::Test
     assert_equal 'ISeq', difference(before, after)
   end
 
+  def test_merging_unless_with_if_can_introduce_a_call_to_bang
+    setup = "class Flag; def ! = true; end; flag = Flag.new; enabled = true\n"
+    assert_equal 'ISeq', difference("#{setup}p(:called) unless flag if enabled",
+                                    "#{setup}p(:called) if enabled && !flag")
+    assert_equal 'ISeq', difference("#{setup}if enabled; p(:called) unless flag; end",
+                                    "#{setup}if enabled && !flag; p(:called); end")
+  end
+
   def test_a_short_circuit_can_change_the_state_of_a_captured_variable
     before = <<~RUBY
       def self.run
