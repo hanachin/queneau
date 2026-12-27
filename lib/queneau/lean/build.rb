@@ -22,7 +22,8 @@ module Queneau
                   BodyAssignments.lean BodyTruth.lean BodyInputs.lean BodyArithmetic.lean BodyScope.lean
                   BodyFormals.lean BodyFields.lean BodyCaptured.lean BodyArguments.lean BodyRoutes.lean
                   BodyOperands.lean BodyFactory.lean BodyExceptionSources.lean BodyExceptions.lean
-                  BodyExpression.lean BodyStrings.lean BodyStringSources.lean BodyContext.lean
+                  BodyExpression.lean BodyStrings.lean BodyStringSources.lean
+                  BodyHidden.lean BodyDuplicate.lean BodyContext.lean
                   BodyBindings.lean BodyRequirements.lean
                   BodyRanges.lean
                   BodyConsumers.lean BodyRangeInputs.lean

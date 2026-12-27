@@ -106,12 +106,13 @@ def Finish (d : Strings H) : Option Label → Prop
   | none => True
   | some _ => Temporary d
 
-theorem completed (ops : Protocol d p vm) (frozen : Frozen d p)
+theorem completed {saved : Value} (ops : Protocol d p vm) (frozen : Frozen d p)
     {tail : Option Label} (valid : End p tail) (finish : Finish d tail)
-    (left : d.read s.world v = some a) (right : d.read s.world w = some b) (log : History) :
+    (left : d.read s.world v = some a) (copied : d.read s.world saved = some a)
+    (right : d.read s.world w = some b) (log : History) :
     let x := Batch.live (put (put s v) w) log
     let endWith := Final d p vm s log
-    let asText := asString p vm x
+    let asText := asString p vm (.live (put (put s saved) w) log)
     match tail with
     | none => endWith (send "+" 1) x [a,b] ∧ endWith (word "concatstrings" 2) asText [a,b]
     | some q =>
@@ -119,10 +120,10 @@ theorem completed (ops : Protocol d p vm) (frozen : Frozen d p)
       Holds d s log [a ++ b] temp ∧ Holds d s log [a,b] asText ∧
       ∃ c, literal p q c ∧ endWith (send "+" 1) (scalar p vm q temp) [a ++ b,c] ∧
         endWith (word "concatstrings" 3) (scalar p vm (literalPart q) asText) [a,b,c] := by
-  obtain ⟨z,look,converted⟩ := prepared (s := put s v) ops right log
+  obtain ⟨z,look,converted⟩ := prepared (s := put s saved) ops right log
   change d.read s.world z = some b at look
   have add := addition ops left right log
-  have mapped : [v,z].mapM (d.read s.world) = some [a,b] := by simp [List.mapM_cons,left,look]
+  have mapped : [saved,z].mapM (d.read s.world) = some [a,b] := by simp [List.mapM_cons,copied,look]
   cases tail with
   | none =>
     dsimp only
@@ -139,10 +140,10 @@ theorem completed (ops : Protocol d p vm) (frozen : Frozen d p)
       simp [output,alloc]
     dsimp only
     rw [h,converted]
-    refine ⟨⟨[tmp],by simp [List.mapM_cons,bytes],rfl⟩,⟨[v,z],mapped,rfl⟩,c,syntaxOk,?_⟩
+    refine ⟨⟨[tmp],by simp [List.mapM_cons,bytes],rfl⟩,⟨[saved,z],mapped,rfl⟩,c,syntaxOk,?_⟩
     rw [same,push,push]
-    have all : [v,z,last].mapM (d.read s.world) = some [a,b,c] := by
-      simp [List.mapM_cons,left,look,tailRead]
+    have all : [saved,z,last].mapM (d.read s.world) = some [a,b,c] := by
+      simp [List.mapM_cons,copied,look,tailRead]
     exact ⟨addition ops bytes tailRead log,concatenation ops all log⟩
 
 end Site.Exec.Text

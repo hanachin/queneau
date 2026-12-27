@@ -64,7 +64,7 @@ queneau --assume=string-concatenation,string:user --diff
 queneau --assume=string-concatenation,utf8:path --diff
 ```
 
-`string-concatenation` は各項が通常の文字列で、`+` と補間でバイト列、エンコーディング、結果の変更可能性、例外や副作用が変わらないことを仮定します。一時オブジェクトの生成回数やメソッドのトレースは観測対象外です。
+`string-concatenation` は各項が通常の文字列で、`+` と補間でバイト列、エンコーディング、結果の変更可能性、例外や副作用が変わらないことを仮定します。一時オブジェクトの生成回数やメソッドのトレースは観測対象外です。[補間する式が `ObjectSpace` を使って一時文字列を探す例](stdlib-observations.ja.md#補間の途中で一時オブジェクトを観測した場合)では、返り値も変わるため、この前提を使えません。
 
 - `"name=" + user` のように UTF-8 リテラルから始まる場合、`to_s`、`join`、`sub`、`gsub`、`ljust`、`rjust`、`tr` の結果にこの前提を置きます。`string:user` などで対象を追加できます。
 - `path + "/"` のように値の読み出しや呼び出しから始まる場合は、さらにその値が UTF-8 であるという宣言 `utf8:path` が必要です。`utf8:NAME` はリテラルから始まる場合にも使えます。

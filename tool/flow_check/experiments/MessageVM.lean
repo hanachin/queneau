@@ -227,7 +227,7 @@ abbrev Demand := Exceptions.Location ⊕ Context.TextInput ⊕ Context.NumberInp
 
 def allowed : Demand → Bool
   | .inl _ => true
-  | .inr (.inl ⟨.slot 0 (.argument 0),none⟩) => true
+  | .inr (.inl ⟨.slot 0 (.argument 0),none,none⟩) => true
   | _ => false
 
 def laws := ["exception-construction","exception:Problem","string-concatenation","string:arg"]
@@ -238,7 +238,7 @@ theorem claimed (a : Image) (s : S) (arg : s.locals[0]? = some (.ref a.pool.size
   split at yes
   · exact ⟨registry laws a i⟩
   · exact ⟨memory a.pool,⟨protocol _,frozen _,primitives _⟩,trivial,
-      private_slot a i 0,_,arg,input a.pool⟩
+      ⟨private_slot a i 0,_,arg,input a.pool⟩,trivial⟩
   · contradiction
 
 def certify (a b : Image) (i : Nat) : Bool :=

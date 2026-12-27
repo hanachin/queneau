@@ -1,6 +1,6 @@
 import BodyRangeInputs
 import BodyExceptions
-import BodyStringSources
+import BodyDuplicate
 import BodyArithmetic
 
 /-! Instantiate the entry checker with separately proved analyses.
@@ -39,6 +39,7 @@ def textInput (a : Image) (root i pc : Nat) : Strings.Source → Option Input
 structure TextInput where
   value : Input
   tail : Option Label
+  copy : Option (Label × Array Label)
   deriving DecidableEq
 
 def textHolds {H : Type} (a : Image) (host : Host H) (s : State H) (i : Nat)
@@ -46,28 +47,40 @@ def textHolds {H : Type} (a : Image) (host : Host H) (s : State H) (i : Nat)
   | .slot n r => Binding.Holds a host s i n (Strings.Ordinary d) r
   | .operation op => Operands.Produces a.pool (host.vm i) op (Strings.Readable d)
 
+def copyHolds {H : Type} (p : Pool) (vm : Runtime H) (d : Text.Strings H) :
+    Option (Label × Array Label) → Prop
+  | none => True
+  | some (l,xs) => Duplicate.Private d p vm l ∧ ∀ cmd ∈ xs.toList, Hidden.Independent p vm cmd
+
 def strings : Scheme TextInput where
   inspect _ a root i pc
     | .law _ (.leading l xs w) _ _ => do
-      let src ← Strings.inspect a.pool l xs w
-      return ⟨← textInput a root i pc src,w⟩
+      let src ← (if l.opcode = "dupstring" then Duplicate.inspect a.pool l xs w
+                else Strings.inspect a.pool l xs w)
+      return ⟨← textInput a root i pc src,w,if l.opcode = "dupstring" then some (l,xs) else none⟩
     | _ => none
   requires _ a host s i r :=
-    ∃ d, Strings.Standard d a.pool (host.vm i) ∧ Text.Finish d r.tail ∧ textHolds a host s i d r.value
+    ∃ d, Strings.Standard d a.pool (host.vm i) ∧ Text.Finish d r.tail ∧
+      textHolds a host s i d r.value ∧ copyHolds a.pool (host.vm i) d r.copy
   sound := by
     intro H args a root i pc part r host s t x ok init seen calls req log
     split at ok
     · simp [Option.bind_eq_some_iff] at ok
       obtain ⟨src,valid,v,supplied,rfl⟩ := ok
-      obtain ⟨d,ops,finish,typed⟩ := req
-      apply Strings.established ops finish valid _ log
-      cases src with
-      | slot n =>
-        obtain ⟨r,found,rfl⟩ := Option.map_eq_some_iff.mp supplied
-        exact Binding.resolved found init seen calls typed
-      | operation l =>
-        cases supplied
-        exact typed
+      obtain ⟨d,ops,finish,typed,extra⟩ := req
+      have source : Strings.Supplies d a.pool (host.vm i) t src := by
+        cases src with
+        | slot n =>
+          obtain ⟨r,found,rfl⟩ := Option.map_eq_some_iff.mp supplied
+          exact Binding.resolved found init seen calls typed
+        | operation l =>
+          cases supplied
+          exact typed
+      split at valid
+      · rename_i dup
+        simp only [dup,if_true,copyHolds] at extra
+        exact Duplicate.established ops finish valid source extra.1 extra.2 log
+      · exact Strings.established ops finish valid source log
     · contradiction
 
 structure NumberInput where

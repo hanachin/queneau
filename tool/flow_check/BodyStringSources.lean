@@ -40,7 +40,7 @@ def Supplies (d : Text.Strings H) (p : Pool) (vm : Runtime H) (s : State H) : So
 
 variable {src : Source}
 
-private theorem returned {code : List Label} {t : State H} {v : Value} {rest : List Value}
+theorem returned {code : List Label} {t : State H} {v : Value} {rest : List Value}
     (producer : identify code = some src) (typed : Supplies d p vm s src)
     (done : Evaluation p vm s code t) (stack : t.stack = v :: rest) :
     Readable d t.world v := by
@@ -87,6 +87,6 @@ theorem established (rules : Standard d p vm) (finish : Text.Finish d tail)
       ⟨[u,v],by simp [List.mapM_cons,first,second],congrArg (fun x => Batch.live x h) eq⟩
     refine .inr ⟨d,base,h,b,holds,holds,?_⟩
     rw [eq]
-    cases tail <;> exact Text.completed rules.strings rules.constants last finish first second h
+    cases tail <;> exact Text.completed rules.strings rules.constants last finish first first second h
 
 end Site.Exec.Stack.Strings

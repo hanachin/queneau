@@ -319,6 +319,17 @@ private def stringInput := Stack.Strings.inspect textPool text
 #guard (stringInput #[load] (some (word "putobject" 0))).isNone -- not a string
 #guard (Stack.Strings.inspect textPool (word "dupstring" pool.size) #[load] none).isNone
 
+-- A duplicated prefix is supported only for a framed computation.
+private def copyText := word "dupstring" pool.size
+private def protectedText (arg : Array Label) := Stack.Duplicate.inspect textPool copyText arg none
+#guard protectedText #[load] == some (.slot 0)
+#guard protectedText #[load,copyText,copyText,send "tr" 2] == some (.operation (send "tr" 2))
+#guard (protectedText #[load,send "tr" 2]).isNone
+#guard (protectedText #[text,send "to_s" 0]).isSome
+#guard (protectedText #[load,plain "pop",load]).isNone
+#guard (Stack.Duplicate.inspect textPool (word "dupchilledstring" pool.size) #[load] none).isNone
+#guard (Stack.Duplicate.inspect textPool (word "dupstring" 0) #[load] none).isNone
+
 -- A break table can mention a block without entering it as a handler.
 private def owner (kind : Nat) : Body :=
   {missing with frame := {missing.frame with handlers := #[2,kind,0,2,3,0]}}

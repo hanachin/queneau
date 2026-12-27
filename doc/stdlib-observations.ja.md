@@ -173,6 +173,30 @@ p s
 
 元の版の `s` は `"-a"`、修正後は `"-a!"` でした。通常の `String#to_s` が自分自身を返すことが、ここでは差の原因になります。
 
+## 補間の途中で一時オブジェクトを観測した場合
+
+[測定した版](semantic-coverage.ja.md)の `un.rb` にある `'-' + s.tr(':', ' ')` から `"-#{s.tr(':', ' ')}"` への変更をもとに、左側の文字列を探しやすくした例です。冒頭の 42 件とは別の実験です。標準ライブラリの `String#tr` がこの処理を行うという意味ではありません。
+
+```ruby
+# frozen_string_literal: false
+PREFIX = 'tagged literal 83440957 '.freeze
+class Probe
+  def tr(*)
+    seen = ObjectSpace.each_object(String).any? { |s| !s.frozen? && s == PREFIX }
+    seen ? 'seen' : 'missing'
+  end
+end
+def value(x)
+  'tagged literal 83440957 ' + x.tr(':', ' ')
+end
+GC.start
+p value(Probe.new)
+```
+
+`--only Style/StringConcatenation` を付けて比較しました。`rubocop -a` では元の式が残り、`rubocop -A` で `"tagged literal 83440957 #{x.tr(':', ' ')}"` になりました。[修正前後を別々に実行](../test/lean_body_check.rb)すると、前者が `"tagged literal 83440957 seen"`、後者が `"tagged literal 83440957 missing"` を出力しました。
+
+元の式では `tr` を呼ぶ前に、凍結されていない接頭辞を作ります。補間ではそのコピーがありません。どちらの `tr` も通常の文字列を返します。Queneau の既定値と `--lean` 単独では保留し、`--lean --assume=string-concatenation` で採用しました。この入力では[一時オブジェクトが観測されないという前提](entry-conditions.ja.md#補間の前に作る文字列)が成立しません。
+
 ## 例外、型と分岐
 
 | ID | 変更と入力 | 修正前 | 修正後 |

@@ -106,6 +106,8 @@ import Flow
 #print axioms Site.Exec.Stack.Consumer.resolved
 #print axioms Site.Exec.Stack.Ranges.ranges
 #print axioms Site.Exec.Stack.Ranges.applicable
+#print axioms Site.Exec.Stack.Hidden.expression
+#print axioms Site.Exec.Stack.Duplicate.established
 #print axioms Site.Exec.Stack.Context.all
 #print axioms Site.Exec.Stack.Local.binary
 #print axioms Site.Exec.Stack.Scope.within

@@ -64,6 +64,49 @@ class LeanBodyTest < RepoTest
     end
   end
 
+  def test_the_dynamic_operand_can_observe_an_unfrozen_prefix
+    # Only the two fixed snippets below are executed. A fresh process has
+    # no other mutable copies of the marker left over from an earlier run.
+    before = <<~RUBY
+      # frozen_string_literal: false
+      PREFIX = 'tagged literal 83440957 '.freeze
+      class Probe
+        def tr(*)
+          seen = ObjectSpace.each_object(String).any? { |s| !s.frozen? && s == PREFIX }
+          seen ? 'seen' : 'missing'
+        end
+      end
+      def value(x)
+        'tagged literal 83440957 ' + x.tr(':', ' ')
+      end
+      GC.start
+      p value(Probe.new)
+    RUBY
+    original = "'tagged literal 83440957 ' + x.tr(':', ' ')"
+    after = before.sub(original, %q("tagged literal 83440957 #{x.tr(':', ' ')}"))
+    { before => 'seen', after => 'missing' }.each do |source, status|
+      out, err, child = Open3.capture3({ 'RUBYOPT' => nil }, RbConfig.ruby, '--disable-gems', '-e', source)
+      assert_predicate child, :success?, err
+      assert_equal "tagged literal 83440957 #{status}".inspect, out.chomp
+    end
+
+    cop = 'Style/StringConcatenation'
+    project({ 'copy.rb' => before }) do
+      assert_equal after, Queneau::Inspector.new([cop]).propose('copy.rb', before, cop).text
+      check = ['--diff', '-j1', '--only', cop]
+      assert_empty cli(*check)
+      assert_empty cli("--lean=#{SiteInventory::CHECKER}", *check)
+      File.write('copy.rb', after)
+      git('commit', '-qam', 'mutable prefix')
+      row = SiteInventory.new(Dir.pwd, 'string-concatenation').run.fetch(:files).fetch('copy.rb')
+      claim = row.fetch(:bodies).fetch(0).fetch(:entry).fetch(:claims).fetch(0)
+      assert claim.fetch(:copied)
+      refute claim.fetch(:temporary)
+      assert_equal 'tr', claim.dig(:input, :subject)
+      assert_equal %w[getlocal_WC_0 dupstring dupstring send], claim.fetch(:protected)
+    end
+  end
+
   def test_lookup_survives_argument_evaluation
     project({ 'factory.rb' => FactoryFixtures::BEFORE }) do
       cop = 'Style/RaiseArgs'
