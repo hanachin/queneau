@@ -114,6 +114,9 @@ import Flow
 #print axioms Site.Exec.Stack.Shared.protocol
 #print axioms Site.Exec.Stack.Shared.binary
 #print axioms Site.Exec.Stack.Aliases.global
+#print axioms Site.Exec.Stack.Prepared.produces
+#print axioms Site.Exec.Stack.Prepared.available
+#print axioms Site.Exec.Stack.Prepared.preserved
 #print axioms Site.Exec.Stack.Aliases.keys
 #print axioms Site.NamePairs.forced
 #print axioms Site.NamePairs.exact_iff
@@ -141,6 +144,8 @@ import Flow
 #print axioms Site.Exec.Stack.Consumer.admitted
 #print axioms Site.Exec.Stack.Consumer.resolved
 #print axioms Site.Exec.Stack.Ranges.ranges
+#print axioms Site.Exec.Stack.Ranges.frozen_ranges
+#print axioms Site.Exec.Stack.Ranges.literal
 #print axioms Site.Exec.Stack.Ranges.applicable
 #print axioms Site.Exec.Stack.Hidden.expression
 #print axioms Site.Series.compose

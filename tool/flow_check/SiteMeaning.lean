@@ -137,7 +137,8 @@ structure SliceProtocol (src : Slice) (s : S) where
   result : Option (Nat × Nat) → S
   closed : run step (src.range false) s = rangeState (some (-1))
   endless : run step (src.range true) s = rangeState none
-  index : ∀ stop, step (send "[]" 1) (rangeState stop) = result (sliceBounds len start stop)
+  index : ∀ stop, stop = some (-1) ∨ stop = none →
+    step (send "[]" 1) (rangeState stop) = result (sliceBounds len start stop)
 
 -- For the trailing form the expression runs above an additional empty
 -- literal. Preserve its effects and the byte sequence it returns.
@@ -176,7 +177,8 @@ theorem local_sound (s : S) (r : Rule) (ok : Ready step s r) :
     cases back <;> simp only [Rule.old,Rule.new,append,single,d.dispatch,Bool.not_false,Bool.not_true,d.shared]
   | slice src =>
     obtain ⟨d⟩ := ok
-    simp only [Rule.old,Rule.new,append,single,d.closed,d.endless,d.index,same_slice]
+    simp only [Rule.old,Rule.new,append,single,d.closed,d.endless]
+    rw [d.index _ (.inl rfl),d.index _ (.inr rfl),same_slice]
   | exception load n =>
     obtain ⟨d⟩ := ok
     simp only [Rule.old,Rule.new,append,single,two]

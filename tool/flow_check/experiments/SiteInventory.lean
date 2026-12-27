@@ -243,16 +243,7 @@ private def fromValue (a : Image) (i : Nat) :
       | .truthy => "truthy"
     [("contract",.str "returns"),("result",.str result),("input",provider a i (.operation c.label))]
 
-private def aliasOrValue (a : Image) (i : Nat) : Aliases.Demand ⊕ ValueDemand → List (String × Json)
-  | .inl (.globals q) => [("contract",.str (if q.shorthand then "program-name-alias" else "global-alias")),
-    ("names",toJson [sym a.pool q.first,sym a.pool q.second])]
-  | .inl (.method q) => [("contract",.str "method-alias"),("class",.str q.kind.name),
-    ("names",toJson [sym a.pool q.first,sym a.pool q.second]),("argc",toJson q.argc),("guarded",.bool q.guarded)]
-  | .inl (.keys q) => [("contract",.str "hash-key-alias"),
-    ("receiver_pc",toJson q.pc),("input",variableInput a i q.slot q.source)]
-  | .inr other => fromValue a i other
-
-private def operand (a : Image) (i : Nat) : Ranges.Source → Json
+private def operand (a : Image) (i : Nat) : Prepared.Source → Json
   | .slot n r => variableInput a i n r
   | .operation op => provider a i (.operation op)
   | .accepted n calls =>
@@ -260,6 +251,16 @@ private def operand (a : Image) (i : Nat) : Ranges.Source → Json
       Json.mkObj [("pc",toJson r.pc),("depth",toJson r.depth),
         ("subject",toJson (producer a.pool (Exec.atIndex a i) r.call))]
     Json.mkObj [("slot",toJson n),("on_return_from",toJson witnesses)]
+
+private def aliasOrValue (a : Image) (i : Nat) : Aliases.Demand ⊕ ValueDemand → List (String × Json)
+  | .inl (.globals q) => [("contract",.str (if q.shorthand then "program-name-alias" else "global-alias")),
+    ("names",toJson [sym a.pool q.first,sym a.pool q.second])]
+  | .inl (.method q) => [("contract",.str "method-alias"),("class",.str q.kind.name),
+    ("names",toJson [sym a.pool q.first,sym a.pool q.second]),("argc",toJson q.argc),("guarded",.bool q.guarded)]
+  | .inl (.keys q) => [("contract",.str "hash-key-alias"),
+    ("receiver_pc",toJson q.pc),("input",operand a i q.source),
+    ("argument_setup",toJson (q.earlier.reverse.map (·.opcode)))]
+  | .inr other => fromValue a i other
 
 private abbrev Other := Predicate.Change ⊕ Ranges.Demand ⊕ Aliases.Demand ⊕ ValueDemand
 
@@ -276,8 +277,11 @@ private def previous (a : Image) (i : Nat) : Other → List (String × Json)
         | .returned .. => "call"
         | .literal .. => "literal")),
      ("left",toJson (c.left.map Predicate.Unary.name)),("right",toJson (c.right.map Predicate.Unary.name))]
-  | .inr (.inl r) => [("contract",.str "endless-slice"),("receiver_pc",toJson r.pc),
-    ("receiver",operand a i r.receiver),("start",operand a i r.start)]
+  | .inr (.inl (.dynamic r start)) => [("contract",.str "endless-slice"),("receiver_pc",toJson r.pc),
+    ("receiver",operand a i r.source),("start",operand a i start),
+    ("argument_setup",toJson (r.earlier.reverse.map (·.opcode)))]
+  | .inr (.inl (.literal r x)) => [("contract",.str "endless-slice"),("receiver_pc",toJson r.pc),
+    ("receiver",operand a i r.source),("start",Json.mkObj [("frozen_range_start",toJson x)])]
   | .inr (.inr other) => aliasOrValue a i other
 
 private abbrev PreviousDemand := Fallthrough.Change ⊕ Context.ReadInput ⊕ Other

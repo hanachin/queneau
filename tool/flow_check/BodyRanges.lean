@@ -56,7 +56,7 @@ theorem ranges {s : State H} {log : History} {l : Label}
   cases seen : scalar p vm l (.live s log) with
   | stop e history =>
     exact ⟨⟨0,0,fun _ => .stop e history,fun _ => .stop e history,
-      by rw [stops,seen]; rfl, by rw [stops,seen]; rfl,fun _ => rfl⟩⟩
+      by rw [stops,seen]; rfl, by rw [stops,seen]; rfl,fun _ _ => rfl⟩⟩
   | live t history =>
     rw [seen] at typed
     obtain ⟨x,r,rest,stack,ok⟩ := typed
@@ -80,15 +80,61 @@ theorem ranges {s : State H} {log : History} {l : Label}
     | error err =>
       obtain ⟨e,u⟩ := err
       refine ⟨⟨0,x,make,fun _ => .stop (.raised e u) history,stop false,stop true,?_⟩⟩
-      intro y
+      intro y _
       simp only [make,reserved,fresh]; rfl
     | ok h =>
       let take := fun bounds => Aliases.finish history (d.select r bounds {base with world := h})
       refine ⟨⟨d.length h r,x,make,take,stop false,stop true,?_⟩⟩
-      intro y
+      intro y _
       simp only [make,reserved,fresh]
       change Aliases.finish history (vm.primitive p (send "[]" 1)
         (put (put {base with world := h} r) (d.ranges.address h x y))) = _
       rw [d.index _ _ _ _ _ ok (d.ranges.roundtrip h x y)]
+
+-- Unlike newrange, putobject loads a distinct pre-existing object.
+-- Decode the frozen inclusive range in the normalized pool. An integer
+-- start and the actual endpoint are part of the observation.
+def frozen (p : Pool) (id : Nat) : Option (Int × Option Int) := do
+  let v ← p[id]?
+  guard (v.tag == 73 && v.bytes.isEmpty)
+  let [0,3,a,b,0] := v.fields.toList | none
+  let .integer x ← Machine.literal p a | none
+  match ← Machine.literal p b with
+  | .nil => return (x,none)
+  | .integer y => return (x,some y)
+  | _ => none
+
+def fixed (p : Pool) (id : Nat) : Option Int := do
+  let (x,y) ← frozen p id
+  guard (y = some (-1) ∧ frozen p (id+1) = some (x,none))
+  guard (Machine.literal p id = some (.ref id) ∧
+    Machine.literal p (id+1) = some (.ref (id+1)))
+  return x
+
+structure LiteralIndex (p : Pool) (vm : Runtime H) where
+  eligible : Value → Prop
+  length : H → Value → Nat
+  select : Value → Option (Nat × Nat) → State H → Aliases.Reply H
+  index : ∀ r id s x y, eligible r → frozen p id = some (x,y) →
+    vm.primitive p (send "[]" 1) (put (put s r) (.ref id)) =
+      select r (sliceBounds (length s.world r) x y) s
+
+theorem frozen_ranges {id e : Nat} {x : Int}
+    (d : LiteralIndex p vm) (pair : fixed p id = some x)
+    (s : State H) (r : Value) (eligible : d.eligible r) (log : History) :
+    Nonempty (SliceProtocol (scalar p vm) (.literal id e) (.live (put s r) log)) := by
+  simp [fixed,guard,Option.bind_eq_some_iff] at pair
+  obtain ⟨v,y,first,⟨rfl,last⟩,⟨load,other⟩,rfl⟩ := pair
+  let state := fun y : Option Int => Batch.live (put (put s r) (.ref (if y.isSome then id else id+1))) log
+  let take := fun bounds => Aliases.finish log (d.select r bounds s)
+  refine ⟨⟨d.length s.world r,v,state,take,?_,?_,?_⟩⟩
+  · change scalar p vm (word "putobject" id e) (.live (put s r) log) = _
+    simp [scalar,word,step,Flow.Machine.advance,load,record,put,state]
+  · change scalar p vm (word "putobject" (id+1) e) (.live (put s r) log) = _
+    simp [scalar,word,step,Flow.Machine.advance,other,record,put,state]
+  · intro stop either
+    rcases either with rfl | rfl
+    · exact congrArg (Aliases.finish log) (d.index _ _ s _ _ eligible first)
+    · exact congrArg (Aliases.finish log) (d.index _ _ s _ _ eligible last)
 
 end Site.Exec.Stack.Ranges

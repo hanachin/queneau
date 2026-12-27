@@ -456,7 +456,7 @@ private def formalInputs : List (Claim NumberInput) :=
   [⟨0,10,.mk (.slot 1 (.argument 0)) false .positive⟩,
    ⟨0,20,.mk (.slot 1 (.argument 0)) false .positive⟩]
 private def optionalInputs : List (Claim Stack.Aliases.Demand) :=
-  [⟨0,1,.keys ⟨0,0,.mixed ⟨none,true,[]⟩⟩⟩]
+  [⟨0,1,.keys ⟨0,.slot 0 (.mixed ⟨none,true,[]⟩),[zero]⟩⟩]
 private def varargs : Body :=
   {formal with frame := {formal.frame with
     metadata := #[1,4101,2,1,0,0,0]
@@ -696,5 +696,22 @@ private def globalPair (l : Label) :=
 #guard !globalPair {errorRead.label true with opcode := "setglobal"}
 #guard !globalPair {errorRead.label true with opcode := "putobject"}
 #guard !globalPair (word "getglobal" (atomId (symbol "$0")))
+
+-- Literal ranges are distinct pool records. The start, inclusive
+-- bit, endpoint and frozen representation all constrain the proof.
+private def frozenRange (start stop : Nat) (exclude : Nat := 0) : IBF.Literal :=
+  ⟨73,#[0,3,start,stop,exclude],.empty⟩
+private def endpoints (a : Nat := 0) (b : Nat := 0) (exclude : Nat := 0) :=
+  #[small,large,minusOne,nilValue,frozenRange a 2,frozenRange b 3 exclude]
+#guard Stack.Ranges.fixed (endpoints) 4 == some 12
+#guard Stack.Ranges.fixed (endpoints 2 2) 4 == some (-1)
+#guard (Stack.Ranges.fixed (endpoints 1 0) 4).isNone
+#guard (Stack.Ranges.fixed (endpoints 0 0 1) 4).isNone
+#guard (Stack.Ranges.fixed (endpoints 3 3) 4).isNone
+#guard (Stack.Ranges.fixed (endpoints 7 7) 4).isNone
+#guard (Stack.Ranges.fixed ((endpoints).set! 2 small) 4).isNone
+#guard (Stack.Ranges.fixed ((endpoints).set! 3 minusOne) 4).isNone
+#guard (Stack.Ranges.fixed ((endpoints).set! 4 {frozenRange 0 2 with tag := 9}) 4).isNone
+#guard (Stack.Ranges.fixed ((endpoints).pop) 4).isNone
 
 end BodyTests

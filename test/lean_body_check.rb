@@ -9,6 +9,7 @@ require_relative '../tool/flow_check/mri/aliases'
 require_relative '../tool/flow_check/mri/moved'
 require_relative '../tool/flow_check/mri/ordering'
 require_relative '../tool/flow_check/mri/ordered_arguments'
+require_relative '../tool/flow_check/mri/prepared'
 
 # Exercise the production branch, including IBF compilation from actual
 # RuboCop proposals. The MRI source is read and compiled, never executed.
@@ -895,7 +896,7 @@ class LeanBodyTest < RepoTest
       git('commit', '-qam', 'key lookup')
       data = SiteInventory.new(Dir.pwd, 'hash-key-alias').run.fetch(:files)
       read, rerun, other = data.fetch('aliases.rb').fetch(:bodies)
-      refute other.fetch(:entry)
+      assert_equal 'fetch', other.dig(:entry, :claims, 0, :input, :subject)
       assert_equal({ binding: 'positional', contextual: false, slots: [0], nil_slots: [0], arguments: [] },
                    read.dig(:entry, :inputs))
       assert_equal [0], rerun.dig(:entry, :inputs, :arguments)
@@ -912,6 +913,45 @@ class LeanBodyTest < RepoTest
       assert_equal 0, retry_vars.fetch(:argument)
       refute retry_vars.fetch(:when_truthy)
       assert_equal 'dup', retry_vars.dig(:assignments, 0, :source, :subject)
+    end
+  end
+
+  def test_prepared_receiver_uses_the_value_before_the_key_or_offset_but_dispatches_after_it
+    files = PreparedReceiver::EXPRESSIONS.keys.to_h do |kind|
+      ["#{kind}.rb", PreparedReceiver.definition(kind, 0)]
+    end
+    project(files) do
+      flags = ['-j1', "--lean=#{SiteInventory::CHECKER}"]
+      laws = 'hash-key-alias,endless-slice'
+      cops = 'Style/PreferredHashMethods,Style/SlicingWithRange'
+      cli(*flags, '--commit=all', '--only', cops, "--assume=#{laws}")
+      PreparedReceiver::EXPRESSIONS.each_key do |kind|
+        assert_equal PreparedReceiver.definition(kind, 1), File.read("#{kind}.rb")
+      end
+      assert_equal 'verified', cli(*flags, '--verify=all', 'HEAD^..HEAD', "--assume=#{laws}").first.fetch(:event)
+      files = SiteInventory.new(Dir.pwd, laws).run(require_entries: true).fetch(:files)
+      keys, dynamic, literal = %w[hash.rb dynamic.rb literal.rb].map do |path|
+        files.fetch(path).fetch(:bodies).find { |body| body[:label] == 'probe' }.dig(:entry, :claims, 0)
+      end
+      assert_equal 0, keys.dig(:input, :argument)
+      assert_equal %w[putself putself send putobject send send], keys.fetch(:argument_setup)
+      assert_equal 0, dynamic.dig(:receiver, :argument)
+      assert_equal 'first', dynamic.dig(:start, :subject)
+      assert_equal keys.fetch(:argument_setup)[0...-1], dynamic.fetch(:argument_setup)
+      assert_equal 'obtain', literal.dig(:receiver, :subject)
+      assert_equal 1, literal.dig(:start, :frozen_range_start)
+    end
+  end
+
+  def test_prepared_receiver_does_not_infer_a_straight_argument_path_across_a_jump
+    text = "def probe(h, flag)\n  h.has_key?(flag ? :a : :b)\nend\n"
+    project({ 'keys.rb' => text }) do
+      File.write('keys.rb', text.sub('has_key?', 'key?'))
+      git('commit', '-qam', 'conditional argument')
+      report = SiteInventory.new(Dir.pwd, 'hash-key-alias').run.fetch(:files).fetch('keys.rb')
+      assert_equal 'prism_hash_key_alias', report.fetch(:matched_by)
+      assert_nil report.fetch(:bodies).first.fetch(:entry)
+      assert_nil report.fetch(:file_entry)
     end
   end
 

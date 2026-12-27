@@ -1,4 +1,4 @@
-import BodyFallback
+import BodyPrepared
 import BodyMethods
 
 /-! Aliases are assumptions on *dispatch*, not the spelling of an
@@ -57,55 +57,35 @@ theorem lookup (d : Dictionaries p vm) (s : State H) (r key : Value)
   change finish log (vm.primitive p (Alias.hashKey.label b) (put (put s r) key)) = _
   rw [d.dispatch _ _ _ _ eligible]
 
-structure Receiver where
-  pc : Nat
-  slot : Nat
-  source : Binding.Variable
-  deriving DecidableEq
-
-def find (a : Image) (root i pc : Nat) : Option Receiver := do
-  let body := atIndex a i
-  let some ⟨⟨"putobject",e,[.word key]⟩,_,_⟩ := Local.before body pc | none
-  let near := previous pc (word "putobject" key e)
-  let some ⟨⟨"getlocal_WC_0",event,[.word (n+3)]⟩,_,_⟩ := Local.before body near | none
-  let read := word "getlocal_WC_0" (n+3) event
-  guard (preceding body (fun _ => true) [word "putobject" key e,read] pc)
-  let src ← Binding.variableAt a root i n (previous near read)
-  return ⟨previous near read,n,src⟩
+def find (a : Image) (root i pc : Nat) : Option Prepared.Receiver := do
+  let r ← Prepared.find a root i pc 1
+  guard (Operands.height r.earlier == some 1)
+  return r
 
 variable {a : Image} {root i pc x : Nat} {s t : State H} {host : Host H}
 
-theorem keys {q : Receiver} (ok : find a root i pc = some q)
+theorem keys {q : Prepared.Receiver} (ok : find a root i pc = some q)
     (init : Started a (start root x s)) (seen : At a host (start root x s) i pc t)
     (calls : Scope.Opaque a host)
     (d : Dictionaries a.pool (host.vm i))
-    (input : q.source.Holds a host s i q.slot d.eligible) (log : History) :
+    (stack : Operands.Primitives a.pool (host.vm i))
+    (input : q.source.Holds a host s i d.eligible) (log : History) :
     Nonempty (AliasProtocol (scalar a.pool (host.vm i)) .hashKey (.live t log)) := by
-  unfold find at ok
-  dsimp only at ok
-  split at ok
-  · split at ok
-    · simp [guard,Option.bind_eq_some_iff] at ok
-      obtain ⟨path,src,known,rfl⟩ := ok
-      rw [← calls i] at path
-      cases past init seen path with
-      | step _ _ push earlier =>
-        cases earlier with
-        | step _ atRead read _ =>
-          obtain ⟨v,h,eligible⟩ := Binding.variable_value (property := d.eligible) known init atRead calls input
-          simp [step,Flow.Machine.advance,word,localSlot,h] at read
-          obtain ⟨rfl,rfl⟩ := read
-          simp only [step,Flow.Machine.advance,word] at push
-          split at push
-          · cases push
-            exact lookup d _ _ _ eligible log
-          · contradiction
-    · contradiction
-  · contradiction
+  simp [find,guard,Option.bind_eq_some_iff] at ok
+  obtain ⟨found,count⟩ := ok
+  obtain ⟨args,r,rest,len,shape,eligible⟩ :=
+    Prepared.preserved (property := d.eligible) found init seen calls input stack count
+  obtain ⟨key,rfl⟩ := List.length_eq_one_iff.mp len
+  have same : t = put (put {t with stack := rest} r) key := by
+    change t = {t with stack := key :: r :: rest}
+    simp only [List.singleton_append] at shape
+    rw [← shape]
+  rw [same]
+  exact lookup d _ _ _ eligible log
 
 inductive Demand where
   | globals (q : Site.Globals.Read)
-  | keys (q : Receiver)
+  | keys (q : Prepared.Receiver)
   | method (q : Methods.Call)
   deriving DecidableEq
 
@@ -118,7 +98,8 @@ def scheme : Context.Scheme Demand where
   requires args a host s i
     | .globals _ => Nonempty (Globals args a.pool (host.vm i))
     | .method _ => Nonempty (Method.Protocol args a.pool (host.vm i))
-    | .keys q => ∃ d : Dictionaries a.pool (host.vm i), q.source.Holds a host s i q.slot d.eligible
+    | .keys q => ∃ d : Dictionaries a.pool (host.vm i), Operands.Primitives a.pool (host.vm i) ∧
+        q.source.Holds a host s i d.eligible
   sound := by
     intro H args a root i pc part r host s t x ok init seen calls req log
     split at ok
@@ -129,8 +110,8 @@ def scheme : Context.Scheme Demand where
         exact global g valid t log
       · contradiction
     · obtain ⟨q,found,rfl⟩ := Option.map_eq_some_iff.mp ok
-      obtain ⟨d,typed⟩ := req
-      exact keys found init seen calls d typed log
+      obtain ⟨d,stack,typed⟩ := req
+      exact keys found init seen calls d stack typed log
     · split at ok
       · rename_i valid
         cases ok

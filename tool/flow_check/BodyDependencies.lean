@@ -108,7 +108,7 @@ def input : Input → List Key
   | .slot n r => binding n r
   | .operation _ => []
 
-def rangeInput : Ranges.Source → List Key
+def preparedInput : Prepared.Source → List Key
   | .slot n r => variableSlots n r
   | _ => []
 
@@ -148,7 +148,7 @@ private theorem keepVariable {r : Binding.Variable} (same : Same (variableSlots 
     exact ⟨fact.1,keep (same (.slot n) List.mem_cons_self) fact.2.1,
       keepSources (fun j h => same j (List.mem_cons_of_mem _ h)) fact.2.2.1,fact.2.2.2⟩
 
-private theorem keepRange {r : Ranges.Source} (same : Same (rangeInput r) s t)
+private theorem keepPrepared {r : Prepared.Source} (same : Same (preparedInput r) s t)
     (fact : r.Holds a host s i P) : r.Holds a host t i P := by
   cases r with
   | slot => exact keepVariable same fact
@@ -179,24 +179,31 @@ def strings : Dependencies Context.strings where
     · exact typed
 
 def ranges : Dependencies Ranges.scheme where
-  slots d := rangeInput d.receiver ++ rangeInput d.start
+  slots
+    | .dynamic r arg => preparedInput r.source ++ preparedInput arg
+    | .literal r _ => preparedInput r.source
   transfer := by
     intro H args a host s t i d same h
-    obtain ⟨env,stack,recv,arg⟩ := h
-    exact ⟨env,stack,keepRange (fun n m => same n (List.mem_append_left _ m)) recv,
-      keepRange (fun n m => same n (List.mem_append_right _ m)) arg⟩
+    cases d with
+    | dynamic r arg =>
+      obtain ⟨env,stack,recv,start⟩ := h
+      exact ⟨env,stack,keepPrepared (fun n m => same n (List.mem_append_left _ m)) recv,
+        keepPrepared (fun n m => same n (List.mem_append_right _ m)) start⟩
+    | literal r x =>
+      obtain ⟨env,recv⟩ := h
+      exact ⟨env,keepPrepared same recv⟩
 
 def aliases : Dependencies Aliases.scheme where
   slots
     | .globals _ | .method _ => []
-    | .keys r => variableSlots r.slot r.source
+    | .keys r => preparedInput r.source
   transfer := by
     intro H args a host s t i d same h
     cases d with
     | globals | method => exact h
     | keys r =>
-      obtain ⟨dict,recv⟩ := h
-      exact ⟨dict,keepVariable same recv⟩
+      obtain ⟨dict,stack,recv⟩ := h
+      exact ⟨dict,stack,keepPrepared same recv⟩
 
 def values : Dependencies Context.values := exceptions.orElse (strings.orElse (numbers.orElse guards))
 def reads : Dependencies Context.reads where
