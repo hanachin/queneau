@@ -92,6 +92,8 @@ p(value ? value : 0)
 
 The original prints `2`. The first call returns `1`, which selects the first arm. That arm calls `value` again. The corrected expression, `p(value || 0)`, prints `1` because `||` returns the first result. Queneau held the edit with its default settings. The instruction sequences differ.
 
+Queneau also held this edit with `--assume=unobserved-branch-polls,truthy:value`. Replacing `truthy:value` with either `pure:value` or `unobserved-repeat:value` made it accept the edit. The second increment violates both [assumptions about repeating a call](branch-polls.ja.md#真偽の両方があり得る場合) (Japanese).
+
 ## Constant lookup and return types
 
 On 27 December 2026, we ran `rubocop -a --only Lint/RedundantTypeConversion` on each of these three files with the configuration above. RuboCop corrected one offense per file. Queneau held all three edits with its default settings. Each pair had different instruction sequences.

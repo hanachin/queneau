@@ -36,6 +36,7 @@ module Queneau
                   BodyReads.lean
                   BodyReadChain.lean
                   BodyReadFrame.lean
+                  BodyRepeat.lean
                   BodyReadContracts.lean
                   BodyReadVM.lean BodyShortCircuit.lean BodyPlan.lean
                   BodyTerminal.lean
@@ -45,7 +46,8 @@ module Queneau
                   BodyBatch.lean BodyImage.lean BodyCalls.lean BodyStack.lean
                   JumpGraph.lean JumpRows.lean JumpHistory.lean
                   TraceAgreement.lean
-                  BranchPaths.lean BranchReturn.lean BranchPlans.lean BranchRows.lean
+                  BranchPaths.lean BranchReturn.lean
+                  BranchFork.lean BranchChoice.lean BranchPlans.lean BranchRows.lean
                   BranchSimulation.lean BranchDecision.lean BranchEntry.lean
                   JumpSimulation.lean JumpDecision.lean JumpEntry.lean
                   BodyOrigins.lean

@@ -18,6 +18,7 @@ require_relative '../tool/flow_check/mri/array_offsets'
 require_relative '../tool/flow_check/mri/interpolation'
 require_relative '../tool/flow_check/mri/forward_jumps'
 require_relative '../tool/flow_check/mri/branch_polls'
+require_relative '../tool/flow_check/mri/branch_choices'
 require_relative '../tool/flow_check/mri/optional_inputs'
 require_relative '../tool/flow_check/mri/value_paths'
 require_relative '../tool/flow_check/mri/dispatch_values'
@@ -953,6 +954,48 @@ class LeanBodyTest < RepoTest
     end
   end
 
+  def test_two_way_choices_separate_unmatched_polls_from_synchronized_interrupts
+    laws = BranchChoices::LAWS
+    files = BranchChoices::FORMS.keys.to_h { |kind| ["#{kind}.rb", BranchChoices.definition(kind, 0)] }
+    project(files) do
+      flags = ['-j2', "--lean=#{SiteInventory::CHECKER}"]
+      fix = [*flags, '--only=Style/RedundantCondition']
+      assert_empty cli(*fix, '--diff')
+      cli(*fix, "--assume=#{laws.join(',')}", '--commit=all')
+      BranchChoices::FORMS.each_key do |kind|
+        assert_equal BranchChoices.definition(kind, 1), File.read("#{kind}.rb")
+      end
+      verify = [*flags, '--verify=all', 'HEAD^..HEAD']
+      assert_equal 'verified', cli(*verify, "--assume=#{laws.join(',')}").first.fetch(:event)
+      laws.each do |law|
+        assert_includes cli(*verify, "--assume=#{(laws - [law]).join(',')}", exit_code: 2), 'verification failed'
+      end
+      checked = SiteInventory.new(Dir.pwd, laws.join(',')).run(require_entries: true).fetch(:files)
+      assert_equal files.keys.sort, checked.keys.sort
+      checked.each { |name, file| check_choice_masks(name, file) }
+    end
+  end
+
+  def test_a_false_repeat_assumption_can_admit_a_counterexample
+    input = <<~RUBY
+      def value
+        @count = (@count || 0) + 1
+      end
+
+      p(value ? value : 0)
+    RUBY
+    project({ 'counter.rb' => input }) do
+      flags = ["--lean=#{SiteInventory::CHECKER}", '--only=Style/RedundantCondition', '--diff']
+      poll = 'unobserved-branch-polls'
+      assert_empty cli(*flags)
+      assert_empty cli(*flags, "--assume=#{poll},truthy:value")
+      %w[pure:value unobserved-repeat:value].each do |wrong|
+        assert_empty cli(*flags, "--assume=#{wrong}")
+        assert_includes cli(*flags, "--assume=#{poll},#{wrong}"), '+p(value || 0)'
+      end
+    end
+  end
+
   def test_branch_polls_are_scoped_to_the_proven_short_circuit
     laws = BranchPolls::LAWS
     files = BranchPolls::FORMS.keys.to_h { |kind| ["#{kind}.rb", BranchPolls.definition(kind, 0)] }
@@ -1561,6 +1604,31 @@ class LeanBodyTest < RepoTest
   end
 
   private
+
+  def check_choice_masks(name, file)
+    assert_equal 'Site.Exec.Elision.binary', file.fetch(:conditional)
+    assert_equal 'Site.Exec.Elision.file', file.dig(:file_entry, :theorem)
+    body = file.fetch(:bodies).find { |b| b.fetch(:label) == 'probe' }
+    assert_equal 2, body.fetch(:entries).size
+    assert_equal name != 'tail.rb', body.fetch(:handlers)
+    count = name == 'twice.rb' ? 2 : 1
+    claims = body.dig(:entry, :claims)
+    assert_equal count, claims.size
+    claims.each do |claim|
+      assert_equal 'replay-on-truthy-arm', claim.fetch(:contract)
+      assert_nil claim.fetch(:postcondition)
+      assert_equal name == 'direct.rb', claim.fetch(:direct)
+    end
+    paired = body.fetch(:paired_polls)
+    assert_equal name == 'tail.rb' ? 0 : count, paired.size
+    quiet = file.dig(:file_entry, :quiet_at_entry).first
+    assert_equal count, quiet.fetch(:before).size
+    assert_equal name == 'tail.rb' ? 1 : 0, quiet.fetch(:after).size
+    paired.each do |pair|
+      assert_equal 'Site.Exec.Elision.togetherPoll', pair.fetch(:theorem)
+      %i[before after].each { |side| refute_includes quiet.fetch(side).map(&:last), pair.fetch(side) }
+    end
+  end
 
   def check_branch_masks(name, file)
     assert_equal 'Site.Exec.Elision.binary', file.fetch(:conditional)

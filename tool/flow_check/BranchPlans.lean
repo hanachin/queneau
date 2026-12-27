@@ -1,4 +1,4 @@
-import BranchReturn
+import BranchChoice
 
 /-! Propose and recheck intervals in the actual bodies. Each retained
     instruction and external entry must still have a linked partner.
@@ -8,33 +8,52 @@ namespace Site.Exec.Elision
 open Flow Jumps
 
 def fork : Part → Bool
+  | .pick .. => true
   | .skip c .. => takenShape c
   | _ => false
 
 def position (a : Body) (p : Nat) :=
   if (fetch a p).any fun op => decide (op.label = plain "dup") then p+1 else p
 
+-- The trace mask includes paired polls with different incoming
+-- stacks. Only the unpaired sites have a silence obligation.
 def marker (a : Body) (left : Bool) (t : Point) : Option Nat := do
-  let .skip c .. := t.part | none
-  guard (takenShape c && selected c == left)
-  return position a (nextPC (retainedAt c (if left then t.x else t.y)))
+  match t.part with
+  | .skip c .. =>
+    guard (takenShape c && selected c == left)
+    return position a (nextPC (retainedAt c (if left then t.x else t.y)))
+  | .pick _ i j .. => return if left then i else j+1
+  | _ => none
 
-def marks (a : Body) (left : Bool) (w : Plan) := w.filterMap (marker a left)
+def aligned (left : Bool) (t : Point) : Option Nat := do
+  let .pick _ _ j k u _ := t.part | none
+  guard (k != u)
+  return if left then k else j+1
 
-def isTest (a : Body) (pc : Nat) :=
-  (fetch a pc).any fun op =>
-    decide (op.label = plain "branchif") && op.dest.any fun target => pc+2 < target && target < a.size
+def marks (a : Body) (left : Bool) (w : Plan) :=
+  w.flatMap fun t => (marker a left t).toList ++ (if left then (aligned left t).toList else [])
 
-def visible (l : Label) := l.opcode != "branchif"
+def single (a : Body) (left : Bool) (t : Point) : Option Nat := do
+  guard (left || (aligned left t).isNone)
+  marker a left t
+
+def due (a : Body) (left : Bool) (w : Plan) (mask : List Nat) :=
+  (if left then [] else mask.filter (fun pc => !isTest a pc)) ++ w.filterMap (single a left)
+
+def leftMark (a : Body) (pc : Nat) :=
+  isTest a pc || ((fetch a pc).bind (forward a pc)).isSome
 
 def ordinary (d : Policy) (a b : Body) (ma mb : List Nat) (r : Links) (t : Point) :=
   !ma.contains t.x && !mb.contains t.y && localOnly visible t.part &&
-    checkPoint d.mode d.args d.pool a b r t
+    (checkPoint d.mode d.args d.pool a b r t ||
+      ((match t.part with | .same => true | _ => false) && Jumps.row a b [] r t))
 
-def row (d : Policy) (a b : Body) (ma mb : List Nat) (r : Links) (t : Point) : Bool :=
+def row (d : Policy) (a b : Body) (ma mb da db : List Nat) (r : Links) (t : Point) : Bool :=
   if fork t.part then
     match t.part with
-    | .skip c u v => checkCall d.args d.pool a b ma mb r t.x t.y u v c
+    | .skip c u v => checkCall d.args d.pool a b ma mb da db r t.x t.y u v c
+    | .pick q i j k u v => localOnly visible t.part &&
+        Choice.check d.args d.pool a b ma mb da db r t.x t.y i j k u v q
     | _ => false
   else ordinary d a b ma mb r t
 
@@ -51,7 +70,8 @@ def check (d : Policy) (a b : Body) (w : Plan) (ma mb : List Nat) :=
   a.code.all (fun op => w.any (covers false op.pc)) &&
   b.code.all (fun op => w.any (covers true op.pc)) &&
   decide (ma = marks a true w ∧ mb = marks b false w) &&
-  ma.all (isTest a) && mb.all (isTest b) && w.all (row d a b ma mb (link w))
+  ma.all (leftMark a) && mb.all (isTest b) &&
+  w.all (row d a b ma mb (due a true w ma) (due b false w mb) (link w))
 
 private def premise (args : List String) (p : Pool) (op : Label) : Option (String × Bool) := do
   if args.contains "string-conversion" && StringConversion.conversion p op then
@@ -62,7 +82,7 @@ private def premise (args : List String) (p : Pool) (op : Label) : Option (Strin
 
 private def testEnd (a : Body) (pc : Nat) : Option (Bool × Nat) := do
   let atPC := position a pc
-  guard (isTest a atPC)
+  guard (isTest a atPC && decide ((← fetch a atPC).label = plain "branchif"))
   return (atPC != pc,← (← fetch a atPC).dest)
 
 private def replace (d : Policy) (a b : Body) (x y : Op) : Option (Point × Nat × Nat) := do
@@ -78,44 +98,52 @@ private def replace (d : Policy) (a b : Body) (x y : Op) : Option (Point × Nat 
     if left then [] else [.ifTrue],conv⟩
   return (⟨x.pc,y.pc,.skip c u v⟩,u,v)
 
--- Search hints need not be trusted. A suffix can also contain a
--- straight-line contract. Revalidate it in the complete streams.
+-- Work backwards from each branchunless, but never past a
+-- previous transfer. Only a straight read whose actual second use
+-- begins immediately after the test can supply the restored value.
+private def index (a : Body) : Std.HashMap Nat Nat := Id.run do
+  let mut out := ∅
+  let mut stop := none
+  for n in [:a.code.size] do
+    let ix := a.code.size-1-n
+    let some op := a.code[ix]? | continue
+    if op.dest.isSome || terminal op.label then
+      stop := if op.label.opcode == "branchunless" then some ix else none
+    else if let some limit := stop then
+      out := out.insert ix limit
+  return out
+
+private def pick (d : Policy) (a b : Body) (testsAt : Std.HashMap Nat Nat) :
+    Suggest := fun x ix y iy => do
+  let test ← testsAt[ix]?
+  let count := test - ix
+  let i ← a.code[test]?
+  let j ← b.code[iy+count]?
+  guard (decide (j.label = plain "dup"))
+  let after ← b.code[iy+count+1]?
+  guard (decide (after.label = plain "branchif"))
+  let again ← a.code[test+1]?
+  let ending ← a.code[test+1+count]?
+  let receiver := Reads.input x.label again.label
+  let calls := ((a.code.extract (ix+1) test).map Op.label).toList
+  let q : Reads.Receiver := ⟨receiver,calls⟩
+  guard ((Repeat.required d.args d.pool a q).isSome)
+  guard (Reads.matchesAt a (test+1) (Repeat.again q) && Reads.matchesAt b iy (Repeat.first q))
+  let k := ending.pc
+  let (u,whereTo) ← if ending.label.opcode == "jump" then
+    some (nextPC ending,← forward a k ending)
+    else some (k,k)
+  let part := Part.pick q i.pc j.pc k u (j.pc+4)
+  return (⟨x.pc,y.pc,part⟩,[(whereTo,← after.dest),(← i.dest,j.pc+4)])
+
 def discover (d : Policy) (a b : Body) : Option Plan := do
   guard (a.code.any (·.label.opcode == "branchif") || b.code.any (·.label.opcode == "branchif"))
-  let indices := fun (body : Body) =>
-    Std.HashMap.ofList (body.code.toList.zipIdx.map fun (op,k) => (op.pc,(op,k)))
-  let source := indices a
-  let target := indices b
-  let mut plan := #[]
-  let mut i := 0
-  let mut j := 0
-  let mut scan := true
-  let mut hint := none
-  for _ in [:a.code.size+1] do
-    if i == a.size then break
-    let (x,ix) ← source[i]?
-    let (y,iy) ← target[j]?
-    if let some (t,u,v) := replace d a b x y then
-      plan := plan.push t
-      i := u
-      j := v
-      scan := true
-      continue
-    if scan then
-      hint := nextHint d.args d.pool a b ix iy
-      scan := false
-    if let some (t,u,v) := hint then
-      if t.x == i && t.y == j then
-        plan := plan.push t
-        i := u
-        j := v
-        scan := true
-        continue
-    guard (x.label = y.label)
-    plan := plan.push ⟨i,j,.same⟩
-    i := nextPC x
-    j := nextPC y
-  guard (i == a.size && j == b.size)
-  return (plan.push ⟨i,j,.endPC⟩).toList
+  let offer := pick d a b (index a)
+  let chart ← Jumps.traverse d a b fun x ix y iy => do
+    if let some choice := offer x ix y iy then return choice
+    let (t,u,v) ← replace d a b x y
+    return (t,[(u,v)])
+  guard chart.extra.isEmpty
+  return chart.plan
 
 end Site.Exec.Elision

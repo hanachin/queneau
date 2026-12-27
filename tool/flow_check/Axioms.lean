@@ -160,6 +160,13 @@ import Flow
 #print axioms Site.Exec.Jumps.sufficient
 #print axioms Site.Exec.Jumps.file
 #print axioms Site.Exec.Jumps.projection
+#print axioms Site.Exec.Repeat.localValue
+#print axioms Site.Exec.Repeat.pureValue
+#print axioms Site.Exec.Repeat.sound
+#print axioms Site.Exec.Jumps.row_ok
+#print axioms Site.Exec.Elision.togetherPoll
+#print axioms Site.Exec.Elision.takeUnless
+#print axioms Site.Exec.Elision.Choice.sound
 #print axioms Site.Exec.Elision.taken
 #print axioms Site.Exec.Elision.runArm
 #print axioms Site.Exec.Elision.call

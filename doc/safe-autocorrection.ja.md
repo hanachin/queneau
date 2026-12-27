@@ -92,6 +92,8 @@ p(value ? value : 0)
 
 元のコードは `2` を出力しました。最初の呼び出しで `1` が返り、真の側で `value` をもう一度呼びます。修正後の `p(value || 0)` は、最初の呼び出しの結果をそのまま使い、`1` を出力しました。Queneau の既定設定では命令列に差があり、変更を保留しました。
 
+同じ例で `--assume=unobserved-branch-polls,truthy:value` でも保留しました。`truthy:value` を `pure:value` または `unobserved-repeat:value` に置き換えると採用しました。`value` が再度カウンタを更新するため、どちらの[再評価に関する前提](branch-polls.ja.md#真偽の両方があり得る場合)もこの例では成立しません。
+
 ## 定数の参照先と戻り値の型
 
 2026 年 12 月 27 日に、上記の設定で次の 3 ファイルにそれぞれ `rubocop -a --only Lint/RedundantTypeConversion` を実行しました。RuboCop は各ファイルの 1 件を修正しました。Queneau の既定設定では 3 件とも保留し、いずれも命令列に差がありました。

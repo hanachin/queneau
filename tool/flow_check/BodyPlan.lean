@@ -27,6 +27,9 @@ inductive Part where
   | skip (c : Fallthrough.Change) (u v : Nat)
   | observed (c : Predicate.Change) (i j : Nat)
   | identity (c : Identity.Change) (u v : Nat)
+  -- A repeated value on one arm of a conditional. Record both
+  -- test PCs, the end of the replay, and the two interval ends.
+  | pick (q : Reads.Receiver) (i j k u v : Nat)
 
 structure Point where
   x : Nat

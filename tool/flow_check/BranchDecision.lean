@@ -46,6 +46,12 @@ def maps (m : Nat) (args : List String) (a b : Image) : Maps := fun i => (data m
 def leftMask (m : Nat) (args : List String) (a b : Image) : Masks := fun i => (data m args a b i).left
 def rightMask (m : Nat) (args : List String) (a b : Image) : Masks := fun i => (data m args a b i).right
 
+def leftDue (m : Nat) (args : List String) (a b : Image) : Masks :=
+  obligations a true (maps m args a b) (leftMask m args a b)
+
+def rightDue (m : Nat) (args : List String) (a b : Image) : Masks :=
+  obligations b false (maps m args a b) (rightMask m args a b)
+
 def accept (m : Nat) (args : List String) (a b : Image) : Bool :=
   m == 4096 && enabled args &&
     decide (a.pool = b.pool ∧ a.bodies.size = b.bodies.size ∧ a.bodies ≠ b.bodies) &&
@@ -118,8 +124,8 @@ theorem binary (ok : verify m args left right = .ok (some n)) :
           (x,y) ∈ (entries (atIndex a i)).zip (entries (atIndex b i))) →
         Demands args a (maps m args a b) host (start i x s) →
         (∀ j, ControlsAt a host j) → (∀ j, ControlsAt b host j) →
-        Silent a host (leftMask m args a b) (start i x s) →
-        Silent b host (rightMask m args a b) (start i y s) →
+        Silent a host (leftMask m args a b) (leftDue m args a b) (start i x s) →
+        Silent b host (rightMask m args a b) (rightDue m args a b) (start i y s) →
         VisibleAgreement a b host (leftMask m args a b) (rightMask m args a b)
           (start i x s) (start i y s) := by
   obtain ⟨a,b,read,pass⟩ := decoded ok

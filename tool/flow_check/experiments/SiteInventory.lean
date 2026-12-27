@@ -133,6 +133,10 @@ private def obligation (args : List String) (a : Image) (i : Nat) (x y : Body) (
       pure (u,v,Identity.mode,some c.info.type,c.requires)
     | .skip c u v =>
       pure (u,v,c.used,some c.name,(skipClause c).toList)
+    | .pick q _ _ _ u v => do
+      let needed ← Exec.Repeat.required args p x q
+      let subject := (q.names p x).bind List.getLast?
+      pure (u,v,Reads.mode,subject,needed.eraseDups)
     | .read c _ _ u v => do
       let declaration ← c.contract p x
       let needed := if c.pureOK args p x then declaration.required c.post args
@@ -351,16 +355,8 @@ private def previous (a : Image) (i : Nat) : Other → List (String × Json)
 
 private abbrev PreviousDemand := Fallthrough.Change ⊕ Context.ReadInput ⊕ Other
 
-private def earlier (args : List String) (a : Image) (i : Nat) : PreviousDemand → List (String × Json)
-  | .inl c =>
-    [("contract",.str "return-guards"),
-     ("postcondition",toJson (skipClause c)),
-     ("left",toJson (c.left.map Predicate.Jump.name)),("right",toJson (c.right.map Predicate.Jump.name))]
-  | .inr (.inr other) => previous a i other
-  | .inr (.inl item) =>
-    let (q,source) := match item with
-      | .operation q => (q,Json.null)
-      | .variable q n f => (q,variableInput a i n f)
+private def repeatedClaim (args : List String) (a : Image) (i : Nat) (q : Reads.Change) (source : Json) :
+    List (String × Json) :=
     let c := q.contract a.pool (Exec.atIndex a i)
     let stable := q.pureOK args a.pool (Exec.atIndex a i)
     [("contract",.str "repeated-read"),("input",source),
@@ -375,6 +371,19 @@ private def earlier (args : List String) (a : Image) (i : Nat) : PreviousDemand 
          ("branch",toJson (g.jump false).name), ("reload",toJson g.reload)]).toArray),
      ("unobserved_repeat",if stable then .null else toJson (q.memoName a.pool)),
      ("pure",toJson (if stable then (c.map Reads.Contract.pureReads).getD [] else []))]
+
+private def earlier (args : List String) (a : Image) (i : Nat) : PreviousDemand → List (String × Json)
+  | .inl c =>
+    [("contract",.str "return-guards"),
+     ("postcondition",toJson (skipClause c)),
+     ("left",toJson (c.left.map Predicate.Jump.name)),("right",toJson (c.right.map Predicate.Jump.name))]
+  | .inr (.inr other) => previous a i other
+  | .inr (.inl (.again q)) =>
+    [("contract",.str "replay-on-truthy-arm"),("direct",toJson (Exec.Repeat.direct q)),
+     ("requires",toJson (Exec.Repeat.required args a.pool (Exec.atIndex a i) q)),
+     ("postcondition",Json.null)]
+  | .inr (.inl (.operation q)) => repeatedClaim args a i q Json.null
+  | .inr (.inl (.variable q n f)) => repeatedClaim args a i q (variableInput a i n f)
 
 private abbrev OtherInputs := Context.Suffix ⊕ Delivery.Demand ⊕ PreviousDemand
 private abbrev PriorDemand := Indexing.Demand ⊕ List Context.IntegerInput ⊕ OtherInputs
@@ -545,14 +554,21 @@ private def describe (m : Nat) (args : List String) (a b : Image) : Option Json 
     else if forward then some (Exec.Jumps.mask m args a b) else none
   let maps := if branch then Exec.Elision.maps m args a b
     else if forward then Exec.Jumps.maps m args a b else Exec.plans m args a b
-  let file := ContractsReport.file args a b maps extra prior
+  let owedBefore := if branch then some (Exec.Elision.leftDue m args a b) else prior
+  let owedAfter := if branch then some (Exec.Elision.rightDue m args a b) else extra
+  let file := ContractsReport.file args a b maps owedAfter owedBefore
   let mut bodies := #[]
   for ((x,y),i) in (a.bodies.zip b.bodies).toList.zipIdx do
     if x = y then continue
     let plan := maps i
-    let before ← ((prior.map (· i)).getD []).mapM (omittedPoll x true plan)
-    let after ← ((extra.map (· i)).getD []).mapM (omittedPoll y false plan)
+    let before ← ((owedBefore.map (· i)).getD []).mapM (omittedPoll x true plan)
+    let after ← ((owedAfter.map (· i)).getD []).mapM (omittedPoll y false plan)
     let omitted := before ++ after
+    let matched := plan.filterMap fun t => do
+      let old ← Exec.Elision.aligned true t
+      let current ← Exec.Elision.aligned false t
+      return Json.mkObj [("before",toJson old),("after",toJson current),
+        ("theorem",.str "Site.Exec.Elision.togetherPoll"),("interrupt",.str "same post-pop state")]
     let hints ← if omitted.isEmpty then do
       let cert ← pair m args a.pool x y
       guard (Exec.Index.validate m args a.pool x y plan)
@@ -583,6 +599,7 @@ private def describe (m : Nat) (args : List String) (a b : Image) : Option Json 
       ("exception_entry",if exceptions then .str "Site.Exec.Stack.Exceptions.binary" else .null),
       ("index",toJson i), ("label",toJson (label a.pool x)), ("rules",toJson rules),
       ("nested",toJson nested), ("word_pairs",toJson plan.length),("terminal_pairs",toJson exits),
+      ("paired_polls",toJson matched),
       ("entries",toJson ((Exec.entries x).zip (Exec.entries y))),
       ("on_each_visit",toJson obligations), ("integer_entry",if jump then .null else integerEntry m args a b i),
       ("branch",.bool (x.code.any (·.dest.isSome))), ("size_changed",.bool (x.size != y.size)),

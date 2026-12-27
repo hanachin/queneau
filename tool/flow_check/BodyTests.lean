@@ -1330,4 +1330,49 @@ private def inject (target : Nat) :=
 
 end Pruned
 
+namespace ChoiceTests
+
+private def policy : Jumps.Policy := ⟨4096,[Elision.name],pool⟩
+private def original : Body := ⟨#[],{frame 0 0 0 with handlers := #[],optional := .empty},#[
+  ⟨load,0,none⟩,⟨plain "branchunless",2,some 8⟩,⟨load,4,none⟩,
+  ⟨plain "jump",6,some 9⟩,⟨plain "putnil",8,none⟩,⟨plain "leave",9,none⟩],10⟩
+private def result : Body := {original with code := #[
+  ⟨load,0,none⟩,⟨plain "dup",2,none⟩,⟨plain "branchif",3,some 7⟩,
+  ⟨plain "pop",5,none⟩,⟨plain "putnil",6,none⟩,⟨plain "leave",7,none⟩],size := 8}
+private def other (b : Body) (i : Nat) (op : Op) := {b with code := b.code.setIfInBounds i op}
+private def terminal : Body := {original with code := #[
+  ⟨load,0,none⟩,⟨plain "branchunless",2,some 7⟩,⟨load,4,none⟩,
+  ⟨plain "leave",6,none⟩,⟨plain "putnil",7,none⟩,⟨plain "leave",8,none⟩],size := 9}
+private def propose (a : Body) := (Elision.discover policy a result).getD []
+private def plan := propose original
+private def check (a := original) (b := result) (w := plan) (before := [2,6]) (after := [3]) :=
+  Elision.check policy a b w before after
+
+#guard check original
+#guard Elision.due original true plan [2,6] == [2]
+#guard Elision.due result false plan [3] == []
+#guard check terminal result (propose terminal) [2]
+#guard Elision.due result false (propose terminal) [3] == [3]
+#guard !check (other original 0 ⟨flag,0,none⟩)
+#guard !check (other original 1 ⟨plain "branchunless",2,some 4⟩)
+#guard !check (other original 1 ⟨plain "branchif",2,some 8⟩)
+#guard !check (other original 2 ⟨flag,4,none⟩)
+#guard !check (other original 3 ⟨plain "jump",6,some 8⟩)
+#guard !check (other original 3 ⟨plain "jump",6,some 0⟩)
+#guard !check (other original 4 ⟨zero,8,none⟩)
+#guard !check original (other result 1 ⟨plain "putnil",2,none⟩)
+#guard !check original (other result 2 ⟨plain "branchif",3,some 6⟩)
+#guard !check original (other result 2 ⟨plain "branchunless",3,some 7⟩)
+#guard !check original (other result 3 ⟨plain "dup",5,none⟩)
+#guard !check original (other result 4 ⟨zero,6,none⟩)
+#guard !check original result plan [2]
+#guard !check original result plan [6]
+#guard !check original result plan [2,6] []
+#guard !check original result plan [2,6] [3,7]
+#guard !check original result (⟨4,0,.same⟩ :: plan)
+#guard !check {original with frame := {original.frame with optional := optional 6}}
+  {result with frame := {result.frame with optional := optional 3}}
+
+end ChoiceTests
+
 end BodyTests

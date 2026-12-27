@@ -52,6 +52,40 @@ end
 
 MRI 4.1.0preview2 で **2,160 回**（5 種類の式、修正前後、引数の省略と明示、9 入力、注入なしと 1〜5 回目、命令の特殊化の有無）実行しました。`to_s` が例外や割り込みを起こす例、`retry`、一つのメソッドに 2 区間ある例も含みます。前提が成立する入力について、残る確認地点を順に対応させ、戻り値、副作用、例外処理を照合しました。5 ファイルを実際に `--commit=all` で直して `--verify=all` に通し、どちらの前提を外しても検証が失敗することも確認しました。
 
+## 真偽の両方があり得る場合
+
+`x ? x : fallback` を `x || fallback` に変えると、`x` が `nil` でも `false` でも `fallback` に進みます。`x` が真なら、元の式は `x` をもう一度読み、修正後は最初の値を使います。ここでは `x` が必ず真であるという前提は要りません。
+
+| 対象 | 追加する前提 |
+| --- | --- |
+| メソッド引数など、そのフレームのローカル変数 `x` | `unobserved-branch-polls` |
+| `b ? b : c` の `b` が暗黙の受け手へのメソッド呼び出し | `unobserved-branch-polls,unobserved-repeat:b` |
+| `b[:x] ? b[:x] : b[:y]` の `b` もメソッド呼び出し | `unobserved-branch-polls,pure:b,pure:[]/1` |
+
+`unobserved-repeat:b` は、最初の呼び出しが真の値を返したとき、その後の状態で直ちに呼び直すと同じ値を返し、追加の作用が観測されないという前提です。最初の呼び出しで状態が変わっても構いません。`pure:b` では正常終了する最初の呼び出しにも無作用を仮定します。どちらも再評価で何が起こるかについての条件です。`truthy:b` は再評価の条件を満たしません。[2 回目だけ別の値を返す例](safe-autocorrection.ja.md#同じメソッドを再度呼び出す場合)もあります。
+
+### 割り込みが届く経路を対応させる
+
+```ruby
+value = item ? item : fallback
+value = item || fallback
+```
+
+値を代入してさらに処理が続くとき、MRI は真の側で合流先へ飛びます。例として `item` が `0` のとき、割り込み確認の直前に MRI から記録したスタックの先頭は次のとおりでした。
+
+| 版 | 命令 | 確認時の生の値 | 分岐が消費する値を取り除いた後 |
+| --- | --- | --- | --- |
+| 修正前 | `jump` | `0` | `0` |
+| 修正後 | `branchif` | `0, 0` | `0` |
+
+[`togetherPoll`](../tool/flow_check/BranchFork.lean) は、分岐が消費する値を取り除いた状態で割り込み処理を呼ぶモデルで、両方が同じ状態を渡すことを示します。ここでは割り込み処理が状態を変えても、例外を返してもよく、例外を捕まえる行も対応する必要があります。これらの位置は `paired_polls` に記録します。`unobserved-forward-jumps` は使いません。**生のスタックに残るコピーの違いを観測する仕組みまでは扱いません。** この 2 地点の生の記録を比較から除いても、実際に起きた割り込みが無視されることはありません。
+
+`item` が `false` または `nil` のときは、修正前の `branchunless` でだけ割り込みを確認します。さらにメソッドの末尾では、元の式が合流せずそのまま `leave` に進む場合があります。そのときは真の側でも修正後の `branchif` が一つ増えます。片側にしかない地点は `quiet_at_entry` に記録し、割り込みが届かず状態も変わらないことを仮定します。
+
+[値の再利用](../tool/flow_check/BodyRepeat.lean)と[分岐の証明](../tool/flow_check/BranchChoice.lean)を、同じ本体の別の条件式や数値比較と合成できます。最初の評価で例外が出たら、両方とも同じハンドラへ移ります。正常に返ったときは、実際の値に応じて進む先とそこに渡すスタックを検査します。`retry` 後にも改めて同じ条件が必要です。
+
+[計測用の MRI](../tool/flow_check/mri/branch_choices.rb)で、5 形式、12 入力、引数の省略と明示、変更前後、注入なしと 1〜5 回目の割り込み、特殊化の有無の計 **2,880 回**について、分岐の種類、スタック、処理の順序、実行結果を予想と照合しました。代入する形で `0` を返した場合、対応する 2 地点に割り込みを入れると、ともに `before, miss, ensure, caller` の順で `:interrupt` を返しました。`false` を返した場合、2 回目の割り込みを入れると、修正後だけ `fallback` と `after` を実行しました。再評価時に限って別の値を返す場合や、例外を起こす場合も含みます。全 5 ファイルを `--commit=all` と `--verify=all` で確認しました。
+
 ## RuboCop 1.93.0 の spec での測定
 
 [本体の修正案](spec-entries.ja.md)のうち `Lint/UselessOr` には `-A` で 70 組、`-a` で 0 組ありました。14 種類のメソッドが各 5 組です。
@@ -62,12 +96,15 @@ MRI 4.1.0preview2 で **2,160 回**（5 種類の式、修正前後、引数の�
 | `string-conversion` と `unobserved-branch-polls` | 5 / 70 |
 | [14 種類の `truthy` と `unobserved-branch-polls`](../tool/cop_audit/branch-assumptions.txt) | 70 / 70 |
 
+`Style/RedundantCondition` は `-a` と `-A` に同じ 66 組がありました。`unobserved-branch-polls` だけで採用したのは 0 組、そこに `unobserved-repeat:b` を加えると 16 組です。代わりに 10 個の `pure` 宣言を加えると **28 組**になりました。28 組のうち 25 組は `pure` を `unobserved-repeat` に変えても再現できました。変更したことで呼び出しの順序が変わる式や、真の側に `true` を返す式は、この読み直しの証明には入りません。
+
 これらは候補の種類を調べるために仮定を置いた測定です。標準ライブラリの 347 件とは母集団が異なります。
 
 [spec の抽出](spec-entries.ja.md)で作ったディレクトリを `out`、[計測用にビルドした MRI](forward-jumps.ja.md) のディレクトリを `MRI` とした再現用のコマンドです。
 
 ```bash
 ruby tool/flow_check/mri/branch_polls.rb "$MRI/miniruby"
+ruby tool/flow_check/mri/branch_choices.rb "$MRI/miniruby"
 root=$PWD
 out=$(cd "$out" && pwd)
 tools="$root/tool/cop_audit"
@@ -83,10 +120,19 @@ mkdir -p "$out/branch"
     BUNDLE_GEMFILE="$root/Gemfile" bundle exec ruby "$tools/entry_report.rb" \
       "$flags" example.rb or.jsonl | jq .summary
   done
+  jq -c 'select(.cop == "Style/RedundantCondition")' "${rows[@]}" > choose.jsonl
+  extra='pure:b,pure:a,pure:x,pure:@b,pure:updated_during,pure:test,pure:do_something,pure:b/1'
+  poll=unobserved-branch-polls
+  for flags in "$poll" "$poll,unobserved-repeat:b" "$poll,$extra,pure:foo,pure:[]/1"; do
+    BUNDLE_GEMFILE="$root/Gemfile" bundle exec ruby "$tools/entry_report.rb" \
+      "$flags" example.rb choose.jsonl | jq .summary
+  done
   base="$(paste -sd, "$tools/spec-assumptions.txt"),pure:baz,non-false:baz,non-nil:one/0/block"
   base="$base,pure:[]/1,truthy:[]/1,array-index,pure:arr,literal-interpolation,unobserved-forward-jumps"
   base="$base,$(paste -sd, "$tools/result-assumptions.txt"),$(paste -sd, "$tools/navigation-assumptions.txt")"
   BUNDLE_GEMFILE="$root/Gemfile" bundle exec ruby "$tools/entry_report.rb" \
     "$base,$branch" example.rb "${rows[@]}" | jq .summary
+  BUNDLE_GEMFILE="$root/Gemfile" bundle exec ruby "$tools/entry_report.rb" \
+    "$base,$branch,$extra" example.rb "${rows[@]}" | jq .summary
 )
 ```

@@ -24,7 +24,7 @@ def offered (args : List String) (p : Pool) (c : Change) :=
 
 def retainedAt (c : Change) (x : Nat) : Op := ⟨c.call,x,none⟩
 
-def checkCall (args : List String) (p : Pool) (a b : Body) (ma mb : List Nat) (r : Links)
+def checkCall (args : List String) (p : Pool) (a b : Body) (ma mb da db : List Nat) (r : Links)
     (x y u v : Nat) (c : Change) :=
   let l := retainedAt c x
   let k := retainedAt c y
@@ -34,19 +34,19 @@ def checkCall (args : List String) (p : Pool) (a b : Body) (ma mb : List Nat) (r
     decide (fetch a x = some l ∧ fetch b y = some k) &&
     rowCheck r (active a first) (active b second) && r u v &&
     [true,false].any fun keep =>
-      arm a ma first u (selected c) keep && arm b mb second v (!selected c) keep
+      arm a ma da first u (selected c) keep && arm b mb db second v (!selected c) keep
 
 variable {H : Type} {a b : Image} {i x y u v : Nat} {host : Host H} {maps : Maps}
-  {ma mb : Masks} {init last : Process H} {l r : List (Saved H)} {s : State H} {log : History}
+  {ma mb : Masks} {da db : List Nat} {init last : Process H} {l r : List (Saved H)} {s : State H} {log : History}
   {args : List String} {c : Change}
 
 theorem call (connected : Connections a b maps)
     (ca : ControlsAt a host i) (cb : ControlsAt b host i)
-    (qa : QuietAt a host ma init i) (qb : QuietAt b host mb last i)
+    (qa : QuietAt a host ma init i da) (qb : QuietAt b host mb last i db)
     (rest : Pending maps l r)
     (before : Jumps.Reaches a host ma init (here i l x s log))
     (after : Jumps.Reaches b host mb last (here i r y s log))
-    (valid : checkCall args a.pool (atIndex a i) (atIndex b i) (ma i) (mb i)
+    (valid : checkCall args a.pool (atIndex a i) (atIndex b i) (ma i) (mb i) da db
       (links (maps i)) x y u v c)
     (pre : Skip.need a.pool (host.vm i) c)
     (pass : Skip.permits (host.router.allow a.pool i) c) :

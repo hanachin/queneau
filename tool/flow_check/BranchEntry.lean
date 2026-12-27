@@ -8,12 +8,12 @@ namespace Site.Exec.Elision
 open Flow Flow.Machine Stack Stack.Origin Stack.Context Stack.Context.Dependencies
 open Site.Exec.Jumps (Masks scopeOK Quiet sites VisibleAgreement)
 
-variable {H α : Type} {a b : Image} {host : Host H} {indices : Masks}
+variable {H α : Type} {a b : Image} {host : Host H} {indices required : Masks}
   {s : State H} {i x y : Nat} {m : Nat} {args : List String}
 
 theorem sufficient (init : Started b (start i y s)) (closed : scopeOK b i)
-    (calls : Scope.Opaque b host) (quiet : Quiet host (sites b indices i)) :
-    Silent b host indices (start i y s) := by
+    (calls : Scope.Opaque b host) (quiet : Quiet host (sites b required i)) :
+    Silent b host indices required (start i y s) := by
   intro j pc r t log seen mem
   obtain ⟨n,real,hit⟩ := seen.actual_state
   have route : Scope.Targets b host (start i y s) (Scope.scope b i) := by
@@ -24,13 +24,10 @@ theorem sufficient (init : Started b (start i y s)) (closed : scopeOK b i)
   have inside := Scope.within init closed.1 closed.2 route visit
   have full := quiet (j,pc)
     (List.mem_flatMap.mpr ⟨j,inside,List.mem_map.mpr ⟨pc,List.contains_iff_mem.mp mem,rfl⟩⟩)
-  split
-  · intro v tail _ _
-    exact full _
-  · exact full _
+  exact ⟨fun _ _ _ _ => full _,fun _ => full _⟩
 
-def Permits (a : Image) (host : Host H) (mask : Masks) (i x : Nat) (s : State H) :=
-  Quiet host (sites a mask i) ∨ Silent a host mask (start i x s)
+def Permits (a : Image) (host : Host H) (mask required : Masks) (i x : Nat) (s : State H) :=
+  Quiet host (sites a required i) ∨ Silent a host mask required (start i x s)
 
 def audit (f : Scheme α) (m : Nat) (args : List String) (left right : IBF.Input) :
     Except String (Option (Context.Rows α)) := do
@@ -67,8 +64,8 @@ theorem file (ok : audit f m args left right = .ok (some reports)) :
         ∀ {H : Type} (host : Host H) (x y : Nat) (s : State H),
         ((x = 0 ∧ y = 0) ∨ (x,y) ∈ (entries (atIndex a i)).zip (entries (atIndex b i))) →
         Scope.Opaque a host → f.Holds args a host s x cs →
-        Permits a host (leftMask m args a b) i x s →
-        Permits b host (rightMask m args a b) i y s →
+        Permits a host (leftMask m args a b) (leftDue m args a b) i x s →
+        Permits b host (rightMask m args a b) (rightDue m args a b) i y s →
         VisibleAgreement a b host (leftMask m args a b) (rightMask m args a b)
           (start i x s) (start i y s) := by
   obtain ⟨a,b,n,l,prod,bounds,inv⟩ := report ok
@@ -113,8 +110,8 @@ theorem projection (p : Dependencies f) (ok : audit f m args left right = .ok (s
         (p.Admissible args a host x cs (p.context cs s) (fun n => s.locals[n]?) ∨
           ∃ xs, (p.required (atIndex a i) cs).isSome ∧
             Enters host.router (atIndex a i) xs x s ∧ p.Admissible args a host x cs none (inputAt (atIndex a i) xs)) →
-        Permits a host (leftMask m args a b) i x s →
-        Permits b host (rightMask m args a b) i y s →
+        Permits a host (leftMask m args a b) (leftDue m args a b) i x s →
+        Permits b host (rightMask m args a b) (rightDue m args a b) i y s →
         VisibleAgreement a b host (leftMask m args a b) (rightMask m args a b)
           (start i x s) (start i y s) := by
   obtain ⟨a,b,n,l,prod,sz,sz',cert⟩ := file ok

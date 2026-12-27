@@ -25,6 +25,64 @@ class LeanLawsTest < RepoTest
     end
   end
 
+  def test_replaying_one_arm_needs_no_result_restriction
+    poll = 'unobserved-branch-polls'
+    local = [['x ? x : fallback', 'x || fallback'],
+             ['n = x ? x : fallback', 'n = x || fallback'],
+             ['(x ? x : fallback).ok', '(x || fallback).ok']]
+    check_pairs('combined', local, [poll])
+    held(local, %w[truthy:local:x unobserved-forward-jumps])
+    calls = [['b ? b : c', 'b || c'], ['n = b ? b : c', 'n = b || c'],
+             ['unless b; c; else; b; end', 'b || c'], ['b ? b : (c || d)', 'b || (c || d)'],
+             ['[b ? b : c, x ? x : other]', '[b || c, x || other]']]
+    %w[pure:b unobserved-repeat:b].each do |assumption|
+      check_pairs('combined', calls, [poll, assumption])
+      held(calls, [assumption])
+    end
+    held(calls, [poll])
+    held(calls, [poll, 'truthy:b'])
+    held(calls, [poll, 'pure:c'])
+    held([['b ? b : c', 'b || d'],
+          ['b ? c : c', 'b || c'],
+          ['x ? n : c', 'x || c'],
+          ['b ? b : c', 'b && c'],
+          ['b ? b : c', 'other || c'],
+          ['b ? b : c', 'b || c; another'],
+          ['b ? b : c', 'b || c(1)'],
+          ['b ? b : c', 'b || c { touch }'],
+          ['b { true } ? b { true } : c', 'b { true } || c'],
+          ['b ? b : c', 'b || (c rescue d)']], [poll, 'pure:b', 'pure:c'])
+  end
+
+  def test_replaying_a_path_checks_each_receiver_argument_and_operator
+    poll = 'unobserved-branch-polls'
+    examples = {
+      %w[pure:b pure:[]/1] => ['n = b[:x] ? b[:x] : b[:y]', 'n = b[:x] || b[:y]'],
+      %w[pure:b pure:x] => ['b.x ? b.x : c', 'b.x || c'],
+      %w[pure:b/1] => ['b(x) ? b(x) : c', 'b(x) || c']
+    }
+    examples.each do |laws, pair|
+      check_pairs('combined', [pair], [poll, *laws])
+      laws.each { |law| held([pair], [poll, *(laws - [law])]) }
+    end
+    held([['b(x) ? b(n) : c', 'b(x) || c'],
+          ['b(x) ? b(x) : c', 'b(n) || c'],
+          ['b.x ? b.y : c', 'b.x || c'],
+          ['n = b[:x] ? b[:y] : b[:y]', 'n = b[:x] || b[:y]']], [poll, *examples.keys.flatten.uniq, 'pure:y'])
+  end
+
+  def test_shared_execution_rechecks_both_arms_and_the_surrounding_context
+    laws = %w[pure:foo numeric-predicates number:n unobserved-branch-polls truthy:to_s]
+    inputs = [
+      ['[foo ? foo : x.to_s || fallback, n > 0]', '[foo || x.to_s, n.positive?]'],
+      ['[n > 0, foo ? foo : x.to_s || fallback]', '[n.positive?, foo || x.to_s]'],
+      ['[foo ? foo : bar, n > 0, x.to_s || fallback]', '[foo || bar, n.positive?, x.to_s]']
+    ]
+    check_pairs('combined', inputs, laws)
+    %w[pure:foo number:n truthy:to_s unobserved-branch-polls].each { |law| held(inputs, laws - [law]) }
+    held(inputs.map { |pair| pair.map { |text| "n = nil; #{text}" } }, laws)
+  end
+
   def test_branch_polls_require_a_truthy_result_and_match_all_other_steps
     poll = 'unobserved-branch-polls'
     laws = [poll, 'truthy:to_s']

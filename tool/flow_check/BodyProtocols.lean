@@ -78,6 +78,7 @@ def methodCall : Part → Bool
   | _ => false
 
 def supports (args : List String) (p : Pool) : Part → Bool
+  | .pick .. => false
   | .read c .. => (Replay.contextSlot c).isNone
   | .identity c .. => c.info.signature.isNone
   | .guard _ g h _ _ => (Guard.proveGraphs args p g h).isSome
@@ -122,6 +123,7 @@ theorem point (pair : Pair m args p a b plan) (rules : Protocol args p a vm allo
   obtain ⟨x,y,part⟩ := t
   cases part with
   | same | endPC | terminal => trivial
+  | pick => contradiction
   | identity => exact SameValue.basic uniform (rules.identities (List.any_eq_true.mpr ⟨_,mem,rfl⟩))
   | skip c _ _ =>
     have auth : c.permitted m args p := permission

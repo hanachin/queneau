@@ -14,8 +14,8 @@ variable {d : Policy} {a b : Body} {w : Plan} {ma mb : List Nat}
 
 theorem Checked.facts (c : Checked d a b w ma mb) :
     (frameCheck a b w ∧ protectedPCs a b w) ∧
-    (∀ pc ∈ ma, isTest a pc) ∧ (∀ pc ∈ mb, isTest b pc) ∧
-    ∀ t ∈ w, separate w t ∧ row d a b ma mb (link w) t := by
+    (∀ pc ∈ ma, leftMark a pc) ∧ (∀ pc ∈ mb, isTest b pc) ∧
+    ∀ t ∈ w, separate w t ∧ row d a b ma mb (due a true w ma) (due b false w mb) (link w) t := by
   have h := c.ok
   simp only [check,Bool.and_eq_true,List.all_eq_true] at h
   obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨_,start⟩,rows⟩,separate⟩,_⟩,_⟩,_⟩,lhs⟩,rhs⟩,each⟩ := h
@@ -49,24 +49,27 @@ theorem Checked.outside (c : Checked d a b w ma mb)
   exact good q m
 
 theorem test_has_target {p : Nat} (test : isTest a p) :
-    ∃ dst, fetch a p = some ⟨plain "branchif",p,some dst⟩ ∧ p+2 < dst ∧ dst < a.size := by
+    ∃ l dst, fetch a p = some ⟨l,p,some dst⟩ ∧ tests l ∧ p+2 < dst ∧ dst < a.size := by
   simp only [isTest,Option.any_eq_true,Bool.and_eq_true,decide_eq_true_eq] at test
   obtain ⟨⟨l,x,dst⟩,read,h,k,hit,lo,hi⟩ := test
-  change l = _ at h
   change dst = some k at hit
-  subst dst l
+  subst dst
   have atPC := read
   simp only [fetch,Array.find?_eq_some_iff_getElem] at atPC
-  refine ⟨k,?_,lo,hi⟩
   have e : x = p := by grind
   subst x
-  exact read
+  exact ⟨l,k,read,h,lo,hi⟩
+
+def Handled (d : Policy) (a b : Body) (ma mb da db : List Nat) (r : Links) (t : Point) :=
+  (ma.contains t.x = false ∧ mb.contains t.y = false ∧ localOnly visible t.part ∧
+     (checkPoint d.mode d.args d.pool a b r t ∨ Jumps.Row a b r [] t.x t.y)) ∨
+  (∃ q u v, t.part = .skip q u v ∧ checkCall d.args d.pool a b ma mb da db r t.x t.y u v q) ∨
+  (∃ q i j k u v, t.part = .pick q i j k u v ∧ localOnly visible t.part ∧
+     Choice.check d.args d.pool a b ma mb da db r t.x t.y i j k u v q)
 
 theorem Checked.point {x y : Nat} (c : Checked d a b w ma mb) (h : links w x y) :
     ∃ t ∈ w, t.x = x ∧ t.y = y ∧
-      ((ma.contains t.x = false ∧ mb.contains t.y = false ∧ localOnly visible t.part ∧
-        checkPoint d.mode d.args d.pool a b (links w) t) ∨
-       ∃ q u v, t.part = .skip q u v ∧ checkCall d.args d.pool a b ma mb (links w) t.x t.y u v q) := by
+      Handled d a b ma mb (due a true w ma) (due b false w mb) (links w) t := by
   rw [c.links_eq] at h ⊢
   obtain ⟨t,mem,rfl,rfl⟩ := link_iff.mp h
   refine ⟨t,mem,rfl,rfl,?_⟩
@@ -75,9 +78,11 @@ theorem Checked.point {x y : Nat} (c : Checked d a b w ma mb) (h : links w x y) 
   split at ok
   · right
     split at ok
-    · exact ⟨_,_,_,by assumption,ok⟩
+    · exact .inl ⟨_,_,_,by assumption,ok⟩
+    · obtain ⟨safe,checked⟩ := Bool.and_eq_true_iff.mp ok
+      exact .inr ⟨_,_,_,_,_,_,by assumption,safe,checked⟩
     · contradiction
-  · simp only [ordinary,Bool.and_eq_true,Bool.not_eq_true'] at ok
-    exact .inl ⟨ok.1.1.1,ok.1.1.2,ok.1.2,ok.2⟩
+  · simp only [ordinary,Bool.and_eq_true,Bool.not_eq_true',Bool.or_eq_true] at ok
+    exact .inl ⟨ok.1.1.1,ok.1.1.2,ok.1.2,ok.2.imp_right fun h => row_ok h.2⟩
 
 end Site.Exec.Elision

@@ -235,12 +235,12 @@ def aliases : Dependencies Aliases.scheme where
 def values : Dependencies Context.values := exceptions.orElse (strings.orElse (numbers.orElse guards))
 def reads : Dependencies Context.reads where
   slots
-    | .operation _ => []
+    | .again _ | .operation _ => []
     | .variable _ n f => variableSlots n f
   transfer := by
     intro H args a host s t x i d same h
     cases d with
-    | operation => exact h
+    | again | operation => exact h
     | «variable» => exact ⟨h.1,keepVariable same h.2⟩
 
 def other : Dependencies Context.other := predicates.orElse (ranges.orElse (aliases.orElse values))

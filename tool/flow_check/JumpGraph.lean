@@ -57,6 +57,7 @@ def families : Part → Nat
   | .read c .. => c.filters.foldl (fun used u => used ||| u.flag) Reads.mode
   | .guard kind .. => kind
   | .skip c .. => c.used
+  | .pick .. => Reads.mode
   | .identity .. => Identity.mode
   | .observed c .. => c.used
   | _ => 0
@@ -67,10 +68,11 @@ def Chart.used (g : Chart) : Nat :=
 def slack : Part → Nat
   | .law _ full .. => full.slack
   | .read c .. => c.slack
-  | .guard .. | .identity .. | .skip .. | .observed .. => 1
+  | .guard .. | .identity .. | .skip .. | .observed .. | .pick .. => 1
   | _ => 0
 
 def stopsAt : Part → Option (Nat × Nat)
+  | .pick _ _ _ _ u v => some (u,v)
   | .law _ _ u v | .read _ _ _ u v | .identity _ u v | .guard _ _ _ u v | .skip _ u v => some (u,v)
   | .observed q i j =>
     let post := if q.consumer.mark == .conditional then 2 else 0
@@ -119,8 +121,11 @@ private def roots (a b : Body) : Option Relation := do
 -- Discovery is untrusted. A common prefix may precede a proposed
 -- local interval. Keep its two true entry PCs and rescan the suffix
 -- after each join, split or checked interval.
-def proposeWith (d : Policy) (a b : Body) : Option Chart := do
-  guard (b.code.any (fun op => op.label.opcode == "jump"))
+-- A body-specific search may offer a non-linear interval with
+-- several successors. Every proposal is validated independently.
+abbrev Suggest := Op → Nat → Op → Nat → Option (Point × Relation)
+
+def traverse (d : Policy) (a b : Body) (offer : Suggest) : Option Chart := do
   let limit := max (a.frame.metadata[19]?.getD 0) (b.frame.metadata[19]?.getD 0)
   guard (layout a b (if d.mode == 4096 then limit else 0))
   let mut todo := (← roots a b).map fun (x,y) => (x,y,true)
@@ -142,6 +147,10 @@ def proposeWith (d : Policy) (a b : Body) : Option Chart := do
       continue
     let (x,ix) ← left[i]?
     let (y,iy) ← right[j]?
+    if let some (item,targets) := offer x ix y iy then
+      plan := item :: plan
+      todo := (targets.map fun (u,v) => (u,v,true)) ++ todo
+      continue
     if x.label.opcode != "jump" && y.label.opcode == "jump" then
       let dst ← forward b j y
       unless extra.contains j do extra := j :: extra
@@ -172,6 +181,10 @@ def proposeWith (d : Policy) (a b : Body) : Option Chart := do
     if !terminal x.label then todo := (nextPC x,nextPC y,x.dest.isSome) :: todo
   guard todo.isEmpty
   return ⟨plan.reverse,extra.reverse⟩
+
+def proposeWith (d : Policy) (a b : Body) : Option Chart := do
+  guard (b.code.any (fun op => op.label.opcode == "jump"))
+  traverse d a b fun _ _ _ _ => none
 
 def propose := proposeWith exactOnly
 
