@@ -52,6 +52,13 @@ FileUtils.touch(vm)
 # leave instruction to mark the poll. Keep its marker separate.
 helper = File.join(dir, 'vm_insnhelper.c')
 code = File.binread(helper)
+unless code.include?('q_method_pushed(cfp);')
+  push = "    ec->cfp = cfp;\n"
+  abort 'unexpected frame push' unless code.scan(push).size == 1
+
+  code.sub!(push, "#{push}    if ((type & VM_FRAME_MAGIC_MASK) == VM_FRAME_MAGIC_METHOD) q_method_pushed(cfp);\n")
+  File.binwrite(helper, code)
+end
 unless code.include?('q_unwind_pop(ec->cfp);')
   pop = "rb_vm_pop_frame(rb_execution_context_t *ec)\n{\n"
   abort 'missing frame pop' unless code.sub!(pop, "#{pop}    q_unwind_pop(ec->cfp);\n")

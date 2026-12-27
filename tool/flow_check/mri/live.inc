@@ -55,6 +55,17 @@ static bool q_mark_branches;
 static int q_inject = -1;
 static bool q_fired;
 
+/* An optional argument can select a non-zero first PC. Conversely
+ * a backward branch can revisit PC zero in the same invocation. */
+static void
+q_method_pushed(const rb_control_frame_t *cfp)
+{
+    if (!q_fixture(cfp)) return;
+    q_count = 0;
+    q_fired = false;
+    q_skip = q_nested && getenv("QUENEAU_TEST_SECOND");
+}
+
 static void
 q_unwind_pop(const rb_control_frame_t *cfp)
 {
@@ -104,12 +115,7 @@ q_enter(const rb_control_frame_t *cfp, const VALUE *pc, const VALUE *base, const
     }
     int type = ISEQ_BODY(CFP_ISEQ(cfp))->type;
     if (pc == ISEQ_BODY(CFP_ISEQ(cfp))->iseq_encoded) {
-        if (type == ISEQ_TYPE_METHOD) {
-            q_count = 0;
-            q_fired = false;
-            q_skip = q_nested && getenv("QUENEAU_TEST_SECOND");
-        }
-        else if (q_unwind && type != ISEQ_TYPE_BLOCK) {
+        if (q_unwind && (type == ISEQ_TYPE_RESCUE || type == ISEQ_TYPE_ENSURE)) {
             const rb_control_frame_t *parent = RUBY_VM_PREVIOUS_CONTROL_FRAME(cfp);
             fprintf(stderr, "H %s %ld\n", type == ISEQ_TYPE_RESCUE ? "rescue" : "ensure",
                     (long)(parent->pc - ISEQ_BODY(CFP_ISEQ(parent))->iseq_encoded));
