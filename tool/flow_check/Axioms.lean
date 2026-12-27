@@ -1,5 +1,6 @@
 import BodyRoutes
 import BodyBatch
+import JumpEntry
 import BodyRequirements
 import BodyFile
 import BodyStandard
@@ -112,6 +113,21 @@ import Flow
 #print axioms Site.Exec.Stack.Binding.variable_value
 #print axioms Site.Globals.path
 #print axioms Site.Exec.Batch.dispatch_eq
+#print axioms Site.Exec.Jumps.forward_ok
+#print axioms Site.Exec.Jumps.Checked.frames
+#print axioms Site.Exec.Jumps.Checked.point
+#print axioms Site.Exec.Jumps.full
+#print axioms Site.Exec.Jumps.actual
+#print axioms Site.Exec.Jumps.subset
+#print axioms Site.Exec.Jumps.Matched.onlyPoll
+#print axioms Site.Exec.Jumps.simulation
+#print axioms Site.Exec.Jumps.agreement
+#print axioms Site.Exec.Jumps.accepted
+#print axioms Site.Exec.Jumps.binary
+#print axioms Site.Exec.Jumps.dispatch_sound
+#print axioms Site.Exec.Jumps.sufficient
+#print axioms Site.Exec.Jumps.file
+#print axioms Site.Exec.Jumps.projection
 #print axioms Site.Exec.Stack.Shared.protocol
 #print axioms Site.Exec.Stack.Shared.binary
 #print axioms Site.Exec.Stack.Aliases.global

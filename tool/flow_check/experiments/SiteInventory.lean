@@ -1,3 +1,4 @@
+import JumpEntry
 import BodyCaptured
 import BodyRequirements
 import BodyFile
@@ -403,16 +404,22 @@ private def projection (b : Body) (items : List (Context.Claim Demand)) :=
     ("binding",.str (binding b)),("nil_slots",toJson (Context.Dependencies.all.fixed b items)),
     ("arguments",toJson (Context.Dependencies.all.required b items))]
 
-def summary (args : List String) (a : Image) (maps : Exec.Maps) (root : Nat) : Json := Id.run do
+def summary (args : List String) (a : Image) (maps : Exec.Maps) (root : Nat)
+    (jump : Bool := false) : Json := Id.run do
   let some items := Context.all.analyze args a maps root | return .null
   let claims := claimsFor args a items
-  return Json.mkObj [("theorem",.str "Site.Exec.Stack.Context.Scheme.binary"),
+  let theoremName := if jump then "Site.Exec.Jumps.file" else "Site.Exec.Stack.Context.Scheme.binary"
+  return Json.mkObj [("theorem",.str theoremName),
     ("scope",toJson (Scope.scope a root)), ("claims",toJson claims),
     ("inputs",projection (Exec.atIndex a root) items)]
 
 -- The complete certificate includes unchanged owners of changed handlers.
 -- For compact output print these separately from the changed body reports.
-def file (args : List String) (a b : Image) (maps : Exec.Maps) : Json := Id.run do
+def file (args : List String) (a b : Image) (maps : Exec.Maps)
+    (jump : Option Exec.Jumps.Masks := none) : Json := Id.run do
+  if jump.isSome && !(List.range b.bodies.size).all (Exec.Jumps.scopeOK b) then return .null
+  let mut quiet := #[]
+  let mut count := 0
   let some rows := Context.all.inventory args a maps | return .null
   let mut inherited := #[]
   let mut starts := 0
@@ -425,48 +432,78 @@ def file (args : List String) (a b : Image) (maps : Exec.Maps) : Json := Id.run 
     if !(Context.Dependencies.all.keys claims).isEmpty then
       inputs := inputs.push (Json.mkObj [("index",toJson i),("label",toJson (label a.pool x)),
         ("entries",toJson pcs),("inputs",projection x claims)])
-    if !claims.isEmpty && x = y then
+    let checks := (jump.map fun masks => Exec.Jumps.sites b masks i).getD []
+    if !checks.isEmpty then
+      quiet := quiet.push (Json.mkObj [("index",toJson i),("sites",toJson checks),
+        ("quiet_frames",toJson (checks.map Prod.fst).eraseDups)])
+    if !claims.isEmpty || !checks.isEmpty then count := count + 1
+    if (!claims.isEmpty || !checks.isEmpty) && x = y then
       inherited := inherited.push (Json.mkObj [("index",toJson i),("label",toJson (label a.pool x)),
         ("scope",toJson (Scope.scope a i)),("entries",toJson pcs),
         ("claims",toJson (claimsFor args a claims))])
-  return Json.mkObj [("theorem",.str "Site.Exec.Stack.Context.Scheme.file"),
-    ("projection",.str "Site.Exec.Stack.Context.Dependencies.file"),("input_dependent",.arr inputs),
+  let cert : List (String × Json) := if jump.isSome then
+    [("theorem",.str "Site.Exec.Jumps.file"),("projection",.str "Site.Exec.Jumps.projection"),
+      ("quiet_at_entry",.arr quiet)]
+    else [("theorem",.str "Site.Exec.Stack.Context.Scheme.file"),
+      ("projection",.str "Site.Exec.Stack.Context.Dependencies.file")]
+  return Json.mkObj <| cert ++ [("input_dependent",.arr inputs),
     ("bodies",toJson rows.length),("entries",toJson starts),
-    ("with_conditions",toJson (rows.countP (!·.isEmpty))),("inherited",.arr inherited)]
+    ("with_conditions",toJson count),("inherited",.arr inherited)]
 
 end ContractsReport
 
 private def describe (m : Nat) (args : List String) (a b : Image) : Option Json := do
-  guard (Exec.check m args a b)
+  let jump := m == Exec.Jumps.mode || (m == 4096 && Exec.Jumps.enabled args && !Exec.check m args a b)
+  if jump then guard (Exec.Jumps.accept m args a b)
+  else guard (Exec.check m args a b)
+  let extra := if jump then some (Exec.Jumps.mask m args a b) else none
+  let maps := if jump then Exec.Jumps.maps m args a b else Exec.plans m args a b
+  let file := ContractsReport.file args a b maps extra
   let mut bodies := #[]
   for ((x,y),i) in (a.bodies.zip b.bodies).toList.zipIdx do
     if x = y then continue
-    let cert ← pair m args a.pool x y
-    let plan ← Exec.schedule x y cert.hints
-    guard (Exec.Index.validate m args a.pool x y plan)
+    let plan := maps i
+    let omitted := (extra.map (· i)).getD []
+    let hints ← if omitted.isEmpty then do
+      let cert ← pair m args a.pool x y
+      guard (Exec.Index.validate m args a.pool x y plan)
+      pure cert.hints
+    else pure []
+    let jumps ← omitted.mapM fun pc => do
+      let op ← Exec.fetch y pc
+      let dst ← Exec.Jumps.forward y pc op
+      let origins := (plan.filter (·.y == pc)).map Exec.Point.x
+      return Json.mkObj [("origins",toJson origins),("after",toJson [pc,Exec.nextPC op]),
+        ("target",toJson dst),("rule",toJson Exec.Jumps.mode),
+        ("requires",toJson [Exec.Jumps.name]),("side",.str "after"),
+        ("effect",.str "no interrupt, unchanged state"),("omitted",.str "poll")]
     let exits := plan.filterMap fun t => match t.part with
       | .terminal _ => some [t.x,t.y]
       | _ => none
-    let rules := (cert.hints.filter fun h => match h with
+    let rules := (hints.filter fun h => match h with
       | .terminal _ => false
-      | _ => true).map Hint.mode
-    let obligations := plan.filterMap (obligation args a i x y)
+      | _ => true).map Hint.mode ++ omitted.map (fun _ => Exec.Jumps.mode)
+    let obligations := plan.filterMap (obligation args a i x y) ++ jumps
     guard (obligations.length == rules.length)
-    let nested := (cert.hints.map fun
+    let nested := (hints.map fun
       | .edit ⟨_,.exchange g⟩ => g.changes.length - 1
       | .edit e => if e.rule.old.any (·.opcode == "checked-value") then 1 else 0
       | _ => 0).sum
-    let maps := Exec.plans m args a b
-    let exceptions := rules.contains 64 && Exec.Stack.Exceptions.check args a maps i
+    let exceptions := !jump && rules.contains 64 && Exec.Stack.Exceptions.check args a maps i
     bodies := bodies.push <| Json.mkObj [
-      ("entry",ContractsReport.summary args a maps i),
+      ("entry",if jump && file == .null then .null else ContractsReport.summary args a maps i jump),
       ("exception_entry",if exceptions then .str "Site.Exec.Stack.Exceptions.binary" else .null),
       ("index",toJson i), ("label",toJson (label a.pool x)), ("rules",toJson rules),
       ("nested",toJson nested), ("word_pairs",toJson plan.length),("terminal_pairs",toJson exits),
       ("entries",toJson ((Exec.entries x).zip (Exec.entries y))),
-      ("on_each_visit",toJson obligations), ("integer_entry",integerEntry m args a b i),
+      ("on_each_visit",toJson obligations), ("integer_entry",if jump then .null else integerEntry m args a b i),
       ("branch",.bool (x.code.any (·.dest.isSome))), ("size_changed",.bool (x.size != y.size)),
       ("handlers",.bool (!x.frame.handlers.isEmpty)), ("optional",.bool (!x.frame.optional.isEmpty))]
+  if jump then
+    return Json.mkObj [("bodies",.arr bodies),("file_entry",file),
+      ("conditional",.str "Site.Exec.Jumps.binary"),("poll_projection",.str "Site.Exec.Jumps.Matched.onlyPoll"),
+      ("observes",toJson ["outcome","locals","self","stack","world","retained-poll-inputs",
+                          "handler-entries","frame-unwind","routed-calls","divergence"])]
   let single := (Composition.locate a b).bind (Composition.certifySite args a b)
   let uniform := Exec.Stack.Uniform.covers args a (Exec.plans m args a b)
   let ordinary := Exec.Stack.Standard.only m args
@@ -480,7 +517,7 @@ private def describe (m : Nat) (args : List String) (a b : Image) : Option Json 
     ("dispatch",if m == 131072 then .str "Site.Exec.Stack.Dispatch.binary" else .null),
     ("uniform",if uniform then .str "Site.Exec.Stack.Uniform.binary" else .null),
     ("bodies",.arr bodies), ("composition",.bool single.isSome),
-    ("file_entry",ContractsReport.file args a b (Exec.plans m args a b)),
+    ("file_entry",file),
     ("conditional",.str "Site.Exec.Stack.binary"), ("sources",.str "Site.Exec.Stack.Local.binary"),
     ("observes",toJson ["outcome","locals","self","stack","world","poll-inputs",
                          "handler-entries","frame-unwind","routed-calls","divergence"])]

@@ -92,7 +92,7 @@ def renderedCount (xs : List Part) :=
 def events (xs : Array Label) := (xs.map Label.event).filter (· != 0)
 
 def Change.valid (q : Change) (args : List String) (p : Pool) :=
-  Catalog.enabled args && q.before.length ≥ 2 && q.before.all (Part.valid p) &&
+  Catalog.interpolation args && q.before.length ≥ 2 && q.before.all (Part.valid p) &&
     q.after.valid p && renderedCount q.before > renderedCount q.after.parts &&
     events q.old == events q.new && decide (q.before.flatMap Part.tokens = q.after.tokens)
 

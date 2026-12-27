@@ -76,9 +76,9 @@ def prepare (d : Router H) (p : Pool) (info : Nat → Array Nat × Nat)
 
 def signatures (a : Image) := fun i => signature (atIndex a i)
 
-variable {m : Nat} {args : List String} {a b : Image} {maps : Maps}
+variable {a b : Image} {maps : Maps}
 
-theorem prepare_same (h : LinkedImage m args a b maps) (d : Router H) (i : Nat)
+theorem prepare_same (h : Connections a b maps) (d : Router H) (i : Nat)
     (l : Label) (s : State H) :
     prepare d a.pool (signatures a) i l s = prepare d b.pool (signatures b) i l s := by
   have eq : signatures a = signatures b := funext fun j => (h.bodies j).signature_eq
@@ -86,7 +86,7 @@ theorem prepare_same (h : LinkedImage m args a b maps) (d : Router H) (i : Nat)
 
 -- At the same argument count there are either two related entry PCs or
 -- no entry on either side. A missing entry cannot start an execution.
-theorem entry_at (h : LinkedImage m args a b maps) (i k : Nat) :
+theorem entry_at (h : Connections a b maps) (i k : Nat) :
     Option.Rel (fun x y => links (maps i) x y = true)
       (entries (atIndex a i))[k]? (entries (atIndex b i))[k]? := by
   obtain ⟨len,all⟩ := (h.bodies i).optional

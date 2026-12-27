@@ -117,7 +117,7 @@ inductive Together (maps : Maps) : Process H → Process H → Prop where
 
 variable {m : Nat} {args : List String} {a b : Image} {maps : Maps}
 
-private theorem catching {r : Links} {x y : List Handler} (same : Rows r x y) (why : Reason) :
+theorem catching {r : Links} {x y : List Handler} (same : Rows r x y) (why : Reason) :
     Option.Rel (Row r) (x.find? (catches why)) (y.find? (catches why)) := by
   induction same with
   | nil => exact .none
@@ -128,7 +128,7 @@ private theorem catching {r : Links} {x y : List Handler} (same : Rows r x y) (w
     · exact ih
     · exact .some row
 
-private theorem enter_pair (linked : LinkedImage m args a b maps) (host : Host H)
+theorem enter_pair (linked : Connections a b maps) (host : Host H)
     {i : Nat} {l r : List (Saved H)} {x y : Handler} (rest : Pending maps l r)
     (row : Row (links (maps i)) x y) (v : Value) (s : State H) (log : History) :
     Together maps (enter a host i l x v s log) (enter b host i r y v s log) := by
@@ -142,7 +142,7 @@ private theorem enter_pair (linked : LinkedImage m args a b maps) (host : Host H
     simp only [enter,if_neg child,if_neg right]
     exact ⟨rest,handle_same (linked.bodies i).closed row _ v s log⟩
 
-private theorem resume_pair (linked : LinkedImage m args a b maps) (host : Host H)
+theorem resume_pair (linked : Connections a b maps) (host : Host H)
     {i j x y : Nat} {gap : Bool} {s : State H} {v : Option Value} (pc : links (maps j) x y)
     (out : Result H) (log : History) :
     Aligned (links (maps j)) (back a host i ⟨j,x,gap,v,s⟩ out log) (back b host i ⟨j,y,gap,v,s⟩ out log) := by
@@ -151,7 +151,7 @@ private theorem resume_pair (linked : LinkedImage m args a b maps) (host : Host 
   | raised => exact .trap ((linked.bodies j).closed x y pc)
   | invalid => exact .done
 
-private theorem invoke_pair (linked : LinkedImage m args a b maps) (host : Host H)
+theorem invoke_pair (linked : Connections a b maps) (host : Host H)
     {i : Nat} {l r : List (Saved H)} {x y : Op} (rest : Pending maps l r)
     (same : x.label = y.label) (next : links (maps i) (nextPC x) (nextPC y))
     (s : State H) (log : History) :
@@ -168,7 +168,7 @@ private theorem invoke_pair (linked : LinkedImage m args a b maps) (host : Host 
     | none => exact ⟨rest,.done⟩
     | some pc => exact ⟨.cons next rest,.pc pc⟩
 
-private theorem embeds (a : Image) (host : Host H) (i : Nat) (rest : List (Saved H)) :
+theorem embeds (a : Image) (host : Host H) (i : Nat) (rest : List (Saved H)) :
     Embeds a.pool (service host i) (atIndex a i) (host.router.allow a.pool i)
       (advance a host) (Process.mk i rest) := by
   intro pc s log op here yes
@@ -195,7 +195,7 @@ theorem simulation (linked : LinkedImage m args a b maps)
       simp only [walk,advance,hx,hy,same,← linked.pool]
       split
       · exact ⟨rest,common a.pool (service host i) (linked.bodies i).closed hx hy same targets cont s log⟩
-      · exact invoke_pair linked host rest same cont s log
+      · exact invoke_pair linked.connections host rest same cont s log
     | localSteps hop =>
       obtain ⟨n,m,_,_,hn,hm,left,right,aligned⟩ := hop
       refine ⟨n,m,hn,hm,?_⟩
@@ -214,14 +214,14 @@ theorem simulation (linked : LinkedImage m args a b maps)
       cases host.pop i v s with
       | ok => exact ⟨rest,.done⟩
       | error pair => cases pair; exact ⟨rest,.trap rows⟩
-    | some row => exact enter_pair linked host rest row v s log
+    | some row => exact enter_pair linked.connections host rest row v s log
   | @done out log =>
     refine ⟨1,1,Nat.one_pos,Nat.one_pos,?_⟩
     cases rest with
     | nil => exact ⟨.nil,.done⟩
-    | cons pc tail => exact ⟨tail,resume_pair linked host pc out log⟩
+    | cons pc tail => exact ⟨tail,resume_pair linked.connections host pc out log⟩
 
-private theorem more {a : Image} {host : Host H} (x : Process H) :
+theorem more {a : Image} {host : Host H} (x : Process H) :
     x.top.history <:+ (advance a host x).top.history := by
   obtain ⟨i,rest,⟨place,log⟩⟩ := x
   cases place with

@@ -6,7 +6,9 @@ import SiteOffsets
     including shape, encoding, flags and sharing, after relocation. -/
 namespace Site.Catalog
 
-def enabled (args : List String) := args.contains "literal-interpolation"
+def forwardName := "unobserved-forward-jumps"
+def interpolation (args : List String) := args.contains "literal-interpolation"
+def enabled (args : List String) := interpolation args || args.contains forwardName
 
 structure Layout where
   extra : Pool

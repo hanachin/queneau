@@ -3,7 +3,8 @@
 require_relative 'control_flow'
 
 module CopAudit
-  # Only the audit can hide jumps or reverse conditional branches.
+  # Exploratory comparison on both sides. The Lean decision separately
+  # checks each extra forward jump under an explicit interrupt contract.
   module Bisimulation
     Strong = Queneau::Bytecode::Bisimulation
 

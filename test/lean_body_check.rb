@@ -15,6 +15,7 @@ require_relative '../tool/flow_check/mri/read_chain'
 require_relative '../tool/flow_check/mri/retained_call'
 require_relative '../tool/flow_check/mri/array_offsets'
 require_relative '../tool/flow_check/mri/interpolation'
+require_relative '../tool/flow_check/mri/forward_jumps'
 require_relative '../tool/flow_check/mri/indexed_reads'
 require_relative '../tool/flow_check/mri/lexical_reads'
 require_relative '../tool/cop_audit/entry_report'
@@ -654,6 +655,61 @@ class LeanBodyTest < RepoTest
       files = SiteInventory.new(Dir.pwd, args).run(require_entries: true).fetch(:files)
       assert_equal sources.keys.sort, files.keys.sort
       files.each_value { |file| assert_equal 'Site.Exec.Stack.Getters.binary', file.fetch(:getters) }
+    end
+  end
+
+  def test_unobserved_forward_jumps_across_methods_handlers_and_optional_entries
+    law = ForwardJumps::LAW
+    args = "#{law},#{NUMBER},number:n"
+    sources = ForwardJumps::FORMS.keys.to_h { |kind| ["#{kind}.rb", ForwardJumps.definition(kind, 0)] }
+    sources['mixed.rb'] = "#{sources.fetch('local.rb')}\ndef measure(n)\n  n > 0\nend\n"
+    sources['capture.rb'] = <<~RUBY
+      def self.pick(flag)
+        if flag
+          value = 1
+        else
+          value = 2
+        end
+        Ractor.make_shareable(-> { value }).call
+      end
+    RUBY
+    config = "#{CONFIG}\nStyle/IdenticalConditionalBranches:\n  Enabled: true\n"
+    project(sources, config: config) do
+      flags = ['-j2', "--lean=#{SiteInventory::CHECKER}"]
+      fix = [*flags, '--only=Style/ConditionalAssignment,Style/IdenticalConditionalBranches,Style/NumericPredicate']
+      assert_empty cli(*fix, '--diff')
+      cli(*fix, "--assume=#{args}", '--commit=all')
+      ForwardJumps::FORMS.each_key do |kind|
+        assert_equal ForwardJumps.definition(kind, 1), File.read("#{kind}.rb")
+      end
+      assert_equal "#{ForwardJumps.definition(:local, 1)}\ndef measure(n)\n  n.positive?\nend\n", File.read('mixed.rb')
+      assert_equal sources.fetch('capture.rb'), File.read('capture.rb')
+      verify = [*flags, '--verify=all', 'HEAD^..HEAD']
+      assert_equal 'verified', cli(*verify, "--assume=#{args}").first.fetch(:event)
+      [law, "#{NUMBER},number:n"].each do |part|
+        assert_includes cli(*verify, "--assume=#{part}", exit_code: 2), 'verification failed'
+      end
+      files = SiteInventory.new(Dir.pwd, args).run(require_entries: true).fetch(:files)
+      assert_equal sources.keys.sort - ['capture.rb'], files.keys.sort
+      files.each_value do |row|
+        assert_equal 'Site.Exec.Jumps.binary', row.fetch(:conditional)
+        assert_equal 'Site.Exec.Jumps.file', row.dig(:file_entry, :theorem)
+        assert_includes row.fetch(:observes), 'retained-poll-inputs'
+        refute_includes row.fetch(:observes), 'poll-inputs'
+      end
+      assert_equal 'prism_combined', files.dig('mixed.rb', :matched_by)
+      rules = files.fetch('mixed.rb').fetch(:bodies).flat_map { |body| body.fetch(:rules) }
+      assert_equal [NUMBER, law], rules.sort
+      assert_equal 2, files.dig('rescued.rb', :file_entry, :quiet_at_entry).size
+      assert_equal 1, files.dig('rescued.rb', :file_entry, :inherited).size
+      triple = files.fetch('triple.rb').fetch(:bodies).first
+      assert_equal 2, triple.fetch(:entries).size
+      assert_equal [law, law], triple.fetch(:rules)
+      triple.fetch(:on_each_visit).each do |site|
+        assert_equal [law], site.fetch(:requires)
+        assert_equal 'poll', site.fetch(:omitted)
+        assert_operator site.fetch(:target), :>, site.fetch(:after).first
+      end
     end
   end
 

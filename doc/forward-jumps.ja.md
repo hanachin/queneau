@@ -1,0 +1,91 @@
+# 分岐が合流する場所の割り込み確認
+
+`queneau --diff --assume=unobserved-forward-jumps` は、分岐の末尾をまとめたときに増える前方ジャンプを扱います。**追加された確認では割り込みが発生せず、実行状態に変化がなく、確認の回数自体も観測しない**という前提です。既定ではこの前提を置きません。
+
+```ruby
+# 修正前
+if flag
+  $choice = fetch(1)
+else
+  $choice = fetch(2)
+end
+
+# 修正後
+$choice = if flag
+            fetch(1)
+          else
+            fetch(2)
+          end
+```
+
+メソッドの末尾に置くと、修正前の MRI はどちらの分岐にも代入と `leave` を出力しました。修正後は代入と `leave` を共用し、`flag` が真の経路で `fetch(1)` の後に `jump` が増えました。MRI は前方への `jump` でも割り込みを確認します。
+
+## 割り込みを注入すると何が変わるか
+
+[計測用 MRI](../tool/flow_check/mri/live.inc) で、呼び出し側が `Interrupt` を捕捉し、`ensure` も実行する[固定例](../tool/flow_check/mri/forward_jumps.rb)を使いました。表の注入位置は、実行した条件分岐とジャンプのうち割り込み確認を行った順です。メソッドから戻るときの確認は数えません。`$choice` の初期値は `0` です。
+
+| 入力と注入位置 | 修正前 | 修正後 |
+| --- | --- | --- |
+| 真、注入なし | `fetch(1)` の後に `1` を代入 | 同じ |
+| 真、1 回目 | 該当する確認がなく `1` を代入 | `fetch(1)` の後に `Interrupt`。代入前なので `0` のまま |
+| 偽、1 回目 | `fetch(2)` の前に `Interrupt` | 同じ |
+| 真、`fetch(1)` が失敗 | 代入前に `ArgumentError` | 同じ |
+
+`rescue` 内で両方の分岐にある `finish` を一つにまとめた場合も確認しました。追加されたジャンプに割り込みを注入すると `finish` は呼ばれず、`ensure` の `cleanup` は実行されました。テスト用に決めた位置で例外を発生させています。通常の実行での発生頻度は測っていません。
+
+また、各分岐で初めて同じローカル変数に代入する例では、[Proc を共有できるかどうかが変わりました](safe-autocorrection.ja.md#proc-を共有する場合)。この差は割り込みに依存しません。ローカル変数の再代入情報は前提を付けても比較します。
+
+## Lean 4 で確認する範囲
+
+- [対応表の生成と再検査](../tool/flow_check/JumpGraph.lean)は、両側のすべての命令、通常の入口、オプション引数の入口、例外処理表を対象にします。条件の両方の行き先をたどり、別々の命令が一つの共通の末尾に対応することを許します。Cop 名は使いません。
+- [各行の検査](../tool/flow_check/JumpRows.lean)では、片側だけを進める場所が修正後のイベントを伴わない `jump` であり、行き先が現在の PC より大きく、命令列の範囲内であることを確認します。戻りやジャンプの途中で例外が起きた場合に参照するハンドラも比較します。
+- [履歴の射影](../tool/flow_check/JumpHistory.lean)は通常の実行で発生した記録から、指定した PC の確認だけを除きます。実行自体には毎回の割り込み処理が残ります。前提に反して割り込みが届けば状態は変わり、履歴から記録を除いても例外は消えません。
+- [実行の対応](../tool/flow_check/JumpSimulation.lean)は、両側で実行が進むことを証明します。前方にだけ進める追加ジャンプは命令列の長さで回数が制限されるため、片側だけが走り続けることはできません。結果、例外、停止しない実行、スタック、ローカル変数、外部状態、残る割り込み確認やハンドラの履歴が対象です。
+- [ファイル全体の判定](../tool/flow_check/JumpDecision.lean)では、ほかの命令列の証明も同じ実行に組み込めます。修正をまとめたコミットも、元のファイルと最終版を直接比較します。
+
+`Site.Exec.Jumps.binary` が必要とする割り込みの前提は、修正後に実際に通る追加ジャンプに限ります。[入口ごとの一覧](../tool/flow_check/JumpEntry.lean)では、実行経路に依存しない十分条件として、対象の命令列の割り込み処理がすべての状態で無作用と仮定します。`quiet_at_entry` はその対象と理由になった PC を、変更のない親から実行されるハンドラも含めて列挙します。`on_each_visit` には個々の追加ジャンプの位置と行き先があります。
+
+証明は Lean 上の実行モデルに対するものです。MRI の C 実装との一般的な一致、呼び出された Ruby コードがソース位置や PC を観測する場合、割り込みの前提が実際のプロジェクトで成立するかは保証しません。
+
+## RuboCop 1.93.0 での計測
+
+2026 年 12 月 27 日に MRI 4.1.0preview2（`30054fe83a`、Prism）、Lean 4.24.0 で測定しました。公式 spec の入力に対し `NewCops: enable` で一つずつ Cop を適用し、重複を除いた修正前後の組を数えました。
+
+| Cop | モード | 修正案 | `--lean --sources=iseq,flow,guards` | 前提を追加 | 新たに通った組の追加ジャンプ数 |
+| --- | --- | ---: | ---: | ---: | ---: |
+| `Style/ConditionalAssignment` | `-a`、`-A` 各々 | 320 | 0 | 18 | 18 |
+| `Style/IdenticalConditionalBranches` | `-A` | 29 | 2 | 11 | 13 |
+
+二つの Cop で追加の 27 組をすべて再生成し、入口ごとの条件を取得しました。`-a` の 18 組は `-A` にも含みます。前提を付けても、代入先の評価順序やローカル変数の再代入情報などが変わる例は残ります。
+
+同じ入力全体で、[調査用の宣言](../tool/cop_audit/spec-assumptions.txt)に下記の 8 宣言を足した 71 宣言と併用した場合も測定しました。`-a` は 6,885 組中 3,732 → 3,750 組、`-A` は 10,231 組中 4,246 → 4,273 組です。宣言の妥当性はプロジェクトごとに異なります。
+
+## 再現方法
+
+[公式 spec の抽出](../tool/cop_audit/README.md#公式-spec-の抽出)で得た `$out` を使います。抽出したコードは実行しません。
+
+```sh
+root=$PWD
+out=$(cd "$out" && pwd)
+tools="$root/tool/cop_audit"
+(cd tool/flow_check && lake build flow-check)
+mkdir -p "$out/jumps"
+(
+  cd "$out/jumps" || exit 1
+  printf 'AllCops:\n  TargetRubyVersion: 4.1\n  NewCops: enable\n' > .rubocop.yml
+  rows=("$out"/{parser,index-parser}_{prism,whitequark}.jsonl)
+  law=unobserved-forward-jumps
+  for cop in ConditionalAssignment IdenticalConditionalBranches; do
+    jq -c --arg c "Style/$cop" 'select(.cop == $c)' "${rows[@]}" > "$cop.jsonl"
+    BUNDLE_GEMFILE="$root/Gemfile" bundle exec ruby "$tools/entry_report.rb" \
+      "$law" example.rb "$cop.jsonl" > "$cop.json"
+    jq '.summary, [.changes[].bodies[].on_each_visit[]] | if type == "array" then length else . end' "$cop.json"
+  done
+  base="$(paste -sd, "$tools/spec-assumptions.txt"),pure:baz,non-false:baz,non-nil:one/0/block"
+  base="$base,pure:[]/1,truthy:[]/1,array-index,pure:arr,literal-interpolation"
+  for flags in "$base" "$base,$law"; do
+    BUNDLE_GEMFILE="$root/Gemfile" bundle exec ruby "$tools/entry_report.rb" \
+      "$flags" example.rb "${rows[@]}" | jq .summary
+  done
+)
+```

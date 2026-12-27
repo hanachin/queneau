@@ -154,6 +154,8 @@ On MRI 4.1.0preview2 (`30054fe83a`), `Ractor.make_shareable` raised `Ractor::Iso
 
 The [compiler](https://github.com/ruby/ruby/blob/30054fe83a/compile.c#L1941) records the assignment sites in the local variable state. In the original method it marks `value` as `lvar_reassigned`. In the edited method it records `lvar_initialized`. [MRI consults this state when sharing the captured variable](https://github.com/ruby/ruby/blob/30054fe83a/vm.c#L1609).
 
+A [separate experiment with an instrumented MRI](forward-jumps.ja.md) injected an interrupt at a new forward jump after the same cop moved an assignment to a global variable. That experiment is outside the count above.
+
 ## Six additional examples
 
 On 26 December 2026 we tested six more examples from three cops with the same setup. We ran `-a` and `-A` on separate copies of each original file. Both modes produced the same edits and reported `correction.safe: true` in the JSON output. Queneau held back all six with its defaults and with `--sources=ast,iseq,flow`.

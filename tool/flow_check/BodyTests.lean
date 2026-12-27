@@ -1,3 +1,4 @@
+import JumpEntry
 import BodyRoutes
 import BodyRequirements
 import BodyFile
@@ -923,5 +924,87 @@ private def nestedLits : Site.Pool := #[symbol "a",symbol "b",⟨199,#[0,1,0],.e
 private def noEndpoints : Site.Pool := #[nilValue,⟨73,#[0,3,0,0,1],.empty⟩]
 #guard Pieces.display noEndpoints (.ref 1) == some (Pieces.bytes "...")
 #guard Pieces.Elements.inspect noEndpoints (.known (.ref 1)) == some (Pieces.bytes "nil...nil")
+
+-- Pair duplicated returns to a shared tail. Both branches must reach
+-- that tail with the same value. Mutations bypass the search procedure.
+namespace ExtraJumps
+private def localFrame := {frame 0 0 0 with optional := .empty,handlers := #[]}
+private def one := plain "putobject_INT2FIX_1_"
+private def left : Body :=
+  ⟨#[],localFrame,#[
+      ⟨flag,0,none⟩,⟨plain "branchunless",2,some 6⟩,
+      ⟨zero,4,none⟩,⟨plain "leave",5,none⟩,
+      ⟨one,6,none⟩,⟨plain "leave",7,none⟩],8⟩
+private def right : Body :=
+  ⟨#[],localFrame,#[
+      ⟨flag,0,none⟩,⟨plain "branchunless",2,some 7⟩,
+      ⟨zero,4,none⟩,⟨plain "jump",5,some 8⟩,
+      ⟨one,7,none⟩,⟨plain "leave",8,none⟩],9⟩
+private def chain : Body :=
+  ⟨#[],localFrame,#[
+      ⟨flag,0,none⟩,⟨plain "branchunless",2,some 9⟩,
+      ⟨zero,4,none⟩,⟨plain "jump",5,some 7⟩,
+      ⟨plain "jump",7,some 10⟩,⟨one,9,none⟩,⟨plain "leave",10,none⟩],11⟩
+
+private def graph := (Jumps.discover left right).getD ⟨[],[]⟩
+private def accepts (b : Body) (g := graph) := Jumps.check left b g
+private def change (i : Nat) (op : Op) := {right with code := right.code.setIfInBounds i op}
+private def image (b : Body) : Image := ⟨pool,#[b]⟩
+
+#guard accepts right && graph.extra == [5]
+#guard ((Jumps.discover left chain).map (·.extra)) == some [5,7]
+#guard Jumps.accept Jumps.mode [Jumps.name] (image left) (image right)
+#guard !Jumps.accept Jumps.mode [] (image left) (image right)
+#guard !Jumps.accept Jumps.mode ["literal-interpolation"] (image left) (image right)
+#guard !Jumps.accept 4096 [Jumps.name,"literal-interpolation"] (image left) (image right)
+#guard !Jumps.accept 64 [Jumps.name] (image left) (image right)
+#guard !accepts right {graph with extra := []}
+#guard !accepts right {graph with extra := [5,6]}
+#guard !accepts right {graph with extra := [2,5]}
+#guard !accepts right {graph with extra := [5,8]}
+#guard !accepts right {graph with plan := graph.plan.filter (·.y != 7)}
+#guard !accepts (change 1 ⟨plain "branchif",2,some 7⟩)
+#guard !accepts (change 1 ⟨plain "branchunless",2,some 8⟩)
+#guard !accepts (change 2 ⟨one,4,none⟩)
+#guard !accepts (change 3 ⟨plain "jump" 1,5,some 8⟩)
+#guard !accepts (change 3 ⟨plain "jump",5,none⟩)
+#guard !accepts (change 3 ⟨plain "jump",5,some 0⟩)
+#guard !accepts (change 3 ⟨plain "jump",5,some 5⟩)
+#guard !accepts (change 3 ⟨plain "jump",5,some 7⟩)
+#guard !accepts (change 3 ⟨plain "jump",5,some 10⟩)
+#guard !accepts (change 4 ⟨zero,7,none⟩)
+#guard !accepts {right with frame := {localFrame with states := ⟨#[2]⟩}}
+#guard !accepts {right with frame := {localFrame with optional := optional 7}}
+#guard !accepts {right with frame := {localFrame with handlers := #[1,3,0,7,8,0]}}
+#guard !accepts {right with code := right.code.push ⟨plain "leave",6,none⟩}
+
+private def vm (fault : Bool) : Runtime Unit :=
+  ⟨fun _ _ _ => .error .invalid,fun s =>
+    if fault && s.stack == [.integer 0] then .error (.raised (.ref 9) s) else .ok s⟩
+
+private def host (fault : Bool) : Stack.Host Unit :=
+  ⟨fun _ => vm fault,fun _ _ _ => .error,fun _ v _ => v,
+    fun _ v s => .ok (.raised v s),fun _ _ _ _ => (),fun _ _ _ s _ => (s.locals,()),{}⟩
+
+private def observeJump (b : Body) (condition fault : Bool) (omitted : List Nat) :=
+  let s : State Unit := ⟨[],#[.nil,.bool condition],.nil,()⟩
+  let start := Stack.start 0 0 s
+  let real := Stack.run (image b) (host fault) 20 start
+  let seen := Jumps.visible (image b) (host fault) (fun _ => omitted) start 20
+  let value := match real.top.place with
+    | .done (.returned v _) => some v
+    | _ => none
+  (value,real.top.history,seen)
+
+#guard observeJump left true false [] == (some (.integer 0),[.poll [.integer 0]],[.poll [.integer 0]])
+#guard observeJump right true false [5] ==
+  (some (.integer 0),[.poll [.integer 0],.poll [.integer 0]],[.poll [.integer 0]])
+#guard observeJump right false false [5] == observeJump left false false []
+#guard (observeJump chain true false [5,7]).2.2 == (observeJump left true false []).2.2
+-- Dropping a poll mark never suppresses a delivered interrupt.
+#guard (observeJump left true true []).1 == some (.integer 0)
+#guard observeJump right true true [5] == (none,[.unwind (.ref 9),.poll [.integer 0]],[.unwind (.ref 9)])
+
+end ExtraJumps
 
 end BodyTests

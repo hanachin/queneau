@@ -157,7 +157,9 @@ q_enter(const rb_control_frame_t *cfp, const VALUE *pc, const VALUE *base, const
      * clients comparing all branch exits, including the implicit join
      * before a rescue/ensure epilogue. */
     q_jump = q_include_jumps && !strcmp(name, "jump");
-    q_branch = !q_point && (type == ISEQ_TYPE_METHOD || type == ISEQ_TYPE_BLOCK) &&
+    bool handler_jump = q_jump && (type == ISEQ_TYPE_RESCUE || type == ISEQ_TYPE_ENSURE) &&
+        getenv("QUENEAU_TEST_HANDLER_JUMPS");
+    q_branch = !q_point && (type == ISEQ_TYPE_METHOD || type == ISEQ_TYPE_BLOCK || handler_jump) &&
         (q_jump || !strcmp(name, "branchunless") || !strcmp(name, "branchnil") || !strcmp(name, "branchif"));
     if (q_poll_inputs && q_branch) q_branch_base = base;
     fprintf(stderr, "I %ld %s", (long)(pc - ISEQ_BODY(CFP_ISEQ(cfp))->iseq_encoded), name);

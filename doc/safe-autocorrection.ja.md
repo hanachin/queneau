@@ -154,6 +154,8 @@ MRI 4.1.0preview2（`30054fe83a`）では、修正前の `Ractor.make_shareable`
 
 [コンパイラ](https://github.com/ruby/ruby/blob/30054fe83a/compile.c#L1941)は代入箇所に応じてローカル変数の状態を記録します。`value` の状態は修正前が `lvar_reassigned`、修正後が `lvar_initialized` です。[MRI は Proc が捕捉した変数を共有するときにこの情報を参照します](https://github.com/ruby/ruby/blob/30054fe83a/vm.c#L1609)。
 
+同じ Cop によるグローバル変数への代入の移動では、[計測用 MRI で追加の前方ジャンプに割り込みを注入した実験](forward-jumps.ja.md)も行いました。冒頭の集計には含めていません。
+
 ## 追加検証した 6 例
 
 2026 年 12 月 26 日に、同じ環境で 3 Cop の 6 例を追加しました。各例の元のファイルに `-a` と `-A` を別々に実行すると、どちらも同じ修正を行い、JSON に `correction.safe: true` と記録しました。Queneau は既定でも `--sources=ast,iseq,flow` でも 6 例すべてを保留しました。

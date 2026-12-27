@@ -295,6 +295,7 @@ queneau --assume=string-concatenation,utf8:path --diff
 | [`truthy:local:x`](doc/repeated-reads.ja.md) | The local variable `x` is neither `nil` nor `false` at the guard | `x.run if x` → `x&.run` |
 | [`pure:source,non-false:source`](doc/repeated-reads.ja.md) | Repeating `source` has no effects and returns the same value. The result may be `nil` but cannot be `false` | `source && source.run` → `source&.run` |
 | [`pure:[]/1,truthy:[]/1`](doc/repeated-reads.ja.md#引数を含む呼び出しを読み直す場合) | A one-argument lookup has no side effects, returns the same value each time and never returns `nil` or `false` | `x[k].run if x[k]` → `x[k]&.run` |
+| [`unobserved-forward-jumps`](doc/forward-jumps.ja.md) | Extra interrupt checks at forward jumps neither deliver interrupts nor change state, and their count is unobserved | `if c then $x = 1 else $x = 2 end` → `$x = if c then 1 else 2 end` |
 | [`unobserved-repeat:fetch,non-false:fetch`](doc/repeated-reads.ja.md#最初の読み取りで状態が変わる場合) | The first call may change state. After a truthy result the repeat returns the same object with no observable effects or internal interrupt checks | `fetch && fetch.succ` → `fetch&.succ` |
 | [`non-nil:local:x,nil-comparison,boolean-negation`](doc/repeated-reads.ja.md#条件にメソッド呼び出しがある場合) | Local `x` may be `false` but cannot be `nil`. Both tests have their ordinary behavior | `x.to_s if !x.nil?` → `x&.to_s` |
 | `non-false:local:x` | Local `x` cannot be `false` at the read | `x && x.run` → `x&.run` |

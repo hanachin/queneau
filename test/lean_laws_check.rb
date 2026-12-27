@@ -11,6 +11,31 @@ class LeanLawsTest < RepoTest
                                              string:user utf8:path]).freeze
 
   # rubocop:disable Lint/InterpolationCheck
+  def test_unobserved_forward_jumps_require_matching_both_arms_and_every_other_instruction
+    law = ['unobserved-forward-jumps']
+    inputs = [
+      ['if n; x = 1; else; x = 2; end', 'x = if n; 1; else; 2; end'],
+      ['if n; $x = a; else; $x = b; end', '$x = if n; a; else; b; end'],
+      ['if n; a; finish; elsif x; b; finish; else; c; finish; end', 'if n; a; elsif x; b; else; c; end; finish'],
+      ['if n; a; fn(1); else; b; fn(1); end', 'if n; a; else; b; end; fn(1)']
+    ]
+    check_pairs('unobserved_forward_jumps', inputs, law)
+    held(inputs, ['literal-interpolation'])
+    held(inputs.map(&:reverse), law)
+    first, second, third, last = inputs
+    held([[first.first, first.last.sub('1', '3')],
+          [first.first, first.last.sub('if n', 'if user')],
+          [second.first, second.last.sub('$x', '$other')],
+          [second.first, second.last.sub('else; b', 'else; a')],
+          [third.first, third.last.sub('finish', 'other')],
+          [last.first, last.last.sub('fn(1)', 'fn(2)')],
+          [last.first, last.last.sub('a;', 'a; another;')],
+          ['if n; value = 1; else; value = 2; end', 'value = if n; 1; else; 2; end'],
+          ['if n; value = 1; else; value = 2; end; Ractor.make_shareable(-> { value })',
+           'value = if n; 1; else; 2; end; Ractor.make_shareable(-> { value })'],
+          ['"#{x}/#{42}"', '"#{x}/42"']], law)
+  end
+
   def test_literal_interpolation_aligns_arbitrary_numbers_of_parts_and_calls
     inputs = [['"#{x}/#{42}"', '"#{x}/42"'],
               ['"#{-1} #{x} #{0x123} #{x} #{nil}a"', '"-1 #{x} 291 #{x} a"'],

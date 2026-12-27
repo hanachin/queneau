@@ -3,16 +3,17 @@
 # Shared driver for the fixed read and cache fixtures. Capture every
 # branch poll in evaluation order before reading the final outcome.
 module BranchSamples
-  def self.check_modes(ruby, fixture, jumps: false, injections: [0, 1], nested: false)
+  def self.check_modes(ruby, fixture, injections: [0, 1], **)
     injections.product([false, true]).sum do |inject, specialized|
-      rows = collect(ruby, fixture, inject, specialized: specialized, jumps: jumps, nested: nested)
+      rows = collect(ruby, fixture, inject, specialized: specialized, **)
       yield rows, inject
       rows.size
     end
   end
 
-  def self.environment(inject, specialized: false, jumps: false, nested: false)
+  def self.environment(inject, specialized: false, jumps: false, nested: false, handler_jumps: false)
     { 'QUENEAU_TEST_VM' => '1', 'QUENEAU_TEST_BRANCH_INTERRUPT' => inject.to_s,
+      'QUENEAU_TEST_HANDLER_JUMPS' => handler_jumps ? '1' : nil,
       'QUENEAU_TEST_JUMPS' => jumps ? '1' : nil,
       'QUENEAU_TEST_SPECIALIZED' => specialized ? '1' : nil,
       'QUENEAU_TEST_POLL_INPUTS' => '1', 'QUENEAU_TEST_UNWIND' => nested ? 'observe' : nil,

@@ -118,6 +118,27 @@ theorem Pair.signature_eq (h : Pair m args p x y w) : signature x = signature y 
     simp only [validate,Bool.and_eq_true] at ok
     exact same_signature ok.1.1
 
+-- Stack entry and return depend only on the calling convention and
+-- the relation on handler continuations. A proof for the instructions
+-- between those PCs is supplied separately by each simulation.
+structure FrameMap (x y : Body) (w : Plan) : Prop where
+  entry : links w 0 0
+  optional : (entries x).length = (entries y).length ∧
+    ∀ xy ∈ (entries x).zip (entries y), links w xy.1 xy.2
+  closed : Closed (links w) x y
+  signature_eq : signature x = signature y
+
+structure Connections (a b : Image) (maps : Maps) : Prop where
+  pool : a.pool = b.pool
+  size : a.bodies.size = b.bodies.size
+  bodies : ∀ i, FrameMap (atIndex a i) (atIndex b i) (maps i)
+
+theorem Pair.frameMap (h : Pair m args p x y w) : FrameMap x y w :=
+  ⟨h.entry,h.optional,h.closed,h.signature_eq⟩
+
+theorem LinkedImage.connections (h : LinkedImage m args a b maps) : Connections a b maps :=
+  ⟨h.pool,h.size,fun i => (h.bodies i).frameMap⟩
+
 theorem Pair.transit (h : Pair m args p x y w) {i j : Nat} (cor : links w i j)
     {s : State H} {log : History} {allow : Label → Bool}
     (need : ∀ t ∈ w, t.x = i → Need args p rt.vm s log t.part ∧ localOnly allow t.part) :

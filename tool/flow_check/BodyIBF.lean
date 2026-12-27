@@ -37,7 +37,7 @@ def Certified (m : Nat) (args : List String) (a b : Image) (i : Fin a.bodies.siz
     Blocks.check a b i.val (selected m args a.pool x y) ∧
     (x = y ∨ Verified m args a.pool x y (selected m args a.pool x y))
 
-private theorem row {i : Fin a.bodies.size} (ok : (result m args a b i).isSome) :
+theorem row {i : Fin a.bodies.size} (ok : (result m args a b i).isSome) :
     Site.result m args a b i = result m args a b i ∧ Certified m args a b i := by
   unfold Site.result result at *
   simp only [Index.validate_eq] at *
