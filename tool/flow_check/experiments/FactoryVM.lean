@@ -9,6 +9,9 @@ open Flow Flow.Machine Site Site.Exec Site.Exec.Stack Exceptions
 structure World where
   fail : String
   log : List String := []
+  input : Bytes := []
+  heap : Array Bytes := #[]
+  initialized : List Value := []
   deriving DecidableEq
 
 abbrev S := State World
@@ -23,7 +26,7 @@ def initializerFailure := Value.ref 15
 def note (s : S) (what : String) : S := {s with world := {s.world with log := s.world.log ++ [what]}}
 
 def construct (_ : Value) (values : List Value) (s : S) : Prepared World :=
-  let t := note s s!"initialize({values.length})"
+  let t := note {s with world := {s.world with initialized := values}} s!"initialize({values.length})"
   if s.world.fail == "construct" then .failed initializerFailure t else .object instanceValue t
 
 def deliverTo (v : Value) (s : S) := (v,s)
@@ -87,7 +90,7 @@ theorem stack {op : Command} {s t : S} (go : run op s = .ok t) :
   all_goals first
     | contradiction
     | (by_cases h : (s.world.fail == "construct") = true <;>
-       simp only [construct,h,if_true,if_false,build,throwPrepared] at go <;>
+       simp only [construct,h,if_true,build,throwPrepared] at go <;>
        first | contradiction | cases go)
     | (split at go <;> first | contradiction | cases go)
   all_goals
@@ -154,6 +157,20 @@ def registry (args : List String) (a : Image) (i : Nat) : Registry args a host i
     · exact resolve go stack
     · contradiction
 
+theorem keeps (n : Nat) (p : Site.Pool) (l : Label) (s : S) :
+    Local.Keeps n s (applyEffect (primitive p l s)) := by
+  simp only [primitive]
+  split
+  · unfold run
+    split
+    all_goals try dsimp only
+    all_goals first
+      | rfl
+      | trivial
+      | (split <;> rfl)
+      | (simp only [construct] <;> split <;> rfl)
+  · trivial
+
 def laws := ["exception-construction","exception:Problem"]
 
 theorem certified {left right : IBF.Input} {count : Nat}
@@ -175,7 +192,7 @@ def name : Value → Option String
   | _ => none
 
 def sample (a : Image) (i : Nat) (flag : Bool) (mode : String) : Option (List String) := do
-  let initial : S := ⟨[],#[.bool flag],.ref 20,⟨mode,[]⟩⟩
+  let initial : S := ⟨[],#[.bool flag],.ref 20,{fail := mode}⟩
   let ⟨_,[],⟨.done (.raised v s),_⟩⟩ := Stack.run a host 80 (start i 0 initial) | none
   return s.world.log ++ [← name v]
 

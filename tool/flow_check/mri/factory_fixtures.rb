@@ -18,6 +18,7 @@ module FactoryFixtures
   # Log construction and optionally fail inside the initializer.
   class OrdinaryProblem < StandardError
     def initialize(*values)
+      FactoryFixtures.argument = values.first
       FactoryFixtures.record("initialize(#{values.size})")
       raise 'construct' if FactoryFixtures.failure == 'construct'
 
@@ -34,6 +35,7 @@ module FactoryFixtures
 
   class << self
     attr_reader :failure
+    attr_accessor :argument
 
     def record(event)
       @events << event
@@ -56,10 +58,11 @@ module FactoryFixtures
     end
 
     def exercise(flag, mode, klass = OrdinaryProblem)
+      @argument = nil
       @failure = mode
       @events = []
       @klass = klass
-      check(flag)
+      block_given? ? yield : check(flag)
       abort 'expected an exception'
     rescue StandardError => e
       @events + [e.instance_of?(OrdinaryProblem) ? 'Problem' : e.class.name.split('::').last]

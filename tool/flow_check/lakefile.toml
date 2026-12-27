@@ -20,7 +20,7 @@ root = "Live"
 
 [[lean_lib]]
 name = "experiments"
-roots = ["experiments.FactoryVM", "experiments.FrameVM", "experiments.FrameLaw", "experiments.FrameVisits", "experiments.ArrayIndex", "experiments.Observation", "experiments.Contexts", "experiments.Composition", "experiments.CompositionIBF", "experiments.Branches", "experiments.BranchIBF", "experiments.Handlers", "experiments.HandlerIBF", "experiments.Nested", "experiments.NestedIBF", "experiments.HandlerProbe", "experiments.NestedProbe", "experiments.Repeat", "experiments.RepeatIBF"]
+roots = ["experiments.FactoryVM", "experiments.MessageVM", "experiments.FrameVM", "experiments.FrameLaw", "experiments.FrameVisits", "experiments.ArrayIndex", "experiments.Observation", "experiments.Contexts", "experiments.Composition", "experiments.CompositionIBF", "experiments.Branches", "experiments.BranchIBF", "experiments.Handlers", "experiments.HandlerIBF", "experiments.Nested", "experiments.NestedIBF", "experiments.HandlerProbe", "experiments.NestedProbe", "experiments.Repeat", "experiments.RepeatIBF"]
 
 [[lean_exe]]
 name = "array-effects"

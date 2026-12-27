@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative 'test_helper'
+require_relative '../tool/flow_check/mri/message_fixtures'
 require_relative '../tool/flow_check/experiments/site_inventory'
 
 # This experiment uses the development binary and the pinned MRI sources.
@@ -55,6 +56,18 @@ class LeanCompositionTest < RepoTest
     full = check(original, original.sub(OLD, NEW))
     assert_equal 'Composition.binary_sound', full.fetch('conditional')
     assert_equal [78, 68, 7, 9], full.values_at('body', 'start', 'before', 'after')
+  end
+
+  def test_real_corrections_used_for_the_message_protocol
+    project({ 'create.rb' => MessageFixtures::BEFORE }) do
+      inspector = Queneau::Inspector.new(COPS)
+      after = COPS.reduce(MessageFixtures::BEFORE) do |text, cop|
+        batch = inspector.propose('create.rb', text, cop)
+        assert_equal 1, batch.pending
+        batch.text
+      end
+      assert_equal MessageFixtures::AFTER, after
+    end
   end
 
   def test_inventory_distinguishes_local_checks_from_the_single_site_proof

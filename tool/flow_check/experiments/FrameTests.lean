@@ -1,6 +1,10 @@
 import experiments.FrameVisits
 import experiments.FrameLaw
-import experiments.FactoryVM
+import experiments.MessageVM
+
+#print axioms MessageVM.certified
+#print axioms MessageVM.protocol
+#print axioms MessageVM.registry
 
 #print axioms FactoryVM.certified
 #print axioms FactoryVM.registry

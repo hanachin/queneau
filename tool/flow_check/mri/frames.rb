@@ -3,6 +3,7 @@
 require_relative 'branches'
 require_relative 'frame_fixtures'
 require_relative 'factory_fixtures'
+require_relative 'message_fixtures'
 
 # Match the original PCs and all input stacks separately against MRI.
 # The two versions need not have equal instruction counts.
@@ -92,6 +93,15 @@ module LiveFrames
     puts 'recursive entry verified, four untyped argument controls rejected'
   end
 
+  def self.messages(dir)
+    files, rows = MessageFixtures.run(dir)
+    out, err, status = Open3.capture3(DRIVER, '--messages', *files)
+    abort err unless status.success?
+    abort "message mismatch\n#{rows.inspect}\n#{out}" unless rows.size == 24 && rows == JSON.parse(out)
+
+    puts '24 mixed exception messages match MRI including raw bytes, 8 allocation failures checked in Lean'
+  end
+
   def self.factories(dir)
     files, rows, controls = FactoryFixtures.run(dir)
     out, err, status = Open3.capture3(DRIVER, '--factory', *files)
@@ -122,6 +132,7 @@ end
 if $PROGRAM_NAME == __FILE__
   Dir.mktmpdir do |dir|
     LiveFrames.factories(dir)
+    LiveFrames.messages(dir)
     LiveFrames.arguments(dir)
     LiveFrames.verify(ARGV.fetch(0), dir)
     LiveFrames.verify(ARGV.fetch(0), dir, calls: true)
