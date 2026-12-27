@@ -41,10 +41,11 @@ def asString (p : Pool) (vm : Runtime H) (x : Batch H) := run (scalar p vm) conv
 
 -- Frame condition on the expression producing the dynamic operand.
 -- In particular a saved empty literal cannot alter its effects. If it
--- raises, do not assume anything about conversions or allocations.
+-- stops, there is no conversion or allocation. Both sides must stop
+-- with the same result (including invalid) and history.
 def Argument (x y : Batch H) (saved saved' : List Bytes)
     (accept : Strings H → State H → History → Bytes → Prop) : Prop :=
-  (∃ e t log, x = .stop (.raised e t) log ∧ y = .stop (.raised e t) log) ∨
+  (∃ e log, x = .stop e log ∧ y = .stop e log) ∨
   ∃ d t log b, Holds d t log (saved ++ [b]) x ∧ Holds d t log (saved' ++ [b]) y ∧ accept d t log b
 
 def lead (p : Pool) (vm : Runtime H) (l : Label) (v : Array Label) (tail : Option Label)
@@ -111,7 +112,7 @@ theorem leading {l : Label} {v : Array Label} {tail : Option Label} {start : Bat
   obtain ⟨a,_,arg⟩ := yes
   simp only [Rule.old,Rule.new]
   rw [append,append _ (#[l] ++ v),append _ (#[literalPart l] ++ v ++ convert),append _ (#[literalPart l] ++ v)]
-  rcases arg with ⟨e,t,log,h,k⟩ | ⟨d,t,log,b,_,_,ok⟩
+  rcases arg with ⟨e,log,h,k⟩ | ⟨d,t,log,b,_,_,ok⟩
   · rw [h,k,exit,exit,exit,exit]
   · cases tail with
     | none =>
@@ -128,7 +129,7 @@ theorem trailing {l : Label} {v : Array Label} {tail : Option Label} {start : Ba
   change run (scalar p vm) (v ++ #[l,send "+" 1] ++ _) start =
     run (scalar p vm) (under v ++ convert ++ #[literalPart l] ++ _) start
   rw [append,append _ v,append,append _ (under v ++ convert),append _ (under v)]
-  rcases yes with ⟨e,t,log,h,k⟩ | ⟨d,t,log,a,_,_,b,_,_,ok⟩
+  rcases yes with ⟨e,log,h,k⟩ | ⟨d,t,log,a,_,_,b,_,_,ok⟩
   · rw [h,k,exit,exit,exit,exit,exit]
   · cases tail with
     | none =>

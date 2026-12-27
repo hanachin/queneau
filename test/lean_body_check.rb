@@ -131,6 +131,31 @@ class LeanBodyTest < RepoTest
     end
   end
 
+  def test_return_contract_distinguishes_nil_from_false
+    before = <<~RUBY
+      def file?
+        s = lstat!
+        s && s.file?
+      end
+
+      def fail!
+        raise ArgumentError.new
+      end
+    RUBY
+    after = before.sub('s && s.', 's&.').sub('ArgumentError.new', 'ArgumentError')
+    project({ 'call.rb' => before }) do
+      File.write('call.rb', after)
+      git('commit', '-qam', 'conditional access')
+      report = SiteInventory.new(Dir.pwd, 'exception-construction,non-false:lstat!').run.fetch(:files)
+      body = report.fetch('call.rb').fetch(:bodies).fetch(0)
+      item = body.fetch(:entry).fetch(:claims).fetch(0)
+      assert_equal 'returns', item.fetch(:contract)
+      assert_equal 'non-false', item.fetch(:result)
+      assert_equal 'lstat!', item.fetch(:input).fetch(:subject)
+      assert_raises(Queneau::Error) { SiteInventory.new(Dir.pwd, 'exception-construction,non-nil:lstat!').run }
+    end
+  end
+
   def test_branch_destination_handler_and_effect_changes_are_held
     edited = FrameFixtures::AFTER
     controls = [edited.sub('if n.positive?', 'unless n.positive?'),
@@ -165,6 +190,7 @@ class LeanBodyTest < RepoTest
     bodies.zip(%w[@addr addr prefixlen]).each do |row, name|
       assert row.fetch(:branch)
       assert row.fetch(:size_changed)
+      check_inputs(row.fetch(:entry).fetch(:claims), name)
       first, second = row.fetch(:on_each_visit)
       [first, second].each do |visit|
         source = visit.fetch(:numeric_source)
@@ -185,6 +211,19 @@ class LeanBodyTest < RepoTest
       assert_equal first.fetch(:before).first, first.fetch(:after).first
       assert_equal second.fetch(:before).first - 1, second.fetch(:after).first
       assert_equal [NUMBER, NUMBER], row.fetch(:rules)
+    end
+  end
+
+  def check_inputs(claims, name)
+    assert_equal([NUMBER, NUMBER], claims.map { |claim| claim.fetch(:contract) })
+    return unless name == 'prefixlen'
+
+    claims.each do |claim|
+      input = claim.fetch(:input)
+      assert_equal [168, 188], input.fetch(:must_raise)
+      mask, to_i = input.fetch(:assignments)
+      assert_equal({ argument: 0, slot: 4 }, mask.fetch(:source))
+      assert_equal 'to_i', to_i.fetch(:source).fetch(:subject)
     end
   end
 

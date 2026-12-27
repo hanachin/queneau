@@ -1,0 +1,148 @@
+import BodyText
+
+/-! A shared protocol for ordinary, encoding-compatible strings.
+    Each law is about one primitive at a time. Argument evaluation and
+    the instruction sequence for interpolation are derived separately. -/
+namespace Site.Exec.Text
+open Flow Flow.Machine
+
+variable {H : Type} {p : Pool} {vm : Runtime H}
+
+def view (s : State H) (vs : List Value) := {s with stack := vs.reverse ++ s.stack}
+
+def response : Allocation H → Except (Result H) (State H)
+  | .string v t => .ok (put t v)
+  | .raised e t => .error (.raised e t)
+
+def convertTop : Label := ⟨"objtostring",0,[(send "to_s" 0 20).operands.headD (.word 0)]⟩
+
+structure Protocol (d : Strings H) (p : Pool) (vm : Runtime H) : Prop where
+  -- A converted object may have a different identity.
+  convert : ∀ s v a, d.read s.world v = some a → ∃ w,
+    vm.primitive p convertTop (put s v) = .ok (put s w) ∧ d.read s.world w = some a
+  select : ∀ s v w b, d.read s.world w = some b →
+    vm.primitive p (plain "anytostring") (put (put s v) w) = .ok (put s w)
+  plus : ∀ s v w a b, d.read s.world v = some a → d.read s.world w = some b →
+    vm.primitive p (send "+" 1) (put (put s v) w) = response (d.allocate (a ++ b) s)
+  concat : ∀ s vs bs, vs.mapM (d.read s.world) = some bs →
+    vm.primitive p (word "concatstrings" vs.length) (view s vs) = response (d.allocate bs.flatten s)
+
+-- For a second literal the first + allocates a private temporary.
+-- This stronger condition explicitly excludes visible effects and
+-- failures at that allocation. The two-operand theorem has no such need.
+def Temporary (d : Strings H) :=
+  ∀ s v w a b, d.read s.world v = some a → d.read s.world w = some b →
+    ∃ u, d.allocate (a ++ b) s = .string u s ∧ d.read s.world u = some (a ++ b)
+
+-- Only literals whose original and interpolated load are identical.
+-- A template that duplicates a string is a different proof obligation.
+def constant (p : Pool) (l : Label) : Option (Value × Bytes) := do
+  let ⟨"putobject",_,[.word i]⟩ := l | none
+  guard (utf8 p l == some i)
+  let lit ← p[i]?
+  return (← Machine.literal p i, lit.bytes.data.toList)
+
+def Frozen (d : Strings H) (p : Pool) :=
+  ∀ l v a, constant p l = some (v,a) → ∀ world, d.read world v = some a
+
+variable {d : Strings H} {l : Label} {s : State H} {log : History} {v w : Value} {a b : Bytes}
+
+theorem push_literal (found : constant p l = some (v,a)) :
+    literal p l a ∧ literalPart l = l ∧
+      ∀ (vm : Runtime H) (s : State H) (log : History),
+        scalar p vm l (.live s log) = .live (put s v) log := by
+  unfold constant at found
+  split at found
+  · rename_i e i
+    simp [Option.bind_eq_some_iff,guard] at found
+    obtain ⟨read,lit,mem,_,load,rfl,rfl⟩ := found
+    refine ⟨⟨i,lit,read,mem,rfl⟩,rfl,?_⟩
+    intro rt t h
+    simp [scalar,step,advance,load,record,put]
+  · contradiction
+
+theorem prepared (ops : Protocol d p vm) (ok : d.read s.world v = some a) (log : History) :
+    ∃ w, d.read s.world w = some a ∧ asString p vm (.live (put s v) log) =
+      .live (put s w) log := by
+  obtain ⟨z,convert,read⟩ := ops.convert (put s v) v a ok
+  have choose := ops.select s v z _ read
+  have first : scalar p vm convertTop (.live (put (put s v) v) log) =
+      .live (put (put s v) z) log := by
+    have h : advance p vm convertTop (put (put s v) v) = (false,applyEffect (.ok (put (put s v) z))) :=
+      congrArg (fun r => (false,applyEffect r)) convert
+    simp [scalar,step,h,record,applyEffect]
+  have last : scalar p vm (plain "anytostring") (.live (put (put s v) z) log) =
+      .live (put s z) log := by
+    have h : advance p vm (plain "anytostring") (put (put s v) z) = (false,applyEffect (.ok (put s z))) :=
+      congrArg (fun r => (false,applyEffect r)) choose
+    simp [scalar,step,h,record,applyEffect]
+  refine ⟨z,read,?_⟩
+  change scalar p vm (plain "anytostring")
+    (scalar p vm convertTop (.live (put (put s v) v) log)) = _
+  rw [first,last]
+
+private theorem allocate {x : State H} {l : Label} {bs : Bytes}
+    (primitive : vm.primitive p l x = response (d.allocate bs s))
+    (external : advance p vm l x = (false,applyEffect (vm.primitive p l x))) (log : History) :
+    scalar p vm l (.live x log) = output d s log bs := by
+  cases h : d.allocate bs s <;> simp [scalar,step,external,primitive,h,output,response,applyEffect,record]
+
+theorem addition (ops : Protocol d p vm) (left : d.read s.world v = some a)
+    (right : d.read s.world w = some b) (log : History) :
+    Final d p vm s log (send "+" 1) (.live (put (put s v) w) log) [a,b] := by
+  refine ⟨⟨[v,w],by simp [List.mapM_cons,left,right],rfl⟩,?_⟩
+  simpa using allocate (ops.plus s v w a b left right) rfl log
+
+theorem concatenation (ops : Protocol d p vm) {values : List Value} {parts : List Bytes}
+    (look : values.mapM (d.read s.world) = some parts) (log : History) :
+    Final d p vm s log (word "concatstrings" values.length) (.live (view s values) log) parts :=
+  ⟨⟨values,look,rfl⟩,allocate (ops.concat s values parts look) rfl log⟩
+
+def End (p : Pool) : Option Label → Bool
+  | none => true
+  | some w => (constant p w).isSome
+
+def Finish (d : Strings H) : Option Label → Prop
+  | none => True
+  | some _ => Temporary d
+
+theorem completed (ops : Protocol d p vm) (frozen : Frozen d p)
+    {tail : Option Label} (valid : End p tail) (finish : Finish d tail)
+    (left : d.read s.world v = some a) (right : d.read s.world w = some b) (log : History) :
+    let x := Batch.live (put (put s v) w) log
+    let endWith := Final d p vm s log
+    let asText := asString p vm x
+    match tail with
+    | none => endWith (send "+" 1) x [a,b] ∧ endWith (word "concatstrings" 2) asText [a,b]
+    | some q =>
+      let temp := scalar p vm (send "+" 1) x
+      Holds d s log [a ++ b] temp ∧ Holds d s log [a,b] asText ∧
+      ∃ c, literal p q c ∧ endWith (send "+" 1) (scalar p vm q temp) [a ++ b,c] ∧
+        endWith (word "concatstrings" 3) (scalar p vm (literalPart q) asText) [a,b,c] := by
+  obtain ⟨z,look,converted⟩ := prepared (s := put s v) ops right log
+  change d.read s.world z = some b at look
+  have add := addition ops left right log
+  have mapped : [v,z].mapM (d.read s.world) = some [a,b] := by simp [List.mapM_cons,left,look]
+  cases tail with
+  | none =>
+    dsimp only
+    rw [converted]
+    exact ⟨add,concatenation ops mapped log⟩
+  | some q =>
+    obtain ⟨⟨last,c⟩,found⟩ := Option.isSome_iff_exists.mp (show (constant p q).isSome from valid)
+    have tailRead := frozen q last c found s.world
+    obtain ⟨syntaxOk,same,push⟩ := push_literal found
+    obtain ⟨tmp,alloc,bytes⟩ := (show Temporary d from finish) s v w a b left right
+    have h : scalar p vm (send "+" 1) (.live (put (put s v) w) log) =
+        .live (put s tmp) log := by
+      rw [add.2]
+      simp [output,alloc]
+    dsimp only
+    rw [h,converted]
+    refine ⟨⟨[tmp],by simp [List.mapM_cons,bytes],rfl⟩,⟨[v,z],mapped,rfl⟩,c,syntaxOk,?_⟩
+    rw [same,push,push]
+    have all : [v,z,last].mapM (d.read s.world) = some [a,b,c] := by
+      simp [List.mapM_cons,left,look,tailRead]
+    exact ⟨addition ops bytes tailRead log,concatenation ops all log⟩
+
+end Site.Exec.Text

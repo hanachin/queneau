@@ -1,5 +1,5 @@
 import BodyCaptured
-import BodyExceptions
+import BodyRequirements
 import experiments.CompositionIBF
 import experiments.Observation
 import Lean.Data.Json
@@ -118,6 +118,50 @@ private def integerEntry (m : Nat) (args : List String) (a b : Image) (i : Nat) 
   return Json.mkObj [("theorem",.str "Site.Exec.Stack.Formals.binary"),
     ("slots",toJson ns),("arguments",toJson (ns.map (Exec.Stack.Local.ordinal (Exec.signature body))))]
 
+namespace ContractsReport
+open Exec.Stack
+
+private def provider (a : Image) (i : Nat) : Binding.Provider → Json
+  | .argument n k => Json.mkObj [("slot",toJson n),("argument",toJson k)]
+  | .operation l => Json.mkObj [("operation",.str l.opcode),
+    ("subject",toJson (producer a.pool (Exec.atIndex a i) l))]
+
+private def value (a : Image) (i : Nat) : Context.Input → Json
+  | .operation op => provider a i (.operation op)
+  | .slot n (.argument k) => provider a i (.argument n k)
+  | .slot n (.stored filtered sources stops) =>
+    let fromValues := sources.map fun (pc,src) =>
+      Json.mkObj [("pc",toJson pc),("source",provider a i src)]
+    Json.mkObj [("slot",toJson n),("when_truthy",toJson filtered),
+      ("assignments",toJson fromValues),("must_raise",toJson (stops.map Op.pc))]
+
+private def required (a : Image) (i : Nat) :
+    Exceptions.Location ⊕ Context.TextInput ⊕ Context.NumberInput ⊕ Option Contracts.Need →
+    List (String × Json)
+  | .inl loc => [("contract",.str "exception-construction"),("class",.str loc.name),
+    ("lookup_pc",toJson loc.pc),("argc",toJson loc.argc)]
+  | .inr (.inl s) => [("contract",.str "string-concatenation"),("input",value a i s.value),
+    ("temporary",.bool s.tail.isSome)]
+  | .inr (.inr (.inl n)) =>
+    [("contract",.str "numeric-predicates"),("input",value a i n.value),
+      ("reversed",.bool n.reversed),("comparison",.str n.test.op)]
+  | .inr (.inr (.inr none)) => [("contract",.str "string-conversion")]
+  | .inr (.inr (.inr (some c))) =>
+    let result := match c.result with
+      | .nonNil => "non-nil"
+      | .nonFalse => "non-false"
+      | .truthy => "truthy"
+    [("contract",.str "returns"),("result",.str result),("input",provider a i (.operation c.label))]
+
+def summary (args : List String) (a : Image) (maps : Exec.Maps) (root : Nat) : Json := Id.run do
+  let some items := Context.values.analyze args a maps root | return .null
+  let claims := items.map fun c => Json.mkObj
+    ([("body",toJson c.index),("pc",toJson c.pc)] ++ required a c.index c.demand)
+  return Json.mkObj [("theorem",.str "Site.Exec.Stack.Context.Scheme.binary"),
+    ("scope",toJson (Scope.scope a root)), ("claims",toJson claims)]
+
+end ContractsReport
+
 private def describe (m : Nat) (args : List String) (a b : Image) : Option Json := do
   guard (Exec.check m args a b)
   let mut bodies := #[]
@@ -132,8 +176,10 @@ private def describe (m : Nat) (args : List String) (a b : Image) : Option Json 
     let nested := cert.hints.countP fun
       | .edit e => e.rule.old.any (·.opcode == "checked-value")
       | _ => false
-    let exceptions := rules.contains 64 && Exec.Stack.Exceptions.check args a (Exec.plans m args a b) i
+    let maps := Exec.plans m args a b
+    let exceptions := rules.contains 64 && Exec.Stack.Exceptions.check args a maps i
     bodies := bodies.push <| Json.mkObj [
+      ("entry",ContractsReport.summary args a maps i),
       ("exception_entry",if exceptions then .str "Site.Exec.Stack.Exceptions.binary" else .null),
       ("index",toJson i), ("label",toJson (label a.pool x)), ("rules",toJson rules),
       ("nested",toJson nested), ("word_pairs",toJson plan.length),

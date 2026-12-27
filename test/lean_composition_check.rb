@@ -75,6 +75,17 @@ class LeanCompositionTest < RepoTest
       bodies.each do |body|
         assert_equal %w[string-concatenation exception-construction], body.fetch(:rules)
         assert_equal 1, body.fetch(:nested)
+        entry = body.fetch(:entry)
+        assert_equal 'Site.Exec.Stack.Context.Scheme.binary', entry.fetch(:theorem)
+        assert_equal [body.fetch(:index)], entry.fetch(:scope)
+        text, exception = entry.fetch(:claims)
+        assert_equal 'string-concatenation', text.fetch(:contract)
+        assert_equal({ argument: 0, slot: 0 }, text.fetch(:input))
+        refute text.fetch(:temporary)
+        assert_equal 'exception-construction', exception.fetch(:contract)
+        assert_equal 'ArgumentError', exception.fetch(:class)
+        assert_operator exception.fetch(:lookup_pc), :<, text.fetch(:pc)
+        assert_operator text.fetch(:pc), :<, exception.fetch(:pc)
       end
       assert_raises(Queneau::Error) { SiteInventory.new(Dir.pwd, 'exception-construction').run }
     end

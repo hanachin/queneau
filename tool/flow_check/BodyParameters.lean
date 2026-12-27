@@ -23,23 +23,26 @@ def values (l : Label) (s : State H) : List Value :=
   | .call _ _ argc _ :: _ => (s.stack.take argc).reverse
   | _ => []
 
+def Has (value : Value → Prop) (s : State H) (n : Nat) :=
+  ∃ v, s.locals[n]? = some v ∧ value v
+
 -- Only actual invocations supply an argument. The caller never supplies
 -- a fact about the slot after running a callee or executing a handler.
 def Passed (a : Image) (host : Host H) (initial : Process H) (i arg : Nat)
-    (domain : Nat → Prop) :=
+    (value : Value → Prop) :=
   ∀ j pc s op q, At a host initial j pc s →
     fetch (atIndex a j) pc = some op → ¬host.router.allow a.pool j op.label →
     prepare host.router a.pool (signatures a) j op.label s = some q → q.target = i →
-    ∃ v, (values op.label s)[arg]? = some v ∧ IsNumber domain v
+    ∃ v, (values op.label s)[arg]? = some v ∧ value v
 
-structure Supplied (a : Image) (host : Host H) (initial : Process H) (i n arg : Nat)
-    (domain : Nat → Prop) : Prop where
+structure Received (a : Image) (host : Host H) (initial : Process H) (i n arg : Nat)
+    (value : Value → Prop) : Prop where
   privacy : Private a host i n
-  initialSlot : ∀ pc s, initial = start i pc s → Slot domain s n
-  passed : Passed a host initial i arg domain
+  initialSlot : ∀ pc s, initial = start i pc s → Has value s n
+  passed : Passed a host initial i arg value
 
 variable {a : Image} {host : Host H} {initial : Process H}
-  {i n arg j : Nat} {s : State H} {domain : Nat → Prop}
+  {i n arg j : Nat} {s : State H} {value : Value → Prop}
 
 theorem no_handler (cert : directOnly a i) {h : Handler} (present : h ∈ rows (atIndex a j))
     (positive : h.child ≠ 0) : h.child-1 ≠ i := by
@@ -70,20 +73,20 @@ theorem supplied_args {l : Label} {q : Request H}
     · contradiction
   · contradiction
 
-private def Held (domain : Nat → Prop) (i n j : Nat) (s : State H) :=
-  j = i → Slot domain s n
+private def Held (value : Value → Prop) (i n j : Nat) (s : State H) :=
+  j = i → Has value s n
 
-private theorem carry {t : State H} (old : Held domain i n j s)
-    (same : j = i → t.locals[n]? = s.locals[n]?) : Held domain i n j t := by
+private theorem carry {t : State H} (old : Held value i n j s)
+    (same : j = i → t.locals[n]? = s.locals[n]?) : Held value i n j t := by
   intro eq
   obtain ⟨v,read,ok⟩ := old eq
   exact ⟨v,(same eq).trans read,ok⟩
 
 theorem slot {pc : Nat} (cert : parameter a i n = some arg)
-    (init : Started a initial) (given : Supplied a host initial i n arg domain)
-    (seen : At a host initial i pc s) : Slot domain s n := by
+    (init : Started a initial) (given : Received a host initial i n arg value)
+    (seen : At a host initial i pc s) : Has value s n := by
   simp [parameter,guard,Option.bind_eq_some_iff] at cert
-  suffices proof : Frames.Stable a host initial (Held domain i n) from
+  suffices proof : Frames.Stable a host initial (Held value i n) from
     Frames.invariant init proof seen rfl
   constructor
   · rintro j x t h rfl
@@ -121,5 +124,10 @@ theorem slot {pc : Nat} (cert : parameter a i n = some arg)
       rw [eq] at bound
       exact ⟨v,(method_slot cert.1 bound).trans source,known⟩
     · exact fun _ _ => carry held (fun _ => congrArg (·[n]?) same)
+
+-- The numeric consumer also admits small integers without any heap
+-- contract. Other consumers can use arbitrary predicates on values.
+abbrev Supplied (a : Image) (host : Host H) (initial : Process H) (i n arg : Nat)
+    (domain : Nat → Prop) := Received a host initial i n arg (IsNumber domain)
 
 end Site.Exec.Stack.Local

@@ -93,9 +93,6 @@ theorem no_resume {x : Nat} (cert : sealedAt b allow pc marks cut)
     simp at no
     simp [here,no] at fact
 
-def Has (value : Value → Prop) (s : State H) (n : Nat) :=
-  ∃ v, s.locals[n]? = some v ∧ value v
-
 -- Evidence at a cut may depend on the chosen edge.
 def Boundary (a : Image) (host : Host H) (initial : Process H) (i n : Nat)
     (value : Value → Prop) (marks : Region) (op : Op) :=
@@ -178,11 +175,13 @@ theorem region_slot {value : Value → Prop} (init : Started a initial) (seen : 
   · exact known op (List.mem_filter.mpr ⟨mem,Bool.and_eq_true_iff.mpr ⟨flow,by assumption⟩⟩)
   · simpa using (by assumption : ¬(!unwritten n op.label) = true)
 
+variable {value : Value → Prop}
+
 theorem path_slot (cert : pathParameter a i n pc (host.router.allow a.pool i) = some arg)
-    (init : Started a initial) (given : Supplied a host initial i n arg domain)
-    (seen : At a host initial i pc s) : Slot domain s n := by
+    (init : Started a initial) (given : Received a host initial i n arg value)
+    (seen : At a host initial i pc s) : Has value s n := by
   simp [pathParameter,guard,Option.bind_eq_some_iff] at cert
-  apply region_slot (value := IsNumber domain) init seen cert.2.1 cert.2.2.1 given.privacy
+  apply region_slot (value := value) init seen cert.2.1 cert.2.2.1 given.privacy
   · constructor
     · exact fun x t start _ _ => given.initialSlot x t start
     · intro j x t op q dest atX load route made eq _ _
@@ -192,13 +191,18 @@ theorem path_slot (cert : pathParameter a i n pc (host.router.allow a.pool i) = 
       exact ⟨v,(method_slot cert.1 bound).trans source,typed⟩
   · simp [cert.2.2.2]
 
-theorem choice_slot (cert : choice a i n pc (host.router.allow a.pool i) = some arg)
-    (init : Started a initial) (given : Supplied a host initial i n arg domain)
-    (seen : At a host initial i pc s) : Slot domain s n := by
+theorem choose_value (cert : choice a i n pc (host.router.allow a.pool i) = some arg)
+    (init : Started a initial) (given : Received a host initial i n arg value)
+    (seen : At a host initial i pc s) : Has value s n := by
   cases h : parameter a i n with
   | some k =>
     simp [choice,h] at cert
     exact slot (cert ▸ h) init given seen
   | none => exact path_slot (by simpa [choice,h] using cert) init given seen
+
+theorem choice_slot (cert : choice a i n pc (host.router.allow a.pool i) = some arg)
+    (init : Started a initial) (given : Supplied a host initial i n arg domain)
+    (seen : At a host initial i pc s) : Slot domain s n :=
+  choose_value cert init given seen
 
 end Site.Exec.Stack.Local

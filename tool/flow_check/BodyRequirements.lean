@@ -1,0 +1,160 @@
+import BodyBindings
+import BodyExceptions
+import BodyStringSources
+import BodyArithmetic
+
+/-! Instantiate the entry checker with separately proved analyses.
+    One body may contain all of them, including nested expressions. -/
+namespace Site.Exec.Stack.Context
+open Flow Flow.Machine Origin
+
+def exceptions : Scheme Exceptions.Location where
+  inspect args a _ i pc
+    | .law _ (.exception load argc) _ _ =>
+      Exceptions.identify args a.pool (atIndex a i) (fun _ => true) pc load argc
+    | _ => none
+  requires args a host _ i _ := Nonempty (Exceptions.Registry args a host i)
+  sound := by
+    intro H args a root i pc part r host s t x ok init seen calls req log
+    split at ok
+    · obtain ⟨registry⟩ := req
+      rw [← calls i] at ok
+      exact Exceptions.established init seen registry ok log
+    · contradiction
+
+inductive Input where
+  | slot (n : Nat) (source : Binding.Requirement)
+  | operation (op : Label)
+  deriving DecidableEq
+
+def Input.Holds {H : Type} (a : Image) (host : Host H) (s : State H) (i : Nat)
+    (property : Value → Prop) : Input → Prop
+  | .slot n r => Binding.Holds a host s i n property r
+  | .operation l => Binding.Output a.pool (host.vm i) property l
+
+def textInput (a : Image) (root i pc : Nat) : Strings.Source → Option Input
+  | .slot n => (Binding.inspect a root i n pc false).map (Input.slot n)
+  | .operation op => some (.operation op)
+
+structure TextInput where
+  value : Input
+  tail : Option Label
+  deriving DecidableEq
+
+def textHolds {H : Type} (a : Image) (host : Host H) (s : State H) (i : Nat)
+    (d : Text.Strings H) : Input → Prop
+  | .slot n r => Binding.Holds a host s i n (Strings.Ordinary d) r
+  | .operation op => Operands.Produces a.pool (host.vm i) op (Strings.Readable d)
+
+def strings : Scheme TextInput where
+  inspect _ a root i pc
+    | .law _ (.leading l xs w) _ _ => do
+      let src ← Strings.inspect a.pool l xs w
+      return ⟨← textInput a root i pc src,w⟩
+    | _ => none
+  requires _ a host s i r :=
+    ∃ d, Strings.Standard d a.pool (host.vm i) ∧ Text.Finish d r.tail ∧ textHolds a host s i d r.value
+  sound := by
+    intro H args a root i pc part r host s t x ok init seen calls req log
+    split at ok
+    · simp [Option.bind_eq_some_iff] at ok
+      obtain ⟨src,valid,v,supplied,rfl⟩ := ok
+      obtain ⟨d,ops,finish,typed⟩ := req
+      apply Strings.established ops finish valid _ log
+      cases src with
+      | slot n =>
+        obtain ⟨r,found,rfl⟩ := Option.map_eq_some_iff.mp supplied
+        exact Binding.resolved found init seen calls typed
+      | operation l =>
+        cases supplied
+        exact typed
+    · contradiction
+
+structure NumberInput where
+  value : Input
+  reversed : Bool
+  test : Test
+  deriving DecidableEq
+
+def numeric (a : Image) (root i pc : Nat) : Source.Requirement → Option NumberInput
+  | .number x ⟨"getlocal_WC_0",_,[.word (n+3)]⟩ t => do
+    return ⟨.slot n (← Binding.inspect a root i n x true),false,t⟩
+  | .number _ l t =>
+    if Binding.external l then some ⟨.operation l,false,t⟩ else none
+  | .reversed n t => do
+    return ⟨.slot n (← Binding.inspect a root i n pc true),true,t⟩
+  | _ => none
+
+def numberHolds {H : Type} (a : Image) (host : Host H) (s : State H) (i : Nat) (r : NumberInput) :=
+  ∃ domain, Source.Standard a.pool (host.vm i) domain r.reversed r.test ∧
+    r.value.Holds a host s i (Source.IsNumber domain)
+
+private theorem operation {a : Image} {H : Type} {host : Host H} {i : Nat}
+    {domain : Nat → Prop} {l : Label} (external : Binding.external l)
+    (gives : Binding.Output a.pool (host.vm i) (Source.IsNumber domain) l)
+    (initial : Process H) (pc : Nat) : Source.Read a host initial i pc domain l := by
+  unfold Source.Read
+  split
+  · simp [Binding.external] at external
+  · trivial
+  · trivial
+  · exact fun s _ _ => gives s
+
+def numbers : Scheme NumberInput where
+  inspect _ a root i pc part :=
+    numeric a root i pc (Source.infer (atIndex a i) (fun _ => true) pc part)
+  requires _ a host s i := numberHolds a host s i
+  sound := by
+    intro H args a root i pc part r host s t x ok init seen calls req log
+    obtain ⟨domain,ops,typed⟩ := req
+    apply Source.infer_sound (domain := domain) init seen _ log
+    rw [calls i]
+    unfold numeric at ok
+    split at ok
+    · rename_i y _ n test src
+      rw [src]
+      simp [Option.bind_eq_some_iff] at ok
+      obtain ⟨_,cert,rfl⟩ := ok
+      exact ⟨fun _ visit => Binding.resolved cert init visit calls typed,ops⟩
+    · split at ok
+      · cases ok
+        rename_i _ _ _ _ src external
+        rw [src]
+        exact ⟨operation external typed _ _,ops⟩
+      · contradiction
+    · rename_i n test src
+      rw [src]
+      simp [Option.bind_eq_some_iff] at ok
+      obtain ⟨_,cert,rfl⟩ := ok
+      exact ⟨fun _ visit => Binding.resolved cert init visit calls typed,ops⟩
+    · contradiction
+
+def Contract {H : Type} (a : Image) (host : Host H) (i : Nat) :
+    Option Contracts.Need → Prop
+  | some c =>
+    Facts.Allocations a.pool (host.vm i) ∧
+    Binding.Output a.pool (host.vm i) c.result.info.ok c.label
+  | none => ∃ exact, StringConversion.Identity a.pool (host.vm i) exact
+
+def guards : Scheme (Option Contracts.Need) where
+  inspect args a _ _ _
+    | .guard _ g h _ _ => (Guard.proveGraphs args a.pool g h).map (·.need)
+    | _ => none
+  requires _ a host _ i r := Contract a host i r
+  sound := by
+    intro H args a root i pc part r host s t x ok _ _ _ req log
+    split at ok
+    · obtain ⟨q,cert,rfl⟩ := Option.map_eq_some_iff.mp ok
+      simp only [Need,Region.pre,cert]
+      cases h : q.need with
+      | none =>
+        rw [h] at req
+        exact req
+      | some c =>
+        rw [h] at req
+        exact ⟨req.1,fun u v _ normal => req.2 u 0 v normal⟩
+    · contradiction
+
+def values := exceptions.orElse (strings.orElse (numbers.orElse guards))
+
+end Site.Exec.Stack.Context

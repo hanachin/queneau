@@ -1,5 +1,5 @@
 import BodyRoutes
-import BodyExceptions
+import BodyRequirements
 import YieldGuards
 import ReturnLaw
 import StringConversion
@@ -89,6 +89,14 @@ import Flow
 #print axioms Site.Exec.Stack.Local.from_assignment
 #print axioms Site.Exec.Stack.Local.path_slot
 #print axioms Site.Exec.Stack.Local.choice_slot
+#print axioms Site.Exec.Stack.Local.choose_value
+#print axioms Site.Exec.Stack.Binding.resolved
+#print axioms Site.Exec.Stack.Operands.evaluated
+#print axioms Site.Exec.Stack.Operands.result
+#print axioms Site.Exec.Text.completed
+#print axioms Site.Exec.Stack.Strings.established
+#print axioms Site.Exec.Stack.Context.Scheme.binary
+#print axioms Site.Exec.Stack.Context.values
 #print axioms Site.Exec.Stack.Local.binary
 #print axioms Site.Exec.Stack.Scope.within
 #print axioms Site.Exec.Stack.Scope.focus

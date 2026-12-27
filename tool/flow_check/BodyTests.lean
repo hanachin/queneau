@@ -1,5 +1,5 @@
 import BodyRoutes
-import BodyExceptions
+import BodyRequirements
 
 /-! Word-PC and execution controls. Mutate the target *after* the search.
     No malformed example is passed to MRI. -/
@@ -297,5 +297,26 @@ private def lookupClass (body : Body) (allow := fun _ : Label => true) :=
 #guard (Stack.Operands.height [load, send "to_s" 0]).isNone
 #guard (Stack.Operands.height [plain "swap",load,load]).isNone
 #guard (Stack.Operands.height [plain "dup"]).isNone
+
+-- Every claim of every handler is required. A partial analysis cannot
+-- certify an entry. Test the actual compositional checker here.
+private def checks : Image := ⟨pool,#[makeBody]⟩
+private def builds : Plan := [⟨8,8,.law 0 (.exception makeArgs 1) 14 14⟩]
+private def analyze (plan : Plan) :=
+  Stack.Context.values.analyze ["exception:n"] checks (fun _ => plan) 0
+#guard (analyze builds).any (·.length == 1)
+#guard (analyze []).isNone
+#guard (analyze (builds ++ [⟨2,2,.law 2 (.leading load #[] none) 6 6⟩])).isNone
+#guard (analyze ([⟨0,0,.same⟩] ++ builds ++ [⟨15,15,.endPC⟩])).any (·.length == 1)
+
+private def textPool := pool.push blank
+private def text := word "putobject" pool.size
+private def stringInput := Stack.Strings.inspect textPool text
+#guard stringInput #[load] none == some (.slot 0)
+#guard stringInput #[load,send "to_s" 0] (some text) == some (.operation (send "to_s" 0))
+#guard (stringInput #[load,send "+" 1] none).isNone -- cannot take the previous string
+#guard (stringInput #[load,load] none).isNone
+#guard (stringInput #[load] (some (word "putobject" 0))).isNone -- not a string
+#guard (Stack.Strings.inspect textPool (word "dupstring" pool.size) #[load] none).isNone
 
 end BodyTests
