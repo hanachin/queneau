@@ -36,28 +36,45 @@ private def scan (a b : Body) (q : Read) :
 termination_by budget _ _ _ _ => budget
 decreasing_by all_goals omega
 
-private def keys (a : Body) (i : Nat) (op : Label) : List Source :=
+private def item (a : Body) (i : Nat) (op : Label) : Option Item :=
   match op with
+  | ⟨"putnil",_,[]⟩ => some .nil
+  | ⟨"putobject_INT2FIX_0_",_,[]⟩ => some .zero
+  | ⟨"putobject_INT2FIX_1_",_,[]⟩ => some .one
+  | ⟨"putobject",_,[.word n]⟩ => some (.literal n)
   | ⟨"putself",_,[]⟩ =>
     match a.code[i+1]? with
-    | some send => [.getter send.label,.receiver]
-    | none => [.receiver]
-  | ⟨"getlocal_WC_0",_,[.word (n+3)]⟩ => [.slot n]
+    | some send => if send.label.opcode == "send" then some (.getter send.label) else some .receiver
+    | none => some .receiver
+  | ⟨"getlocal_WC_0",_,[.word (n+3)]⟩ => some (.slot n)
   | l => if ["getinstancevariable","getclassvariable","getglobal","opt_getconstant_path"].contains l.opcode
-         then [.field {l with event := 0}] else []
+         then some (.field {l with event := 0}) else none
 
-def offer (d : Policy) (a b : Body) : Suggest := fun x i y j => do
-  [false,true].findSome? fun left => do
-    let op := if left then x.label else y.label
-    let sources := if left then keys a i op else keys b j op
-    sources.findSome? fun key => do
-      let q : Read := ⟨key,left,op.event⟩
-      let ix := i + (q.before true).length
-      let iy := j + (q.before false).length
-      guard (twin (← a.code[ix]?).label (← b.code[iy]?).label)
-      guard (key.legal d.args d.pool a b)
-      let (tree,_) ← scan a b q 512 ix iy 0 false
-      guard (aligned q tree && !(tree.polls true).isEmpty)
-      return (⟨x.pc,y.pc,.hoist ⟨q,tree⟩⟩,tree.exits q)
+-- Prefixes compete with ordinary alignment. Try each possible
+-- boundary with at most 16 independent words saved at a time.
+private def attempt (d : Policy) (a b : Body) (x : Op) (i : Nat) (y : Op) (j : Nat)
+    (left : Bool) : Option (Point × Relation) := do
+  let early := if left then a else b
+  let mut atPC := if left then i else j
+  let event := (if left then x else y).label.event
+  let mut rev := []
+  for _ in [:16] do
+    let op ← early.code[atPC]?
+    let word ← item early atPC op.label
+    let needed ← word.required d.pool early
+    guard (needed.all d.args.contains)
+    rev := word :: rev
+    atPC := atPC + (word.code op.label.event).length
+    let ix := if left then atPC else i
+    let iy := if left then j else atPC
+    unless twin (← a.code[ix]?).label (← b.code[iy]?).label do continue
+    let q : Read := ⟨⟨rev.reverse⟩,left,event⟩
+    let some (tree,_) := scan a b q 512 ix iy 0 false | continue
+    guard (aligned q tree && !(tree.polls true).isEmpty)
+    return (⟨x.pc,y.pc,.hoist ⟨q,tree⟩⟩,tree.exits q)
+  none
+
+def offer (d : Policy) (a b : Body) : Suggest := fun x i y j =>
+  (attempt d a b x i y j false).orElse fun _ => attempt d a b x i y j true
 
 end Site.Exec.Hoist

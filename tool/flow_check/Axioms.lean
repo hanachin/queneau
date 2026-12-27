@@ -192,6 +192,9 @@ import Flow
 #print axioms Site.Exec.Decision.underflow
 #print axioms Site.Exec.Decision.empty_head
 #print axioms Site.Exec.Stack.FrameShape.available
+#print axioms Site.Exec.Stack.Context.Suspended.available
+#print axioms Site.Exec.Hoist.Source.initialized
+#print axioms Site.Exec.Hoist.Item.Has.read
 #print axioms Site.Exec.Hoist.Source.Has.read
 #print axioms Site.Exec.Hoist.framed
 #print axioms Site.Exec.Hoist.choose

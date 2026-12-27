@@ -70,7 +70,7 @@ def Handled (d : Policy) (a b : Body) (ma mb da db : List Nat) (r : Links) (t : 
   (∃ c i j, t.part = .decision c i j ∧ localOnly visible t.part ∧
      Decision.check d.args d.pool a b ma mb da db r t.x t.y i j c) ∨
   (∃ q, t.part = .hoist q ∧ localOnly visible t.part ∧
-     Hoist.check d.args d.pool a b ma mb da db r t.x t.y q) ∨
+     Hoist.check d.args d.pool a b ma mb r t.x t.y q) ∨
   Decision.Joint.parallel a b ma mb r t.x t.y
 
 def Advances (a : Body) (mask owed : List Nat) (x : Nat) (next : Nat → Bool) : Prop :=

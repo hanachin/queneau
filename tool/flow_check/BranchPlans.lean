@@ -38,7 +38,8 @@ def pathMarks (left : Bool) (t : Point) : List Nat :=
 
 def pathPolls (left : Bool) (t : Point) : List Nat :=
   match t.part with
-  | .hoist q => q.tree.polls left
+  -- A suspended read never introduces or removes a conditional poll.
+  -- Delivery is paired with the other side, including exceptional exit.
   | .decision d .. => d.takenPolls left
   | _ => []
 
@@ -131,7 +132,7 @@ def row (d : Policy) (a b : Body) (ma mb da db : List Nat) (r : Links) (t : Poin
     | .decision c i j => localOnly visible t.part &&
         Decision.check d.args d.pool a b ma mb da db r t.x t.y i j c
     | .hoist q => localOnly visible t.part &&
-        Hoist.check d.args d.pool a b ma mb da db r t.x t.y q
+        Hoist.check d.args d.pool a b ma mb r t.x t.y q
     | _ => false
   else ordinary d a b ma mb r t ||
     ((match t.part with | .same => true | _ => false) && Decision.Joint.parallel a b ma mb r t.x t.y) ||

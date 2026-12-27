@@ -143,9 +143,8 @@ private def obligation (args : List String) (a : Image) (i : Nat) (x y : Body) (
         | .literal src _ => some src.condition
       pure (u,v,q.mode,subject,needed.eraseDups)
     | .hoist c => do
-      let name ← c.read.key.name p x
       let needed ← c.read.key.required p x
-      pure (c.tree.x,c.tree.y,0,some name,Exec.Elision.name :: needed)
+      pure (c.tree.x,c.tree.y,0,some "stable-read",Exec.Elision.name :: needed)
     | .decision d i j =>
       pure (i,j,d.mode,some "conditional-paths",decisionTerms d)
     | .read c _ _ u v => do
@@ -409,14 +408,25 @@ private def conditionalClaim (d : Exec.Decision.Cut) (source : Json) : List (Str
              ("test",toJson z.kind.name),("theorem",.str "Site.Exec.Decision.Joint.take")]),
        ("before",toJson (path.left.map (·.pc))),("after",toJson (path.right.map (·.pc)))]))]
 
-private def hoistClaim (a : Image) (i : Nat) (q : Exec.Hoist.Cut) (source : Json) :=
-  let name := q.read.key.name a.pool (Exec.atIndex a i)
+private def suspendedInput (a : Image) (i : Nat) : Context.Suspended → Json
+  | .known n f => variableInput a i n f
+  | .present n => Json.mkObj [
+      ("slot",toJson n),("property",.str "present"),("theorem",.str "Site.Exec.Stack.FrameShape.available")]
+
+private def hoistClaim (a : Image) (i : Nat) (q : Exec.Hoist.Cut) (rs : List Context.Suspended) :=
+  let sources := rs.map (suspendedInput a i)
+  let source := match sources with
+    | [] => Json.null
+    | [s] => s
+    | _ => toJson sources
   let needs := (q.read.key.required a.pool (Exec.atIndex a i)).getD []
-  [("contract",.str "stable-read"), ("input",source), ("read",toJson name),
+  [("contract",.str "stable-read"), ("input",source), ("saved_values",toJson q.read.key.items.length),
+    ("operands",toJson ((q.read.key.code 0).map (·.opcode))),
     ("requires",toJson (Exec.Elision.name :: needs)),
     ("early",.str (if q.read.earlyLeft then "before" else "after")),
     ("tests",toJson ((q.tree.polls true).zip (q.tree.polls false))),
-    ("exits",toJson (q.tree.exits q.read)), ("theorem",.str "Site.Exec.Hoist.sound")]
+    ("poll_delivery",.str "paired"), ("exits",toJson (q.tree.exits q.read)),
+    ("theorem",.str "Site.Exec.Hoist.sound")]
 
 private def earlier (args : List String) (a : Image) (i : Nat) : PreviousDemand → List (String × Json)
   | .inl c =>
@@ -424,10 +434,7 @@ private def earlier (args : List String) (a : Image) (i : Nat) : PreviousDemand 
      ("postcondition",toJson (skipClause c)),
      ("left",toJson (c.left.map Predicate.Jump.name)),("right",toJson (c.right.map Predicate.Jump.name))]
   | .inr (.inr other) => previous a i other
-  | .inr (.inl (.hoist c)) => hoistClaim a i c Json.null
-  | .inr (.inl (.hoistFrame c n)) => hoistClaim a i c <| Json.mkObj [
-      ("slot",toJson n),("property",.str "present"),("theorem",.str "Site.Exec.Stack.FrameShape.available")]
-  | .inr (.inl (.hoistSlot c n f)) => hoistClaim a i c (variableInput a i n f)
+  | .inr (.inl (.hoist c rs)) => hoistClaim a i c rs
   | .inr (.inl (.decision d)) => conditionalClaim d Json.null
   | .inr (.inl (.decisionSlot d _ n f)) => conditionalClaim d (variableInput a i n f)
   | .inr (.inl (.again (.literal src _))) =>

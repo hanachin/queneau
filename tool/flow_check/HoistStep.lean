@@ -1,4 +1,5 @@
 import HoistCheck
+import HoistValues
 import BodyHidden
 
 /-! A common step over distinct suspended operands. Core instructions
@@ -7,24 +8,8 @@ import BodyHidden
 namespace Site.Exec.Hoist
 open Flow Flow.Machine Stack
 
-variable {H : Type} {p : Pool} {vm : Runtime H} {source : Source} {w : Value}
+variable {H : Type} {p : Pool} {vm : Runtime H} {source : Source} {w : List Value}
   {s t : State H} {l r : Label} {k n m : Nat} {log : History}
-
-theorem Source.Has.stack (ok : source.Has p vm s w) (xs : List Value) :
-    source.Has p vm {s with stack := xs} w := by
-  cases source <;> exact ok
-
-theorem Source.Has.read (ok : source.Has p vm s w) (e : Nat) (log : History) :
-    along p vm (source.code e) (.live s log) = .live (put s w) log := by
-  cases source with
-  | receiver =>
-    change w = s.self at ok
-    subst w
-    rfl
-  | slot j =>
-    change s.locals[j]? = some w at ok
-    simp [Source.code,along,scalar,step,Machine.advance,localSlot,word,record,put,ok,show ¬ j+3 < 3 by omega]
-  | getter | field => exact ok e s.stack log
 
 private theorem slot_kept {idx : Nat} (start : source.Has p vm s w)
     (go : localSlot true idx s = Action.take k t) : source.Has p vm t w := by
@@ -51,7 +36,7 @@ private theorem primitive (same : source.Preserved p vm l)
   | ok u =>
     rw [h] at go
     cases go
-    exact same external s _ w h start
+    exact Values.map start (same external s _ h)
 
 set_option maxHeartbeats 1300000 in
 private theorem kept (same : source.Preserved p vm l)
@@ -73,7 +58,7 @@ private theorem kept (same : source.Preserved p vm l)
 
 -- A shared instruction does not gain access to the saved operand
 -- even on a path that raises and never reaches the corresponding read.
-def Framed (p : Pool) (vm : Runtime H) (source : Source) (w : Value) (s : State H)
+def Framed (p : Pool) (vm : Runtime H) (source : Source) (w : List Value) (s : State H)
     (log : History) (l : Label) (k : Nat) :=
   (∀ tail, scalar p vm l (.live (Hidden.save s tail) log) =
     Hidden.extend tail (scalar p vm l (.live s log))) ∧

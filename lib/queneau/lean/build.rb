@@ -50,6 +50,7 @@ module Queneau
                   BranchPaths.lean BranchReturn.lean
                   BranchFork.lean BranchChoice.lean
                   DecisionStep.lean DecisionWalk.lean
+                  HoistValues.lean HoistInputs.lean
                   OperandContracts.lean HoistModel.lean HoistContract.lean HoistCheck.lean
                   HoistStep.lean HoistPaths.lean HoistProof.lean HoistSearch.lean
                   DecisionJoint.lean DecisionLanding.lean DecisionSite.lean

@@ -1,4 +1,5 @@
 import HoistContract
+import BodyBranches
 
 /-! A checked tree carries a temporary stack of a statically known
     height. One extra value on just one side is outside that stack.
@@ -30,12 +31,11 @@ def twin (l r : Label) :=
     | ⟨"putobject",_,[.word _]⟩ => true
     | _ => false)
 
-def branchAt (a : Body) (mask due : List Nat) (pc : Nat) (kind : Predicate.Jump)
+def branchAt (a : Body) (mask : List Nat) (pc : Nat) (kind : Predicate.Jump)
     (fall taken : Nat) :=
-  decide (fetch a pc = some ⟨plain kind.name,pc,some taken⟩ ∧ fall = pc+2) &&
-    mask.contains pc && due.contains pc
+  decide (Pred.target a pc kind = some taken ∧ fall = pc+2) && mask.contains pc
 
-def Tree.valid (a b : Body) (ma mb da db : List Nat) (r : Links) (q : Read) :
+def Tree.valid (a b : Body) (ma mb : List Nat) (r : Links) (q : Read) :
     Nat → Tree → Bool
   | h,.stop x y =>
     let (u,v) := q.exit x y
@@ -45,10 +45,11 @@ def Tree.valid (a b : Body) (ma mb da db : List Nat) (r : Links) (q : Read) :
     twin l z && straight a (active a next.x) next.x x [l] &&
       straight b (active b next.y) next.y y [z] &&
       rowCheck r (active a next.x) (active b next.y) &&
-      (height l h).any fun k => next.valid a b ma mb da db r q k
+      (height l h).any fun k => next.valid a b ma mb r q k
   | h,.split x y kind fall taken =>
-    0 < h && branchAt a ma da x kind fall.x taken.x && branchAt b mb db y kind fall.y taken.y &&
-      fall.valid a b ma mb da db r q (h-1) && taken.valid a b ma mb da db r q (h-1)
+    0 < h && branchAt a ma x kind fall.x taken.x && branchAt b mb y kind fall.y taken.y &&
+      rowCheck r (active a fall.x) (active b fall.y) &&
+      fall.valid a b ma mb r q (h-1) && taken.valid a b ma mb r q (h-1)
 
 def aligned (q : Read) (tree : Tree) :=
   match tree with
@@ -56,11 +57,11 @@ def aligned (q : Read) (tree : Tree) :=
     (if q.earlyLeft then (r.event,l.event) else (l.event,r.event)) == (q.event,0)
   | _ => false
 
-def check (args : List String) (p : Pool) (a b : Body) (ma mb da db : List Nat)
+def check (args : List String) (p : Pool) (a b : Body) (ma mb : List Nat)
     (r : Links) (x y : Nat) (c : Cut) :=
   c.read.key.legal args p a b && aligned c.read c.tree && !(c.tree.polls true).isEmpty &&
     straight a (active a c.tree.x) c.tree.x x (c.read.before true) &&
     straight b (active b c.tree.y) c.tree.y y (c.read.before false) &&
-    c.tree.valid a b ma mb da db r c.read 0
+    c.tree.valid a b ma mb r c.read 0
 
 end Site.Exec.Hoist

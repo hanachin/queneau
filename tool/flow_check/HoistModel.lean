@@ -1,48 +1,71 @@
 import BodySegments
 import SiteReads
 
-/-! Moving a single load across a computation. At a split, BOTH
-    successors must lead to the same load, and then to related code.
+/-! Moving independent operands across a computation. At a split, BOTH
+    successors must lead to the same loads, and then to related code.
     Each instruction still occupies its own word PC in the image. -/
 namespace Site.Exec.Hoist
 open Flow Flow.Machine
 
-inductive Source where
+inductive Item where
   | receiver
   | slot (n : Nat)
   | field (l : Label)
   | getter (call : Label)
+  | nil | zero | one
+  | literal (id : Nat)
   deriving DecidableEq
 
-def Source.code (event : Nat) : Source → List Label
+def Item.code (event : Nat) : Item → List Label
   | .receiver => [plain "putself" event]
   | .slot n => [word "getlocal_WC_0" (n+3) event]
   | .field l => [{l with event}]
   | .getter call => [plain "putself" event,call]
+  | .nil => [plain "putnil" event]
+  | .zero => [plain "putobject_INT2FIX_0_" event]
+  | .one => [plain "putobject_INT2FIX_1_" event]
+  | .literal i => [word "putobject" i event]
 
 -- LEP[-3-n] addresses the n-th slot from the end of MRI's local table.
 -- Retain the slot number as well as resolving the declaration's name.
-def Source.name (p : Pool) (b : Body) : Source → Option String
-  | .receiver => some "self"
+def Item.required (p : Pool) (b : Body) : Item → Option (List String)
+  | .receiver | .nil | .zero | .one => some []
+  | .literal i => do
+    guard (Flow.Machine.literal p i).isSome
+    return []
   | .slot n => do
     guard (n < b.frame.locals.size)
     let id ← b.frame.locals[b.frame.locals.size - 1 - n]?
-    return "local:" ++ (← sym p id)
+    return ["stable-read:local:" ++ (← sym p id)]
   | .field l => do
     guard (l.event == 0)
-    Reads.fieldName p b l
+    return ["stable-read:" ++ (← Reads.fieldName p b l)]
   | .getter l => do
     let ⟨"send",0,[.call _ flags 0 [],.word 0]⟩ := l | none
     guard ([20,28].contains flags)
-    Reads.callName p l
+    return ["stable-read:" ++ (← Reads.callName p l)]
+
+structure Source where
+  items : List Item
+
+def loads (e : Nat) : List Item → List Label
+  | [] => []
+  | k :: ks => k.code e ++ loads 0 ks
+
+def Source.code (event : Nat) (q : Source) := loads event q.items
+
+def Source.slots (q : Source) : List Nat :=
+  (q.items.filterMap fun x => match x with
+    | .slot n => some n
+    | _ => none)
 
 def Source.required (p : Pool) (b : Body) (k : Source) : Option (List String) := do
-  let name ← k.name p b
-  return if k = .receiver then [] else ["stable-read:" ++ name]
+  return (← k.items.mapM (Item.required p b)).flatten.eraseDups
 
 def Source.legal (args : List String) (p : Pool) (a b : Body) (k : Source) :=
-  (k.required p a).any fun claims =>
-    k.required p b == some claims && claims.all args.contains
+  !k.items.isEmpty && k.items.all fun item =>
+    (item.required p a).any fun claims =>
+      item.required p b == some claims && claims.all args.contains
 
 inductive Tree where
   | stop (x y : Nat)

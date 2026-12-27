@@ -108,7 +108,14 @@ class SiteInventory
       row = JSON.parse(line, symbolize_names: true)
       row.fetch(:bodies).each do |body|
         body.fetch(:rules).map! { |id| KINDS.fetch(id) }
-        body.fetch(:on_each_visit).each { |entry| entry[:rule] = KINDS.fetch(entry.fetch(:rule)) }
+        body.fetch(:on_each_visit).each_with_index do |entry, i|
+          entry[:rule] = KINDS.fetch(entry.fetch(:rule))
+          next unless entry[:rule] == 'conditional-paths' && entry[:subject] == 'stable-read'
+
+          # The dispatch family is shared with replay. A moved read
+          # has a different premise, including when entry analysis fails.
+          body.fetch(:rules)[i] = entry[:rule] = 'stable-read'
+        end
       end
       row
     end

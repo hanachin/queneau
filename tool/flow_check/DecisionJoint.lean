@@ -29,7 +29,7 @@ variable {H : Type} {a b : Image} {i : Nat} {host : Host H}
   {s : State H} {log : History} {q : Joint} {pc dst : Nat} {kind : Predicate.Jump}
 
 -- Only the pre-pop observation can differ. No silent-poll premise.
-private def transfer (a : Image) (host : Host H) (i : Nat) (r : List (Saved H))
+def transfer (a : Image) (host : Host H) (i : Nat) (r : List (Saved H))
     (pc dst : Nat) (s : State H) (log : History) (taken : Bool) : Process H :=
   if taken then
     match (host.vm i).interrupt s with
@@ -37,7 +37,7 @@ private def transfer (a : Image) (host : Host H) (i : Nat) (r : List (Saved H))
     | .error out => ⟨i,r,finish (active (atIndex a i) (pc+2)) log out⟩
   else here i r (pc+2) s log
 
-private theorem run {v : Value} (ca : ControlsAt a host i)
+theorem run {v : Value} (ca : ControlsAt a host i)
     (mark : (mask i).contains pc) (op : Pred.target (atIndex a i) pc kind = some dst) :
     projected a host mask (here i rest pc (put s v) log) =
       transfer a host i rest pc dst s log (branch kind.name v) := by

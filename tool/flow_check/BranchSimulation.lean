@@ -251,8 +251,8 @@ theorem simulation (h : Matched m args a b maps ma mb)
     exact Decision.sound h.connections ⟨ca,qa.tests,qa.forward⟩ ⟨cb,qb.tests,qb.forward⟩
       rest before after code ha hb pre (both pass safe)
   · rw [part] at pre pass safe
-    exact Hoist.sound h.connections ⟨ca,qa.tests,qa.forward⟩ ⟨cb,qb.tests,qb.forward⟩
-      rest before after code ha hb pre (both pass safe)
+    exact Hoist.sound h.connections (ca i) (cb i)
+      rest code ha hb pre (both pass safe)
   · exact Decision.Joint.shared (ca i) (cb i) rest aligned
 
 -- Even before assuming silence, the mask can hide at most one poll

@@ -71,7 +71,8 @@ def Chart.used (g : Chart) : Nat :=
 def slack : Part → Nat
   | .law _ full .. => full.slack
   | .read c .. => c.slack
-  | .guard .. | .identity .. | .skip .. | .observed .. | .pick .. | .decision .. | .hoist .. => 1
+  | .guard .. | .identity .. | .skip .. | .observed .. | .pick .. | .decision .. => 1
+  | .hoist q => q.read.key.items.length
   | _ => 0
 
 def stopsAt : Part → Option (Nat × Nat)
