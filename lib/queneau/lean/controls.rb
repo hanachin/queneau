@@ -42,6 +42,9 @@ module Queneau
         'closed-branch' => ['def f; if source; x = source; else; x = 2; end; end',
                             'def f; x = source || 2; end',
                             'unobserved-branch-polls', 'closed-captures', 'pure:source'],
+        'nil-result' => ['def f(x); if x&.respond_to?(:work); 1; else; 2; end; end',
+                         'def f(x); if x.respond_to?(:work); 1; else; 2; end; end',
+                         'unobserved-branch-polls', 'nil-result:respond_to?/sym/work:false'],
         'boolean-result' => ['def f(x); x.ready? ? true : false; end', 'def f(x); x.ready?; end',
                              'boolean:ready?', 'unobserved-branch-polls'],
         'unobserved-branch-polls' => ['def f(x); x.ready || fallback; end', 'def f(x); x.ready; end',
@@ -72,6 +75,7 @@ module Queneau
         return unless @args.include?('unobserved-branch-polls')
 
         probe_law!(Checker::COMBINED, 'unobserved-branch-polls')
+        probe_law!(Checker::COMBINED, 'nil-result') if @args.grep(Assumptions::NIL_RESULT).any?
         probe_law!(Checker::COMBINED, 'boolean-result') if @args.any? { |arg| arg.start_with?('boolean:') }
       end
 

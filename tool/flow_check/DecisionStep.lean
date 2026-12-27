@@ -15,6 +15,7 @@ def valid (args : List String) (p : Pool) (a : Body) (m d : List Nat) (c : Cell)
       decide (forward a c.pc c.op = some dest)
   | .literal l t =>
     !m.contains c.pc && decide (t ≠ .other ∧ Methods.constant p l = some (t.value .nil))
+  | .onNil q => !m.contains c.pc && q.legal args p
   | .negate => !m.contains c.pc && (Answer.Source.operator .negate).allowed args p
   | _ => !m.contains c.pc
 
@@ -75,7 +76,27 @@ def permit (a : Image) (host : Host H) (i : Nat) (c : Cell) :=
   c.action.localOnly (fun l => host.router.allow a.pool i l && Elision.visible l)
 
 def promise (p : Pool) (vm : Runtime H) (c : Cell) :=
-  c.action = .negate → Pred.Standard p vm .negate
+  (c.action = .negate → Pred.Standard p vm .negate) ∧
+  ∀ q, c.action = .onNil q → q.promise p vm
+
+theorem call_nil {q : NilCall} {vm : Runtime H} {p : Pool} {w : Value} {xs ys : List Token}
+    (law : q.promise p vm) (go : q.invoke xs = some ys) :
+    scalar p vm q.label (.live (build s w xs) log) = .live (build s w ys) log := by
+  simp only [NilCall.invoke,guard] at go
+  split at go
+  case isFalse => contradiction
+  simp at go
+  rename_i h
+  have before : ∀ tail, build s w (q.tokens ++ tail) = q.before (build s w tail) := by
+    intro tail
+    cases harg : q.arg <;> simp [NilCall.tokens,harg,build,Token.value,NilCall.before,put]
+  have after : ∀ tail, build s w (q.output::tail) = q.after (build s w tail) := by
+    intro tail
+    cases hres : q.result <;> simp [NilCall.output,hres,build,Token.value,NilCall.after,put]
+  subst ys
+  rw [after]
+  exact (congrArg (fun stk => scalar p vm q.label (.live (build s w stk) log)) h).trans
+    (by rw [before]; exact NilCall.action law _ _)
 
 -- All three MRI tests pop exactly once. An interrupt check occurs
 -- only on the taken edge, after the pop. This uses the same dynamic
@@ -137,7 +158,10 @@ theorem perform {c : Cell} {xs : List Token} {out : Spot} {w : Value}
     | nil => contradiction
     | cons x tail =>
       cases next
-      exact ordinary ok.2.1 ok.1 pass.1 (opposite (law rfl) w x)
+      exact ordinary ok.2.1 ok.1 pass.1 (opposite (law.1 rfl) w x)
+  case onNil q =>
+    obtain ⟨stk,go,rfl⟩ := Option.map_eq_some_iff.mp next
+    exact ordinary ok.2.1 ok.1 pass.1 (call_nil (law.2 q rfl) go)
   case literal l token =>
     cases next
     have value : Methods.constant a.pool l = some (token.value w) := by

@@ -112,7 +112,7 @@ theorem empty_head {d : Cut} (ca : ControlsAt a host i)
   have rules : Pred.Rules a.pool (host.vm i) [.negate] := by
     intro op h
     rw [List.mem_singleton.mp h]
-    exact law.2 used
+    exact law.2.1 used
   have eq := Pred.evaluated rules s log
   simp only [List.flatMap_cons,List.flatMap_nil,List.append_nil,Pred.exit,empty,
     List.isEmpty_cons,Bool.false_eq_true,if_false] at eq
@@ -140,8 +140,9 @@ theorem permissions {d : Cut} {path : Path} {left : Bool}
 theorem promises {d : Cut} {path : Path} {left : Bool}
     (law : d.requires a.pool (host.vm i)) (mem : path ∈ d.paths) :
     ∀ c ∈ path.side left, promise a.pool (host.vm i) c := by
-  intro c h neg
+  intro c h
   have hit : c ∈ d.cells left := List.mem_flatMap.mpr ⟨_,mem,h⟩
-  exact law.2 (List.any_eq_true.mpr ⟨c,by cases left <;> simp [Cut.used,hit],by simp [neg]⟩)
+  have contains : c ∈ d.used := by cases left <;> simp [Cut.used,hit]
+  exact ⟨fun neg => law.2.1 (List.any_eq_true.mpr ⟨c,contains,by simp [neg]⟩),law.2.2 c contains⟩
 
 end Site.Exec.Decision

@@ -798,6 +798,52 @@ class LeanLawsTest < RepoTest
     ], %w[pure:foo truthy:foo]
   end
 
+  def test_optional_send_is_checked_only_for_nil_and_the_observed_result
+    laws = %w[unobserved-branch-polls nil-result:respond_to?/sym/work:false]
+    pairs = [
+      'if x&.respond_to?(:work); :yes; else; :no; end',
+      'y=x; :yes unless y&.respond_to?(:work)',
+      'x&.respond_to?(:work) || 7',
+      'x&.respond_to?(:work) ? 7 : 8'
+    ].map { |source| [source, source.sub('&.', '.')] }
+    check_pairs('combined', pairs + pairs.map(&:reverse), laws)
+    held(pairs, laws.take(1))
+    held(pairs, %w[unobserved-branch-polls nil-result:respond_to?/sym/work:true])
+    held(pairs, %w[unobserved-branch-polls nil-result:respond_to?/sym/play:false])
+    held([
+           ['x&.respond_to?(:work)', 'x.respond_to?(:work)'],
+           ['x&.respond_to?(:work).nil?', 'x.respond_to?(:work).nil?'],
+           ['x&.respond_to?(:work) ? 7 : 8', 'x.respond_to?(:work) ? 8 : 7'],
+           ['x&.respond_to?(:work) ? 7 : 8', 'n.respond_to?(:work) ? 7 : 8'],
+           ['x&.respond_to?(:work) ? 7 : 8', 'x.respond_to?(:play) ? 7 : 8'],
+           ['x&.respond_to?(:work) ? 7 : 8', 'x.other(:work) ? 7 : 8']
+         ], laws)
+    held([':work, true', 'work: true', 'x', '(log; :work)', 'work()', '"work"'].map do |arg|
+      source = "x&.respond_to?(#{arg}) ? 7 : 8"
+      [source, source.sub('&.', '.')]
+    end, laws)
+  end
+
+  def test_optional_call_result_must_match_if_it_escapes
+    values = [['x&.ask', 'x.ask'], ['x&.ask.nil?', 'x.ask.nil?']]
+    check_pairs('combined', values + values.map(&:reverse), %w[unobserved-branch-polls nil-result:ask:nil])
+    held(values, %w[unobserved-branch-polls nil-result:ask:false])
+    held(values, %w[unobserved-branch-polls nil-result:ask:true])
+    held(values, %w[unobserved-branch-polls nil-result:other:nil])
+  end
+
+  def test_a_consumed_condition_may_go_directly_to_the_original_call
+    locals = [['if x && x.respond_to?(:work); log; end', 'if x.respond_to?(:work); log; end']]
+    check_pairs('repeated_read', locals, %w[truthy:local:x])
+    held locals, %w[non-false:local:x]
+    held locals, %w[truthy:local:n]
+    held [
+      ['if x && x.respond_to?(:work); log; end', 'if x.respond_to?(:other); log; end'],
+      ['if x && x.respond_to?(:work); log; end', 'if n.respond_to?(:work); log; end'],
+      ['if x && x.respond_to?(:work); log; end', 'if x.respond_to?(:work); other; end']
+    ], %w[truthy:local:x truthy:local:n]
+  end
+
   def test_a_consumed_condition_needs_a_truthy_receiver
     locals = [['x.run if x', 'x&.run'], ['if x; x.run; end', 'x&.run'], ['x ? x.run : nil', 'x&.run'],
               ['x && x.run; record', 'x&.run; record'], ['x && x.foo; x.run if x', 'x&.foo; x&.run']]

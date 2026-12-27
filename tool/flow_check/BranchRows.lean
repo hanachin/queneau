@@ -67,7 +67,8 @@ def Handled (d : Policy) (a b : Body) (ma mb da db : List Nat) (r : Links) (t : 
   (∃ q i j k u v, t.part = .pick q i j k u v ∧ localOnly visible t.part ∧
      Choice.check d.args d.pool a b ma mb da db r t.x t.y i j k u v q) ∨
   (∃ c i j, t.part = .decision c i j ∧ localOnly visible t.part ∧
-     Decision.check d.args d.pool a b ma mb da db r t.x t.y i j c)
+     Decision.check d.args d.pool a b ma mb da db r t.x t.y i j c) ∨
+  Decision.Joint.parallel a b ma mb r t.x t.y
 
 def Advances (a : Body) (mask owed : List Nat) (x : Nat) (next : Nat → Bool) : Prop :=
   ∃ op dst, mask.contains x ∧ owed.contains x ∧ fetch a x = some op ∧
@@ -97,11 +98,13 @@ theorem Checked.point {x y : Nat} (c : Checked d a b w ma mb) (h : links w x y) 
     · obtain ⟨safe,checked⟩ := Bool.and_eq_true_iff.mp ok
       exact .inr (.inl ⟨_,_,_,_,_,_,by assumption,safe,checked⟩)
     · obtain ⟨safe,checked⟩ := Bool.and_eq_true_iff.mp ok
-      exact .inr (.inr ⟨_,_,_,by assumption,safe,checked⟩)
+      exact .inr (.inr (.inl ⟨_,_,_,by assumption,safe,checked⟩))
     · contradiction
-  · rcases Bool.or_eq_true_iff.mp ok with ok | jump
-    · simp only [ordinary,Bool.and_eq_true,Bool.not_eq_true',Bool.or_eq_true] at ok
-      exact .inl (.inl ⟨ok.1.1.1,ok.1.1.2,ok.1.2,ok.2.imp_right fun h => row_ok h.2⟩)
+  · rcases Bool.or_eq_true_iff.mp ok with path | jump
+    · rcases Bool.or_eq_true_iff.mp path with ok | paired
+      · simp only [ordinary,Bool.and_eq_true,Bool.not_eq_true',Bool.or_eq_true] at ok
+        exact .inl (.inl ⟨ok.1.1.1,ok.1.1.2,ok.1.2,ok.2.imp_right fun h => row_ok h.2⟩)
+      · exact .inl (.inr (.inr (.inr (.inr (Bool.and_eq_true_iff.mp paired).2))))
     · unfold redirect at jump
       split at jump
       · simp only [Bool.and_eq_true,Bool.or_eq_true] at jump

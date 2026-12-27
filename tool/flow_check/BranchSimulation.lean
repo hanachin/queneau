@@ -168,7 +168,7 @@ theorem simulation (h : Matched m args a b maps ma mb)
     (Bool.and_eq_true_iff.mp (cut.facts.2.2.1 pc mem)).1
   rcases valid with ⟨off,off',protectedSteps,checked | other⟩ | ⟨c,u,v,part,code⟩ |
     ⟨q,p,p',endRead,u,v,part,safe,code⟩ |
-    ⟨d,u,v,part,safe,code⟩
+    ⟨d,u,v,part,safe,code⟩ | aligned
   · cases Exec.point (rt := service host i) (s := s) (log := log) cut.frames.closed
         checked pre (both pass protectedSteps) with
     | missing hx hy => exact regular h.connections rest off off' (.inr ⟨hx,hy⟩)
@@ -201,6 +201,7 @@ theorem simulation (h : Matched m args a b maps ma mb)
   · rw [part] at pre pass safe
     exact Decision.sound h.connections ⟨ca,qa.tests,qa.forward⟩ ⟨cb,qb.tests,qb.forward⟩
       rest before after code ha hb pre (both pass safe)
+  · exact Decision.Joint.shared (ca i) (cb i) rest aligned
 
 -- Even before assuming silence, the mask can hide at most one poll
 -- with the exact live stack. It cannot hide a call, throw, return or

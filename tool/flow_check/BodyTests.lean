@@ -1622,6 +1622,45 @@ private def requiredAfter := Elision.due safeNew false guardPlan (Elision.marks 
 #guard Decision.polls [⟨3,.test .ifNil 8⟩] [.bool false] == []
 #guard Decision.polls [⟨3,.test .ifFalse 8⟩] [.bool false] == [3]
 
+-- On the nil arm a send can yield false. Both tests consume it, but
+-- only the skipped branchnil is quiet. The synchronized branch can
+-- still transfer control to its handler.
+private def sym := word "putobject" (atoms.size+1)
+private def consent := [Elision.name,"nil-result:n/sym/condition:false"]
+private def optionalSend : Body := {old with code := #[
+  ⟨load,0,none⟩,⟨plain "dup",2,none⟩,⟨plain "branchnil",3,some 10⟩,
+  ⟨sym,5,none⟩,⟨invoke 16 1 0,7,none⟩,⟨plain "branchunless",10,some 15⟩,
+  ⟨yes,12,none⟩,⟨plain "leave",14,none⟩,⟨no,15,none⟩,⟨plain "leave",17,none⟩],size := 18}
+private def unconditional : Body := {old with code := #[
+  ⟨load,0,none⟩,⟨sym,2,none⟩,⟨invoke 16 1 0,4,none⟩,⟨plain "branchunless",7,some 12⟩,
+  ⟨yes,9,none⟩,⟨plain "leave",11,none⟩,⟨no,12,none⟩,⟨plain "leave",14,none⟩],size := 15}
+private def dispatchPlan := choose optionalSend unconditional consent
+private def dispatchOK (w := dispatchPlan) (a := optionalSend) (b := unconditional)
+    (args := consent) :=
+  Elision.check (policy args) a b w (Elision.marks a true w) (Elision.marks b false w)
+private def vary (f : Decision.Path → Decision.Path) := dispatchPlan.map fun t =>
+  match t.part with
+  | .decision d i j => {t with part := .decision {d with paths := d.paths.map f} i j}
+  | _ => t
+
+#guard dispatchOK dispatchPlan
+#guard Elision.due optionalSend true dispatchPlan (Elision.marks optionalSend true dispatchPlan) == [3]
+#guard Elision.due unconditional false dispatchPlan (Elision.marks unconditional false dispatchPlan) == []
+#guard !dispatchOK (vary fun p => {p with joint := none})
+#guard !dispatchOK (vary fun p => {p with joint := p.joint.map fun t => {t with y := 4}})
+#guard !dispatchOK (vary fun p => {p with right := p.right.dropLast})
+#guard !dispatchOK (vary fun p => {p with right := p.right.tail})
+#guard !dispatchOK dispatchPlan (replace optionalSend 0 ⟨flag,0,none⟩)
+#guard !dispatchOK dispatchPlan (replace optionalSend 2 ⟨plain "branchnil",3,some 12⟩)
+#guard !dispatchOK dispatchPlan optionalSend (replace unconditional 1 ⟨word "putobject" atoms.size,2,none⟩)
+#guard !dispatchOK dispatchPlan optionalSend (replace unconditional 2 ⟨invoke 16 1 2,4,none⟩)
+#guard !dispatchOK dispatchPlan optionalSend (replace unconditional 3 ⟨plain "branchif",7,some 12⟩)
+#guard !dispatchOK dispatchPlan optionalSend (replace unconditional 3 ⟨plain "branchunless",7,some 9⟩)
+#guard !dispatchOK dispatchPlan optionalSend unconditional consent.tail
+#guard !dispatchOK dispatchPlan optionalSend unconditional [Elision.name,"nil-result:n/sym/n:false"]
+#guard !dispatchOK dispatchPlan optionalSend unconditional [Elision.name,"nil-result:n/sym/condition:true"]
+#guard !Elision.check (policy consent) optionalSend unconditional dispatchPlan [3] []
+
 end AnswerTests
 
 end BodyTests

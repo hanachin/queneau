@@ -1,4 +1,4 @@
-import BodyAnswers
+import DecisionNil
 
 /-! Restricted symbolic stacks for regions between effects. The only
     unknown token denotes the original truthy value, never an arbitrary
@@ -11,6 +11,7 @@ inductive Token where
   | nil
   | bool (b : Bool)
   | other
+  | symbol (id : Nat)
   deriving DecidableEq, Repr
 
 def classify : Value → Token
@@ -21,13 +22,14 @@ def classify : Value → Token
 def Token.truth : Token → Bool
   | .nil => false
   | .bool b => b
-  | .other => true
+  | .other | .symbol _ => true
 
 -- A false input never creates an opaque token. Interpreting even
 -- an unreachable opaque token as truthy makes truth preservation unconditional.
 def Token.value (w : Value) : Token → Value
   | .nil => .nil
   | .bool b => .bool b
+  | .symbol id => .ref id
   | .other => if w.truth then w else .bool true
 
 theorem restore (w : Value) : (classify w).value w = w := by cases w <;> rfl
@@ -36,6 +38,7 @@ theorem truth (w : Value) (t : Token) : (t.value w).truth = t.truth := by
   cases t with
   | nil => rfl
   | bool b => cases b <;> rfl
+  | symbol _ => rfl
   | other =>
     simp only [Token.value,Token.truth]
     split
@@ -58,6 +61,7 @@ theorem test_semantics (w : Value) (x : Token) (kind : Predicate.Jump) :
     cases x with
     | nil => rfl
     | bool b => rfl
+    | symbol _ => rfl
     | other =>
       have yes := truth w .other
       have ne : Token.other.value w ≠ .nil := by
@@ -70,17 +74,19 @@ def all := [Token.nil,.bool false,.bool true,.other]
 
 inductive Input where
   | any
+  | load (q : Load)
   | boolean (src : Answer.Source)
   | call (op : Label) (name : String) (post : Contracts.Return)
   deriving DecidableEq
 
 def Input.code : Input → List Label
   | .any => []
+  | .load q => q.code
   | .boolean src => src.code
   | .call op .. => [op]
 
 def Input.block : Input → Option Nat
-  | .any => none
+  | .any | .load _ => none
   | .boolean src => src.block
   | .call op .. => ReturnLaw.literalBlock op
 
@@ -90,25 +96,25 @@ def clause : Contracts.Return → String
   | .truthy => "truthy:"
 
 def Input.required : Input → List String
-  | .any => []
+  | .any | .load _ => []
   | .boolean src => [src.condition]
   | .call _ name post => [clause post ++ name]
 
 def Input.legal (args : List String) (p : Pool) : Input → Bool
-  | .any => true
+  | .any | .load _ => true
   | .boolean src => src.allowed args p
   | .call op name post =>
     (Predicate.Source.returned op name post).permitted 4096 args p
 
 def Input.cases : Input → List Token
-  | .any => all
+  | .any | .load _ => all
   | .boolean _ => [.bool false,.bool true]
   | .call _ _ .nonNil => [.bool false,.bool true,.other]
   | .call _ _ .nonFalse => [.nil,.bool true,.other]
   | .call _ _ .truthy => [.bool true,.other]
 
 def Input.requires {H : Type} (p : Pool) (vm : Runtime H) : Input → Prop
-  | .any => True
+  | .any | .load _ => True
   | .boolean src => Answer.Returns p vm src
   | .call l name post => Pred.Promises p vm (.returned l name post)
 
@@ -130,6 +136,10 @@ theorem input (ok : g.legal args p) (law : g.requires p vm)
     | cons w xs =>
       refine .inr ⟨w,xs,rfl,?_⟩
       cases w <;> simp [classify,Input.cases,all]
+  | load q =>
+    obtain ⟨w,xs,h⟩ := Load.operand (q := q) exec
+    refine .inr ⟨w,xs,h,?_⟩
+    cases w <;> simp [classify,Input.cases,all]
   | boolean src =>
     have name : src.named p := (Bool.and_eq_true_iff.mp ok).2
     obtain ⟨b,xs,h⟩ := Answer.exact name law exec
@@ -150,6 +160,7 @@ theorem input (ok : g.legal args p) (law : g.requires p vm)
 inductive Action where
   | dup | pop | negate
   | literal (l : Label) (token : Token)
+  | onNil (q : NilCall)
   | test (kind : Predicate.Jump) (dest : Nat)
   | jump (dest : Nat)
   deriving DecidableEq
@@ -159,6 +170,7 @@ def Action.label : Action → Label
   | .pop => plain "pop"
   | .negate => Predicate.Unary.negate.call
   | .literal l _ => l
+  | .onNil q => q.label
   | .test kind _ => plain kind.name
   | .jump _ => plain "jump"
 
@@ -168,7 +180,7 @@ def Action.dest : Action → Option Nat
 
 def Action.localOnly (allow : Label → Bool) (a : Action) :=
   match a with
-  | .literal .. | .negate => allow a.label
+  | .literal .. | .negate | .onNil _ => allow a.label
   | _ => true
 
 def Action.isPoll : Action → Bool
@@ -177,7 +189,22 @@ def Action.isPoll : Action → Bool
 
 def Action.rule : Action → Option String
   | .negate => some Predicate.Unary.negate.assumption
+  | .onNil q => some q.rule
   | _ => none
+
+def NilCall.tokens (q : NilCall) :=
+  match q.arg with
+  | none => [Token.nil]
+  | some (id,_) => [.symbol id,.nil]
+
+def NilCall.output (q : NilCall) := (q.result.map Token.bool).getD .nil
+
+-- Only consume an actual nil with exactly the selected literal above
+-- it. For any other receiver ordinary flow must compare the full send.
+def NilCall.invoke (q : NilCall) (xs : List Token) : Option (List Token) := do
+  let tail := xs.drop q.tokens.length
+  guard (xs = q.tokens ++ tail)
+  return q.output::tail
 
 structure Spot where
   pc : Nat
@@ -200,14 +227,24 @@ def Cell.move (c : Cell) (xs : List Token) : Option Spot :=
   | .pop, _::rest => some ⟨next,rest⟩
   | .negate, t::rest => some ⟨next,.bool (!t.truth)::rest⟩
   | .literal _ t, _ => some ⟨next,t::xs⟩
+  | .onNil q, _ => (q.invoke xs).map fun stk => ⟨next,stk⟩
   | .test kind dest, t::rest => some ⟨if t.takes kind then dest else next,rest⟩
   | .jump dest, _ => some ⟨dest,xs⟩
   | _, _ => none
+
+-- At a joint test only the consumed values may differ. Both sides
+-- must take the same edge and present equal post-pop states to MRI.
+structure Joint where
+  kind : Predicate.Jump
+  x : Nat
+  y : Nat
+  deriving DecidableEq
 
 structure Path where
   input : Token
   left : List Cell
   right : List Cell
+  joint : Option Joint := none
   deriving DecidableEq
 
 structure Cut where
@@ -224,14 +261,16 @@ def Cut.labelsOK (allow : Label → Bool) (d : Cut) :=
 def Cut.required (d : Cut) := (d.gate.required ++ d.used.filterMap (·.action.rule)).eraseDups
 def Cut.negates (d : Cut) := d.used.any (·.action == .negate)
 def Cut.requires (p : Pool) (vm : Runtime H) (d : Cut) :=
-  d.gate.requires p vm ∧ (d.negates → Pred.Standard p vm .negate)
+  d.gate.requires p vm ∧ (d.negates → Pred.Standard p vm .negate) ∧
+    ∀ c ∈ d.used, ∀ q, c.action = .onNil q → q.promise p vm
 def Cut.mode (d : Cut) :=
   let base := match d.gate with
-    | .any => 0
+    | .any | .load _ => 0
     | .boolean src => src.mode
     | .call .. => 32
   if d.negates then base ||| Predicate.Unary.negate.flag else base
 def Cut.polls (left : Bool) (d : Cut) :=
-  ((d.cells left).filter (·.action.isPoll) |>.map (·.pc)).eraseDups
+  let paired := d.paths.filterMap fun path => path.joint.map fun z => if left then z.x else z.y
+  (((d.cells left).filter (·.action.isPoll) |>.map (·.pc)) ++ paired).eraseDups
 
 end Site.Exec.Decision

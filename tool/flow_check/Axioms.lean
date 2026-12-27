@@ -184,6 +184,12 @@ import Flow
 #print axioms Site.Exec.Elision.call
 #print axioms Site.Exec.Elision.Checked.frames
 #print axioms Site.Exec.Elision.Checked.outside
+#print axioms Site.Exec.Decision.Load.operand
+#print axioms Site.Exec.Decision.NilCall.action
+#print axioms Site.Exec.Decision.NilCall.identified
+#print axioms Site.Exec.Decision.call_nil
+#print axioms Site.Exec.Decision.Joint.take
+#print axioms Site.Exec.Decision.Joint.shared
 #print axioms Site.Exec.Elision.Checked.point
 #print axioms Site.Exec.Elision.Matched.onlyPoll
 #print axioms Site.Exec.Elision.embedUnmarked

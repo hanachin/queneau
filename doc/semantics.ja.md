@@ -66,6 +66,27 @@ end
 
 さらに `timeout.rb` の ISeq では、修正前に `nil` で `branchnil` と `branchunless` の両方をたどります。修正後に `false` でたどるのは `branchunless` だけです。[現在の `guards`](guard-flow.ja.md) は、分岐を取ったときの割り込み確認とその入力スタックを残します。ここで飛ばす処理を無条件に無視することはできません。
 
+[呼び出しを含む分岐の検査](branch-polls.ja.md#nil-への呼び出しが増える場合)では、追加の送信と消える割り込み確認に個別の前提を置けます。後続の `branchunless` で割り込みが届いた場合は、[対応する例外処理](../tool/flow_check/DecisionJoint.lean)に進みます。
+
+次は `nil` への呼び出しの結果を変えた例です。RuboCop 1.93.0 の `-A --only Lint/RedundantSafeNavigation` で、6 行目の `&.` が `.` になりました。`-a` では変更がありませんでした。
+
+```ruby
+class NilClass
+  def timeout_after = :ready
+end
+
+def f(x)
+  if x&.respond_to?(:timeout_after)
+    :yes
+  else
+    :no
+  end
+end
+p f(nil)
+```
+
+MRI 4.1.0preview2 で別々のプロセスで実行すると、元は `:no`、修正後は `:yes` です。この例で `nil.respond_to?(:timeout_after)` は `true` です。`nil-result:respond_to?/sym/timeout_after:false` を指定したときの前提に反します。Queneau は実行時のメソッド定義を確認しません。既定ではこの変更を保留しました。
+
 ### 2 回読んだ値を 1 回にまとめてよいのはいつか
 
 `fileutils.rb` の `stat!` には次の変更案があります。

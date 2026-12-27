@@ -112,7 +112,9 @@ def row (d : Policy) (a b : Body) (ma mb da db : List Nat) (r : Links) (t : Poin
     | .decision c i j => localOnly visible t.part &&
         Decision.check d.args d.pool a b ma mb da db r t.x t.y i j c
     | _ => false
-  else ordinary d a b ma mb r t || redirect d a b ma mb da db r t
+  else ordinary d a b ma mb r t ||
+    ((match t.part with | .same => true | _ => false) && Decision.Joint.parallel a b ma mb r t.x t.y) ||
+    redirect d a b ma mb da db r t
 
 def separate (w : Plan) (t : Point) : Bool :=
   if fork t.part then
@@ -238,7 +240,7 @@ private def constantArm (d : Policy) (a b : Body) : Suggest := fun x ix y iy => 
 
 def discover (d : Policy) (a b : Body) : Option Plan := do
   guard (a.code.any (fun x => tests x.label || x.label.opcode == "jump") ||
-    b.code.any (·.label.opcode == "branchif"))
+    b.code.any (fun x => x.label.opcode == "branchif" || x.label.opcode == "branchnil"))
   let offer := pick d a b (index a)
   let chart ← Jumps.traverse d a b fun x ix y iy => do
     if Jumps.enabled d.args && x.label.opcode == "jump" && y.label.opcode != "jump" then

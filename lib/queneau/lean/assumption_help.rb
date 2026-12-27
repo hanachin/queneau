@@ -23,6 +23,8 @@ module Queneau
               '  paired polls deliver the same interrupt independently of a duplicate test operand',
               'unobserved-forward-jumps: unmatched forward jumps never deliver interrupts or change state',
               '  their extra interrupt checks may be omitted from the observed history',
+              'nil-result:method:false or nil-result:method/sym/name:false: on nil, a silent call returns false',
+              '  use true or nil for other exact results. Requires unobserved-branch-polls.',
               'closed-captures: only captures in this file can expose local reassignment to Proc sharing',
               '  requires unobserved-forward-jumps or unobserved-branch-polls',
               'array-index: ordinary Array indexing with stable length and unobservable offset calculations',

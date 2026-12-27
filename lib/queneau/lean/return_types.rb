@@ -58,6 +58,39 @@ module Queneau
         end
       end
 
+      def validate_nil_results(values, results)
+        chosen = {}
+        values.grep(NIL_RESULT).each do |item|
+          unless values.include?('unobserved-branch-polls')
+            raise Error, "--assume=#{item} requires unobserved-branch-polls"
+          end
+
+          name, arg, value = NIL_RESULT.match(item).captures
+          previous = chosen[[name, arg]] ||= value
+          next if previous == value && compatible_nil_result?(values, results, name, arg, value)
+
+          raise Error, "conflicting --assume results for #{item}"
+        end
+      end
+
+      def compatible_nil_result?(values, results, name, arg, value)
+        key = arg ? "#{name}/1" : name
+        return false if conflicting_postcondition?(values, key, value)
+
+        signature = arg ? key : "#{key}/0"
+        type = results[signature] || results[name]
+        !type || (type == :boolean && value != 'nil')
+      end
+
+      def conflicting_postcondition?(values, key, value)
+        return true if key == 'to_s' && values.include?('string-conversion')
+        return false if value == 'true'
+        return true if key == 'nil?' && values.include?('nil-comparison')
+        return true if values.include?("truthy:#{key}")
+
+        values.include?("non-#{value}:#{key}")
+      end
+
       def validate_identity(value, results)
         _, type, name = value.split(':')
         results.each do |call, klass|

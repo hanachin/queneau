@@ -111,7 +111,7 @@ private def route (d : Policy) (a b : Body) (i j : Nat) (shared stay : Bool) (t 
     else pure trails
   for l in options d a i t shared do
     if let some r := ys.find? (stable a b l) then
-      return (⟨t,l.cells.reverse,r.cells.reverse⟩,l.ending.pc,r.ending.pc)
+      return (⟨t,l.cells.reverse,r.cells.reverse,none⟩,l.ending.pc,r.ending.pc)
   none
 
 private def rawStart (l : Label) :=
@@ -145,7 +145,88 @@ private def attempt (d : Policy) (a b : Body) (x : Op) (ix : Nat) (y : Op) (iy :
   let cut : Cut := ⟨g,hits.map Prod.fst⟩
   return (⟨x.pc,y.pc,.decision cut old.pc new.pc⟩,(hits.map Prod.snd).eraseDups)
 
+-- The producer and ordinary send are retained. Only the nil arm
+-- needs a contract. Stopping at the call for every other receiver
+-- leaves it to the ordinary frame/exception checks, including false.
+private def loadAt (a : Body) (i : Nat) : Option Load := do
+  match (← a.code[i]?).label with
+  | ⟨"getlocal_WC_0",e,[.word n]⟩ => some (.localSlot n e)
+  | ⟨"dup",0,[]⟩ => do
+    let ⟨"setlocal_WC_0",e,[.word n]⟩ := (← a.code[i+1]?).label | none
+    return .save n e
+  | _ => none
+
+private def sendAt (d : Policy) (b : Body) (i : Nat) : Option (List Cell × NilCall × Nat) := do
+  let head ← b.code[i]?
+  let (input,arg,j) ← match head.label with
+    | ⟨"putobject",_,[.word id]⟩ => do
+      let key ← ReturnLaw.method d.pool id
+      pure ([Cell.mk head.pc (.literal head.label (.symbol id))],some (id,key),i+1)
+    | _ => pure ([],none,i)
+  let op ← b.code[j]?
+  let ⟨"send",0,[.call (mid+1) 16 _ [],.word 0]⟩ := op.label | none
+  let fn ← ReturnLaw.method d.pool mid
+  let q ← ([none,some false,some true].map fun res => NilCall.mk mid fn arg res).find? fun q =>
+    q.label == op.label && q.legal d.args d.pool
+  return (input ++ [⟨op.pc,.onNil q⟩],q,nextPC op)
+
+private def beyond (d : Policy) (a : Body) (pc : Nat) (v : Token) : List Trail :=
+  match fetch a pc with
+  | none => []
+  | some op => ⟨⟨pc,[v]⟩,[],op.label⟩ :: options d a pc v false
+
+private def syncAt (l r : Trail) : Option Joint := do
+  guard (l.next == r.next && tests l.next)
+  let kind ← [Predicate.Jump.ifTrue,.ifFalse,.ifNil].find? (·.name == l.next.opcode)
+  guard (Joint.compatible kind l.ending.stack r.ending.stack)
+  return ⟨kind,l.ending.pc,r.ending.pc⟩
+
+-- A caller which consumes the value can sometimes tolerate a
+-- different result. Prefer a synchronized exit to masking both
+-- polls separately. Never fall back to matching truthiness at leave.
+private def nilExit (d : Policy) (a b : Body) (i j : Nat) (result : Token)
+    (left right : List Cell) : Option (Path × Nat × Nat) := do
+  let ys := beyond d b j result
+  for l in beyond d a i .nil do
+    for r in ys do
+      let joint := if stable a b l r then none else syncAt l r
+      if joint.isSome || stable a b l r then
+        let path : Path := ⟨.nil,left ++ l.cells.reverse,right ++ r.cells.reverse,joint⟩
+        return (path,l.ending.pc,r.ending.pc)
+  none
+
+private def optional (d : Policy) (a b : Body) (ix iy : Nat) (q : Load) (swap : Bool) :
+    Option (Point × Relation) := do
+  let u := ix + q.code.length
+  let v := iy + q.code.length
+  let head ← a.code[u]?
+  let here ← b.code[v]?
+  guard (head.label == plain "dup" && here.label != head.label)
+  let test ← a.code[u+1]?
+  guard (test.label == plain "branchnil")
+  let dst ← test.dest
+  let (newCall,send,after) ← sendAt d b v
+  let (oldCall,old,stop) ← sendAt d a (u+2)
+  guard (old == send && stop == dst)
+  let cuts : List Cell := [⟨head.pc,.dup⟩,⟨test.pc,.test .ifNil dst⟩]
+  let (path,l,r) ← nilExit d a b dst after send.output cuts newCall
+  let paths := path :: [Token.bool false,.bool true,.other].map fun t => Path.mk t cuts [] none
+  let links := [(l,r),((← oldCall.head?).pc,here.pc)]
+  let (x,y) := ((← a.code[ix]?).pc,(← b.code[iy]?).pc)
+  if swap then
+    let reversed := paths.map fun t => Path.mk t.input t.right t.left
+      (t.joint.map fun z => ⟨z.kind,z.y,z.x⟩)
+    return (⟨y,x,.decision ⟨.load q,reversed⟩ here.pc head.pc⟩,links.map Prod.swap)
+  return (⟨x,y,.decision ⟨.load q,paths⟩ head.pc here.pc⟩,links)
+
+private def nilOffer (d : Policy) (a b : Body) (ix iy : Nat) : Option (Point × Relation) := do
+  let q ← loadAt a ix
+  guard (loadAt b iy == some q && d.args.any (·.startsWith "nil-result:"))
+  (optional d a b ix iy q false).orElse fun _ => optional d b a iy ix q true
+
 def offer (d : Policy) (a b : Body) : Suggest := fun x ix y iy => do
+  if x.label == y.label then
+    if let some nilCase := nilOffer d a b ix iy then return nilCase
   if rawStart y.label || crossed x.label y.label then
     if let some hit := attempt d a b x ix y iy .any then return hit
   guard (x.label == y.label && possible a ix x.label)

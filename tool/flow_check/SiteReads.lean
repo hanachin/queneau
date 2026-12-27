@@ -290,13 +290,20 @@ def Change.permitted (q : Change) (m : Nat) (args : List String) (p : Pool) (a :
 structure Edit where
   start : Nat
   change : Change
+  direct : Bool := false
+
+-- The guarded form ends at branchnil. If the declared result already
+-- forces the true arm, a direct send needs no synthetic nil test.
+def Edit.output (e : Edit) :=
+  if e.direct then e.change.initial else e.change.new
 
 def matchesAt (b : Body) (start : Nat) (ls : List Label) :=
   decide (((b.code.extract start (start+ls.length)).map Op.label).toList = ls)
 
 def Edit.check (e : Edit) (m : Nat) (args : List String) (p : Pool) (a b : Body) :=
-  e.change.permitted m args p a && matchesAt a e.start e.change.old &&
-    matchesAt b e.start e.change.new
+  (!e.direct || (e.change.strong && e.change.gates.isEmpty)) &&
+    e.change.permitted m args p a && matchesAt a e.start e.change.old &&
+    matchesAt b e.start e.output
 
 def Input.release (src : Input) (removed : Nat) (b : Body) : Option Body := do
   match src.cache with
@@ -313,15 +320,15 @@ def Edit.left (e : Edit) (a : Body) : Option Body := do
   q.base.release (1 + q.gates.countP Gate.reload) b
 
 def Edit.right (e : Edit) (b : Body) :=
-  collapse b e.start (e.start+e.change.new.length) (if e.change.strong then .fallthrough else .testAt e.change.right.length)
+  collapse b e.start (e.start+e.output.length) (if e.change.strong then .fallthrough else .testAt e.change.right.length)
 
 private def candidate (args : List String) (p : Pool) (a : Body) (start : Nat) (q : Change) : Edit :=
   let guarded := {q with allowFalse := true}
   if guarded.legal && guarded.pureOK args p a && Fallthrough.passes .nonNil q.trailer then
-    ⟨start,guarded⟩
+    ⟨start,guarded,false⟩
   else
     let excludeNil := !q.consumed && (q.contract p a).any (fun c => args.contains ("truthy:" ++ c.result))
-    ⟨start,{q with excludeNil}⟩
+    ⟨start,{q with excludeNil},false⟩
 
 -- Locate the base of a postfix evaluation by counting the stack
 -- inputs still needed, including the arguments of nested calls.
@@ -401,6 +408,18 @@ def chain (m : Nat) (args : List String) (p : Pool) (a b : Body) (j : Nat) : Opt
     left := stop
     right := right+2
   best
+
+def discover (m : Nat) (args : List String) (p : Pool) (a b : Body) (j : Nat) : Option Edit := do
+  if let some e := chain m args p a b j then return e
+  if let some e := search args p a j then
+    if e.check m args p a b then return e
+  let copied := (a.code[j]?).any (·.label == plain "dup")
+  let e ← search args p a (if copied then j+1 else j)
+  -- Subsequent tests belong to the ordinary continuation unless
+  -- the corresponding guards really have been removed.
+  let direct := {e with direct := true, change := {e.change with trailer := []}}
+  guard (direct.check m args p a b)
+  return direct
 
 end Reads
 

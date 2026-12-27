@@ -23,6 +23,7 @@ module Queneau
       REQUIRES = { 'exception' => 'exception-construction', 'number' => 'numeric-predicates',
                    'utf8' => 'string-concatenation', 'string' => 'string-concatenation' }.freeze
       METHOD = /[a-zA-Z_]\w*[!?]?/
+      NIL_RESULT = %r{\Anil-result:(#{METHOD})(?:/sym/(#{METHOD}))?:(true|false|nil)\z}
       POSITIONAL = %r{(?:#{METHOD}|\[\])/[1-9]\d*}
       OPERATOR = %r{(?:\[\]=?|[-+]@?|\*\*?|/|%|[&|^~]|<<|>>|<=>|[<>]=?|===?|!=|[=!]~|!)}
       CALL = %r{(?:#{METHOD}|(?:#{METHOD}|#{OPERATOR})/(?:[1-9]\d*(?:/block(?:arg)?)?|0/block(?:arg)?))}
@@ -47,7 +48,7 @@ module Queneau
       module_function
 
       def named?(value)
-        ENTRY.match?(value) || PARAMETER.match?(value) || READ.match?(value) ||
+        ENTRY.match?(value) || NIL_RESULT.match?(value) || PARAMETER.match?(value) || READ.match?(value) ||
           IDENTITY.match?(value) || RESULT.match?(value) ||
           (ALIAS.match(value) || GLOBAL_ALIAS.match(value))&.then { |match| match[1] != match[2] }
       end
@@ -74,6 +75,7 @@ module Queneau
         end
 
         results = result_types(values)
+        validate_nil_results(values, results)
         values.each do |value|
           validate_identity(value, results) if IDENTITY.match?(value)
           param = PARAMETER.match(value)
@@ -85,7 +87,7 @@ module Queneau
       def modes(values)
         validate(values)
         values.filter_map do |value|
-          next if value == CAPTURES || PARAMETER.match?(value)
+          next if value == CAPTURES || PARAMETER.match?(value) || NIL_RESULT.match?(value)
           next MODES.fetch('repeated-read') if READ.match?(value)
           next MODES.fetch('identity') if RESULT.match?(value)
 

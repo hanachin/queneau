@@ -23,6 +23,7 @@ require_relative '../tool/flow_check/mri/branch_choices'
 require_relative '../tool/flow_check/mri/boolean_results'
 require_relative '../tool/flow_check/mri/boolean_paths'
 require_relative '../tool/flow_check/mri/nil_choices'
+require_relative '../tool/flow_check/mri/nil_dispatch'
 require_relative '../tool/flow_check/mri/shared_tail'
 require_relative '../tool/flow_check/mri/optional_inputs'
 require_relative '../tool/flow_check/mri/value_paths'
@@ -982,6 +983,29 @@ class LeanBodyTest < RepoTest
     end
   end
 
+  def test_optional_dispatch_keeps_the_shared_poll_even_under_rescue
+    laws = NilDispatch::LAWS
+    files = NilDispatch::FORMS.keys.to_h { |kind| ["#{kind}.rb", NilDispatch.definition(kind, 0)] }
+    config = "#{CONFIG}\nLint/RedundantSafeNavigation:\n  Enabled: true\n"
+    project(files, config: config) do
+      flags = ['-j2', "--lean=#{SiteInventory::CHECKER}"]
+      fix = [*flags, '--only=Lint/RedundantSafeNavigation']
+      arg = "--assume=#{laws.join(',')}"
+      poll = "--assume=#{laws.first}"
+      assert_empty cli(*fix, poll, '--diff')
+      cli(*fix, arg, '--commit=all')
+      NilDispatch::FORMS.each_key do |kind|
+        assert_equal NilDispatch.definition(kind, 1), File.read("#{kind}.rb")
+      end
+      verify = [*flags, '--verify=all', 'HEAD^..HEAD']
+      assert_equal 'verified', cli(*verify, arg).first.fetch(:event)
+      assert_includes cli(*verify, poll, exit_code: 2), 'verification failed'
+      entries = SiteInventory.new(Dir.pwd, laws.join(',')).run(require_entries: true).fetch(:files)
+      assert_equal files.keys.sort, entries.keys.sort
+      entries.each_value { |file| check_nil_dispatch(file) }
+    end
+  end
+
   def test_closed_captures_supply_frame_evidence_for_commit_and_verify
     kinds = %i[direct other capture nested]
     files = kinds.to_h { |kind| ["#{kind}.rb", LocalStates.definition(kind, 0)] }
@@ -1751,6 +1775,18 @@ class LeanBodyTest < RepoTest
       assert(rows.all? { |row| row.fetch(:before).any? })
     end
     assert_equal %w[after before], body.fetch(:on_each_visit).filter_map { |p| p[:side] if p[:omitted] }.uniq.sort
+  end
+
+  def check_nil_dispatch(file)
+    body = file.fetch(:bodies).find { |row| row.fetch(:rules).include?('conditional-paths') }
+    assert body.fetch(:handlers)
+    omitted = body.fetch(:on_each_visit).select { |row| row[:omitted] == 'poll' }
+    assert_equal(['branchnil'], omitted.map { |row| row.fetch(:opcode) })
+    claim = body.dig(:entry, :claims).find { |row| row.fetch(:contract) == 'conditional-paths' }
+    assert_equal [NilDispatch::LAWS.last], claim.fetch(:requires)
+    only_nil = claim.fetch(:cases).select { |path| path[:joint] }
+    assert_equal(['nil'], only_nil.map { |row| row.fetch(:input) })
+    assert_equal 'Site.Exec.Decision.Joint.take', only_nil.first.dig(:joint, :theorem)
   end
 
   def check_closed_captures(file)

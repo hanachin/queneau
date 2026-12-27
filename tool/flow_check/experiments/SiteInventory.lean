@@ -386,7 +386,12 @@ private def earlier (args : List String) (a : Image) (i : Nat) : PreviousDemand 
     [("contract",.str "conditional-paths"),("requires",toJson d.required),
      ("cases",toJson (d.paths.map fun path => Json.mkObj [
        ("input",.str (match path.input with
-         | .nil => "nil" | .bool b => toString b | .other => "other truthy value")),
+         | .nil => "nil" | .bool b => toString b | .other => "other truthy value"
+         | .symbol _ => "symbol")),
+       ("joint",match path.joint with
+         | none => .null
+         | some z => Json.mkObj [("before",toJson z.x),("after",toJson z.y),
+             ("test",toJson z.kind.name),("theorem",.str "Site.Exec.Decision.Joint.take")]),
        ("before",toJson (path.left.map (·.pc))),("after",toJson (path.right.map (·.pc)))]))]
   | .inr (.inl (.again (.literal src _))) =>
     [("contract",.str "exact-boolean"),("requires",toJson [src.condition]),

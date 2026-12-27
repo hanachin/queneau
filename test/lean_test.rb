@@ -130,6 +130,24 @@ class LeanTest < RepoTest
     end
   end
 
+  def test_nil_calls_name_an_exact_result_and_a_single_optional_symbol
+    poll = 'unobserved-branch-polls'
+    %w[nil-result:query:nil nil-result:query:true nil-result:query:false nil-result:query/sym/item?:false].each do |law|
+      assert_includes cli("--assume=#{law}", exit_code: 2), poll
+    end
+    invalid = %w[nil-result:query:nil,nil-result:query:true
+                 nil-result:query/sym/item:false,nil-result:query/sym/item:nil
+                 nil-result:query:unknown nil-result:query:symbol:nil nil-result:query/sym/:false
+                 nil-result:query/1:nil nil-result:query/sym/a/sym/b:nil nil-result:query/sym/a.b:nil
+                 nil-result:query:false,truthy:query nil-result:query/sym/a:false,non-false:query/1
+                 nil-result:query:nil,boolean:query nil-result:query:nil,non-nil:query
+                 nil-result:query/sym/a:nil,returns:query/1:String nil-result:query:false,returns:query:String
+                 nil-result:to_s:nil,string-conversion nil-result:nil?:false,nil-comparison]
+    invalid.each do |law|
+      assert_includes cli("--assume=#{poll},#{law}", exit_code: 2), '--assume'
+    end
+  end
+
   def test_assumption_syntax_and_dependencies
     %w[returns non-nil: truthy:@field! non-false:a:b exception:MyError number:amount string:arg utf8:name
        sync-yield sync-yield: sync-yield:foo:bar yield-truthy:each:x yield-non-false:visit:x

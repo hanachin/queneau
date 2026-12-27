@@ -298,6 +298,7 @@ queneau --assume=string-concatenation,utf8:path --diff
 | [`pure:source,non-false:source`](doc/repeated-reads.ja.md) | `source` を続けて呼んでも副作用がなく同じ値を返し、その値は `false` ではない。`nil` は許す | `source && source.run` → `source&.run` |
 | [`pure:[]/1,truthy:[]/1`](doc/repeated-reads.ja.md#引数を含む呼び出しを読み直す場合) | 引数一つの `[]` に副作用がなく、何度読んでも同じ値を返し、`nil` と `false` を返さない | `x[k].run if x[k]` → `x[k]&.run` |
 | [`unobserved-branch-polls`](doc/branch-polls.ja.md#真偽の両方があり得る場合) | [検査が指定した分岐](doc/branch-polls.ja.md#複数の条件を短絡評価する場合)の割り込み確認は前後とも作用せず、対応づけた確認では値のコピーを観測しない。例の `x` はローカル変数 | `x ? x : fallback` → `x \|\| fallback` |
+| [`nil-result:respond_to?/sym/work:false,unobserved-branch-polls`](doc/branch-polls.ja.md#nil-への呼び出しが増える場合) | `nil.respond_to?(:work)` が観測できる作用を起こさず `false` を返し、省かれる分岐の割り込み確認も作用しない | `if x&.respond_to?(:work)` → `if x.respond_to?(:work)` |
 | [`boolean:ready?,unobserved-branch-polls`](doc/branch-polls.ja.md#条件式から真偽値を取り出す場合) | `ready?` が正常に返す値は `true` か `false`。消える分岐の割り込み確認は状態を変えず、回数を観測しない | `ready? ? true : false` → `ready?` |
 | [`truthy:to_s,unobserved-branch-polls`](doc/branch-polls.ja.md) | `to_s` が正常に返す値は真で、消える分岐の割り込み確認は状態を変えず、回数を観測しない | `x.to_s or fallback` → `x.to_s` |
 | [`closed-captures,unobserved-forward-jumps`](doc/forward-jumps.ja.md#ローカル変数に代入する場合) | Proc の共有時に再代入情報を参照できるのはファイル内で捕捉された変数だけ。片側の前方ジャンプで割り込みが届かず、回数を観測しない | `if c then x = 1 else x = 2 end` → `x = if c then 1 else 2 end` |

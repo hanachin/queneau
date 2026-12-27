@@ -1,4 +1,4 @@
-import DecisionWalk
+import DecisionJoint
 
 /-! Check a finite table of paths. The input contract determines the
     rows, in a fixed order. The two sides may use different control
@@ -6,16 +6,22 @@ import DecisionWalk
 namespace Site.Exec.Decision
 open Flow Flow.Machine Stack Jumps Elision
 
-def Path.agrees (r : Links) (i j : Nat) (path : Path) :=
+def Path.finish (a b : Body) (ma mb : List Nat) (r : Links) (path : Path) (u v : Spot) :=
+  match path.joint with
+  | none => decide (u.stack = v.stack)
+  | some q => decide (q.x = u.pc ∧ q.y = v.pc) && q.guardAt a b ma mb r &&
+      Joint.compatible q.kind u.stack v.stack
+
+def Path.agrees (a b : Body) (ma mb : List Nat) (r : Links) (i j : Nat) (path : Path) :=
   (follow path.left ⟨i,[path.input]⟩).any fun u =>
     (follow path.right ⟨j,[path.input]⟩).any fun v =>
-      decide (u.stack = v.stack) && r u.pc v.pc
+      path.finish a b ma mb r u v && r u.pc v.pc
 
 def Path.check (args : List String) (p : Pool) (a b : Body) (ma mb da db : List Nat)
     (r : Links) (i j : Nat) (g : Input) (path : Path) :=
   (g.code != [] || (!path.left.isEmpty && !path.right.isEmpty)) &&
   (verified args p a ma da path.left [path.input] && verified args p b mb db path.right [path.input]) &&
-  path.agrees r i j
+  path.agrees a b ma mb r i j
 
 def check (args : List String) (p : Pool) (a b : Body) (ma mb da db : List Nat)
     (r : Links) (x y i j : Nat) (d : Cut) :=
@@ -108,10 +114,8 @@ theorem sound (connected : Connections a b maps)
     · rw [← cover] at kind
       obtain ⟨path,mem,which⟩ := List.mem_map.mp kind
       have checked := List.all_eq_true.mp all path mem
-      simp only [Path.check,Path.agrees,Bool.and_eq_true,Option.any_eq_true,decide_eq_true_eq] at checked
+      simp only [Path.check,Path.agrees,Bool.and_eq_true,Option.any_eq_true] at checked
       obtain ⟨⟨progress,ax,by'⟩,⟨u,vx⟩,p,⟨v,vy⟩,q,eq,link⟩ := checked
-      change vx = vy at eq
-      subst vy
       let base := {t with stack := tail}
       have z : t = put base w := by simp [base,put,← stk]
       rw [z] at lhs rhs
@@ -119,10 +123,26 @@ theorem sound (connected : Connections a b maps)
       rw [connected.pool] at pass pre by'
       have back := follow_side (side := false) fb (extend after rhs) mem which by' pass pre q
       obtain ⟨nz,mz⟩ := nonempty hn hm progress
-      refine ⟨n+path.left.length,m+path.right.length,nz,mz,?_⟩
-      rw [walk_add,walk_add,lhs,rhs]
       simp only [Path.side,if_true,Bool.false_eq_true,if_false] at go back
-      rw [go,back]
-      exact ⟨pending,.pc link⟩
+      unfold Path.finish at eq
+      cases ending : path.joint with
+      | none =>
+        simp [ending] at eq
+        subst vy
+        refine ⟨n+path.left.length,m+path.right.length,nz,mz,?_⟩
+        rw [walk_add,walk_add,lhs,rhs,go,back]
+        exact ⟨pending,.pc link⟩
+      | some joint =>
+        simp only [ending,Bool.and_eq_true,decide_eq_true_eq] at eq
+        obtain ⟨⟨⟨rfl,rfl⟩,ready⟩,same⟩ := eq
+        cases vx <;> cases vy <;> simp [Joint.compatible] at same
+        rename_i x xs y ys
+        obtain ⟨cmp,rfl⟩ := same
+        refine ⟨(n+path.left.length)+1,(m+path.right.length)+1,Nat.succ_pos _,Nat.succ_pos _,?_⟩
+        rw [walk_add _ (n+path.left.length) 1,walk_add _ (m+path.right.length) 1,
+          walk_add _ n,walk_add _ m,lhs,rhs,go,back]
+        simp only [walk,realize,build]
+        apply Joint.take (fa.controls f) (fb.controls f) pending ready
+        simp only [test_semantics,cmp]
 
 end Site.Exec.Decision

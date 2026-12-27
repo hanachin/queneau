@@ -148,6 +148,21 @@ queneau --diff --assume='boolean:ready?,unobserved-branch-polls'
 
 [計測用の MRI](../tool/flow_check/mri/nil_choices.rb)で、代入、二段の `&.`、メソッド末尾の 3 形式を調べました。11 入力、変更前後、省略可能な引数の有無、特殊化の有無、注入なしと 1〜5 回目の割り込みを合わせて **1,584 回**です。引数の評価と呼び出しでの例外、`retry`、`ensure`、前提に反する値も含めて、経路ごとに結果と副作用を照合しました。
 
+### nil への呼び出しが増える場合
+
+`if x&.respond_to?(:work)` と `if x.respond_to?(:work)` の違いは、`x` が `nil` のときに現れます。次の例で `x` はローカル変数です。
+
+```sh
+queneau --diff --assume='nil-result:respond_to?/sym/work:false,unobserved-branch-polls'
+```
+
+- `nil-result:respond_to?/sym/work:false` では、`nil.respond_to?(:work)` が正常に `false` を返し、例外、割り込み、記録に残る呼び出し、状態の変化がないと仮定します。引数なしの呼び出しは `nil-result:名前:戻り値` で表せます。指定できる戻り値は `nil`、`false`、`true` です。
+- `unobserved-branch-polls` は、この例では `nil` の経路で消える `branchnil` の割り込み確認に使います。続く `branchunless` では、両側で条件をスタックから取り除いた後の状態と飛び先を対応付けます。割り込みの結果は成功でも例外でもかまいません。
+
+[検査する命令と前提](../tool/flow_check/DecisionNil.lean)には、引数の有無、シンボルの名前、メソッド名が含まれます。`x` が `false`、`true`、そのほかの値なら両側で同じ呼び出しを通り、返り値にも副作用にもこの仮定を置きません。値をそのまま返す場合、`nil` と `false` の差が残るので保留します。
+
+[計測用の MRI](../tool/flow_check/mri/nil_dispatch.rb)で、代入後の判定、条件内の代入、`unless` の 3 形式を確認しました。12 入力、変更前後、引数の省略と明示、特殊化の有無、注入なしと 1〜5 回目の割り込みで **1,728 回**です。`retry` や `ensure` に進んだ場合も、呼び出し、割り込み位置、戻り値を各版について照合しました。[前提が成り立たない例](semantics.ja.md#値を真偽に限ってよいのはどこか)もあります。
+
 ### 条件の数と括弧の位置を変えた検査
 
 [条件式の生成ツール](../tool/flow_check/experiments/conditional_trees.rb)は、異なるメソッド呼び出しを 2〜6 個順番に並べ、すべての括弧の付け方と `&&`、`||` の組み合わせを作ります。RuboCop の修正件数とは別のテストです。`expr ? true : false` と `expr`、`expr ? false : true` と `!(expr)` をメソッドの末尾、代入の右辺、呼び出しの引数に置きました。
@@ -194,6 +209,20 @@ finish
 
 5 周で収束し、18 ファイルをまとめた 1 コミットの `--verify=all HEAD^..HEAD` にも成功しました。元の Unsafe 347 件のうち **272 件**が採用され、2 件は他の修正に伴い消えました。元の保留 73 件と新たに現れた 1 件が残りました。Git tree は `ec60653ec45a51e2756029c788407486bd7743bb` でした。前提付きの 13 ファイルでは、変更された 102 本の ISeq で 156 区間を記録し、変更のない親を含む 1,579 本の 1,702 組の入口を検査しました。156 区間には分岐の対応表 1 件と両側の割り込み確認 2 件を含みます。測定用の仮定には[成り立たない具体例](stdlib-observations.ja.md#引数と添字の読み直しで実行回数が変わる)もあります。
 
+### 標準ライブラリの `timeout.rb` と `time.rb`
+
+同じ入力と前提に `nil-result:respond_to?/sym/timeout_after:false` と `nil-result:respond_to?/sym/getlocal:false` を加えました。`Lint/RedundantSafeNavigation` による修正は、1 周目の `timeout.rb` と 2 周目の `time.rb` に 1 件ずつです。`time.rb` では 1 周目の `Style/SafeNavigation` で初めて `&.` が現れたので、元の候補に数えた増分は `timeout.rb` の **1 件**です。
+
+```ruby
+if now and now.respond_to?(:getlocal)  # 元の条件
+if now&.respond_to?(:getlocal)         # 1 周目
+if now.respond_to?(:getlocal)          # 2 周目
+```
+
+この測定では `truthy:local:now` を引き継ぎました。元と最終版を比較すると、最初の判定が必ず次に進むので、`now` の読み直しを 1 回省けます。`--verify=all` は中間版の通過に依存せず、この理由で両端を検査しました。`now` が `nil` になる入力は、この前提の外にあります。
+
+元の 347 件から **273 件**を採用し、関連する変更で 2 件が消え、72 件が残りました。5 周で収束し、`--commit=all` と `--verify=all HEAD^..HEAD` が 18 ファイルで成功しました。Git tree は `1e8833605f58fcb756fa65ff76d08539c6301fd0` です。前提付きの 13 ファイルで変更した ISeq は 102 本、記録した区間は 158 件でした。元の測定と同じく[成り立たない前提](stdlib-observations.ja.md#引数と添字の読み直しで実行回数が変わる)も含む参考値です。
+
 ## RuboCop 1.93.0 の spec での測定
 
 [本体の修正案](spec-entries.ja.md)のうち `Lint/UselessOr` には `-A` で 70 組、`-a` で 0 組ありました。14 種類のメソッドが各 5 組です。
@@ -223,6 +252,7 @@ ruby tool/flow_check/mri/branch_polls.rb "$MRI/miniruby"
 ruby tool/flow_check/mri/branch_choices.rb "$MRI/miniruby"
 ruby tool/flow_check/mri/boolean_results.rb "$MRI/miniruby"
 ruby tool/flow_check/mri/nil_choices.rb "$MRI/miniruby"
+ruby tool/flow_check/mri/nil_dispatch.rb "$MRI/miniruby"
 ruby tool/flow_check/mri/boolean_paths.rb "$MRI/miniruby"
 root=$PWD
 out=$(cd "$out" && pwd)
