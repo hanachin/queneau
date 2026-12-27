@@ -27,6 +27,7 @@ module Queneau
                   BodyIdentityRuntime.lean
                   BodyGlobals.lean
                   BodyReads.lean
+                  BodyReadChain.lean
                   BodyReadContracts.lean
                   BodyReadVM.lean BodyShortCircuit.lean BodyPlan.lean
                   BodyTerminal.lean

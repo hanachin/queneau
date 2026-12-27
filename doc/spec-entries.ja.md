@@ -2,7 +2,7 @@
 
 [意味論の設計](semantics.ja.md) · [標準ライブラリの測定](semantic-coverage.ja.md) · [実行手順](../tool/cop_audit/README.md#採用した組ごとに前提を取り出す)
 
-RuboCop の spec から採取した入力に、該当する Cop だけをかけ直しました。RuboCop 本体の `-A` で変更のあった 10,232 組のうち、`--lean` が前提なしで採用したのは 3,500 組です。[測定用の前提](../tool/cop_audit/spec-assumptions.txt)を加えると **623 組増えて 4,123 組** になりました。個々のアプリケーションで同じ前提が成り立つかは測定していません。
+RuboCop の spec から採取した入力に、該当する Cop だけをかけ直しました。RuboCop 本体の `-A` で変更のあった 10,232 組のうち、`--lean` が前提なしで採用したのは 3,500 組です。[測定用の前提](../tool/cop_audit/spec-assumptions.txt)を加えると **647 組増えて 4,147 組** になりました。個々のアプリケーションで同じ前提が成り立つかは測定していません。
 
 ## 比較する単位
 
@@ -11,18 +11,18 @@ RuboCop の spec から採取した入力に、該当する Cop だけをかけ�
 | 修正を生成したもの | 変更のあった組 | 前提なし | 前提あり | 追加 |
 | --- | ---: | ---: | ---: | ---: |
 | RuboCop `-a` | 6,885 | 3,404 | 3,675 | 271 |
-| RuboCop `-A` | 10,232 | 3,500 | 4,123 | 623 |
+| RuboCop `-A` | 10,232 | 3,500 | 4,147 | 647 |
 | Rails `-a` | 652 | 0 | 202 | 202 |
 | Rails `-A` | 1,581 | 0 | 203 | 203 |
 | RSpec `-a` | 401 | 79 | 79 | 0 |
 | RSpec `-A` | 475 | 79 | 79 | 0 |
 
-RuboCop 本体の追加 623 組には、`-a` でも同じ修正が出た 271 組が含まれます。残る 352 組では `-A` だけに変更がありました。
+RuboCop 本体の追加 647 組には、`-a` でも同じ修正が出た 271 組が含まれます。残る 376 組では `-A` だけに変更がありました。
 
 | Cop | 両モード共通 | `-A` だけ |
 | --- | ---: | ---: |
 | `Lint/RedundantTypeConversion` | 255 | 0 |
-| `Style/SafeNavigation` | 0 | 282 |
+| `Style/SafeNavigation` | 0 | 306 |
 | `Style/DoubleNegation` | 0 | 18 |
 | `Lint/RedundantSafeNavigation` | 0 | 16 |
 | `Lint/SafeNavigationConsistency` | 0 | 14 |
@@ -36,7 +36,7 @@ RuboCop 本体の追加 623 組には、`-a` でも同じ修正が出た 271 組
 | `Lint/SymbolConversion` | 1 | 0 |
 | `Style/PreferredHashMethods` | 0 | 1 |
 
-`a8015b6` での集計から `Style/SafeNavigation` が 54 組増えました。いずれも [判定を挟んで同じ値を読み直す例](repeated-reads.ja.md#条件にメソッド呼び出しがある場合)です。ほかの Cop の採否は同じでした。
+`Style/SafeNavigation` は `a8015b6` で 228 組でした。[条件の判定を含む変更](repeated-reads.ja.md#条件にメソッド呼び出しがある場合)で 54 組、[途中の値を何度も読み直す変更](repeated-reads.ja.md#途中の値を何度も読み直す場合)で 24 組増えました。連鎖の途中に `&&` があったのは 6 組、`&.` があったのは 18 組です。ほかの Cop の採否は同じでした。
 
 Rails の追加分は [Active Support の別名](method-aliases.ja.md) 202 組と、`-A` に限り `Rails/SafeNavigationWithBlank` の 1 組です。後者は `do_something unless foo&.blank?` を `do_something unless foo.blank?` に直す例です。`non-nil:foo` で採用できました。`foo` が `nil` なら、Active Support の通常の `nil.blank?` は `true` を返し、変更前だけ `do_something` が呼ばれます。
 
@@ -46,23 +46,36 @@ Rails の追加分は [Active Support の別名](method-aliases.ja.md) 202 組�
 2. その修正で参照した宣言だけを残し、同じソースの組をもう一度 Queneau に渡します。
 3. 指定を減らしても採用できるか調べます。同じ名前で内容を変えた場合も別に記録します。
 
-本体の 623 組には 695 区間ありました。全組で[全入口の条件](entry-conditions.ja.md)を抽出でき、このうち 605 組は [`Uniform.binary`](../tool/flow_check/BodyProtocols.lean) の対象になりました。この定理は、対象の操作が宣言どおりに振る舞う限り、個別の入口の値に条件を置かずに実行の一致を示します。
+本体の 647 組には 719 区間ありました。全組で[全入口の条件](entry-conditions.ja.md)を抽出でき、このうち 629 組は [`Uniform.binary`](../tool/flow_check/BodyProtocols.lean) の対象になりました。この定理は、対象の操作が宣言どおりに振る舞う限り、個別の入口の値に条件を置かずに実行の一致を示します。
 
-このうち [読み取りと判定の実装を与える定理](repeated-reads.ja.md#条件にメソッド呼び出しがある場合)を適用できたのは 339 組です。`Style/SafeNavigation` 282 組すべてと、ほかの 6 Cop の 57 組が含まれます。これらも前提ありの件数に含まれています。
+このうち [読み取りと判定の実装を与える定理](repeated-reads.ja.md#条件にメソッド呼び出しがある場合)を適用できたのは 363 組です。`Style/SafeNavigation` 306 組すべてと、ほかの 6 Cop の 57 組が含まれます。これらも前提ありの件数に含まれています。
 
-1 組で使った宣言は 1 個が 127 組、2 個が 382 組、3 個が 55 組、4 個が 51 組、5 個が 8 組でした。重複を除くと 82 通りです。本体 623 組と Rails 203 組はどれも、抽出した宣言だけで再び採用できました。この試行では、その真部分集合で通る組はありませんでした。
+1 組で使った宣言は 1 個が 127 組、2 個が 382 組、3 個が 55 組、4 個が 75 組、5 個が 8 組でした。重複を除くと 87 通りです。本体 647 組と Rails 203 組はどれも、抽出した宣言だけで再び採用できました。この試行では、その真部分集合で通る組はありませんでした。
 
 たとえば `2 == foo(1 == bar)` を `foo(bar == 1) == 2` に直す修正には、`integer-order:foo` と `integer-order:bar` の両方が必要でした。[入れ子の証明と条件が崩れる例](integer-order.ja.md#入れ子になった比較)を参照できます。
+
+## Queneau の候補選択でも再現できるか
+
+上の表は RuboCop の `--only` で指定した Cop の最終結果を比較したものです。同じ元コードに、各組で抽出した前提だけを使い、Queneau の通常の候補選択をかけました。最終結果のバイト列まで一致した組を数えました。
+
+| RuboCop 本体の設定 | `-a` でも同じ変更が出た 271 組 | `-A` の追加 647 組 |
+| --- | ---: | ---: |
+| `NewCops: disable` | 15 | 391 |
+| `NewCops: enable` | 271 | 647 |
+
+Queneau は無効な Cop を実行しません。`disable` では `Lint/RedundantTypeConversion` の 255 組と `Lint/SymbolConversion` の 1 組で候補が出ませんでした。`enable` では 640 組が 1 回の採用で一致し、`Style/SafeNavigation` の 7 組は 2 回採用して一致しました。
+
+`enable` の再測定では `Style/HashLookupMethod` が `ENV.fetch(key)` の変更を提案しなくなり、`-A` の分母は 10,231 組でした。追加の 647 組とその証明に必要な前提は両設定で同じでした。
 
 ## 別の前提で通る場合
 
 | 一つだけ変更した指定 | RuboCop 本体の採用が維持された組 |
 | --- | ---: |
-| `truthy` → `non-false` | 88 |
-| `truthy` → `non-nil` | 78 |
+| `truthy` → `non-false` | 106 |
+| `truthy` → `non-nil` | 96 |
 | `pure` → `unobserved-repeat` | 52 |
 
-重複を除くと 191 組です。`foo && foo.run` では `foo` が `nil` でもよく、`false` は許せません。`foo&.run` から `&.` を外す場合は `false` でも両方で同じ呼び出しをし、`nil` は許せません。繰り返す呼び出しについても、[最初の呼び出しに作用を許す条件](repeated-reads.ja.md)を別に試しました。
+重複を除くと 215 組です。`foo && foo.run` では `foo` が `nil` でもよく、`false` は許せません。`foo&.run` から `&.` を外す場合は `false` でも両方で同じ呼び出しをし、`nil` は許せません。繰り返す呼び出しについても、[最初の呼び出しに作用を許す条件](repeated-reads.ja.md)を別に試しました。
 
 追加が 569 組だった時点で、宣言を 116 個から実際に参照した 63 個に元の順序で絞っても、本体の全入力で採否と最初に成功した判定は同じでした。63 個を辞書順にすると採否は同じで、`to_s` の 33 組、グローバル変数の 3 組で最初に成功する判定が変わりました。見つけた宣言は一つの証明に使った条件で、ほかの証明が存在しないことまでは言えません。
 

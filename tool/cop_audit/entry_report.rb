@@ -109,7 +109,7 @@ module CopAudit
       end
     end
 
-    def recheck(audit)
+    def trial_groups
       groups = Hash.new { |h, k| h[k] = [] }
       @cases.each do |item|
         next unless item[:bodies]
@@ -117,10 +117,16 @@ module CopAudit
         trials(item) { |subset| groups[subset] << item }
         alternatives(item[:dependencies]) { |other| groups[other] << item }
       end
-      groups.each do |subset, cases|
+      groups
+    end
+
+    def recheck(audit)
+      trial_groups.each do |subset, cases|
         Queneau::VerificationPool.open(1, lean: SiteInventory::CHECKER, assume: subset) do |pool|
           cases.each do |item|
-            decision = audit.decision(pool, item.fetch(:pair))
+            pair = item.fetch(:pair)
+            item[:selection] = audit.select(pool, pair, item[:cop]) if subset == item[:dependencies]
+            decision = audit.decision(pool, pair)
             item[:trials] << { assume: subset, decision: decision }
           end
         end
@@ -139,14 +145,20 @@ module CopAudit
       item[:smaller], item[:alternatives] = accepted.partition { |subset| (subset - item[:dependencies]).empty? }
     end
 
+    def counts_for(changes)
+      { added: changes.size,
+        with_entries: changes.count { |item| item[:file_entry] },
+        reproduced: changes.count { |item| item.dig(:selection, :reproduced) },
+        sufficient: changes.count { |item| item[:sufficient] },
+        smaller_sufficient: changes.count { |item| item[:smaller]&.any? },
+        with_alternative: changes.count { |item| item[:alternatives]&.any? } }
+    end
+
     def result
       @cases.each { |item| summarize(item) }
       @summary.each do |mode, counts|
         changes = @cases.select { |item| item[:modes].include?(mode) }
-        counts.merge!(added: changes.size, with_entries: changes.count { |item| item[:file_entry] },
-                      sufficient: changes.count { |item| item[:sufficient] },
-                      smaller_sufficient: changes.count { |item| item[:smaller]&.any? },
-                      with_alternative: changes.count { |item| item[:alternatives]&.any? })
+        counts.merge!(counts_for(changes))
       end
       { assume: @assume, summary: @summary, changes: @cases }
     end

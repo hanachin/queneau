@@ -223,11 +223,11 @@ def Marker.branch (start stop : Nat) : Marker → Option Nat
   | .testAt k => some (start+k)
   | _ => none
 
--- Extra conditional edges in these two markers are checked against
--- their original words and proved untaken by the execution checker.
-def Marker.untaken (start i : Nat) : Marker → Bool
+-- Check additional edges separately at their original PCs. A reachable
+-- nil exit must link the destinations and preserve the interrupt context.
+def Marker.separate (start i : Nat) : Marker → Bool
   | .fallthrough => true
-  | .testAt k => start+k < i
+  | .testAt k => start+k != i
   | _ => false
 
 def context (b : Body) (start stop : Nat) (mark : Marker) : Option Context := do
@@ -239,7 +239,7 @@ def context (b : Body) (start stop : Nat) (mark : Marker) : Option Context := do
     guard (item.label.opcode != "opt_case_dispatch")
     if start ≤ i && i < stop then
       guard (item.dest.isNone || (mark == .guarded && item.dest == some s.stop) ||
-        (mark.branch start stop == some i) || mark.untaken start i)
+        (mark.branch start stop == some i) || mark.separate start i)
     else
       let dst ← item.dest.mapM s.map
       kept := kept.push {item with pc := ← s.map item.pc, dest := dst}

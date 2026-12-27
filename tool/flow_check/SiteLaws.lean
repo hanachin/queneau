@@ -371,7 +371,8 @@ private def advance (mode : Nat) (args : List String) (p : Pool) (hints : List H
           | some x, some y => return ⟨.identity e,max slack 1,x,y,.identity e ok h k⟩
           | _,_ => none
     if mode == Reads.mode || mode == 4096 then
-      if let some e := Reads.search args p a (firstDiff a b) then
+      if let some e := Reads.chain mode args p a b (firstDiff a b) <|>
+          Reads.search args p a (firstDiff a b) then
         if ok : e.check mode args p a b then
           match h : e.left a, k : e.right b with
           | some x, some y => return ⟨.read e,max slack e.change.slack,x,y,.read e ok h k⟩

@@ -138,6 +138,8 @@ import Flow
 #print axioms Site.Exec.Skip.sound
 #print axioms Site.Exec.Replay.loaded
 #print axioms Site.Exec.Replay.replay
+#print axioms Site.Exec.Replay.prefixOK
+#print axioms Site.Exec.Replay.Chain.through
 #print axioms Site.Exec.Replay.sound
 #print axioms Site.Exec.Join.progress
 #print axioms Site.Exec.Stack.Method.loaded

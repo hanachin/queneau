@@ -25,11 +25,15 @@ flowchart TD
     B -->|Yes| C["Use the edited file<br/>for the next comparison"]
     B -->|No| D["Try one offense at a time"]
     D -->|Pass| C
-    D -->|Fail| E["Keep the current version<br/>and log the reason"]
+    D -->|Fail| G["Check further proposals from that cop<br/>against the last accepted version"]
+    G -->|Pass| C
+    G -->|No match| E["Keep the current version<br/>and log the reason"]
     C --> F["Check the updated file<br/>for more fixes"]
 ```
 
 Queneau first tries all fixes from one cop in a file. If the checks fail, it tries individual fixes from the top of the file. After accepting one fix, it asks RuboCop for a fresh list. Individual checks resume at the same position in that list and wrap around to revisit earlier fixes.
+
+RuboCop may take several passes to fix one expression. If neither the batch nor any individual fix matches, Queneau compares [later proposals from that cop](doc/repeated-reads.ja.md#途中案を採用できなくても完成案が通る例) directly with the last accepted version. Rejected intermediate versions stay off disk.
 
 Queneau moves to the next cop when the current one can make no further changes. It repeats the full set until a pass makes no changes.
 
@@ -56,7 +60,7 @@ gem install queneau
 
 **Queneau uses your existing `.rubocop.yml`.** No additional configuration file is required.
 
-Settings in subdirectories and exclusions inherited from `.rubocop_todo.yml` apply. Queneau respects disabled cops, `Exclude`, `AutoCorrect: false` and inline `# rubocop:disable` directives.
+Settings in subdirectories and exclusions inherited from `.rubocop_todo.yml` apply. Queneau respects disabled cops, `Exclude`, `AutoCorrect: false` and inline `# rubocop:disable` directives, even with `--only`.
 
 - File edits, `--stdin` and `--diff` use your local configuration by default.
 - `--head` uses the configuration stored in HEAD. `--commit` uses the configuration on the target branch.

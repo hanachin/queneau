@@ -100,6 +100,45 @@ end
 
 [計測用のコード](../tool/flow_check/mri/filters.rb)では、4 種類の条件、例外処理の有無、修正前後、7 種類の入力、割り込み注入の有無、命令の特殊化の有無を組み合わせて **448 回** 実行しました。入力には `nil?` と `!=` を独自に定義したオブジェクトも含めました。この場合は割り込みを入れなくても `to_s` の呼び出しが増える例があります。
 
+## 途中の値を何度も読み直す場合
+
+```ruby
+# 変更前
+source && source.child && source.child.item && source.child.item.touch
+
+# 変更後
+source&.child&.item&.touch
+```
+
+正常に最後まで進むと、`source` を呼ぶ回数は 4 回から 1 回、`child` は 3 回から 1 回、`item` は 2 回から 1 回に減ります。`touch` はどちらも 1 回です。読み直す 3 種類の呼び出しそれぞれに、同じ状態なら同じ値を返し余分な作用がないことと、`false` を返さないことが必要です。
+
+```sh
+queneau --diff --assume=pure:source,non-false:source,pure:child,non-false:child,pure:item,non-false:item
+```
+
+[連鎖の検査](../tool/flow_check/BodyReadChain.lean)は、途中の判定ごとに次の点を確かめます。判定の数に固定の上限はありません。
+
+1. そこまでの式を先頭から読み直した命令が、実際に省略された命令と一致する。
+2. 値が `nil` なら、両側が同じスタックで割り込みを確認する。正常時の飛び先と、割り込みが届いたときの例外処理表がそれぞれ対応する。
+3. 続ける場合には、読み直した後の状態が、値を保持した側の状態と一致する。その時点までに例外が起きたら、後の呼び出しは実行しない。
+
+たとえば `source.child` が 2 回目だけ例外を送出すると、変更後だけ `touch` に到達できます。`child` の呼び出しが安定しているという前提が必要な理由です。最後の `touch` にはこの前提を置いていません。
+
+### 途中案を採用できなくても完成案が通る例
+
+RuboCop 1.93.0 の `Style/SafeNavigation` に `MaxChainLength: 8` と `ConvertCodeThatCanStartToReturnNil: true` を指定すると、この例は 3 回に分けて修正されました。
+
+| 段階 | 式 | `source` が `nil` のときに分岐が割り込みを確認する回数 |
+| --- | --- | ---: |
+| 元の式 | `source && source.child && source.child.item && source.child.item.touch` | 1 |
+| 1 回目 | `source&.child && source.child.item && source.child.item.touch` | 2 |
+| 2 回目 | `source&.child&.item && source.child.item.touch` | 2 |
+| 3 回目 | `source&.child&.item&.touch` | 1 |
+
+[計測用 MRI のテスト](../tool/flow_check/mri/read_chain.rb)では、2 回目の確認で割り込みを発生させると、二つの途中案だけが `rescue Interrupt` に入りました。どの段階でも `ensure` は 1 回です。3 種類の式と完成案のペア、17 種類の入力、割り込み注入なし・1 回目・2 回目、命令の特殊化の有無を合わせて 612 回実行しました。入力には途中の異なる呼び出しでの例外、呼び出し回数が観測できる場合、2 回目だけ失敗する場合も含めました。
+
+[修正案の選択](../lib/queneau/selector.rb)では、まとめた修正も個々の修正も比較で一致しない場合、同じ Cop がその続きに生成する案も試します。途中案を比較の基準にせず、この例なら元の式と 3 回目の案を直接比較します。`--commit=all` でこの一組をコミットし、`--verify=all` でも上の 6 個の前提で検証できました。いずれか一つでも外すと保留します。
+
 ## 途中の呼び出しに `&.` を付ける場合
 
 ```ruby
@@ -171,6 +210,26 @@ queneau --diff --assume=pure:source,non-false:source,non-nil:one
 追加の 252 組は `Style/SafeNavigation` が 228 組、`Lint/RedundantSafeNavigation` が 10 組、`Lint/SafeNavigationConsistency` が 14 組です。87 組はこの数に含まれます。`--lean` で増えた 252 組を個別のファイルに分けると、252 組すべてで `getters` とファイル全体の入口検査が通りました。
 
 これは spec の例に登場する名前について前提を置いた計測です。実プロジェクトでその前提が成り立つ割合や修正できる割合を表す数値ではありません。
+
+### 保留した分岐に割り込みを入れる
+
+[63 個の宣言](../tool/cop_audit/spec-assumptions.txt)で `Style/SafeNavigation` の 451 組のうち 306 組が通りました。途中の `baz` にも `pure:baz,non-false:baz` を加えると 312 組になりました。1 組はコメントの並び替えで、138 組は命令列の違いで保留です。
+
+命令列で保留した 138 組は、23 通りの式に 6 種類の受け手を組み合わせると、修正前と修正後の両方をバイト単位で再現できました。[固定した式](../tool/flow_check/mri/navigation.rb)をメソッドに入れ、受け手が毎回同じ真と扱える値を返す場合を MRI で実行しました。
+
+| 修正前の形 | 組数 | 修正前だけで実行された割り込み確認 |
+| --- | ---: | --- |
+| `x.bar unless x.nil?`、`unless !x` など | 102 | 条件分岐で 1 回 |
+| `x.nil? ? nil : x.*(42)` | 6 | 条件分岐で 1 回 |
+| 三項演算子の並び | 6 | 条件分岐で 1 回 |
+| `results[0] = x ? x.bar : nil` | 6 | 前方ジャンプで 1 回 |
+| 三項演算子を引数や `<<` の右辺で使う | 6 | 前方ジャンプで 2 回 |
+| `x[1].bar if x[1]` | 6 | この経路では差なし |
+| `x && x.one { … }.two(baz) { … }` | 6 | この経路では差なし |
+
+126 組では、最初の分岐またはジャンプの割り込み確認で `Interrupt` を発生させると、修正前だけで例外を受け取りました。例えば `x.bar unless x.nil?` は `nil?` が偽のときに分岐してから `bar` に進みます。`x&.bar` は同じ値なら分岐せずに `bar` に進みます。これは VM の検査箇所で人工的に例外を発生させた結果です。通常の OS シグナルの到着頻度は測っていません。
+
+[照合手順](../tool/cop_audit/README.md#分岐を含む例と-mri-の試験を照合する)では、特殊命令の有無、修正前後、割り込みなし・1 回目・2 回目の組み合わせで 1,656 回の実行を比較します。
 
 ## 標準ライブラリで強い前提を試す
 

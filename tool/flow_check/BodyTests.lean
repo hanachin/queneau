@@ -522,7 +522,7 @@ private def once (exit : Nat := 8) : Body :=
 #guard !Guard.allowed 131072 16 && !Guard.allowed 131072 32
 
 private def repeatPlan : Plan :=
-  [⟨0,0,.read ⟨.local 0 0,[],[],false,false,[],false⟩ 3 3 8 5⟩,⟨8,5,.same⟩,⟨11,8,.same⟩,⟨12,9,.endPC⟩]
+  [⟨0,0,.read ⟨.local 0 0,[],[],false,false,[],false,[]⟩ 3 3 8 5⟩,⟨8,5,.same⟩,⟨11,8,.same⟩,⟨12,9,.endPC⟩]
 
 private def readLaw := ["non-false:local:n"]
 #guard Exec.validate Reads.mode readLaw pool (twice) (once) repeatPlan
@@ -535,6 +535,36 @@ private def readLaw := ["non-false:local:n"]
 #guard !Exec.validate Reads.mode readLaw pool (twice load 6) (once) repeatPlan
 #guard !Stack.Standard.only 4096 readLaw
 
+-- Two nullable tests share a continuation. Reaching the final poll
+-- cannot justify changing the *first* poll or reloading a different slot.
+private def multiple (jump : Nat := 23) (middle : Label := load) : Body :=
+  ⟨#[],{frame 0 0 0 with optional := .empty,handlers := #[]},#[
+    ⟨load,0,none⟩,⟨plain "dup",2,none⟩,⟨plain "branchunless",3,some jump⟩,
+    ⟨plain "pop",5,none⟩,⟨middle,6,none⟩,⟨send "to_s" 0,8,none⟩,
+    ⟨plain "dup",11,none⟩,⟨plain "branchunless",12,some 23⟩,⟨plain "pop",14,none⟩,
+    ⟨load,15,none⟩,⟨send "to_s" 0,17,none⟩,⟨send "to_s" 0,20,none⟩,⟨plain "leave",23,none⟩],24⟩
+
+private def successive (jump : Nat := 14) : Body :=
+  ⟨#[],{frame 0 0 0 with optional := .empty,handlers := #[]},#[
+    ⟨load,0,none⟩,⟨plain "dup",2,none⟩,⟨plain "branchnil",3,some jump⟩,⟨send "to_s" 0,5,none⟩,
+    ⟨plain "dup",8,none⟩,⟨plain "branchnil",9,some 14⟩,⟨send "to_s" 0,11,none⟩,
+    ⟨plain "leave",14,none⟩],15⟩
+
+private def several (g : Reads.Gate := ⟨[],true,.nonFalse⟩) : Plan :=
+  [⟨0,0,.read ⟨.local 0 0,[send "to_s" 0],[],false,false,[],false,[g]⟩ 12 9 20 11⟩,
+    ⟨20,11,.same⟩,⟨23,14,.same⟩,⟨24,15,.endPC⟩]
+
+private def chainLaws := ["pure:to_s","non-false:to_s","non-false:local:n"]
+#guard Exec.validate Reads.mode chainLaws pool (multiple) (successive) (several)
+#guard !Exec.validate Reads.mode chainLaws pool (multiple 20) (successive) (several)
+#guard !Exec.validate Reads.mode chainLaws pool (multiple) (successive 11) (several)
+#guard !Exec.validate Reads.mode chainLaws pool (multiple 23 flag) (successive) (several)
+#guard !Exec.validate Reads.mode chainLaws pool (multiple) (successive) (several ⟨[],true,.truthy⟩)
+#guard !Exec.validate Reads.mode ("non-nil:local:n" :: chainLaws) pool (multiple) (successive)
+  (several ⟨[],true,.nonNil⟩)
+#guard !Exec.validate Reads.mode (chainLaws.erase "non-false:local:n") pool (multiple) (successive) (several)
+#guard !Exec.validate Reads.mode (chainLaws.erase "non-false:to_s") pool (multiple) (successive) (several)
+
 -- Branchunless consumes its input, so the original false arm would
 -- poll with one fewer value. Only a truthy premise can delete that arm.
 private def statement : Body :=
@@ -544,7 +574,7 @@ private def statement : Body :=
     ⟨plain "leave",11,none⟩],12⟩
 
 private def statementPlan : Plan :=
-  [⟨0,0,.read ⟨.local 0 0,[],[],true,false,[],false⟩ 2 3 6 5⟩,⟨6,5,.same⟩,
+  [⟨0,0,.read ⟨.local 0 0,[],[],true,false,[],false,[]⟩ 2 3 6 5⟩,⟨6,5,.same⟩,
    ⟨9,8,.terminal 0⟩,⟨12,9,.endPC⟩]
 
 -- A consumed test may return true for false. Check its actual
@@ -556,7 +586,7 @@ private def testedRead (op : Label := send "!" 0) : Body :=
     ⟨plain "leave",15,none⟩,⟨plain "putnil",16,none⟩,⟨plain "leave",17,none⟩],18⟩
 
 private def readsIf : Reads.Change :=
-  ⟨.local 0 0,[],[],true,false,[.nilTest,.negate],true⟩
+  ⟨.local 0 0,[],[],true,false,[.nilTest,.negate],true,[]⟩
 private def filteredPlan (change : Reads.Change := readsIf) : Plan :=
   [⟨0,0,.read change 8 3 12 5⟩,⟨12,5,.same⟩,⟨15,8,.terminal 0⟩,⟨18,9,.endPC⟩]
 
@@ -587,7 +617,7 @@ private def nonNilRead := "non-nil:local:n" :: tests
 private def trueRead := ["truthy:local:n"]
 -- Separate nil targets are sound only when both edges are dead.
 private def separatePlan : Plan :=
-  ⟨0,0,.read ⟨.local 0 0,[],[],false,true,[],false⟩ 3 3 8 5⟩ :: repeatPlan.tail
+  ⟨0,0,.read ⟨.local 0 0,[],[],false,true,[],false,[]⟩ 3 3 8 5⟩ :: repeatPlan.tail
 #guard Exec.validate Reads.mode trueRead pool (twice) (once 5) separatePlan
 #guard !Exec.validate Reads.mode trueRead pool (twice) (once 5) repeatPlan
 #guard !Exec.validate Reads.mode readLaw pool (twice) (once 5) separatePlan

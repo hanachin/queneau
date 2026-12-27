@@ -90,6 +90,19 @@ module CopAudit
 
     public
 
+    # Use the same cop and config as the original run, with exactly the
+    # declarations referenced by its proof. A single investigation can
+    # produce a different result from the fully corrected source.
+    def select(pool, pair, cop)
+      @inspector ||= Queneau::Inspector.new([])
+      selector = Queneau::Selector.new(@inspector, 4096, **@policy)
+      pool.map([pair]) do |item, worker|
+        result = selector.select(item.path, item.before, cop, worker: worker)
+        { reproduced: result.text == item.after, status: result.status,
+          attempts: result.attempts, accepted: result.versions.size - 1 }
+      end.first
+    end
+
     def decision(pool, pair)
       pool.map([pair]) do |item, worker|
         result = worker.verifier(item.before, item.path, **@policy).compare(item.after)

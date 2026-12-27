@@ -78,7 +78,7 @@ def methodCall : Part → Bool
   | _ => false
 
 def supports (args : List String) (p : Pool) : Part → Bool
-  | .read c .. => (Replay.slot c).isNone
+  | .read c .. => (Replay.contextSlot c).isNone
   | .guard _ g h _ _ => (Guard.proveGraphs args p g h).isSome
   | .law x q i j => globalRead (.law x q i j) || methodCall (.law x q i j)
   | _ => true
@@ -140,9 +140,9 @@ theorem point (pair : Pair m args p a b plan) (rules : Protocol args p a vm allo
       have ok : c.permitted m args p a := permission
       simp only [Reads.Change.permitted,Reads.Change.authorized,Bool.and_eq_true,List.all_eq_true,
         List.contains_iff_mem] at ok
-      exact fun op h => rules.operators op (ok.1.2.2 op h).1.2
+      exact fun op h => rules.operators op (ok.1.1.2.2 op h).1.2
     refine ⟨Replay.declared permission (rules.reads (List.any_eq_true.mpr ⟨_,mem,rfl⟩)) ops,?_⟩
-    have absent : Replay.slot c = none := Option.isNone_iff_eq_none.mp uniform
+    have absent : Replay.contextSlot c = none := Option.isNone_iff_eq_none.mp uniform
     intro n someSlot
     rw [absent] at someSlot
     contradiction

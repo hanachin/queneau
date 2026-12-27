@@ -131,7 +131,11 @@ private def obligation (args : List String) (a : Image) (i : Nat) (x y : Body) (
       let needed := if c.pureOK args p x then declaration.required c.post args
         else Reads.memoRequired declaration.result c.post args
       let operators := (c.filters.map Predicate.Unary.assumption).eraseDups
-      pure (u,v,Reads.mode,some declaration.result,needed ++ operators)
+      let prior ← c.gates.mapM fun g => do
+        let before := g.read c.base
+        let d ← before.contract p x
+        return d.required before.post args
+      pure (u,v,Reads.mode,some declaration.result,(prior.flatten ++ needed ++ operators).eraseDups)
     | .observed c u v =>
       let post := if c.consumer.mark == .conditional then 2 else 0
       let names := ((c.left ++ c.right).map Predicate.Unary.assumption).eraseDups
@@ -304,6 +308,11 @@ private def earlier (args : List String) (a : Image) (i : Nat) : PreviousDemand 
      ("requires_truthy",toJson (q.strong && !q.allowFalse)),
      ("postcondition",toJson (c.map fun d => Reads.postName q.post d.result args)),
      ("filters",toJson (q.filters.map Predicate.Unary.name)),
+     ("checkpoints",Json.arr (q.gates.map fun g =>
+       let read := g.read q.base
+       let d := read.contract a.pool (Exec.atIndex a i)
+       Json.mkObj [("postcondition",toJson (d.map fun r => Reads.postName read.post r.result args)),
+         ("branch",toJson (g.jump false).name), ("reload",toJson g.reload)]).toArray),
      ("unobserved_repeat",if stable then .null else toJson (q.memoName a.pool)),
      ("pure",toJson (if stable then (c.map Reads.Contract.pureReads).getD [] else []))]
 

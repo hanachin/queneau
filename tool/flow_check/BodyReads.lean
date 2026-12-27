@@ -49,15 +49,73 @@ def Cached (p : Pool) (vm : Runtime H) (l : Label) (need : Contracts.Return) :=
     ∃ (u : State H) (v : Value), Accept need v ∧ t = put u v ∧ hist = log ∧
       (v ≠ .nil → scalar p vm l (.live (put u u.self) log) = .live t hist)
 
+def Protected (p : Pool) (vm : Runtime H) (base : Input) (g : Gate) : Prop :=
+  PurePath p vm (g.read base) ∧
+    ∀ after, Fallthrough.passes (g.read base).onFallthrough [g.jump after]
+
 def Rules (p : Pool) (vm : Runtime H) (q : Change) :=
   Pred.Rules p vm q.filters ∧
-    (PurePath p vm q ∨ ∃ e l, q.base = .self e ∧ q.calls = [l] ∧ Cached p vm l q.post)
+    (PurePath p vm q ∨ ∃ e l, q.base = .self e ∧ q.calls = [l] ∧ Cached p vm l q.post) ∧
+    ∀ g ∈ q.gates, Protected p vm q.base g
 
 def InputOK (q : Change) (s : State H) :=
   ∀ n, slot q = some n → ∀ v, s.locals[n]? = some v → Accept q.post v
 
+-- Checkpoints can test the base local before the first send. In
+-- that case the condition on the last call is a separate obligation.
+def requests (q : Change) : List Contracts.Return :=
+  (if q.calls.isEmpty then [q.post] else []) ++
+    q.gates.filterMap fun g => if g.calls.isEmpty then some g.post else none
+
+def contextSlot (q : Change) : Option Nat :=
+  match q.base with
+  | .local n _ => if (requests q).isEmpty then none else some n
+  | _ => none
+
+def contextPost (q : Change) : Contracts.Return :=
+  if (requests q).all (Contracts.Return.nonFalse.covers ·) then .nonFalse
+  else if (requests q).all (Contracts.Return.nonNil.covers ·) then .nonNil
+  else .truthy
+
 def Ready (p : Pool) (vm : Runtime H) (q : Change) (s : State H) :=
-  Rules p vm q ∧ InputOK q s
+  Rules p vm q ∧ ∀ n, contextSlot q = some n → ∀ v, s.locals[n]? = some v → Accept (contextPost q) v
+
+private theorem at_slot {x : Change} {n : Nat} (ok : slot x = some n) :
+    x.calls = [] ∧ ∃ e, x.base = .local n e := by
+  unfold slot at ok
+  split at ok
+  · rename_i e h k
+    cases ok
+    exact ⟨k,e,h⟩
+  · contradiction
+
+private theorem fromContext (ready : Ready p vm q s) {n e : Nat} {v : Value} {need : Contracts.Return}
+    (base : q.base = .local n e) (read : s.locals[n]? = some v) (mem : need ∈ requests q) :
+    Accept need v := by
+  have someSlot : contextSlot q = some n := by
+    simp [contextSlot,base,List.ne_nil_of_mem mem]
+  have covered : (contextPost q).covers need := by
+    unfold contextPost
+    split
+    · exact List.all_eq_true.mp (by assumption) need mem
+    split
+    · exact List.all_eq_true.mp (by assumption) need mem
+    · simp [Contracts.Return.covers]
+  exact (Contracts.covers_iff _ _).mp covered v (ready.2 n someSlot v read)
+
+private theorem resultOK (ready : Ready p vm q s) : InputOK q s := by
+  intro n eq v read
+  obtain ⟨nil,e,base⟩ := at_slot eq
+  exact fromContext ready base read (by simp [requests,nil])
+
+theorem prefixOK (ready : Ready p vm q s) {g : Gate} (mem : g ∈ q.gates) : InputOK (g.read q.base) s := by
+  intro n eq v read
+  obtain ⟨nil,e,base⟩ := at_slot eq
+  change g.calls = [] at nil
+  change q.base = .local n e at base
+  rw [Gate.read_post]
+  apply fromContext ready base read
+  exact List.mem_append_right _ (List.mem_filterMap.mpr ⟨g,mem,by simp [nil]⟩)
 
 private theorem local_load {n e : Nat} :
     Loaded p vm (word "getlocal_WC_0" (n+3) e) (fun s => s.locals[n]?) := by
@@ -119,7 +177,7 @@ private theorem end_value (laws : PurePath p vm q)
       exact final u h t hist v _ ok stk
   | some n =>
     have no := input n h
-    rcases q with ⟨base,ls,trail,consume,excludeNil,filters,allowFalse⟩
+    rcases q with ⟨base,ls,trail,consume,excludeNil,filters,allowFalse,gates⟩
     cases base <;> cases ls <;> simp [slot] at h
     rename_i i e
     subst n
@@ -128,7 +186,7 @@ private theorem end_value (laws : PurePath p vm q)
     dsimp only at found
     exact no v (by rw [found,stk])
 
-private theorem unchanged (ready : PurePath p vm q ∧ InputOK q s)
+theorem unchanged (ready : PurePath p vm q ∧ InputOK q s)
     (ok : along p vm q.initial (.live s log) = .live t hist) :
     ∃ v, Accept q.post v ∧ t = put s v ∧ hist = log ∧
       along p vm q.again (.live s log) = .live t hist := by
@@ -151,8 +209,8 @@ theorem replay (ready : Ready p vm q s)
     (ok : along p vm q.initial (.live s log) = .live t hist) :
     ∃ (u : State H) (v : Value), Accept q.post v ∧ t = put u v ∧ hist = log ∧
       (v ≠ .nil → along p vm q.again (.live u log) = .live t hist) := by
-  rcases ready.1.2 with path|⟨e,l,base,calls,repeatable⟩
-  · obtain ⟨v,nf,eq,recorded,again⟩ := unchanged ⟨path,ready.2⟩ ok
+  rcases ready.1.2.1 with path|⟨e,l,base,calls,repeatable⟩
+  · obtain ⟨v,nf,eq,recorded,again⟩ := unchanged ⟨path,resultOK ready⟩ ok
     exact ⟨s,v,nf,eq,recorded,fun _ => again⟩
   · simp only [Change.initial,base,calls,Input.first] at ok
     simp only [Change.again,base,calls,Input.next]

@@ -117,6 +117,52 @@ class LeanLawsTest < RepoTest
                 %w[pure:@x non-nil:@x nil-comparison boolean-negation])
   end
 
+  def test_repeated_reads_compose_through_successive_guards
+    one = ['foo && foo.bar && foo.bar.baz', 'foo&.bar&.baz']
+    two = ['foo && foo.bar && foo.bar.baz && foo.bar.baz.quux', 'foo&.bar&.baz&.quux']
+    laws = %w[pure:foo non-false:foo pure:bar non-false:bar pure:baz non-false:baz]
+    check_pairs('repeated_read', [one, two], laws)
+    laws.each { |law| held [two], laws - [law] }
+    held([one], laws.map { |name| name.sub('non-false:foo', 'non-nil:foo') })
+    held [
+      ['foo && foo.bar && other.bar.baz', one.last],
+      ['foo && foo.bar && foo.other.baz', one.last],
+      ['foo && foo.bar && foo.bar.baz', 'foo&.other&.baz'],
+      ['foo && foo.bar && foo.bar.baz', 'foo&.bar&.quux'],
+      ['foo && foo.bar && foo.bar.baz', 'foo&.bar.baz'],
+      ['foo && foo.bar && foo.bar.baz; record', 'foo&.bar&.baz; record']
+    ], laws
+    nested = two.map { |expr| "begin; #{expr}; rescue Interrupt; retry; ensure; record; end" }
+    check_pairs('repeated_read', [nested], laws)
+    held [[nested.first, nested.last.sub('record', 'changed')]], laws
+  end
+
+  def test_prior_nil_check_cannot_skip_an_extra_poll
+    pair = [['foo&.bar && foo.bar.baz', 'foo&.bar&.baz']]
+    base = %w[pure:foo pure:bar non-false:bar]
+    check_pairs('repeated_read', pair, base + ['non-nil:foo'])
+    check_pairs('repeated_read', pair, base + ['truthy:foo'])
+    held pair, base + ['non-false:foo']
+    held pair, base
+    conditional = [['foo.bar.baz if foo&.bar', pair.first.last]]
+    check_pairs('repeated_read', conditional, %w[pure:foo non-nil:foo pure:bar truthy:bar])
+    held conditional, base + ['non-nil:foo']
+  end
+
+  def test_chains_use_each_original_load_and_check_every_step
+    pair = ['x && x.bar && x.bar.baz', 'x&.bar&.baz']
+    laws = %w[pure:bar non-false:bar]
+    check_pairs('repeated_read', [pair], laws + ['non-false:local:x'])
+    held [pair], laws + ['non-false:local:n']
+    check_pairs('repeated_read', [pair.map { |s| s.gsub('x', '@x') }], laws + %w[pure:@x non-false:@x])
+    steps = ['x']
+    12.times { steps << "#{steps.last}.bar" }
+    steps << "#{steps.last}.baz"
+    chain = [steps.join(' && '), steps.last.gsub('.', '&.')]
+    check_pairs('repeated_read', [chain], laws + ['non-false:local:x'])
+    held [[chain.first.sub('bar.bar.bar', 'bar.other.bar'), chain.last]], laws + ['non-false:local:x']
+  end
+
   def test_repeated_receiver_needs_a_stable_value_and_a_separate_result_condition
     single = [['foo && foo.fetch(work)', 'foo&.fetch(work)']]
     check_pairs('repeated_read', single, %w[pure:foo non-false:foo])

@@ -79,6 +79,16 @@ def callName (p : Pool) (l : Label) : Option String := do
   guard ([16,20,28].contains flags)
   sym p i
 
+-- A checkpoint already traversed while evaluating the receiver.
+-- calls is the whole prefix after the base. In foo && foo.bar &&
+-- foo.bar.baz the first checkpoint follows [foo]. A reload is the
+-- exact original expression, with the repeated load at its own site.
+structure Gate where
+  calls : List Label
+  reload : Bool
+  post : Contracts.Return
+  deriving DecidableEq
+
 structure Change where
   base : Input
   calls : List Label
@@ -89,6 +99,7 @@ structure Change where
   excludeNil : Bool
   filters : List Predicate.Unary
   allowFalse : Bool
+  gates : List Gate
   deriving DecidableEq
 
 def Change.strong (q : Change) := q.consumed || q.excludeNil
@@ -117,11 +128,37 @@ def Change.before (q : Change) := q.initial ++ [plain "dup"]
 def Change.operand (q : Change) := if q.consumed then q.initial else q.before
 def Change.tested (q : Change) := q.operand ++ q.filters.flatMap Predicate.Unary.code
 def Change.rest (q : Change) := if q.consumed then q.again else plain "pop" :: q.again
+def Gate.read (g : Gate) (base : Input) : Change :=
+  ⟨base,g.calls,[],false,decide (g.post = .truthy),[],decide (g.post = .nonNil),[]⟩
+
+theorem Gate.read_post (g : Gate) (base : Input) : (g.read base).post = g.post := by
+  cases h : g.post <;> simp [read,Change.post,Change.strong,h]
+
+def Gate.jump (g : Gate) (after : Bool) : Predicate.Jump :=
+  if !after && g.reload then .ifFalse else .ifNil
+
+def Gate.restore (g : Gate) (base : Input) (after : Bool) :=
+  if !after && g.reload then plain "pop" :: (g.read base).again else []
+
+def Gate.inserted (g : Gate) (base : Input) (after : Bool) :=
+  Fallthrough.test (g.jump after) ++ g.restore base after
+
+-- Advance in the original straight sequence. The program checker
+-- also compares the prefix ending here with each claimed read.
+def weave (base : Input) (after : Bool) (offset : Nat) (ls : List Label) : List Gate → List Label
+  | [] => ls
+  | g :: gs =>
+    let finish := (g.read base).initial.length
+    let count := finish - offset
+    ls.take count ++ g.inserted base after ++ weave base after finish (ls.drop count) gs
+
+def Change.left (q : Change) := weave q.base false 0 q.tested q.gates
+def Change.right (q : Change) := weave q.base true 0 q.before q.gates
 def Change.old (q : Change) :=
-  q.tested ++ plain "branchunless" :: q.rest ++ q.trailer.flatMap Fallthrough.test
+  q.left ++ plain "branchunless" :: q.rest ++ q.trailer.flatMap Fallthrough.test
 def Change.afterRead (q : Change) (u : Nat) := u - q.trailer.length * 3
 def Change.slack (q : Change) := if q.consumed then 1 else 0
-def Change.new (q : Change) := q.before ++ [plain "branchnil"]
+def Change.new (q : Change) := q.right ++ [plain "branchnil"]
 
 structure Contract where
   pureReads : List String
@@ -175,9 +212,12 @@ def Change.pureOK (q : Change) (args : List String) (p : Pool) (a : Body) :=
 def Change.memoOK (q : Change) (args : List String) (p : Pool) :=
   !q.allowFalse && (q.memoName p).any fun name => (memoRequired name q.post args).all args.contains
 
+def Gate.permitted (g : Gate) (base : Input) (args : List String) (p : Pool) (a : Body) :=
+  (!g.reload || decide (g.post ≠ .nonNil)) && (g.read base).pureOK args p a
+
 def Change.permitted (q : Change) (m : Nat) (args : List String) (p : Pool) (a : Body) :=
   (m == mode || m == 4096 && enabled args) && q.authorized m args p &&
-    (q.pureOK args p a || q.memoOK args p)
+    (q.pureOK args p a || q.memoOK args p) && q.gates.all (·.permitted q.base args p a)
 
 structure Edit where
   start : Nat
@@ -192,16 +232,26 @@ def Edit.check (e : Edit) (m : Nat) (args : List String) (p : Pool) (a b : Body)
 
 def Edit.left (e : Edit) (a : Body) : Option Body := do
   let q := e.change
-  let mark := if q.strong then Marker.fallthrough else .testAt q.before.length
+  let mark := if q.strong then Marker.fallthrough else .testAt q.left.length
   let b ← collapse a e.start (e.start+q.old.length) mark
   match q.base.cache with
   | none => return b
   | some _ =>
-    let some (n+1) := b.frame.metadata[16]? | none
-    return {b with frame := {b.frame with metadata := b.frame.metadata.setIfInBounds 16 n}}
+    let n ← b.frame.metadata[16]?
+    let removed := 1 + q.gates.countP Gate.reload
+    guard (removed ≤ n)
+    return {b with frame := {b.frame with metadata := b.frame.metadata.setIfInBounds 16 (n-removed)}}
 
 def Edit.right (e : Edit) (b : Body) :=
-  collapse b e.start (e.start+e.change.new.length) (if e.change.strong then .fallthrough else .conditional)
+  collapse b e.start (e.start+e.change.new.length) (if e.change.strong then .fallthrough else .testAt e.change.right.length)
+
+private def candidate (args : List String) (p : Pool) (a : Body) (start : Nat) (q : Change) : Edit :=
+  let guarded := {q with allowFalse := true}
+  if guarded.legal && guarded.pureOK args p a && Fallthrough.passes .nonNil q.trailer then
+    ⟨start,guarded⟩
+  else
+    let excludeNil := !q.consumed && (q.contract p a).any (fun c => args.contains ("truthy:" ++ c.result))
+    ⟨start,{q with excludeNil}⟩
 
 def search (args : List String) (p : Pool) (a : Body) (j : Nat) : Option Edit := do
   guard (1 ≤ j)
@@ -218,12 +268,62 @@ def search (args : List String) (p : Pool) (a : Body) (j : Nat) : Option Edit :=
   let again := if copied then test+2 else test+1
   let origin := input (← a.code[start]?).label (← a.code[again]?).label
   let calls := ((a.code.extract (start+1) endInput).map Op.label).toList
-  let q : Change := ⟨origin,calls,Fallthrough.scan a (again+1+calls.length),!copied,false,filters,false⟩
-  let guarded := {q with allowFalse := true}
-  if guarded.legal && guarded.pureOK args p a && Fallthrough.passes .nonNil q.trailer then
-    return ⟨start,guarded⟩
-  let excludeNil := copied && (q.contract p a).any (fun c => args.contains ("truthy:" ++ c.result))
-  return ⟨start,{q with excludeNil}⟩
+  let q : Change := ⟨origin,calls,Fallthrough.scan a (again+1+calls.length),!copied,false,filters,false,[]⟩
+  return candidate args p a start q
+
+-- Grow a receiver along the actual two instruction streams. A shared
+-- safe-navigation test and an earlier && test impose different facts.
+-- Keep the longest candidate that replays every receiver exactly.
+def chain (m : Nat) (args : List String) (p : Pool) (a b : Body) (j : Nat) : Option Edit := do
+  guard (0 < j)
+  let copied := (a.code[j-1]?).any fun op => decide (op.label = plain "dup")
+  let mut start := (if copied then j-1 else j)
+  for _ in [:j] do
+    if start == 0 then break
+    if (callName p (← a.code[start-1]?).label).isSome then start := start-1
+    else if 2 ≤ start && matchesAt a (start-2) (Fallthrough.test .ifNil) then start := start-2
+    else break
+  guard (0 < start)
+  start := start-1
+  let first := (← a.code[start]?).label
+  let mut left := start+1
+  let mut right := start+1
+  let mut gates : Array Gate := #[]
+  let mut calls := #[]
+  let mut best := none
+  for _ in [start+1:a.code.size] do
+    let some op := a.code[left]? | break
+    if (callName p op.label).isSome && matchesAt b right [op.label] then
+      calls := calls.push op.label
+      left := left+1
+      right := right+1
+      continue
+    unless matchesAt b right (Fallthrough.test .ifNil) do break
+    if matchesAt a left (Fallthrough.test .ifNil) then
+      gates := gates.push ⟨calls.toList,false,.truthy⟩
+      left := left+2
+      right := right+2
+      continue
+    let again := decide (op.label = plain "dup")
+    let (filters,test) := if again then ([],left+1) else Predicate.scan a.code (a.code.size-left) left
+    unless matchesAt a test [plain "branchunless"] do break
+    let read := if again then test+2 else test+1
+    let some next := a.code[read]? | break
+    let base := input first next.label
+    let stop := read+1+calls.size
+    unless gates.isEmpty do
+      let chosen := gates.toList.map fun g =>
+        let loose := {g with post := Contracts.Return.nonNil}
+        if loose.permitted base args p a then loose
+        else if g.permitted base args p a then g else {g with post := Contracts.Return.nonFalse}
+      let q : Change := ⟨base,calls.toList,Fallthrough.scan a stop,!again,false,filters,false,chosen⟩
+      let e := candidate args p a start q
+      if e.check m args p a b then best := some e
+    unless again && matchesAt a (test+1) (plain "pop" :: base.next :: calls.toList) do break
+    gates := gates.push ⟨calls.toList,true,.truthy⟩
+    left := stop
+    right := right+2
+  best
 
 end Reads
 

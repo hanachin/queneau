@@ -11,6 +11,7 @@ require_relative '../tool/flow_check/mri/ordering'
 require_relative '../tool/flow_check/mri/ordered_arguments'
 require_relative '../tool/flow_check/mri/prepared'
 require_relative '../tool/flow_check/mri/filters'
+require_relative '../tool/flow_check/mri/read_chain'
 require_relative '../tool/cop_audit/entry_report'
 
 # Exercise the production branch, including IBF compilation from actual
@@ -35,8 +36,14 @@ class LeanBodyTest < RepoTest
       assert_equal 4, data.dig(:summary, :all_mode, :pairs)
       assert_equal 3, data.dig(:summary, :all_mode, :with_entries)
       assert_equal 3, data.dig(:summary, :all_mode, :sufficient)
+      # RuboCop --only forces pending cops. The selector respects NewCops: disable.
+      assert_equal 2, data.dig(:summary, :all_mode, :reproduced)
       literal, nested, repeated = data.fetch(:changes)
       assert_equal %i[safe_mode all_mode], literal.fetch(:modes)
+      assert_equal 0, literal.dig(:selection, :attempts)
+      refute literal.dig(:selection, :reproduced)
+      assert_equal 'unchanged', literal.dig(:selection, :status)
+      assert_equal 1, repeated.dig(:selection, :accepted)
       assert_equal ['identity:Integer:to_i'], literal.fetch(:dependencies)
       assert_equal [:all_mode], nested.fetch(:modes)
       assert_equal %w[integer-order:foo integer-order:bar], nested.fetch(:dependencies)
@@ -622,6 +629,40 @@ class LeanBodyTest < RepoTest
       git('commit', '-qam', 'change the effect in ensure')
       failed = [*verify.take(3), 'HEAD~2..HEAD', "--assume=#{laws.join(',')}"]
       assert_includes cli(*failed, exit_code: 2), 'verification failed'
+    end
+  end
+
+  def test_successive_reads_keep_the_original_handler_and_each_postcondition
+    config = "#{CONFIG}\nStyle/SafeNavigation:\n  MaxChainLength: 8\n  ConvertCodeThatCanStartToReturnNil: true\n"
+    before = ReadChain.definition(:repeat, 0)
+    after = ReadChain.definition(:repeat, 1)
+    laws = %w[pure:source non-false:source pure:child non-false:child pure:item non-false:item]
+    partial = ReadChain.definition(:first, 0)
+    project({ 'chain.rb' => before, 'partial.rb' => partial }, config: config) do
+      flags = ['-j2', "--lean=#{SiteInventory::CHECKER}"]
+      only = ['--only=Style/SafeNavigation', "--assume=#{laws.join(',')}"]
+      serial = cli('--diff', '-j1', flags.last, *only)
+      assert_equal serial, cli('--diff', *flags, *only)
+      assert_equal before, File.read('chain.rb')
+      rows = cli(*flags, *only, '--commit=all')
+      assert_equal 3, rows.find { |row| row[:path] == 'chain.rb' }.fetch(:attempts)
+      assert_equal after, File.read('chain.rb')
+      assert_equal partial, File.read('partial.rb')
+      verify = [*flags, '--verify=all', 'HEAD^..HEAD']
+      assert_equal 'verified', cli(*verify, "--assume=#{laws.join(',')}").first.fetch(:event)
+      laws.each do |law|
+        assert_includes cli(*verify, "--assume=#{(laws - [law]).join(',')}", exit_code: 2), 'verification failed'
+      end
+      file = SiteInventory.new(Dir.pwd, laws.join(',')).run(require_entries: true).fetch(:files).fetch('chain.rb')
+      assert_equal 'Site.Exec.Stack.Getters.binary', file.fetch(:getters)
+      body = file.fetch(:bodies).find { |b| b.fetch(:label) == 'probe' }
+      assert body.fetch(:handlers)
+      assert_equal laws.sort, body.dig(:on_each_visit, 0, :requires).sort
+      claim = body.dig(:entry, :claims, 0)
+      assert_equal 'non-false:item', claim.fetch(:postcondition)
+      points = claim.fetch(:checkpoints)
+      assert_equal(%w[non-false:source non-false:child], points.map { |g| g.fetch(:postcondition) })
+      assert(points.all? { |g| g[:reload] && g[:branch] == 'branchunless' })
     end
   end
 

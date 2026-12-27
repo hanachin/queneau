@@ -337,14 +337,14 @@ inductive ReadInput where
 
 def reads : Scheme ReadInput where
   inspect _ a root i pc
-    | .read c .. => match Replay.slot c with
+    | .read c .. => match Replay.contextSlot c with
       | none => some (.operation c)
       | some n => (Binding.variableAt a root i n pc).map (ReadInput.variable c n)
     | _ => none
   requires _ a host s i
     | .operation q => Replay.Rules a.pool (host.vm i) q
     | .variable q n f => Replay.Rules a.pool (host.vm i) q ∧
-      f.Holds a host s i n (Replay.Accept q.post)
+      f.Holds a host s i n (Replay.Accept (Replay.contextPost q))
   sound := by
     intro H args a root i pc part r host s t x ok init seen calls req log
     split at ok

@@ -93,10 +93,11 @@ private theorem pureDeclared (ok : q.pureOK args p a) (runtime : Declarations ar
 
 theorem declared (ok : q.permitted m args p a) (runtime : Declarations args p a vm)
     (operators : Pred.Rules p vm q.filters) : Rules p vm q := by
-  refine ⟨operators,?_⟩
-  rcases Bool.or_eq_true_iff.mp (Bool.and_eq_true_iff.mp ok).2 with pureRead|memo
-  · exact .inl (pureDeclared pureRead runtime)
-  · right
+  have core := (Bool.and_eq_true_iff.mp ok).1
+  refine ⟨operators,?_,?_⟩
+  · rcases Bool.or_eq_true_iff.mp (Bool.and_eq_true_iff.mp core).2 with pureRead|memo
+    · exact .inl (pureDeclared pureRead runtime)
+    right
     simp only [Change.memoOK,Option.any_eq_true,memoRequired,List.all_cons,Bool.and_eq_true,
       List.contains_iff_mem] at memo
     obtain ⟨noFalse,name,found,auth,post,_⟩ := memo
@@ -108,5 +109,12 @@ theorem declared (ok : q.permitted m args p a) (runtime : Declarations args p a 
           simp [Change.post,permit,strength] at noFalse ⊢
       exact ⟨e,l,h,k,runtime.memo l name found auth post reject⟩
     · contradiction
+  · intro g mem
+    have verified := List.all_eq_true.mp (Bool.and_eq_true_iff.mp ok).2 g mem
+    have tests := (Bool.and_eq_true_iff.mp verified).1
+    refine ⟨pureDeclared (Bool.and_eq_true_iff.mp verified).2 runtime,?_⟩
+    intro after
+    cases after <;> cases a : g.post <;> cases r : g.reload <;>
+      simp [Gate.jump,Gate.read,Change.onFallthrough,a,r] at tests ⊢ <;> rfl
 
 end Site.Exec.Replay

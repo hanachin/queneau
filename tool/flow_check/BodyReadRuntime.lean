@@ -55,7 +55,7 @@ def install (a : Image) (d : Nat → Interface args H) (base : Host H) : Host H 
   router := {base.router with selected := fun p i l => !builtin args p l && base.router.selected p i l} }
 
 def covered (args : List String) (p : Pool) : Part → Bool
-  | .read c .. => (Replay.slot c).isNone && c.filters.all (available args p) && Replay.permits (builtin args p) c
+  | .read c .. => (Replay.contextSlot c).isNone && c.filters.all (available args p) && Replay.permits (builtin args p) c
   | .observed c .. => provided p c.source && (c.left ++ c.right).all (available args p) &&
       Pred.permits (builtin args p) c
   | .skip c .. => (!c.conversion && decide (Reads.callName p c.call = some c.name)) && Skip.permits (builtin args p) c
@@ -85,8 +85,8 @@ private theorem allow {d : Nat → Interface args H} {base : Host H} {p : Pool} 
     {q : Reads.Change} (ok : Replay.permits (builtin args p) q) :
     Replay.permits ((install a d base).router.allow p i) q := by
   simp only [Replay.permits,Skip.letsThrough,Bool.and_eq_true,List.all_eq_true] at ok ⊢
-  obtain ⟨prefixOK,ok⟩ := ok
-  refine ⟨fun l h => push l (prefixOK l h),?_⟩
+  obtain ⟨⟨⟨first,other⟩,prefixOK⟩,ok⟩ := ok
+  refine ⟨⟨⟨Replay.Chain.weaken push first,Replay.Chain.weaken push other⟩,fun l h => push l (prefixOK l h)⟩,?_⟩
   exact ⟨⟨⟨fun l h => push l (ok.1.1.1 l h),
     ⟨fun l h => push l (ok.1.1.2.1 l h),fun l h => push l (ok.1.1.2.2 l h)⟩⟩,
     push _ ok.1.2⟩,push _ ok.2⟩

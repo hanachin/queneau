@@ -132,6 +132,8 @@ jobs:
           ruby mri/filters.rb "$RUNNER_TEMP/probe/miniruby"
           ruby mri/identity.rb "$RUNNER_TEMP/probe/miniruby"
           ruby mri/reads.rb "$RUNNER_TEMP/probe/miniruby"
+          ruby mri/read_chain.rb "$RUNNER_TEMP/probe/miniruby"
+          ruby mri/navigation.rb "$RUNNER_TEMP/probe/miniruby"
           ruby mri/predicates.rb "$RUNNER_TEMP/probe/miniruby"
           ruby mri/yield_guards.rb "$RUNNER_TEMP/probe/miniruby"
           ruby mri/check.rb "$RUNNER_TEMP/probe/miniruby" "$RUNNER_TEMP/probe"/lib/*.rb

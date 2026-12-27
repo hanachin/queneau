@@ -1,5 +1,4 @@
-import BodyReads
-import BodyFallthrough
+import BodyReadChain
 
 /-! A short-circuit exit can rejoin any corresponding outer PCs.
     Keep both targets and the original operand stack on a taken edge.
@@ -12,15 +11,15 @@ variable {H : Type} {a b : Body} {r : Links} {p : Pool} {rt : Services H}
 
 def check (a b : Body) (r : Links) (x y i j u v : Nat) (q : Change) :=
   q.legal && r u v && v == j+2 &&
-    straight a (active a u) i x q.tested &&
-    straight b (active b v) j y q.before &&
+    Chain.verify a b r (active a u) (active b v) i j q.base x y [] q.tested q.before q.gates &&
     decide (active a (i+2) = active a u) &&
     (straight a (active a u) (q.afterRead u) (i+2) q.rest &&
      Skip.checkPath a u (q.afterRead u) q.trailer && Fallthrough.passes q.onFallthrough q.trailer) &&
     (Pred.target a i .ifFalse).any fun l => (Pred.target b j .ifNil).any (fun k => q.strong || r l k)
 
 def permits (allow : Label → Bool) (q : Change) :=
-  q.tested.all allow && (q.before.all allow && (q.rest.all allow && Skip.letsThrough allow q.trailer) &&
+  (Chain.permits allow q.base false q.gates && Chain.permits allow q.base true q.gates) &&
+    q.tested.all allow && (q.before.all allow && (q.rest.all allow && Skip.letsThrough allow q.trailer) &&
     allow (plain "branchunless") && allow (plain "branchnil"))
 
 private theorem twice {q : Change} (vm : Runtime H) (s : State H) (log : History) :
@@ -109,12 +108,13 @@ theorem sound (closed : Closed r a b) (ok : check a b r x y i j u v q) (pass : p
     Hop p rt a b r allow x y s log := by
   simp only [check,Bool.and_eq_true,beq_iff_eq,decide_eq_true_eq,Option.any_eq_true] at ok
   simp only [permits,Bool.and_eq_true] at pass
-  obtain ⟨⟨⟨⟨⟨⟨⟨legal,fall⟩,endPC⟩,left⟩,right⟩,activeEq⟩,suffix⟩,l,lt,k,kt,edge⟩ := ok
-  obtain ⟨passed,pass⟩ := pass
+  obtain ⟨⟨⟨⟨⟨⟨legal,fall⟩,endPC⟩,both⟩,activeEq⟩,suffix⟩,l,lt,k,kt,edge⟩ := ok
+  obtain ⟨⟨⟨extra,extra'⟩,passed⟩,pass⟩ := pass
   subst v
   have rows := closed _ _ fall
-  obtain ⟨n,hn,aPath⟩ := following p rt left passed s log
-  obtain ⟨m,hm,bPath⟩ := following p rt right pass.1.1.1 s log
+  rcases Chain.through ready rows both passed pass.1.1.1 extra extra' log with
+    early|⟨⟨n,hn,aPath⟩,m,hm,bPath⟩
+  · exact early
   rw [twice] at bPath
   cases done : along p rt.vm q.initial (.live s log) with
   | stop e h =>

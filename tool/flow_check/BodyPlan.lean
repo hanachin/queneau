@@ -72,8 +72,8 @@ private def applyHint (a b : Body) (xs ys : Array Nat) (hint : Hint) :
     | .identity e => pure (EditSpan.mk x y u v (.identity e.change stop stop'))
     | .skip e => pure (EditSpan.mk x y u v (.skip e.change stop stop'))
     | .read e => do
-      let first ← pcAt a (← xs[start + e.change.tested.length]?)
-      let second ← pcAt b (← ys[start + e.change.before.length]?)
+      let first ← pcAt a (← xs[start + e.change.left.length]?)
+      let second ← pcAt b (← ys[start + e.change.right.length]?)
       pure (EditSpan.mk x y u v (.read e.change first second stop stop'))
     | .observed e => do
       let skip := if e.change.consumer.mark == .conditional then 1 else 0

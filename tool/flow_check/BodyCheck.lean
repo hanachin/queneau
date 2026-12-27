@@ -136,7 +136,8 @@ def localOnly (allow : Label → Bool) : Part → Bool
   | _ => true
 
 theorem unrestricted (part : Part) : localOnly (fun _ => true) part := by
-  cases part <;> simp [localOnly,Region.permitted,Replay.permits,Skip.permits,Skip.letsThrough,
+  cases part <;> simp [localOnly,Region.permitted,Replay.permits,Replay.Chain.permits,
+    Skip.permits,Skip.letsThrough,
     SameValue.permit,Pred.permits,Pred.localOps]
 
 theorem point {allow : Label → Bool} {t : Point} {r : Links} (closed : Closed r a b)

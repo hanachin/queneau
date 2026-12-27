@@ -86,9 +86,40 @@ mkdir "$out/replay"
 
 `summary` の分母は各モードで修正が出た組です。`changes` は両モードで同じ修正が出た場合に 1 行にまとめ、`modes` に両方を記録します。`dependencies` は採用に使った証明が参照する宣言です。`file_entry` がないとき、その組について全入口の条件は得られていません。`sufficient` は抽出した宣言だけで再度採用されたことを示します。
 
+続いて、同じ Cop に元のソースを渡し、抽出した宣言で Queneau の `Selector` を実行します。`selection.reproduced` は採用したソースが RuboCop の完成案とバイト単位で一致したかを示します。`selection.attempts` は比較した候補数、`selection.accepted` は途中で採用した変更を含む採用数です。`summary.reproduced` は一致した組数です。候補選択では Queneau の通常の `-A` の提案を使います。
+
+RuboCop の `--only` と Queneau は、無効になっている Cop の扱いが異なります。新しい Cop を有効にした場合も測れます。
+
+```sh
+mkdir "$out/enabled"
+(
+  cd "$out/enabled" || exit 1
+  printf 'AllCops:\n  TargetRubyVersion: 4.1\n  NewCops: enable\n' > .rubocop.yml
+  laws=$(paste -sd, "$tool/spec-assumptions.txt")
+  BUNDLE_GEMFILE="$root/Gemfile" bundle exec ruby "$tool/entry_report.rb" \
+    "$laws" example.rb "$@" > "$out/enabled.json" || exit 1
+  jq '.summary' "$out/enabled.json"
+)
+```
+
 `trials` は空集合を除く部分集合を試した結果です。空集合の結果は最初の比較で得ています。指定自体が無効な組は `invalid` で区別します。宣言が 9 個以上なら全指定と一つずつ外した場合に限り、`exhaustive` が偽になります。`smaller` には採用できた真部分集合を記録します。別に `truthy` を `non-nil` または `non-false` に、`pure` を `unobserved-repeat` に、`utf8` を `string` に一つずつ置き換え、採用できた指定を `alternatives` に記録します。考え得るすべての宣言から最小の組を探す検査ではありません。
 
 [本体と拡張での測定結果](../../doc/spec-entries.ja.md)には、前提を変えた場合と、同じ組に複数の証明がある場合を記録しています。
+
+## 分岐を含む例と MRI の試験を照合する
+
+`navigation.rb` は `Style/SafeNavigation` の提案を作り直して[固定した 138 組](../flow_check/mri/navigation.rb)と前後のコードを照合します。`matched` は再現できた組数、`outcomes` はそのときの検査結果です。`other` は固定例以外の組です。
+
+```sh
+(
+  cd "$out/replay" || exit 1
+  laws=$(paste -sd, "$tool/spec-assumptions.txt")
+  BUNDLE_GEMFILE="$root/Gemfile" bundle exec ruby "$tool/navigation.rb" \
+    "$laws,pure:baz,non-false:baz" example.rb "$@"
+)
+```
+
+割り込みの試験は計測用にビルドした MRI を使い、`ruby tool/flow_check/mri/navigation.rb /path/to/miniruby` で実行できます。実行する Ruby の断片は固定した 23 種類の式と 6 種類の受け手から生成します。抽出ファイルのコードは実行しません。
 
 ## 拡張の修正を再実行する
 
