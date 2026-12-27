@@ -9,6 +9,17 @@ class VerifierTest < Minitest::Test
     Queneau::Verifier.new(left, 'sample.rb', **).difference(right)
   end
 
+  def test_conditional_read_can_call_a_method_twice
+    before = <<~RUBY
+      def value
+        @count = (@count || 0) + 1
+      end
+
+      p(value ? value : 0)
+    RUBY
+    assert_equal 'ISeq', difference(before, before.sub('value ? value : 0', 'value || 0'))
+  end
+
   def test_removing_conversions_can_expose_a_subclass_or_a_non_string_result
     pairs = [
       ['module App; class Hash < ::Hash; end; Hash.new(0).to_h; end', '.to_h'],
