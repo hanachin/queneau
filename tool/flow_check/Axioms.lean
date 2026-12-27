@@ -118,6 +118,7 @@ import Flow
 #print axioms Site.Exec.Jumps.forward_ok
 #print axioms Site.Exec.Jumps.Checked.frames
 #print axioms Site.Exec.Jumps.Checked.point
+#print axioms Site.Exec.Jumps.both
 #print axioms Site.Exec.Jumps.full
 #print axioms Site.Exec.Jumps.actual
 #print axioms Site.Exec.Jumps.subset

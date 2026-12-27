@@ -51,6 +51,43 @@ class LeanLawsTest < RepoTest
           ['"#{x}/#{42}"', '"#{x}/42"']], law)
   end
 
+  def test_forward_jumps_compose_with_checked_intervals_on_either_arm_or_the_condition
+    jump = 'unobserved-forward-jumps'
+    laws = %w[numeric-predicates number:n number:user hash-key-alias program-name-alias
+              literal-interpolation nil-comparison identity:Integer:itself non-nil:val
+              non-false:local:n non-false:local:user method-alias:Integer:day:days
+              endless-slice pure:really truthy:really returns:val:Integer]
+    inputs = [
+      ['if n > 0; x = 1; else; x = 2; end', 'x = if n.positive?; 1; else; 2; end'],
+      ['if path; x = n > 0; else; x = user > 0; end', 'x = if path; n.positive?; else; user.positive?; end'],
+      ['if path; x = n > 0; else; x = false; end', 'x = if path; n.positive?; else; false; end'],
+      ['if path; a; n > 0; else; b; n > 0; end', 'if path; a; else; b; end; n.positive?'],
+      ['if path; a; n.has_key?(:x); else; b; n.has_key?(:x); end', 'if path; a; else; b; end; n.key?(:x)'],
+      ['if path; x = $0; else; x = $0; end', 'x = if path; $PROGRAM_NAME; else; $PROGRAM_NAME; end'],
+      ['if path; x = n.has_key?(:a); else; x = n.has_key?(:b); end', 'x = if path; n.key?(:a); else; n.key?(:b); end'],
+      ['if path; x = "a#{1}#{n}"; else; x = "b#{2}#{n}"; end', 'x = if path; "a1#{n}"; else; "b2#{n}"; end'],
+      ['if path; x = n == nil; else; x = user == nil; end', 'x = if path; n.nil?; else; user.nil?; end'],
+      ['if path; x = 1.itself; else; x = 2.itself; end', 'x = if path; 1; else; 2; end'],
+      ['if path; x = val.itself; else; x = val.itself; end', 'x = if path; val; else; val; end'],
+      ['if path; x = val&.ok; else; x = val&.other; end', 'x = if path; val.ok; else; val.other; end'],
+      ['if path; x = n && n.run; else; x = user && user.run; end', 'x = if path; n&.run; else; user&.run; end'],
+      ['if path; x = 1.day; else; x = 2.day; end', 'x = if path; 1.days; else; 2.days; end'],
+      ['if path; x = n[1..-1]; else; x = n[2..-1]; end', 'x = if path; n[1..]; else; n[2..]; end'],
+      ['if really && really.good; x = n > 0; else; x = user < 0; end',
+       'x = if really&.good; n.positive?; else; user.negative?; end']
+    ]
+    args = [jump, *laws]
+    check_pairs('combined', inputs, args)
+    held(inputs, laws)
+    held(inputs, [jump])
+    held([inputs.last], args - ['truthy:really'] + ['non-false:really'])
+    held([inputs[10]], args - ['returns:val:Integer'])
+    held([['if path; x = n.itself; else; x = user.itself; end', 'x = if path; n; else; user; end'],
+          [inputs[1].first, inputs[1].last.sub('user.positive?', 'user.negative?')],
+          [inputs[3].first, inputs[3].last.sub('b;', 'b; extra;')],
+          [inputs[7].first, inputs[7].last.sub('b2', 'b3')]], args)
+  end
+
   def test_literal_interpolation_aligns_arbitrary_numbers_of_parts_and_calls
     inputs = [['"#{x}/#{42}"', '"#{x}/42"'],
               ['"#{-1} #{x} #{0x123} #{x} #{nil}a"', '"-1 #{x} 291 #{x} a"'],

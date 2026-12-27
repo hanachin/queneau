@@ -11,7 +11,7 @@ structure Pick (m : Nat) (args : List String) (a b : Image) (i : Nat) extends Ch
   used : Nat
   blocks : Blocks.check a b i plan
   sound : (extra = [] ∧ Pair m args a.pool (atIndex a i) (atIndex b i) plan) ∨
-    Checked (atIndex a i) (atIndex b i) plan extra
+    Checked ⟨m,args,a.pool⟩ (atIndex a i) (atIndex b i) plan extra
 
 private def unchanged {m : Nat} {args : List String} {a b : Image} {i : Nat}
     (h : atIndex a i = atIndex b i) : Pick m args a b i :=
@@ -44,9 +44,13 @@ def choose (m : Nat) (args : List String) (a b : Image) (i : Nat) :
     Option (Pick m args a b i) := do
   if same : atIndex a i = atIndex b i then return unchanged same
   if let some ordinary := existing m args a b i then return ordinary
-  let g ← propose (atIndex a i) (atIndex b i)
-  if ok : check (atIndex a i) (atIndex b i) g ∧ Blocks.check a b i g.plan then
-    return ⟨g,mode,ok.2,.inr ⟨ok.1⟩⟩
+  let d : Policy := ⟨m,args,a.pool⟩
+  let g ← if m == 4096 then
+      (discover (atIndex a i) (atIndex b i)).orElse fun _ =>
+        proposeWith d (atIndex a i) (atIndex b i)
+    else propose (atIndex a i) (atIndex b i)
+  if ok : checkWith d (atIndex a i) (atIndex b i) g ∧ Blocks.check a b i g.plan then
+    return ⟨g,g.used,ok.2,.inr ⟨ok.1⟩⟩
   else none
 
 def chart (m : Nat) (args : List String) (a b : Image) (i : Nat) : Chart :=
@@ -62,7 +66,7 @@ def accept (m : Nat) (args : List String) (a b : Image) :=
   (m == mode || m == 4096) && enabled args &&
     decide (a.pool = b.pool ∧ a.bodies.size = b.bodies.size ∧ a.bodies ≠ b.bodies) &&
     (let rows := (List.range a.bodies.size).map fun i => (choose m args a b i).map (·.used)
-     rows.all Option.isSome && rows.contains (some mode) && familiesOK m a b rows)
+     rows.all Option.isSome && rows.any (fun bits => bits.any (fun n => n &&& mode != 0)) && familiesOK m a b rows)
 
 variable {m : Nat} {args : List String} {a b : Image}
 

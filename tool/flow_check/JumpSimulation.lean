@@ -11,7 +11,7 @@ structure Matched (m : Nat) (args : List String) (a b : Image)
   pool : a.pool = b.pool
   size : a.bodies.size = b.bodies.size
   bodies : ∀ i, (mask i = [] ∧ Pair m args a.pool (atIndex a i) (atIndex b i) (maps i)) ∨
-    Checked (atIndex a i) (atIndex b i) (maps i) (mask i)
+    Checked ⟨m,args,a.pool⟩ (atIndex a i) (atIndex b i) (maps i) (mask i)
 
 variable {H : Type} {m : Nat} {args : List String} {a b : Image} {maps : Maps}
   {mask : Masks} {host : Host H}
@@ -108,11 +108,42 @@ private theorem relax (connected : Connections a b maps)
     {init : Process H} (control : Controls b host) (idle : Idle b host mask init)
     {i j k : Nat} {l r : List (Saved H)} {s : State H} {log : History}
     (rest : Pending maps l r)
-    (ok : Checked (atIndex a i) (atIndex b i) (maps i) (mask i))
+    (ok : Checked ⟨m,args,a.pool⟩ (atIndex a i) (atIndex b i) (maps i) (mask i))
+    (need : ∀ t ∈ maps i, t.x = j → Need args a.pool (host.vm i) s log t.part ∧
+        localOnly (host.router.allow a.pool i) t.part)
     (here : links (maps i) j k)
     (reach : ∃ n, walk (projected b host mask) n init = ⟨i,r,⟨.pc k s,log⟩⟩) :
     Next a b host maps mask ⟨i,l,⟨.pc j s,log⟩⟩ ⟨i,r,⟨.pc k s,log⟩⟩ := by
-  cases ok.point here with
+  rcases ok.point here with ⟨t,mem,rfl,rfl,off,safe,checked⟩ | row
+  · obtain ⟨pre,pass⟩ := need t mem rfl
+    cases Exec.point (rt := service host i) (s := s) (log := log) ok.frames.closed
+        checked pre (both pass safe) with
+    | missing hx hy => exact regular connected rest off (.inr ⟨hx,hy⟩)
+    | shared hx hy same dst cont =>
+      exact regular connected rest off (.inl ⟨_,_,hx,hy,same,dst,cont⟩)
+    | localSteps hop =>
+      obtain ⟨n,m,_,_,hn,hm,left,right,aligned⟩ := hop
+      refine ⟨n,m,hn,hm,?_⟩
+      rw [left.embed (fun pc u history op found yes =>
+        embeds a host i l pc u history op found (Bool.and_eq_true_iff.mp yes).1)]
+      rw [connected.pool] at right
+      have lift : Embeds b.pool (service host i) (atIndex b i)
+          (fun label => host.router.allow b.pool i label && retained label)
+          (projected b host mask) (Process.mk i r) := by
+        intro pc u history op found yes
+        obtain ⟨allow,kept⟩ := Bool.and_eq_true_iff.mp yes
+        have visible : (mask i).contains pc = false := by
+          apply Bool.eq_false_iff.mpr
+          intro marked
+          obtain ⟨y,dst,got,fwd⟩ := ok.extras marked
+          rw [found] at got
+          cases got
+          simp [retained,(forward_ok fwd).2.1,plain] at kept
+        simp only [projected,omitted,visible,reduceCtorEq,if_false]
+        exact embeds b host i r pc u history op found allow
+      rw [right.embed lift]
+      exact ⟨rest,aligned⟩
+  cases row with
   | absent off hx hy => exact regular connected rest off (.inr ⟨hx,hy⟩)
   | common off hx hy same dst cont =>
     exact regular connected rest off (.inl ⟨_,_,hx,hy,same,dst,cont⟩)
@@ -128,7 +159,7 @@ private theorem relax (connected : Connections a b maps)
       obtain ⟨n,hit⟩ := reach
       exact ⟨n+1,by rw [walk_add,hit]; exact move⟩
     have limits := forward_ok jump
-    obtain ⟨n,m,hn,hm,finished⟩ := relax connected control idle rest ok linkNext after
+    obtain ⟨n,m,hn,hm,finished⟩ := relax connected control idle rest ok need linkNext after
     refine ⟨n,m+1,hn,Nat.succ_pos _,?_⟩
     rw [walk,move]
     exact finished
@@ -161,7 +192,7 @@ theorem simulation (linked : Matched m args a b maps mask) {x y : Process H}
           rw [connected.pool] at right
           rw [right.embed (projected_embeds b host i r off)]
           exact ⟨rest,aligned⟩
-      · exact relax connected control idle rest ok entryPC after
+      · exact relax connected control idle rest ok (need n i l j s log reach) entryPC after
     | @trap ls rs v s log rows =>
       refine ⟨1,1,Nat.one_pos,Nat.one_pos,?_⟩
       simp only [walk,projected,omitted,reduceCtorEq,if_false,Stack.advance]

@@ -663,6 +663,8 @@ class LeanBodyTest < RepoTest
     args = "#{law},#{NUMBER},number:n"
     sources = ForwardJumps::FORMS.keys.to_h { |kind| ["#{kind}.rb", ForwardJumps.definition(kind, 0)] }
     sources['mixed.rb'] = "#{sources.fetch('local.rb')}\ndef measure(n)\n  n > 0\nend\n"
+    sources['condition.rb'] = sources.fetch('local.rb').sub('flag', 'n').sub('if flag', 'if n > 0')
+    sources['shared.rb'] = sources.fetch('call.rb').sub('flag, x', 'flag, n, x').gsub('finish', 'n > 0')
     sources['capture.rb'] = <<~RUBY
       def self.pick(flag)
         if flag
@@ -683,6 +685,10 @@ class LeanBodyTest < RepoTest
         assert_equal ForwardJumps.definition(kind, 1), File.read("#{kind}.rb")
       end
       assert_equal "#{ForwardJumps.definition(:local, 1)}\ndef measure(n)\n  n.positive?\nend\n", File.read('mixed.rb')
+      assert_equal ForwardJumps.definition(:local, 1).sub('flag', 'n').sub('if flag', 'if n.positive?'),
+                   File.read('condition.rb')
+      assert_equal ForwardJumps.definition(:call, 1).sub('flag, x', 'flag, n, x').sub('finish', 'n.positive?'),
+                   File.read('shared.rb')
       assert_equal sources.fetch('capture.rb'), File.read('capture.rb')
       verify = [*flags, '--verify=all', 'HEAD^..HEAD']
       assert_equal 'verified', cli(*verify, "--assume=#{args}").first.fetch(:event)
@@ -700,6 +706,13 @@ class LeanBodyTest < RepoTest
       assert_equal 'prism_combined', files.dig('mixed.rb', :matched_by)
       rules = files.fetch('mixed.rb').fetch(:bodies).flat_map { |body| body.fetch(:rules) }
       assert_equal [NUMBER, law], rules.sort
+      { 'condition.rb' => 1, 'shared.rb' => 2 }.each do |name, count|
+        body = files.fetch(name).fetch(:bodies).fetch(0)
+        assert_equal 'prism_combined', files.dig(name, :matched_by)
+        assert_equal [*Array.new(count, NUMBER), law], body.fetch(:rules).sort
+        assert_equal count, body.dig(:entry, :claims).size
+        assert_equal [law], body.fetch(:on_each_visit).last.fetch(:requires)
+      end
       assert_equal 2, files.dig('rescued.rb', :file_entry, :quiet_at_entry).size
       assert_equal 1, files.dig('rescued.rb', :file_entry, :inherited).size
       triple = files.fetch('triple.rb').fetch(:bodies).first

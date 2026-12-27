@@ -993,6 +993,36 @@ private def image (b : Body) : Image := ⟨pool,#[b]⟩
 #guard !accepts {right with frame := {localFrame with handlers := #[1,3,0,7,8,0]}}
 #guard !accepts {right with code := right.code.push ⟨plain "leave",6,none⟩}
 
+-- One arm can reach the shared predicate via the extra jump. The
+-- other reaches it directly. Neither may borrow the other's proof.
+private def bothLeft : Body :=
+  ⟨#[],localFrame,#[
+    ⟨flag,0,none⟩,⟨plain "branchunless",2,some 11⟩,
+    ⟨load,4,none⟩,⟨zero,6,none⟩,⟨send ">" 1,7,none⟩,⟨plain "leave",10,none⟩,
+    ⟨load,11,none⟩,⟨zero,13,none⟩,⟨send ">" 1,14,none⟩,⟨plain "leave",17,none⟩],18⟩
+private def shared : Body :=
+  ⟨#[],localFrame,#[
+    ⟨flag,0,none⟩,⟨plain "branchunless",2,some 6⟩,
+    ⟨plain "jump",4,some 6⟩,⟨load,6,none⟩,
+    ⟨send "positive?" 0,8,none⟩,⟨plain "leave",11,none⟩],12⟩
+private def mixed : Jumps.Policy := ⟨4096,Jumps.name :: args,pool⟩
+private def mix := (Jumps.proposeWith mixed bothLeft shared).getD ⟨[],[]⟩
+private def allowed (g : Jumps.Chart) := Jumps.checkWith mixed bothLeft shared g
+
+#guard allowed mix && mix.extra == [4]
+#guard mix.used == (Jumps.mode ||| 128)
+#guard !Jumps.check bothLeft shared mix
+#guard !Jumps.checkWith {mixed with args := [Jumps.name,"numeric-predicates"]} bothLeft shared mix
+#guard !allowed {mix with extra := [4,8]}
+#guard !allowed {mix with plan := mix.plan.filter (·.x != 13)}
+#guard !allowed {mix with plan := mix.plan.map fun t => if t.x == 13 then {t with part := .same} else t}
+#guard !Jumps.checkWith mixed
+  {bothLeft with code := bothLeft.code.setIfInBounds 8 ⟨send "<" 1,14,none⟩} shared mix
+#guard !Jumps.checkWith mixed bothLeft
+  {shared with code := shared.code.setIfInBounds 2 ⟨plain "jump",4,some 11⟩} mix
+#guard !Jumps.checkWith mixed bothLeft {shared with frame := {localFrame with
+  metadata := localFrame.metadata.setIfInBounds 19 4}} mix
+
 private def vm (fault : Bool) : Runtime Unit :=
   ⟨fun _ _ _ => .error .invalid,fun s =>
     if fault && s.stack == [.integer 0] then .error (.raised (.ref 9) s) else .ok s⟩

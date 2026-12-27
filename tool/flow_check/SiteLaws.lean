@@ -429,6 +429,12 @@ private def advance (mode : Nat) (args : List String) (p : Pool) (hints : List H
     | _, _ => none
   else none
 
+-- A CFG search can ask for a single proposed edit starting from a
+-- pair of suffixes. This is only a hint. The body checker re-reads
+-- every affected operation at its physical PC in the full inputs.
+def firstHint (args : List String) (p : Pool) (a b : Body) : Option Hint :=
+  (advance 4096 args p [] 0 a b).map (·.hint)
+
 -- Each step consumes original instructions. Use the size of the input
 -- as the search budget. Accumulate the proof as an erased continuation
 -- so a long sequence of edits does not retain all intermediate bodies.

@@ -97,6 +97,18 @@ private def applyHint (a b : Body) (xs ys : Array Nat) (hint : Hint) :
   return (item, xs.extract 0 (start+1) ++ xs.extract i xs.size,
     ys.extract 0 (start+1) ++ ys.extract j ys.size)
 
+-- Translate relative indices back into the original instruction
+-- streams. A graph discovery may have reached unequal array indices.
+def nextHint (args : List String) (p : Pool) (a b : Body) (i j : Nat) :
+    Option (Point × Nat × Nat) := do
+  let hint ← firstHint args p {a with code := a.code.extract i a.code.size}
+    {b with code := b.code.extract j b.code.size}
+  let xs := (Array.range (a.code.size+1)).extract i (a.code.size+1)
+  let ys := (Array.range (b.code.size+1)).extract j (b.code.size+1)
+  let (part,_,_) ← applyHint a b xs ys hint
+  let t := Point.mk (← pcAt a part.x) (← pcAt b part.y) part.part
+  return (t,← pcAt a part.left,← pcAt b part.right)
+
 def schedule (a b : Body) (hints : List Hint) : Option Plan := do
   let mut xs := Array.range (a.code.size+1)
   let mut ys := Array.range (b.code.size+1)

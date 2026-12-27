@@ -47,6 +47,35 @@ $choice = if flag
 
 証明は Lean 上の実行モデルに対するものです。MRI の C 実装との一般的な一致、呼び出された Ruby コードがソース位置や PC を観測する場合、割り込みの前提が実際のプロジェクトで成立するかは保証しません。
 
+### 同じメソッド内で別の修正と組み合わせる場合
+
+```ruby
+# 修正前
+def check(flag, n)
+  if flag
+    first
+    n > 0
+  else
+    second
+    n > 0
+  end
+end
+
+# 修正後
+def check(flag, n)
+  if flag
+    first
+  else
+    second
+  end
+  n.positive?
+end
+```
+
+`--assume=unobserved-forward-jumps,numeric-predicates,number:n` の例です。二つあった比較はどちらも同じ `n.positive?` に対応します。`first` と `second` は通った側で一度だけ実行し、例外で中断した場合は比較に進みません。`first` の後だけに増えるジャンプには割り込みの前提を使います。比較を置き換える前提は二つの経路で別々に検査します。片方だけを `n < 0` に変えると保留します。
+
+[修正を組み合わせたテスト](../test/lean_laws_check.rb)では、条件式、片方の分岐、両方の分岐、共通の末尾に別の変更を含む 16 組を検査します。`really && really.good` が条件式のときに `really&.good` に移す例は、`pure:really` に加えて `truthy:really` を使います。`non-false:really` だと `nil` を返せるため、条件分岐の割り込み確認が一致しない可能性があります。追加された無条件ジャンプの宣言は、この差まで許しません。
+
 ## RuboCop 1.93.0 での計測
 
 2026 年 12 月 27 日に MRI 4.1.0preview2（`30054fe83a`、Prism）、Lean 4.24.0 で測定しました。公式 spec の入力に対し `NewCops: enable` で一つずつ Cop を適用し、重複を除いた修正前後の組を数えました。

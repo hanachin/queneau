@@ -27,7 +27,7 @@ change = -> { s << "b"; "k" }
 
 ## Lean が確認すること
 
-1. [リテラルの対応](../tool/flow_check/SiteCatalog.lean)を両方の IBF から作ります。同じ側で二つの項目に同じ番号を与える対応を拒否し、元の全項目が参照先も含めて変換後の表から読めることを再検査します。文字列の状態、バイト列、エンコーディング、配列や範囲に含まれる参照も対象です。
+1. [リテラルの対応](../tool/flow_check/SiteCatalog.lean)を両方の IBF から作ります。同じ側で二つの項目に同じ番号を与える対応を拒否し、元の全項目が参照先も含めて変換後の表から読めることを再検査します。文字列の状態、バイト列、エンコーディング、配列や範囲に含まれる参照も対象です。たとえば同じ内容の範囲 `1..2` が別々の項目として二つ現れたときは、表の中でも別々の番号を割り当てます。`Site.Catalog.separates` はこの区別が残ることを証明します。
 2. [変換する値](../tool/flow_check/SiteLiteral.lean)と[配列の各要素](../tool/flow_check/SiteArrayText.lean)を命令と表から読み直します。たとえば `:hi` の直接補間は `hi`、配列内では `:hi` です。`nil..nil` も直接補間では `..`、配列内では `nil..nil` です。[シンボル配列の表示が変わる例](safe-autocorrection.ja.md#シンボルの配列とハッシュを補間する場合)は保留します。
 3. [補間の各部分](../tool/flow_check/SitePieces.lean)を、固定のバイト列と残る式の命令列の並びに直して比較します。浮動小数点数とハッシュの文字列化、未対応のエスケープや文字コードは推測しません。補間がすべて消える場合、結果が凍結済みか、最初の変更で警告が出る `chilled` に変わる案も保留します。
 4. [各部分を合成する定理](../tool/flow_check/SitePieceMeaning.lean)に、[文字列を扱う命令](../tool/flow_check/BodyPieceOps.lean)、[配列の生成](../tool/flow_check/BodyArrayText.lean)、[動的な式の実行](../tool/flow_check/BodyPieceFrames.lean)の証明を渡します。一つの式の途中で失敗すると、それより後の部分と最後の連結を実行しません。結果と状態、例外、割り込みの履歴をファイル全体の検証に引き継ぎます。

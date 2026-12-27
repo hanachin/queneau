@@ -40,20 +40,74 @@ def row (a b : Body) (extra : List Nat) (r : Links) (t : Point) : Bool :=
     else matchOps a b r x y
   | _,_ => false
 
--- Keep all other metadata (including maximum stack depth) exact.
--- Entries, ordered handler intervals and continuations are related
--- via frameCheck. Require coverage even for dead instructions.
-def layout (a b : Body) :=
-  decide (a.outer = b.outer ∧
-    {a.frame with optional := b.frame.optional,handlers := b.frame.handlers} = b.frame)
+-- The same contracts as the straight-through body verifier. Their
+-- permission and execution proofs are checked at the real PCs. No
+-- locally certified interval may consume a projected jump.
+structure Policy where
+  mode : Nat
+  args : List String
+  pool : Pool
 
-def check (a b : Body) (g : Chart) :=
-  layout a b && !g.extra.isEmpty && frameCheck a b g.plan && protectedPCs a b g.plan &&
-    a.code.all (fun op => g.plan.any (·.x == op.pc)) &&
-    b.code.all (fun op => g.plan.any (·.y == op.pc)) &&
+def exactOnly : Policy := ⟨mode,[],#[]⟩
+
+def retained (l : Label) := l.opcode != "jump"
+
+def families : Part → Nat
+  | .law _ full .. => full.mode
+  | .read c .. => c.filters.foldl (fun used u => used ||| u.flag) Reads.mode
+  | .guard kind .. => kind
+  | .skip c .. => c.used
+  | .identity .. => Identity.mode
+  | .observed c .. => c.used
+  | _ => 0
+
+def Chart.used (g : Chart) : Nat :=
+  g.plan.foldl (fun used t => used ||| families t.part) mode
+
+def slack : Part → Nat
+  | .law _ full .. => full.slack
+  | .read c .. => c.slack
+  | .guard .. | .identity .. | .skip .. | .observed .. => 1
+  | _ => 0
+
+def stopsAt : Part → Option (Nat × Nat)
+  | .law _ _ u v | .read _ _ _ u v | .identity _ u v | .guard _ _ _ u v | .skip _ u v => some (u,v)
+  | .observed q i j =>
+    let post := if q.consumer.mark == .conditional then 2 else 0
+    some (i+post,j+post)
+  | _ => none
+
+def covers (after : Bool) (pc : Nat) (t : Point) :=
+  let start := if after then t.y else t.x
+  start == pc || (start < pc && (stopsAt t.part).any fun pair =>
+    decide (pc < if after then pair.2 else pair.1))
+
+def validRow (d : Policy) (a b : Body) (g : Chart) (t : Point) : Bool :=
+  if (stopsAt t.part).isSome then
+    d.mode == 4096 && !g.extra.contains t.y && localOnly retained t.part &&
+      checkPoint d.mode d.args d.pool a b (link g.plan) t
+  else row a b g.extra (link g.plan) t
+
+-- The only permitted stack-size difference comes from an actual
+-- checked interval. Pure CFG relocation alone gets no allowance.
+def layout (a b : Body) (room := 0) : Bool :=
+  let x := a.frame.metadata[19]?.getD 0
+  let y := b.frame.metadata[19]?.getD 0
+  let info := a.frame.metadata.setIfInBounds 19 y
+  (x == y || (x > 0 && y > 0 && x ≤ y+room && y ≤ x+room)) &&
+    decide (a.outer = b.outer ∧
+      {a.frame with optional := b.frame.optional,handlers := b.frame.handlers,metadata := info} = b.frame)
+
+def checkWith (d : Policy) (a b : Body) (g : Chart) : Bool :=
+  layout a b (g.plan.foldl (fun n t => max n (slack t.part)) 0) &&
+    !g.extra.isEmpty && frameCheck a b g.plan && protectedPCs a b g.plan &&
+    a.code.all (fun op => g.plan.any (covers false op.pc)) &&
+    b.code.all (fun op => g.plan.any (covers true op.pc)) &&
     g.extra.all (fun pc => g.plan.any (·.y == pc) &&
       ((fetch b pc).bind (forward b pc)).isSome) &&
-    g.plan.all (row a b g.extra (link g.plan))
+    g.plan.all (validRow d a b g)
+
+def check := checkWith exactOnly
 
 private def roots (a b : Body) : Option Relation := do
   let left ← table a.frame.handlers.toList
@@ -62,36 +116,64 @@ private def roots (a b : Body) : Option Relation := do
     [(x.start,y.start),(x.stop,y.stop),(x.cont,y.cont)]
   return (0,0) :: (a.size,b.size) :: ((entries a).zip (entries b)) ++ boundaries
 
--- Discovery is untrusted. The acceptance path always re-reads both
--- bodies, including every branch and every suggested omitted jump.
-def propose (a b : Body) : Option Chart := do
-  guard (layout a b)
-  let mut todo ← roots a b
+-- Discovery is untrusted. A common prefix may precede a proposed
+-- local interval. Keep its two true entry PCs and rescan the suffix
+-- after each join, split or checked interval.
+def proposeWith (d : Policy) (a b : Body) : Option Chart := do
+  guard (b.code.any (fun op => op.label.opcode == "jump"))
+  let limit := max (a.frame.metadata[19]?.getD 0) (b.frame.metadata[19]?.getD 0)
+  guard (layout a b (if d.mode == 4096 then limit else 0))
+  let mut todo := (← roots a b).map fun (x,y) => (x,y,true)
   let mut plan := []
   let mut extra := []
   let mut seen : Std.HashSet (Nat × Nat) := ∅
-  let left := Std.HashMap.ofList (a.code.toList.map (fun op => (op.pc,op)))
-  let right := Std.HashMap.ofList (b.code.toList.map (fun op => (op.pc,op)))
+  let mut spans : Std.HashMap (Nat × Nat) (Point × Nat × Nat) := ∅
+  let byPC := fun (body : Body) =>
+    Std.HashMap.ofList (body.code.toList.zipIdx.map fun (op,k) => (op.pc,(op,k)))
+  let left := byPC a
+  let right := byPC b
   for _ in [:todo.length + 2 * (a.code.size+1) * (b.code.size+1)] do
-    let (i,j) :: rest := todo | break
+    let (i,j,scan) :: rest := todo | break
     todo := rest
     if seen.contains (i,j) then continue
     seen := seen.insert (i,j)
-    let last := i == a.size && j == b.size
-    plan := Point.mk i j (if last then .endPC else .same) :: plan
-    if last then continue
-    let x ← left[i]?
-    let y ← right[j]?
+    if i == a.size && j == b.size then
+      plan := Point.mk i j .endPC :: plan
+      continue
+    let (x,ix) ← left[i]?
+    let (y,iy) ← right[j]?
     if x.label.opcode != "jump" && y.label.opcode == "jump" then
       let dst ← forward b j y
       unless extra.contains j do extra := j :: extra
-      todo := (i,dst) :: todo
+      plan := Point.mk i j .same :: plan
+      todo := (i,dst,true) :: todo
+      continue
+    if d.mode == 4096 && scan then
+      if let some hint := nextHint d.args d.pool a b ix iy then
+        spans := spans.insert (hint.1.x,hint.1.y) hint
+    if let some (t,u,v) := spans[(i,j)]? then
+      guard (stopsAt t.part == some (u,v))
+      plan := t :: plan
+      if let .observed q l k := t.part then
+        if q.consumer.mark == .conditional then
+          let dl ← (← left[l]?).1.dest
+          let dk ← (← right[k]?).1.dest
+          todo := (dl,dk,true) :: todo
+      if let .read c l k _ _ := t.part then
+        if !c.strong then
+          let dl ← (← left[l]?).1.dest
+          let dk ← (← right[k]?).1.dest
+          todo := (dl,dk,true) :: todo
+      todo := (u,v,true) :: todo
       continue
     guard (x.label = y.label)
-    if let some u := x.dest then todo := (u,← y.dest) :: todo
-    if !terminal x.label then todo := (nextPC x,nextPC y) :: todo
+    plan := Point.mk i j .same :: plan
+    if let some u := x.dest then todo := (u,← y.dest,true) :: todo
+    if !terminal x.label then todo := (nextPC x,nextPC y,x.dest.isSome) :: todo
   guard todo.isEmpty
   return ⟨plan.reverse,extra.reverse⟩
+
+def propose := proposeWith exactOnly
 
 def discover (a b : Body) : Option Chart := do
   let g ← propose a b

@@ -480,12 +480,19 @@ private def describe (m : Nat) (args : List String) (a b : Image) : Option Json 
     let exits := plan.filterMap fun t => match t.part with
       | .terminal _ => some [t.x,t.y]
       | _ => none
-    let rules := (hints.filter fun h => match h with
-      | .terminal _ => false
-      | _ => true).map Hint.mode ++ omitted.map (fun _ => Exec.Jumps.mode)
+    let rules := if omitted.isEmpty then
+        (hints.filter fun h => match h with
+          | .terminal _ => false
+          | _ => true).map Hint.mode
+      else (plan.filterMap fun t => match t.part with
+        | .read .. => some Reads.mode
+        | part => if (Exec.Jumps.stopsAt part).isSome then some (Exec.Jumps.families part) else none)
+        ++ omitted.map (fun _ => Exec.Jumps.mode)
     let obligations := plan.filterMap (obligation args a i x y) ++ jumps
     guard (obligations.length == rules.length)
-    let nested := (hints.map fun
+    let nested := (if !omitted.isEmpty then (plan.map fun t => match t.part with
+        | .law _ (.exchange g) .. => g.changes.length - 1
+        | _ => 0).sum else 0) + (hints.map fun
       | .edit ⟨_,.exchange g⟩ => g.changes.length - 1
       | .edit e => if e.rule.old.any (·.opcode == "checked-value") then 1 else 0
       | _ => 0).sum
