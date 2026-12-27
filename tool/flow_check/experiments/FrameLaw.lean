@@ -114,4 +114,57 @@ theorem environment (ok : names a.pool) (i : Nat) (ns : List Nat) :
     Formals.Environment a (host a) i ns :=
   ⟨fun _ => rfl,operations ok i,fun n _ => private_slot a i n⟩
 
+private theorem outer (s : S) (e : Effect) (ok : Preserves s e) :
+    Frames.Holds (Fields.Same World.outer s) (applyEffect e) := by
+  cases e with
+  | ok t => exact (show Intact s t from ok).2
+  | error r => cases r with
+    | raised v t => exact (show Intact s t from ok).2
+    | _ => trivial
+
+theorem facts (ok : names a.pool) (calls : Bool) :
+    Fields.RuntimeFacts a (runtime a calls) World.outer := by
+  have vm : (runtime a calls).vm = (host a).vm := by cases calls <;> rfl
+  have pop : (runtime a calls).pop = (host a).pop := by cases calls <;> rfl
+  constructor
+  · rw [vm]
+    exact operations ok
+  · intro i n
+    have p := private_slot a i n
+    cases calls <;> exact ⟨p.primitive,p.interrupt,p.pop,p.restore⟩
+  · rw [vm]
+    exact fun i l s => outer s _ (primitive_preserves a.pool l s)
+  · rw [vm]
+    exact fun i s => outer s _ (checkpoint_preserves _ s)
+  · intro i v s w t op
+    have fact := poll_preserves (role a i ++ "-pop") s
+    simp only [pop,host] at op
+    cases h : poll (role a i ++ "-pop") s <;> rw [h] at fact op
+    · cases op
+      exact (show Intact s _ from fact).2
+    · contradiction
+  · intro i j v s
+    cases calls <;> rfl
+  · intro i j v s t
+    cases calls <;> rfl
+  · rw [vm]
+    intro i n e s v got
+    simp [step,Flow.Machine.advance,host,word,primitive,applyEffect,got]
+
+-- Neither a finite traversal nor an assumption at an individual
+-- changed instruction appears in this specialization.
+theorem integer_binary {left right : IBF.Input} {m count : Nat} {args : List String}
+    (ok : Site.Exec.verify m args left right = .ok (some count)) :
+    ∃ a b, Site.read left = .ok (some a) ∧ Site.read right = .ok (some b) ∧
+      (names a.pool → ∀ (w : Fields.Layout),
+        Captured.check a (plans m args a b) (fun _ _ => true) w →
+        ∀ i x y (s : S), (x,y) ∈ (entries (atIndex a i)).zip (entries (atIndex b i)) →
+        Fields.Valid w World.outer i s →
+        Agreement a b (host a) (start i x s) (start i y s)) := by
+  obtain ⟨a,b,l,r,proof⟩ := Captured.binary ok
+  refine ⟨a,b,l,r,?_⟩
+  intro name w checked i x y s ent input
+  exact proof (host a) World.outer w checked (facts name false) i x y s (.inr ent) input
+    (Fields.opaque_calls (fun _ => rfl))
+
 end FrameCheck

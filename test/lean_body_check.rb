@@ -165,6 +165,13 @@ class LeanBodyTest < RepoTest
     assert_equal(['check', 'rescue in check', 'ensure in check'], bodies.map { |body| body.fetch(:label) })
     assert_equal([5, 2, 1], bodies.map { |body| body.fetch(:on_each_visit).size })
     parent = bodies.first
+    proof = parent.fetch(:integer_entry)
+    assert_equal 'Site.Exec.Stack.Captured.binary', proof.fetch(:theorem)
+    assert_equal [0], proof.fetch(:arguments)
+    assert_equal [1], proof.fetch(:slots)
+    assert_equal(bodies.map { |body| body.fetch(:index) }.sort, proof.fetch(:scope).sort)
+    assert_nil bodies[1].fetch(:integer_entry)
+    assert_nil bodies[2].fetch(:integer_entry)
     assert_equal [[0, 0], [8, 7]], parent.fetch(:entries)
     assert parent.fetch(:handlers)
     site = parent.fetch(:on_each_visit).fetch(1)

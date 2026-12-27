@@ -1,4 +1,4 @@
-import BodyFormals
+import BodyCaptured
 
 /-! Word-PC and execution controls. Mutate the target *after* the search.
     No malformed example is passed to MRI. -/
@@ -190,6 +190,18 @@ private def related : Maps := fun i => if i == 1 then [] else plan
 #guard !Stack.Scope.isolated (family (withChild 1)) related 0
 #guard Stack.Scope.isolated (family (withChild 1)) (fun i => if i == 0 then plan else []) 0
 #guard Stack.Scope.scope (family (withChild 0)) 0 == [0]
+
+private def frameView : Stack.Fields.Layout :=
+  ⟨[0,1,2], fun i => if i == 0 then {here := [0]} else if i == 1 then {outer := [0]} else {}⟩
+
+#guard Stack.Fields.check (family (withChild 1)) frameView
+#guard !Stack.Fields.check (family (withChild 1)) {frameView with scope := [0,1]}
+#guard !Stack.Fields.check (family (withChild 1))
+  {frameView with view := fun i => if i == 0 then {here := [1]} else frameView.view i}
+#guard !Stack.Fields.intact frameView 1 ⟨word "setlocal_WC_1" 3,0,none⟩
+#guard !Stack.Fields.intact frameView 1 ⟨⟨"setlocal",0,[.word 3,.word 1]⟩,0,none⟩
+#guard !Stack.Fields.intact frameView 0 ⟨word "setlocal_WC_0" 3,0,none⟩
+#guard Stack.Fields.intact frameView 1 ⟨word "setlocal_WC_1" 4,0,none⟩
 
 -- A real primitive model with a visible counter and a possible exception
 -- at any poll. The rescue body can request a retry at the updated PC.

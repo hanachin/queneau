@@ -85,8 +85,24 @@ def observe (services : Stack.Host World) (a : Image) (mode fault : String) (pro
     x := y
   none
 
+-- A universal check alongside the per-execution audit. Include the
+-- changed rescue and ensure, not just the parent and its normal return.
+def entire (a b : Image) (calls : Bool) : Option Unit := do
+  let root ← method a (if calls then "drive" else "check")
+  let callee ← method a "check"
+  let allow := (runtime a calls).router.allow a.pool
+  let maps := plans 128 laws a b
+  let w := Stack.Captured.propose a maps allow [root,callee]
+  guard (Stack.Captured.check a maps allow w)
+  guard (Stack.Captured.entryOnly a w root)
+  guard ((w.view root).here.mergeSort == (if calls then [1,3] else [1]))
+  guard (w.scope.length == (if calls then 5 else 3))
+  guard (!Stack.Captured.check a maps allow {w with scope := [root]})
+  guard (!Stack.Captured.check a maps allow {w with view := fun i => if i == root then {} else w.view i})
+
 def sample (a b : Image) (calls : Bool) : Option Json := do
   guard (names a.pool && names b.pool)
+  entire a b calls
   let mut cases := #[]
   for (image,i) in [a,b].zipIdx do
     for mode in modes do

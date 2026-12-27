@@ -1,4 +1,4 @@
-import BodyFormals
+import BodyCaptured
 import experiments.CompositionIBF
 import experiments.Observation
 import Lean.Data.Json
@@ -95,7 +95,16 @@ open Exec.Stack.Formals in
 private def integerEntry (m : Nat) (args : List String) (a b : Image) (i : Nat) : Json := Id.run do
   let maps := Exec.plans m args a b
   let ns := slots a maps i
-  if !check a maps i ns then return .null
+  if !check a maps i ns then
+    if (Exec.Stack.Origin.rows (Exec.atIndex a i)).all (·.child == 0) then return .null
+    let allow : Exec.Stack.Captured.Allow := fun _ _ => true
+    let w := Exec.Stack.Captured.propose a maps allow [i]
+    if !Exec.Stack.Captured.entryOnly a w i || !Exec.Stack.Captured.check a maps allow w then
+      return .null
+    let form := Exec.signature (Exec.atIndex a i)
+    return Json.mkObj [("theorem",.str "Site.Exec.Stack.Captured.binary"),
+      ("slots",toJson (w.view i).here),("scope",toJson w.scope),
+      ("arguments",toJson ((w.view i).here.map (Exec.Stack.Local.ordinal form)))]
   let body := Exec.atIndex a i
   return Json.mkObj [("theorem",.str "Site.Exec.Stack.Formals.binary"),
     ("slots",toJson ns),("arguments",toJson (ns.map (Exec.Stack.Local.ordinal (Exec.signature body))))]

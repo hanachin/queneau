@@ -1,4 +1,4 @@
-import BodyFormals
+import BodyCaptured
 import YieldGuards
 import ReturnLaw
 import StringConversion
@@ -95,6 +95,12 @@ import Flow
 #print axioms Site.Exec.Stack.Arithmetic.standard
 #print axioms Site.Exec.Stack.Formals.conditions
 #print axioms Site.Exec.Stack.Formals.binary
+#print axioms Site.Exec.Stack.Frames.invariant
+#print axioms Site.Exec.Stack.Fields.stable
+#print axioms Site.Exec.Stack.Fields.visit
+#print axioms Site.Exec.Stack.Captured.from_parent
+#print axioms Site.Exec.Stack.Captured.conditions
+#print axioms Site.Exec.Stack.Captured.binary
 #print axioms YieldLaw.gate_ready
 #print axioms YieldLaw.arm_join
 #print axioms YieldLaw.body_join

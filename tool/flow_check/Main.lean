@@ -1,4 +1,4 @@
-import BodyFormals
+import BodyCaptured
 import Wire
 import StringConversion
 import ReturnLaw

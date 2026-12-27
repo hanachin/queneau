@@ -1,6 +1,8 @@
 import experiments.FrameVisits
 import experiments.FrameLaw
 
+#print axioms FrameCheck.facts
+#print axioms FrameCheck.integer_binary
 #print axioms FrameCheck.environment
 #print axioms FrameCheck.operations
 #print axioms FrameCheck.private_slot
