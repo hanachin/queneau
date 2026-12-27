@@ -9,6 +9,14 @@ class VerifierTest < Minitest::Test
     Queneau::Verifier.new(left, 'sample.rb', **).difference(right)
   end
 
+  def test_interpolation_can_change_symbol_or_key_rendering_even_with_a_dynamic_part
+    pairs = [
+      ["\"this is \#{a} with \#{%i[s1 s2]} now\"", %q("this is #{a} with [\"s1\", \"s2\"] now")],
+      ["\"this is \#{a} with \#{{foo: 1}} now\"", "\"this is \#{a} with {:foo=>1} now\""]
+    ]
+    pairs.each { |left, right| assert_equal 'ISeq', difference(left, right) }
+  end
+
   def test_validates_the_header_before_ignoring_the_source_hash
     left, right = ['p "abc"', "p 'abc'"].map { |s| RubyVM::InstructionSequence.compile(s) }
     refute_equal left.source_hash, right.source_hash
