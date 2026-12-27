@@ -8,7 +8,12 @@ require_relative '../../../lib/queneau'
 class SiteInventory
   ROOT = File.expand_path('..', __dir__).freeze
   CHECKER = File.join(ROOT, '.lake/build/bin/flow-check').freeze
-  KINDS = Queneau::Lean::Checker::KINDS.merge((32_768 | 65_536) => 'combined').freeze
+  # A single predicate site can require either or both operations,
+  # plus a postcondition on the preceding send.
+  KINDS = Queneau::Lean::Checker::KINDS.merge(
+    (32_768 | 65_536) => 'combined', (32 | 32_768) => 'combined',
+    (32 | 65_536) => 'combined', (32 | 32_768 | 65_536) => 'combined'
+  ).freeze
   SITE_MODES = [64, 128, 256, 512, 1024, 2048, 4096, 32_768, 65_536].freeze
 
   def initialize(repo, assumptions)

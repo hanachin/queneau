@@ -357,7 +357,7 @@ private def ownedClaims (kind : Nat) (args : List String) (w : Plan := builds) :
 -- The exact predicate result is required when it can escape. When
 -- discarded, no difference in the operand survives to continuation.
 private def sameWhere (xs ys : List Predicate.Unary) (view : Predicate.Consumer) :=
-  (Predicate.Change.mk xs ys view).valid
+  (Predicate.Change.mk xs ys view .any).valid
 #guard sameWhere [.eqNil] [.nilTest] .value
 #guard sameWhere [.caseNil] [.nilTest] .value
 #guard sameWhere [.neNil] [.nilTest,.negate] .value
@@ -372,5 +372,16 @@ private def sameWhere (xs ys : List Predicate.Unary) (view : Predicate.Consumer)
 #guard sameWhere [.nilTest,.negate] [.negate,.negate] (.test .ifNil .ifNil)
 #guard sameWhere [.neNil] [.nilTest,.negate] (.test .ifFalse .ifFalse)
 #guard !sameWhere [.neNil] [.nilTest,.negate] (.test .ifTrue .ifFalse)
+
+private def givenWhere (claim : Contracts.Return) (xs ys : List Predicate.Unary) (view : Predicate.Consumer) :=
+  (Predicate.Change.mk xs ys view (.returned (send "size" 0) "size" claim)).valid
+
+#guard givenWhere .nonFalse [.negate,.negate] [.nilTest,.negate] .value
+#guard !givenWhere .nonNil [.negate,.negate] [.nilTest,.negate] .value
+#guard givenWhere .truthy [.negate,.negate] [.nilTest,.negate] .value
+#guard givenWhere .nonNil [.negate,.negate] [] (.test .ifFalse .ifFalse)
+#guard !givenWhere .nonFalse [.negate,.negate] [] (.test .ifFalse .ifFalse)
+#guard !givenWhere .truthy [.negate,.negate] [] (.test .ifTrue .ifTrue)
+#guard !(Predicate.Change.mk [.negate,.negate] [] .value (.literal (plain "putnil") .nil)).valid
 
 end BodyTests

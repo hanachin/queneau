@@ -7,13 +7,15 @@ module PredicateFixtures
   PAIRS = {
     accepted: ['!!x; if x != nil', '!x.nil?; if !x.nil?'],
     different_input: ['if !!x', 'if x'],
-    inverted: ['if !x', 'unless x']
+    inverted: ['if !x', 'unless x'],
+    non_nil: ['if !!source.call', 'if source.call'],
+    non_false: ['if !!source.call', 'if !source.call.nil?']
   }.freeze
 
   def self.source(condition)
     <<~RUBY
       def probe(source, effects)
-        x = source.call
+        #{'x = source.call' unless condition.include?('source.call')}
         #{condition}
           effects << :yes
         else
@@ -60,12 +62,16 @@ module PredicateFixtures
   POLLS = {
     accepted: [%w[f - - - - -], %w[f - - - - -]],
     different_input: [%w[f f - - - -], %w[n f - - - -]],
-    inverted: [%w[- - f f f -], %w[n f - - - -]]
+    inverted: [%w[- - f f f -], %w[n f - - - -]],
+    non_nil: [%w[f f - - - -], %w[n f - - - -]],
+    non_false: [%w[f f - - - -], %w[f - - - - -]]
   }.freeze
   EVENTS = {
     accepted: %w[no yes yes yes yes error],
     different_input: %w[no no yes yes yes error],
-    inverted: %w[yes yes no no no error]
+    inverted: %w[yes yes no no no error],
+    non_nil: %w[no no yes yes yes error],
+    non_false: %w[no no yes yes yes error]
   }.freeze
 
   def self.traces(ruby, inject)
@@ -88,6 +94,13 @@ module PredicateFixtures
     end
   end
 
+  def self.outcome(name, index, side)
+    # Violating non-false:call changes both the branch and the presence of a poll.
+    return 'yes' if name == :non_false && index == 1 && side == 1
+
+    EVENTS.fetch(name)[index]
+  end
+
   def self.check(ruby, inject)
     rows = traces(ruby, inject)
     PAIRS.each_key do |name|
@@ -95,7 +108,7 @@ module PredicateFixtures
         [0, 1].each do |side|
           token = POLLS.fetch(name)[side][i]
           polls = token == '-' ? [] : [[token]]
-          outcome = inject && polls.any? ? 'interrupt' : EVENTS.fetch(name)[i]
+          outcome = inject && polls.any? ? 'interrupt' : outcome(name, i, side)
           actual = rows.fetch([name, side, input])
           next if actual == [polls, "read,#{outcome},ensure"]
 
@@ -112,5 +125,5 @@ if $PROGRAM_NAME == __FILE__ && ARGV == ['--samples']
 elsif $PROGRAM_NAME == __FILE__
   require 'open3'
   count = [false, true].sum { |inject| PredicateFixtures.check(ARGV.fetch(0), inject) }
-  puts "#{count} predicate executions checked at MRI branch polls, including two held pairs"
+  puts "#{count} predicate executions checked at MRI branch polls, including violated return contracts"
 end

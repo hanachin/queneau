@@ -39,7 +39,7 @@ theorem local_sound {vm : Runtime H} {full : Rule} (h : Local p vm s log full) :
 def Need (args : List String) (p : Pool) (vm : Runtime H) (s : State H) (log : History) :
     Part → Prop
   | .law _ full _ _ => Local p vm s log full
-  | .observed c _ _ => Pred.Rules p vm (c.left ++ c.right)
+  | .observed c _ _ => Pred.Requires p vm c
   | .guard _ g h _ _ => Region.pre args p vm g h s
   | _ => True
 
@@ -112,7 +112,7 @@ def localOnly (allow : Label → Bool) : Part → Bool
   | _ => true
 
 theorem unrestricted (part : Part) : localOnly (fun _ => true) part := by
-  cases part <;> simp [localOnly,Region.permitted,Pred.permits]
+  cases part <;> simp [localOnly,Region.permitted,Pred.permits,Pred.localOps]
 
 theorem point {allow : Label → Bool} {t : Point} {r : Links} (closed : Closed r a b)
     (ok : checkPoint m args p a b r t) (need : Need args p rt.vm s log t.part) :
@@ -130,7 +130,7 @@ theorem point {allow : Label → Bool} {t : Point} {r : Links} (closed : Closed 
   · exact .localSteps (straight_progress ok.1.2 ok.2 ok.1.1.2 pass (closed _ _ ok.1.1.1.2)
       ok.1.1.1.2 (local_sound need))
   · exact .localSteps (Region.sound closed ok.2 pass need log)
-  · exact .localSteps (Pred.sound closed ok.2 pass need s log)
+  · exact .localSteps (Pred.sound closed ok.1 ok.2 pass need s log)
 
 def validate (m : Nat) (args : List String) (p : Pool) (a b : Body) (plan : Plan) :=
   frameCheck a b plan && protectedPCs a b plan &&

@@ -35,6 +35,26 @@ queneau --assume=nil-comparison,boolean-negation --diff
 
 どちらも置き換える判定が正常に戻り、副作用を起こさないという前提を含みます。二項演算の右辺は `nil` に限定しています。`x == nil` → `x.nil?` には前者だけ、`x != nil` → `!x.nil?` には両方が必要です。Ruby でメソッドを再定義した場合に前提が崩れる[実行例](safe-autocorrection.ja.md#真偽と-nil-を調べるメソッドを再定義した場合)があります。メソッドの呼び出し回数を数える `TracePoint` なども、この仮定の範囲外です。
 
+## 同じ呼び出しの結果を使う場合
+
+```sh
+queneau --assume=nil-comparison,boolean-negation,non-false:work --diff
+```
+
+次の表では `nil-comparison` と `boolean-negation` を指定しています。
+
+| 書き換え | 戻り値の前提なし | `non-false:work` | `non-nil:work` | `truthy:work` |
+| --- | --- | --- | --- | --- |
+| `!!work` → `!work.nil?` を返す | 保留 | 採用 | 保留 | 採用 |
+| `if !!work` → `if work` | 保留 | 保留 | 採用 | 採用 |
+| `!!work` → `work` を返す | 保留 | 保留 | 保留 | 保留 |
+
+1 行目では `false` が、2 行目では割り込み確認時の `nil` が問題になります。2 行目の分岐は条件が偽のときに割り込みを確認する命令列での結果です。3 行目は `work` が `0` を返すと `true` と `0` の違いが外に出ます。
+
+判定に入る直前の、ブロックも引数もない同じ呼び出しを両側で確認します。正常に戻ったときにだけ前提を使います。呼び出しを通らずに判定に到達できる `!!(x || work)` や `work(n)` は対象外です。メソッド名で指定した前提にはレシーバーの制限がありません。
+
+リテラルを積む命令ならその値を使います。`!!42` → `!42.nil?` は戻り値の前提を加えずに採用でき、`!!false` → `!false.nil?` は保留します。
+
 ## 分岐先が同じでも保留する例
 
 MRI は条件分岐の片方の経路で割り込みを確認します。確認時には条件の値がまだスタックに残っています。[計測用の MRI](../tool/flow_check/mri/live.inc) で `RUBY_VM_CHECK_INTS` の位置の値を記録しました。
@@ -47,11 +67,11 @@ MRI は条件分岐の片方の経路で割り込みを確認します。確認�
 
 2 行目は確認時の値だけが違います。この実験の範囲で Ruby の戻り値は同じです。3 行目で確認時に割り込みを発生させると、変更前は条件が真のときの処理に進み、変更後は `rescue Interrupt` に入ります。`ensure` は両方で実行されます。
 
-[実験](../tool/flow_check/mri/predicates.rb)の 1 組目には、結果を捨てる `!!x` → `!x.nil?` も含めました。3 組の変更前後それぞれで、`nil`、`false`、`true`、`0`、文字列、レシーバーを得る途中の例外の 6 通りを使いました。割り込みを入れる場合と入れない場合の合計 72 回です。[同じソースを使うテスト](../test/lean_body_check.rb)で、`--lean` と二つの前提を指定したときの判定も照合しました。
+[実験](../tool/flow_check/mri/predicates.rb)の 1 組目には、結果を捨てる `!!x` → `!x.nil?` も含めました。上の 3 組と `source.call` が戻り値の前提を満たす場合と破る場合を調べる 2 組で、変更前後それぞれに対して`nil`、`false`、`true`、`0`、文字列、レシーバーを得る途中の例外の 6 通りを使いました。割り込みを入れる場合と入れない場合の合計 120 回です。`non-false:call` を破って `false` が返ると、`if !!source.call` では偽の側、`if !source.call.nil?` では真の側に進みます。[同じソースを使うテスト](../test/lean_body_check.rb)で、`--lean` と二つの前提を指定したときの判定も照合しました。
 
 ## Lean での検査
 
-[`Site.Predicate.checked`](../tool/flow_check/SitePredicates.lean) は、連続した判定をまとめて比較します。判定が連なる長さや Cop ごとに規則を用意する必要はありません。結果が外に渡るときは値、捨てるときは結果を除いた状態、分岐では確認の有無とその時点で見える値を比べます。`nil`、`false`、`0` の 3 例による検査がモデルの全値に通用することを証明しています。入力がそのまま残る場合は代表値 `0` を元の値に戻すので、真として扱われるオブジェクトと `true` の違いも残ります。
+[`Site.Predicate.checked`](../tool/flow_check/SitePredicates.lean) は、連続した判定をまとめて比較します。判定が連なる長さや Cop ごとに規則を用意する必要はありません。結果が外に渡るときは値、捨てるときは結果を除いた状態、分岐では確認の有無とその時点で見える値を比べます。入力がリテラルならその値、ほかは `nil`、`false`、`0` のうち戻り値の前提を満たす代表値を検査します。検査の成功から、前提を満たすモデルの全値についての一致が導けることを証明しています。入力がそのまま残る場合は代表値 `0` を元の値に戻すので、真として扱われるオブジェクトと `true` の違いも残ります。
 
 [`Pred.evaluated`](../tool/flow_check/BodyPredicate.lean) は個々の呼び出しの前提から判定列の実行結果を導きます。[`Pred.sound`](../tool/flow_check/BodyBranches.lean) で両側の実際の命令、分岐先、割り込みと例外処理を検査し、[ファイル全体の実行](whole-iseq.ja.md)につなぎます。前提を指定しても、上の表の 2 行目と 3 行目はこの経路で採用されません。
 
@@ -68,7 +88,11 @@ MRI は条件分岐の片方の経路で割り込みを確認します。確認�
 
 追加されたのは両経路とも、`Lint/Void` の 2 組、`Style/NilComparison` の 6 組、`Style/NonNilCheck` の 7 組、`-A` のみの `Style/DoubleNegation` の 7 組です。これまで採用した組はすべて同じ理由で採用されました。ここで数えているのは指定した条件での一致です。入力を実行して個々のメソッドの実装を確認する実験ではありません。
 
+`Style/DoubleNegation` の保留 11 組に出てくる 7 個のメソッド名を調べ、追加で `non-false` を仮定しました。すると 11 組すべてが採用され、`-A` の合計は通常 3,553 組、`--lean` で 3,533 組になりました。`-a` の合計は上表と同じです。これらは spec の例に現れる仮の名前であり、実際に `false` を返さないという根拠はありません。前提による増加を調べるための別集計です。
+
 ### 再現手順
+
+7 個の名前を使う追加実験では `--assume` の引数を `nil-comparison,boolean-negation,non-false:something,non-false:foo0,non-false:foo1,non-false:foo2,non-false:bar1,non-false:baz1,non-false:quux` に変更します。
 
 [入力ファイルの用意](../tool/cop_audit/README.md)に続き、`out` を 4 個の JSONL を置いたディレクトリの絶対パスとして実行します。`--lean` を付けた測定は、スクリプトが `iseq,flow,guards` を指定します。
 

@@ -174,7 +174,7 @@ def predicates : Scheme Predicate.Change where
   inspect _ _ _ _ _
     | .observed c _ _ => some c
     | _ => none
-  requires _ a host _ i c := Pred.Rules a.pool (host.vm i) (c.left ++ c.right)
+  requires _ a host _ i c := Pred.Requires a.pool (host.vm i) c
   sound := by
     intro H args a root i pc part r host s t x ok _ _ _ req log
     split at ok

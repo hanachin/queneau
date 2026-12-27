@@ -40,6 +40,38 @@ class LeanLawsTest < RepoTest
     ], both
   end
 
+  def test_return_contract_belongs_to_the_exact_predicate_receiver
+    ops = %w[nil-comparison boolean-negation]
+    ret = ['non-false:work']
+    value = [
+      ['!!work', '!work.nil?'], ['!!work()', '!work().nil?'], ['!!user.work', '!user.work.nil?'],
+      ['use(!!work)', 'use(!work.nil?)'],
+      ['begin; !!work; rescue; recover; ensure; done; end',
+       'begin; !work.nil?; rescue; recover; ensure; done; end']
+    ]
+    check_pairs('combined', value, ops + ret)
+    check_pairs('combined', value, ops + ['truthy:work'])
+    check_pairs('combined', [%w[!!42 !42.nil?], %w[!!nil !nil.nil?], %w[!!true !true.nil?]], ops)
+    [ops, ops + ['non-nil:work'], ops + ['truthy:other'], ret, ret + [ops.first],
+     ret + [ops.last]].each { |args| held(value, args) }
+
+    held [
+      ['!!false', '!false.nil?'], ['!!work', 'work'], ['!!work(n)', '!work(n).nil?'],
+      ['!!work {}', '!work {}.nil?'], ['!!work(key: n)', '!work(key: n).nil?'],
+      ['!!work', '!other.nil?'], ['!!work', '!work().nil?'], ['!!work.other', '!work.other.nil?'],
+      ['!!(x || work)', '!(x || work).nil?'], ['!!(x && work)', '!(x && work).nil?'],
+      ['!!work', '!work.nil?; work'], ['!!work rescue a', '!work.nil? rescue b']
+    ], ops + ret
+  end
+
+  def test_predicate_return_and_branch_need_different_postconditions
+    branch = [['if !!work; a; else; b; end', 'if work; a; else; b; end']]
+    check_pairs('combined', branch, %w[boolean-negation non-nil:work])
+    held branch, %w[boolean-negation non-false:work]
+    held branch, %w[boolean-negation]
+    held [['!!work', 'work']], %w[boolean-negation truthy:work]
+  end
+
   def test_exception_arguments_and_whole_image
     check_pairs('exception_construction', [
                   ['raise ArgumentError.new(msg)', 'raise ArgumentError, msg'],

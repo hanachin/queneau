@@ -112,13 +112,50 @@ class LeanBodyTest < RepoTest
     options = Queneau::ComparisonOptions.new
     OptionParser.new { |parser| options.register(parser) }.parse(%w[--lean])
     laws = %w[nil-comparison boolean-negation]
-    Queneau::VerificationPool.open(1, lean: SiteInventory::CHECKER, assume: laws) do |pool|
-      results = pool.map(PredicateFixtures::PAIRS.to_a) do |(name, versions), worker|
-        original, revised = versions.map { |condition| PredicateFixtures.source(condition) }
-        result = worker.verifier(original, 'probe.rb', **options.policy).compare(revised)
-        [name, result.matched_by || result.reason]
+    {
+      [] => [:accepted], ['non-false:call'] => %i[accepted non_false],
+      ['non-nil:call'] => %i[accepted non_nil], ['truthy:call'] => %i[accepted non_nil non_false]
+    }.each do |extra, accepted|
+      Queneau::VerificationPool.open(1, lean: SiteInventory::CHECKER, assume: laws + extra) do |pool|
+        results = pool.map(PredicateFixtures::PAIRS.to_a) do |(name, versions), worker|
+          original, revised = versions.map { |condition| PredicateFixtures.source(condition) }
+          result = worker.verifier(original, 'probe.rb', **options.policy).compare(revised)
+          [name, result.matched_by || result.reason]
+        end
+        results.each do |name, reason|
+          assert_equal(accepted.include?(name) ? 'prism_combined' : 'ISeq', reason, [extra, name].inspect)
+        end
       end
-      assert_equal({ accepted: 'prism_combined', different_input: 'ISeq', inverted: 'ISeq' }, results.to_h)
+    end
+  end
+
+  def test_postcondition_must_match_each_call_in_the_final_pair
+    before = <<~RUBY
+      def probe(source)
+        !!source.call
+      rescue ArgumentError
+        !!recover
+      ensure
+        release
+      end
+    RUBY
+    after = before.sub('!!source.call', '!source.call.nil?').sub('!!recover', '!recover.nil?')
+    config = "#{CONFIG}\nStyle/DoubleNegation:\n  EnforcedStyle: forbidden\n"
+    project({ 'probe.rb' => before }, config: config) do
+      binary = "--lean=#{SiteInventory::CHECKER}"
+      laws = %w[nil-comparison boolean-negation non-false:call non-false:recover]
+      only = '--only=Style/DoubleNegation'
+      cli('--commit=all', binary, '-j1', only, "--assume=#{laws.join(',')}")
+      assert_equal after, File.read('probe.rb')
+      verify = [binary, '--verify=all', 'HEAD^..HEAD', '-j1']
+      assert_equal 'verified', cli(*verify, "--assume=#{laws.join(',')}").first.fetch(:event)
+      laws.each do |law|
+        assert_includes cli(*verify, "--assume=#{(laws - [law]).join(',')}", exit_code: 2), 'verification failed'
+      end
+      file = SiteInventory.new(Dir.pwd, laws.join(',')).run(require_entries: true).dig(:files, 'probe.rb')
+      claims = file.fetch(:bodies).find { |r| r[:label] == 'probe' }.dig(:entry, :claims)
+      assert_equal laws.last(2), claims.map { |c| c[:postcondition] }.sort
+      assert_equal ['call'], claims.map { |c| c[:producer] }.uniq
     end
   end
 

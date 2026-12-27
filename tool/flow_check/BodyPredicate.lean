@@ -2,7 +2,7 @@ import BodySegments
 
 /-! Primitive dispatch is a contract only for the actual operator, and
     only with nil as RHS for a binary comparison. Calls used to produce
-    the receiver are outside this interval. -/
+    the receiver can be shared by the two intervals. -/
 namespace Site.Exec.Pred
 open Flow Flow.Machine Predicate
 
@@ -63,13 +63,18 @@ theorem nonempty (us : List Unary) (h : us ≠ []) : us.flatMap Unary.code ≠ [
   | nil => contradiction
   | cons u _ => cases u <;> simp [Unary.code,Unary.binary]
 
+def Ready (src : Source) (s : State H) :=
+  ∀ v rest, s.stack = v :: rest → src.admits v
+
 theorem exact_value {xs ys : List Unary} (left : Rules p vm xs) (right : Rules p vm ys)
-    (same : ∀ v, Predicate.apply xs v = Predicate.apply ys v) (lx : xs ≠ []) (ry : ys ≠ [])
-    (s : State H) (log : History) :
+    (lx : xs ≠ []) (ry : ys ≠ []) (s : State H) (log : History)
+    (same : ∀ v rest, s.stack = v :: rest → Predicate.apply xs v = Predicate.apply ys v) :
     along p vm (xs.flatMap Unary.code) (.live s log) =
       along p vm (ys.flatMap Unary.code) (.live s log) := by
   rw [evaluated left,evaluated right]
-  cases h : s.stack <;> simp [exit,h,lx,ry,same]
+  cases h : s.stack with
+  | nil => simp [exit,h,lx,ry]
+  | cons v rest => simp [exit,h,same v rest h]
 
 theorem ignored (laws : Rules p vm us) (s : State H) (log : History) :
     along p vm (words us .discard) (.live s log) = scalar p vm (plain "pop") (.live s log) := by
@@ -80,5 +85,51 @@ theorem ignored (laws : Rules p vm us) (s : State H) (log : History) :
   | nil =>
     cases us <;> simp [exit,scalar,step,advance,plain,h,record]
   | cons => simp [exit,scalar,step,advance,plain,h,record]
+
+def Promises (p : Pool) (vm : Runtime H) : Source → Prop
+  | .returned _ name given => ReturnLaw.Promised p vm name given
+  | _ => True
+
+def Requires (p : Pool) (vm : Runtime H) (c : Change) :=
+  Rules p vm (c.left ++ c.right) ∧ Promises p vm c.source
+
+private theorem first {name : String} {l : Label} {s t : State H} {k : Nat}
+    (matched : ReturnLaw.matchesCall p name l)
+    (go : (step p vm l s).2 = .take k t) : k = 0 := by
+  rcases successor go with h | ⟨_,branch⟩
+  · exact h
+  simp only [ReturnLaw.matchesCall] at matched
+  split at matched <;> simp_all
+
+theorem prepared {src : Source} {m : Nat} {args : List String} {l : Label}
+    (ok : src.permitted m args p) (law : Promises p vm src) (mem : l ∈ src.code)
+    {s t : State H} {k : Nat} (go : (step p vm l s).2 = .take k t) : Ready src t := by
+  cases src with
+  | any => simp [Source.code] at mem
+  | returned op name given =>
+    simp only [Source.code,List.mem_singleton] at mem
+    subst l
+    simp only [Source.permitted,Bool.and_eq_true] at ok
+    have eq := first ok.2 go
+    subst k
+    obtain ⟨v,rest,stk,h⟩ := law op s t ok.2 go
+    intro x xs read
+    have same := List.cons.inj (read.symm.trans stk)
+    exact same.1.symm ▸ h
+  | literal load val =>
+    simp only [Source.code,List.mem_singleton] at mem
+    subst l
+    cases load
+    simp only [Source.permitted,decide_eq_true_eq,loaded] at ok
+    split at ok
+    · cases Option.some.inj ok
+      cases go
+      intro x xs read
+      exact (List.cons.inj read).1.symm
+    · simp only [step,advance,ok,Action.take.injEq] at go
+      obtain ⟨_,rfl⟩ := go
+      intro x xs read
+      exact (List.cons.inj read).1.symm
+    · contradiction
 
 end Site.Exec.Pred

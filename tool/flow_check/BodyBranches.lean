@@ -116,12 +116,12 @@ def beforeUse (xs : List Unary) : Consumer → List Label
   | .discard => words xs .discard
   | _ => xs.flatMap Unary.code
 
-def check (a b : Body) (r : Links) (x y i j : Nat) (c : Change) :=
+private def coreCheck (a b : Body) (r : Links) (x y i j : Nat) (c : Change) :=
   c.valid && straight a (active a i) i x (beforeUse c.left c.consumer) &&
   straight b (active b j) j y (beforeUse c.right c.consumer) &&
   ending a b r i j c.consumer
 
-def permits (allow : Label → Bool) (c : Change) :=
+def localOps (allow : Label → Bool) (c : Change) :=
   (words c.left c.consumer.views.1).all allow && (words c.right c.consumer.views.2).all allow
 
 private theorem together {xs ys : List Label} (left : straight a (active a i) i x xs)
@@ -137,39 +137,103 @@ private theorem together {xs ys : List Label} (left : straight a (active a i) i 
   | live => exact .pc next
   | stop => exact .finish (closed _ _ next) _ _
 
-theorem sound {c : Change} (closed : Closed r a b)
-    (ok : check a b r x y i j c) (localOps : permits allow c)
-    (standard : Rules p rt.vm (c.left ++ c.right)) (s : State H) (log : History) :
+private theorem use {c : Change} (closed : Closed r a b)
+    (ok : coreCheck a b r x y i j c) (pass : localOps allow c)
+    (standard : Rules p rt.vm (c.left ++ c.right)) (s : State H) (log : History)
+    (ready : Ready c.source s) :
     Hop p rt a b r allow x y s log := by
-  obtain ⟨ls,rs,kind⟩ := c
+  obtain ⟨ls,rs,kind,src⟩ := c
   have laws : Rules p rt.vm ls := fun k h => standard k (List.mem_append_left _ h)
   have laws' : Rules p rt.vm rs := fun k h => standard k (List.mem_append_right _ h)
-  simp only [check,Bool.and_eq_true] at ok
+  simp only [coreCheck,Bool.and_eq_true] at ok
   obtain ⟨⟨⟨valid,left⟩,right⟩,last⟩ := ok
   obtain ⟨progress,agree⟩ := Predicate.checked valid
   cases kind with
   | value =>
-    simp only [permits,words,Consumer.views,Use.last,List.append_nil,Bool.and_eq_true] at localOps
+    simp only [localOps,words,Consumer.views,Use.last,List.append_nil,Bool.and_eq_true] at pass
     obtain ⟨xne,yne⟩ := progress.1 rfl
-    exact together left right localOps.1 localOps.2
+    exact together left right pass.1 pass.2
       (nonempty _ xne) (nonempty _ yne) closed last
-      (exact_value laws laws' (fun v => Option.some.inj (agree v)) xne yne s log)
+      (exact_value laws laws' xne yne s log (fun v vs h => Option.some.inj (agree v (ready v vs h))))
   | discard =>
-    have pass := Bool.and_eq_true_iff.mp localOps
+    have pass := Bool.and_eq_true_iff.mp pass
     exact together left right pass.1 pass.2 (by simp [beforeUse,words,Use.last])
       (by simp [beforeUse,words,Use.last]) closed last
       ((ignored laws s log).trans (ignored laws' s log).symm)
   | test l k =>
     simp only [ending,Bool.and_eq_true,Option.any_eq_true] at last
     obtain ⟨fall,d,read,e,read',jump⟩ := last
-    simp only [permits,words,Consumer.views,Use.last,List.all_append,List.all_cons,
-      List.all_nil,Bool.and_true,Bool.and_eq_true] at localOps
-    obtain ⟨n,hn,h⟩ := through (located read) localOps.1.2 left localOps.1.1 laws s log
-    obtain ⟨m,hm,g⟩ := through (located read') localOps.2.2 right localOps.2.1 laws' s log
+    simp only [localOps,words,Consumer.views,Use.last,List.all_append,List.all_cons,
+      List.all_nil,Bool.and_true,Bool.and_eq_true] at pass
+    obtain ⟨n,hn,h⟩ := through (located read) pass.1.2 left pass.1.1 laws s log
+    obtain ⟨m,hm,g⟩ := through (located read') pass.2.2 right pass.2.1 laws' s log
     refine ⟨n,m,_,_,hn,hm,h,g,?_⟩
-    have eq : (fun v => Predicate.observe (.test l) (Predicate.apply ls v)) =
-        fun v => Predicate.observe (.test k) (Predicate.apply rs v) := funext agree
+    have eq : decideEdge rt a i d (fun val => observe (.test l) (Predicate.apply ls val)) s log =
+        decideEdge rt a i d (fun val => observe (.test k) (Predicate.apply rs val)) s log := by
+      cases st : s.stack with
+      | nil => simp [decideEdge,st]
+      | cons val rest =>
+        have same : observe (.test l) (Predicate.apply ls val) =
+            observe (.test k) (Predicate.apply rs val) := agree val (ready _ _ st)
+        simp only [decideEdge,st,same]
     rw [eq]
     exact edge closed fall jump rt s log _
+
+-- A common successful producer establishes the input restriction.
+-- Its exception can escape through the handlers at its own saved PC.
+private def afterUse (pc : Nat) : Consumer → Nat
+  | .test .. => pc + 2
+  | _ => pc
+
+private theorem returns {c : Change} (ok : coreCheck a b r x y i j c) :
+    r (afterUse i c.consumer) (afterUse j c.consumer) := by
+  have last := (Bool.and_eq_true_iff.mp ok).2
+  cases h : c.consumer <;> simp [ending,h,afterUse] at last ⊢
+  · exact last
+  · exact last
+  · exact last.1
+
+def check (a b : Body) (r : Links) (x y i j : Nat) (c : Change) :=
+  match c.source.code with
+  | [] => coreCheck a b r x y i j c
+  | [l] =>
+    let op := Op.mk l x none
+    let op' := Op.mk l y none
+    decide (fetch a x = some op ∧ fetch b y = some op' ∧
+      active a (nextPC op) = active a (afterUse i c.consumer) ∧
+      active b (nextPC op') = active b (afterUse j c.consumer)) &&
+      coreCheck a b r (nextPC op) (nextPC op') i j c
+  | _ => false
+
+def permits (allow : Label → Bool) (c : Change) :=
+  c.source.code.all allow && localOps allow c
+
+theorem sound {c : Change} {m : Nat} {args : List String} (closed : Closed r a b)
+    (authorized : c.permitted m args p) (ok : check a b r x y i j c) (pass : permits allow c)
+    (standard : Requires p rt.vm c) (s : State H) (log : History) :
+    Hop p rt a b r allow x y s log := by
+  simp only [permits,Bool.and_eq_true] at pass
+  unfold check at ok
+  split at ok
+  · apply use closed ok pass.2 standard.1
+    cases h : c.source <;> simp_all [Source.code,Ready,Source.admits]
+  · rename_i l source
+    simp only [Bool.and_eq_true,decide_eq_true_eq] at ok
+    obtain ⟨⟨left,right,rows,rows'⟩,checked⟩ := ok
+    have mem : l ∈ c.source.code := by simp [source]
+    have allowed := List.all_eq_true.mp pass.1 l mem
+    cases go : (step p rt.vm l s).2 with
+    | stop e =>
+      refine ⟨1,1,_,_,by decide,by decide,.cons left allowed .nil,.cons right allowed .nil,?_⟩
+      simp only [tick,left,right,go,Exec.action,rows,rows']
+      exact .finish (closed _ _ (returns checked)) _ _
+    | take k t =>
+      have ready := prepared (Bool.and_eq_true_iff.mp authorized).1 standard.2 mem go
+      obtain ⟨n,m,u,v,_,_,a1,b1,last⟩ :=
+        use closed checked pass.2 standard.1 t (record log (step p rt.vm l s).1) ready
+      refine ⟨n+1,m+1,u,v,Nat.succ_pos _,Nat.succ_pos _,.cons left allowed ?_,.cons right allowed ?_,last⟩
+      · simpa [tick,left,go,Exec.action] using a1
+      · simpa [tick,right,go,Exec.action] using b1
+  · contradiction
 
 end Site.Exec.Pred

@@ -80,6 +80,15 @@ private def factory (args : List String) (a : Image) (i : Nat) (t : Exec.Point) 
 
 -- Report which supplied declarations are needed by this specific site,
 -- without attributing unrelated file-wide assumptions to it.
+private def returnClause : Predicate.Source → Option String
+  | .returned _ name post =>
+    let word := match post with
+      | .nonNil => "non-nil"
+      | .nonFalse => "non-false"
+      | .truthy => "truthy"
+    some (word ++ ":" ++ name)
+  | _ => none
+
 private def obligation (args : List String) (a : Image) (i : Nat) (x y : Body) (t : Exec.Point) :
     Option Json := do
   let p := a.pool
@@ -91,7 +100,10 @@ private def obligation (args : List String) (a : Image) (i : Nat) (x y : Body) (
     | .observed c u v =>
       let post := if c.consumer.mark == .conditional then 2 else 0
       let names := ((c.left ++ c.right).map Predicate.Unary.assumption).eraseDups
-      pure (u+post,v+post,c.used,none,names)
+      let subject := match c.source with
+        | .returned _ name _ => some name
+        | _ => none
+      pure (u+post,v+post,c.used,subject,names ++ (returnClause c.source).toList)
     | .guard kind g h u v => do
       let q ← Guard.proveGraphs args p g h
       let source := q.need.bind fun c => producer p x c.label
@@ -193,6 +205,11 @@ private def required (a : Image) (i : Nat) : Demand → List (String × Json)
       | .discard => "discard"
       | .test .. => "branch"
     [("contract",.str "predicates"),("use",.str result),
+     ("postcondition",toJson (returnClause c.source)),
+     ("producer",.str (match c.source with
+        | .any => "any"
+        | .returned .. => "call"
+        | .literal .. => "literal")),
      ("left",toJson (c.left.map Predicate.Unary.name)),("right",toJson (c.right.map Predicate.Unary.name))]
   | .inr (.inl r) => [("contract",.str "endless-slice"),("receiver_pc",toJson r.pc),
     ("receiver",operand a i r.receiver),("start",operand a i r.start)]

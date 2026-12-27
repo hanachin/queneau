@@ -218,7 +218,7 @@ inductive Checked (m : Nat) (args : List String) (p : Pool) : Nat → Body → B
     Checked m args p (max slack e.rule.slack) x y → Checked m args p slack a b
 
   | observed {slack a b x y} (e : Predicate.SiteAt) : e.check m args p a b →
-    (∀ v, e.change.same v) →
+    (∀ v, e.change.source.admits v → e.change.same v) →
     collapse a e.start (e.start + e.old.length) e.change.consumer.mark = some x →
     collapse b e.start (e.start + e.new.length) e.change.consumer.mark = some y →
     Checked m args p (max slack 1) x y → Checked m args p slack a b
