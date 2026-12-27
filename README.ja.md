@@ -300,6 +300,7 @@ queneau --assume=string-concatenation,utf8:path --diff
 | `non-false:local:x` | 読み出したローカル変数 `x` は `false` ではない | `x && x.run` → `x&.run` |
 | [`nil-comparison`](doc/predicate-observations.ja.md) | `nil?` と `nil` を右辺に置いた比較が、副作用なしで通常の真偽値を返す | `x == nil` → `x.nil?` |
 | `boolean-negation` | `!` が副作用なしで真偽を反転する | `!work; done` → `work; done` |
+| [`array-index`](doc/array-index.ja.md) | 通常の配列で長さが安定し、添字計算に観測できる副作用がない。どの配列長でも同じ位置を選ぶ場合に限る | `a[0...a.size - 2]` → `a[0...-2]` |
 | `endless-slice` | 配列か文字列を整数位置から切り出し、範囲の生成に副作用がない | `a[i..-1]` → `a[i..]` |
 | `string-conversion` | `to_s` は文字列を返し、通常の文字列では副作用なく自身を返す | `x.to_s&.strip` → `x.to_s.strip`、`'hello'.to_s` → `'hello'` |
 

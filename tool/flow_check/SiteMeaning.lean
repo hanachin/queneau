@@ -140,9 +140,25 @@ structure SliceProtocol (src : Slice) (s : S) where
   index : ∀ stop, stop = some (-1) ∨ stop = none →
     step (send "[]" 1) (rangeState stop) = result (sliceBounds len start stop)
 
+-- The constructed Range and a frozen literal need not be the same
+-- object, even when n = 0. Keep separate argument states. The result
+-- of [] may include effects or exceptions but must be a function of
+-- the selected position or slice on this receiver.
+structure OffsetProtocol (q : Offsets.Change) (s : S) where
+  size : Nat
+  computed : S
+  constant : S
+  result : Option (Int × Int) → S
+  old : run step q.oldArg s = computed
+  new : step q.newArg s = constant
+  dynamicIndex : step q.index computed = result (q.start.form.address size (size - (q.k : Int)))
+  fixedIndex : step q.index constant = result (q.start.form.address size (-(q.k : Int)))
+
 -- For the trailing form the expression runs above an additional empty
 -- literal. Preserve its effects and the byte sequence it returns.
 def Ready (s : S) : Rule → Prop
+  | .offset q => q.start.form.uniform q.k ∧
+    Nonempty (OffsetProtocol step q (run step q.receiver.first s))
   | .aliasRead target _ => Nonempty (AliasProtocol step target (run step target.inputs s))
   | .slice src => Nonempty (SliceProtocol step src s)
   | .exception load n => Nonempty (ExceptionProtocol step n (run step load s))
@@ -172,6 +188,11 @@ theorem local_sound (s : S) (r : Rule) (ok : Ready step s r) :
   have push (xs : Array Label) (l : Label) (z : S) :
       run step (xs.push l) z = step l (run step xs z) := by simp [run]
   cases r with
+  | offset q =>
+    obtain ⟨safe,⟨d⟩⟩ := ok
+    have h := ((ArrayIndex.uniform_iff _ _).mp safe).2 d.size
+    simp only [Rule.old,Rule.new,Offsets.Change.old,Offsets.Change.new,append,single]
+    rw [d.old,d.new,d.dynamicIndex,d.fixedIndex,h]
   | aliasRead target back =>
     obtain ⟨d⟩ := ok
     cases back <;> simp only [Rule.old,Rule.new,append,single,d.dispatch,Bool.not_false,Bool.not_true,d.shared]
@@ -258,7 +279,7 @@ inductive Checked (m : Nat) (args : List String) (p : Pool) : Nat → Body → B
     (∀ s, Ready step s e.rule →
       run step (Window a e.start e.rule.old.size) s =
       run step (Window b e.start e.rule.new.size) s) →
-    collapse a e.start (e.start + e.rule.old.size) e.rule.mark = some x →
+    e.left a = some x →
     collapse b e.start (e.start + e.rule.new.size) e.rule.mark = some y →
     Checked m args p (max slack e.rule.slack) x y → Checked m args p slack a b
 

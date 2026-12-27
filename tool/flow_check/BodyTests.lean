@@ -669,6 +669,39 @@ private def packed := Caches.pack cacheUsers
 #guard Caches.enabled ["pure:@foo"]
 #guard (Caches.project ["pure:@field"] ⟨ivars,#[cacheUsers]⟩).isSome
 
+-- The last cache belongs to an ensure compiled before the body.
+private def rotated : Body := {cacheUsers with
+  code := #[⟨cacheB,0,none⟩,
+            ⟨⟨"getinstancevariable",0,[.word 0,.word 2]⟩,3,none⟩,
+            ⟨⟨"setinstancevariable",2,[.word 1,.word 3]⟩,6,none⟩,
+            ⟨⟨"definedivar",8,[.word 1,.word 0,.word 9]⟩,9,none⟩]}
+#guard ((Caches.pack rotated).code.map (Caches.slot ·.label)).all (· == some (Caches.token+1))
+#guard decide (Caches.restore (Caches.pack rotated) = rotated)
+#guard !(Caches.project ["pure:@field"] ⟨ivars,#[Caches.pack rotated]⟩).isSome
+#guard let overlap := {rotated with code := rotated.code.setIfInBounds 1 ⟨cacheB,3,none⟩}
+       decide (Caches.pack overlap = overlap)
+#guard let bad := {rotated with code := rotated.code.setIfInBounds 0 ⟨cacheA,0,none⟩}
+       decide (Caches.pack bad = bad)
+
+-- The raw references in the two ranges are identical. All operands
+-- of the relocated version must still select the signed endpoints.
+private def rangeLits : Site.Pool := #[Offsets.immediate (-3),Offsets.immediate 2,
+  ⟨73,#[0,3,1,0,1],ByteArray.empty⟩,⟨73,#[0,3,1,0,0],ByteArray.empty⟩]
+private def relocated : Option (Array Nat × Site.Pool) :=
+  let extra := Offsets.extra ["array-index"] rangeLits
+  Site.slots rangeLits extra (Offsets.ranges rangeLits #[] (atoms ++ extra))
+#guard relocated.any fun (ids,q) => preserves rangeLits q ids &&
+  ids[2]?.any (fun i => decide (Offsets.decode q i = some (.range 2 false,-3))) &&
+  ids[3]?.any (fun i => decide (Offsets.decode q i = some (.range 2 true,-3))) &&
+  !preserves rangeLits q (ids.swapIfInBounds 0 1)
+#guard !(ArrayIndex.Form.range 0 true).uniform 2
+#guard (ArrayIndex.Form.range 0 false).uniform 2
+#guard !(ArrayIndex.Form.range (-1) true).uniform 2
+#guard (ArrayIndex.Form.range (-2) true).uniform 2
+#guard (ArrayIndex.Form.range 123456789 true).uniform 123456790
+#guard !(ArrayIndex.Form.range 123456789 true).uniform 123456791
+#guard !ArrayIndex.Form.item.uniform 0
+
 -- A check of a hand-supplied identity schedule, independent of the
 -- search. The call, its class, the retained value and all entries matter.
 private def sameArgs := ["identity:Integer:itself"]

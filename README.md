@@ -300,6 +300,7 @@ queneau --assume=string-concatenation,utf8:path --diff
 | `non-false:local:x` | Local `x` cannot be `false` at the read | `x && x.run` → `x&.run` |
 | [`nil-comparison`](doc/predicate-observations.ja.md) | `nil?` and comparisons with `nil` on the right give the usual booleans without side effects | `x == nil` → `x.nil?` |
 | `boolean-negation` | `!` inverts truthiness without side effects | `!work; done` → `work; done` |
+| [`array-index`](doc/array-index.ja.md) | Ordinary Array indexing with stable length and no observable effects from computing the offset. The same positions must be selected at every array length | `a[0...a.size - 2]` → `a[0...-2]` |
 | `endless-slice` | An Array or String is sliced from an integer index and building the range has no side effects | `a[i..-1]` → `a[i..]` |
 | `string-conversion` | `to_s` returns a string and returns its receiver without side effects on plain strings | `x.to_s&.strip` → `x.to_s.strip`, `'hello'.to_s` → `'hello'` |
 

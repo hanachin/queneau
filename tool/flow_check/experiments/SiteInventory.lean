@@ -23,6 +23,7 @@ private def label (p : Pool) (x : Body) : Option String := do
   String.fromUTF8? lit.bytes
 
 private def subject (p : Pool) (x : Body) : Rule → Option String
+  | .offset q => q.receiver.first.back?.bind (producer p x)
   | .exchange q => q.changes.head?.bind fun w => w.change.expression.back?.bind (producer p x)
   | .number load _ => load[0]?.bind (producer p x)
   | .reversed l .. | .slice (.dynamic l) => producer p x l
@@ -31,6 +32,7 @@ private def subject (p : Pool) (x : Body) : Rule → Option String
   | _ => none
 
 private def name : Rule → String
+  | .offset .. => "array-index"
   | .exchange .. => "integer-order"
   | .exception .. => "exception-construction"
   | .number .. | .reversed .. => "numeric-predicates"
@@ -117,6 +119,7 @@ private def obligation (args : List String) (a : Image) (i : Nat) (x y : Body) (
     | .same | .endPC | .terminal _ => none
     | .law _ rule u v =>
       let contracts := match rule with
+        | .offset q => ((q.required p x).getD []).eraseDups
         | .exchange q => (q.changes.filterMap fun w => w.change.declaration (producer p x)).eraseDups
         | .aliasRead (.globalRead q) _ => witness args (q.valid · p)
         | .aliasRead (.method q) _ => witness args (q.valid · p)
@@ -317,7 +320,7 @@ private def earlier (args : List String) (a : Image) (i : Nat) : PreviousDemand 
      ("pure",toJson (if stable then (c.map Reads.Contract.pureReads).getD [] else []))]
 
 private abbrev OtherInputs := Context.Suffix ⊕ Identity.Change ⊕ PreviousDemand
-private abbrev Demand := List Context.IntegerInput ⊕ OtherInputs
+private abbrev Demand := Indexing.Demand ⊕ List Context.IntegerInput ⊕ OtherInputs
 
 private def otherInputs (args : List String) (a : Image) (i : Nat) : OtherInputs → List (String × Json)
   | .inl s =>
@@ -345,11 +348,22 @@ private def integerInput (a : Image) (i : Nat) (r : Context.IntegerInput) : List
     ("earlier",toJson (r.earlier.map (·.opcode))),("protected",toJson (c.expression.map (·.opcode)))]
 
 private def required (args : List String) (a : Image) (i : Nat) : Demand → List (String × Json)
-  | .inl (r :: more) =>
+  | .inl d =>
+    let q := d.change
+    let recv := match d.input with
+      | .subject _ _ => Json.mkObj [("self",.bool true)]
+      | .source src => operand a i src
+    let more := match q.start with
+      | .item => []
+      | .range _ x incl => [("start",toJson x),("inclusive",.bool incl)]
+    [("contract",.str "array-index"),("receiver",recv),("subtract",toJson q.k),
+      ("measure",toJson (producer a.pool (Exec.atIndex a i) q.lengthOp)),
+      ("pure",toJson ((q.receiver.names a.pool (Exec.atIndex a i)).getD []))] ++ more
+  | .inr (.inl (r :: more)) =>
     [("contract",.str "integer-order"),
       ("nested",toJson (more.map fun later => Json.mkObj (integerInput a i later)))] ++ integerInput a i r
-  | .inl [] => []
-  | .inr d => otherInputs args a i d
+  | .inr (.inl []) => []
+  | .inr (.inr d) => otherInputs args a i d
 
 private def claimsFor (args : List String) (a : Image) (items : List (Context.Claim Demand)) :=
   items.map fun c => Json.mkObj

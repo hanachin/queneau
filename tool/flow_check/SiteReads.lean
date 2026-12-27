@@ -75,7 +75,8 @@ def fieldName (p : Pool) (b : Body) (l : Label) : Option String := do
 private def sameStorage (b : Body) (first again : Label) :=
   match first,again with
   | ⟨"getinstancevariable",_,[.word i,.word a]⟩,⟨"getinstancevariable",_,[.word j,.word c]⟩ =>
-    i == j && ((a == Caches.token && c == Caches.token && (b.frame.metadata[16]?).any (· ≥ 2)) ||
+    i == j && ((a == c && a ≥ Caches.token &&
+        (b.frame.metadata[16]?).any (fun n => 2 ≤ n && a-Caches.token < n)) ||
       (a < c && b.frame.metadata[16]? == some (c+1) &&
         (b.code.filter fun (op : Op) => Caches.slot op.label == some c).size == 1))
   | _,_ => first.opcode != "getinstancevariable" && first.opcode == again.opcode &&
@@ -227,6 +228,22 @@ def Input.request (i : Input) (p : Pool) (b : Body) : Option (String × List Str
     let name ← externalName p b a c
     pure (name,[name])
 
+structure Receiver where
+  base : Input
+  calls : List Label
+  deriving DecidableEq
+
+def Receiver.first (r : Receiver) := (r.base.first :: r.calls).toArray
+def Receiver.again (r : Receiver) := (r.base.next :: r.calls).toArray
+
+def Receiver.names (r : Receiver) (p : Pool) (b : Body) : Option (List String) := do
+  let (_,reads) ← r.base.request p b
+  return reads ++ (← methods p 0 r.calls)
+
+def Receiver.permitted (r : Receiver) (args : List String) (p : Pool) (b : Body) :=
+  r.base.next.event == 0 && r.calls.all (·.event == 0) &&
+    (r.names p b).any fun names => names.all fun name => args.contains ("pure:" ++ name)
+
 def Change.contract (q : Change) (p : Pool) (b : Body) : Option Contract := do
   let names ← methods p 0 q.calls
   let (first,prior) ← q.base.request p b
@@ -281,17 +298,19 @@ def Edit.check (e : Edit) (m : Nat) (args : List String) (p : Pool) (a b : Body)
   e.change.permitted m args p a && matchesAt a e.start e.change.old &&
     matchesAt b e.start e.change.new
 
+def Input.release (src : Input) (removed : Nat) (b : Body) : Option Body := do
+  match src.cache with
+  | none => return b
+  | some _ =>
+    let n ← b.frame.metadata[16]?
+    guard (removed ≤ n)
+    return {b with frame := {b.frame with metadata := b.frame.metadata.setIfInBounds 16 (n-removed)}}
+
 def Edit.left (e : Edit) (a : Body) : Option Body := do
   let q := e.change
   let mark := if q.strong then Marker.fallthrough else .testAt q.left.length
   let b ← collapse a e.start (e.start+q.old.length) mark
-  match q.base.cache with
-  | none => return b
-  | some _ =>
-    let n ← b.frame.metadata[16]?
-    let removed := 1 + q.gates.countP Gate.reload
-    guard (removed ≤ n)
-    return {b with frame := {b.frame with metadata := b.frame.metadata.setIfInBounds 16 (n-removed)}}
+  q.base.release (1 + q.gates.countP Gate.reload) b
 
 def Edit.right (e : Edit) (b : Body) :=
   collapse b e.start (e.start+e.change.new.length) (if e.change.strong then .fallthrough else .testAt e.change.right.length)
@@ -306,7 +325,7 @@ private def candidate (args : List String) (p : Pool) (a : Body) (start : Nat) (
 
 -- Locate the base of a postfix evaluation by counting the stack
 -- inputs still needed, including the arguments of nested calls.
-private def startOf (p : Pool) (a : Body) (stop : Nat) (shared : Bool) : Option Nat := do
+def startOf (p : Pool) (a : Body) (stop : Nat) (shared : Bool) : Option Nat := do
   let mut count := 1
   let mut pos := stop
   for _ in [:stop] do

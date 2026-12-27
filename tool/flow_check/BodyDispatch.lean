@@ -172,7 +172,7 @@ theorem conditions {a b : Image} {maps : Maps} {initial : Process H}
       | method q =>
         obtain ⟨law⟩ := protocol args a.pool (d i)
         exact Method.applicable law (q := q) valid.2.1 s log
-    | _ => simp [Rule.mode] at mode
+    | _ => simp [Rule.mode,Offsets.mode] at mode
   | identity c _ _ =>
     have auth : c.permitted 131072 args a.pool := valid
     simp [Identity.Change.permitted,Identity.mode] at auth

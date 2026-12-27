@@ -49,16 +49,46 @@ def relocate (ids : Array Nat) (v : IBF.Literal) : Option IBF.Literal := do
       f := f.setIfInBounds i (← ids[x]?)
   return {v with fields := f}
 
+-- These optional slots contain relocated Range records, never raw IBF
+-- indices. Look up the values of BOTH endpoints before comparing indices.
+def rangeSlot (p reserved ranges : Pool) (lit : IBF.Literal) : Option Nat := do
+  guard (!ranges.isEmpty && lit.tag == 73 && lit.bytes.isEmpty)
+  let [0,3,a,b,flag] := lit.fields.toList | none
+  let index := fun x => reserved.findIdx? (fun v => decide (v = x))
+  let first ← index (← p[a]?)
+  let last ← index (← p[b]?)
+  let key := {lit with fields := #[0,3,first,last,flag]}
+  return reserved.size + (← ranges.findIdx? (fun v => decide (v = key)))
+
+-- Recheck the entire map against the finished graph. In particular
+-- a generated slot cannot change an unrelated use of a Range.
+def preserves (p q : Pool) (ids : Array Nat) : Bool :=
+  ids.size == p.size && (List.range p.size).all fun i =>
+    ((p[i]?).bind (relocate ids)).any fun v => decide ((ids[i]?).bind (q[·]?) = some v)
+
+theorem preserves_at {p q : Pool} {ids : Array Nat} (ok : preserves p q ids)
+    {i : Nat} {v : IBF.Literal} (src : p[i]? = some v) :
+    ∃ j x, ids[i]? = some j ∧ relocate ids v = some x ∧ q[j]? = some x := by
+  have lt := (Array.getElem?_eq_some_iff.mp src).choose
+  simp only [preserves,Bool.and_eq_true,List.all_eq_true,List.mem_range] at ok
+  have found := ok.2 i lt
+  simp [src,Option.any_eq_true,Option.bind_eq_some_iff] at found
+  obtain ⟨x,r,j,h,b⟩ := found
+  exact ⟨j,x,h,r,b⟩
+
 -- Reserve both alternatives for each eligible literal range. Their
 -- indices are distinct. Only a checked [] window can exchange them.
-def slots (p : Pool) (extra : Pool := #[]) : Option (Array Nat × Pool) := do
-  let reserved := atoms ++ extra
+def slots (p : Pool) (extra rangesFixed : Pool := #[]) : Option (Array Nat × Pool) := do
+  let fixed := atoms ++ extra
+  let reserved := fixed ++ rangesFixed
   let mut ids := #[]
   let mut rest := #[]
   let mut seen := #[]
   let mut ranges := #[]
   for lit in p do
-    if let some i := reserved.findIdx? (fun v => decide (v = lit)) then
+    let id := (fixed.findIdx? (fun v => decide (v = lit))).orElse fun _ =>
+      rangeSlot p fixed rangesFixed lit
+    if let some i := id then
       guard (!seen.contains i)
       seen := seen.push i
       ids := ids.push i
@@ -74,7 +104,9 @@ def slots (p : Pool) (extra : Pool := #[]) : Option (Array Nat × Pool) := do
     let v ← pool[i]?
     pool := pool.setIfInBounds i (withStop v minusOne)
     pool := pool.setIfInBounds (i+1) (withStop v nilValue)
-  return (ids, reserved ++ pool)
+  let out := reserved ++ pool
+  guard (rangesFixed.isEmpty || preserves p out ids)
+  return (ids,out)
 
 structure Op where
   label : Label
@@ -162,8 +194,8 @@ structure Image where
   pool : Pool
   bodies : Array Body
 
-def image (a : IBF.Raw) (extra : Pool := #[]) : Option Image := do
-  let (ids,pool) ← slots a.literals extra
+def image (a : IBF.Raw) (extra rangesFixed : Pool := #[]) : Option Image := do
+  let (ids,pool) ← slots a.literals extra rangesFixed
   let bodies ← a.records.toArray.mapM (program ids)
   let linked ← bodies.mapM fun b => do
     match b.frame.metadata[11]? with

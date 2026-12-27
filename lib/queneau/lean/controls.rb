@@ -34,6 +34,7 @@ module Queneau
         'integer-order' => ['def f(x); 12 <= x; end', 'def f(x); x >= 12; end', 'integer-order:x'],
         'global-alias' => ['p $!', 'p $ERROR_INFO', 'global-alias:$!:$ERROR_INFO'],
         'hash-key-alias' => ['def f(x); x.has_key?(:a); end', 'def f(x); x.key?(:a); end'],
+        'array-index' => ['def f(x); x[0...x.size - 2]; end', 'def f(x); x[0...-2]; end', 'array-index'],
         'endless-slice' => ['def f(x,i); x[i..-1]; end', 'def f(x,i); x[i..]; end'],
         'boolean-negation' => ['def f(x); !!!x; end', 'def f(x); !x; end', 'boolean-negation'],
         'conversion-guards' => ["'x'.to_s", "'x'", 'string-conversion'],

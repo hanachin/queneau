@@ -24,21 +24,36 @@ private def assign (l : Label) (n : Nat) : Label :=
   | id :: _ :: tail => {l with operands := id :: .word n :: tail}
   | _ => l
 
+-- An ensure can reserve slots before the protected body is compiled
+-- and use them after it. Keep the rotation in the token. Other
+-- permutations or a shared/sparse layout retain their original IDs.
+def rotate (size base pos : Nat) :=
+  if base + pos < size then base + pos else base + pos - size
+
+theorem private_slots {n b i j : Nat} (start : b < n) (hi : i < n) (hj : j < n) :
+    rotate n b i < n ∧ (rotate n b i = rotate n b j ↔ i = j) := by
+  unfold rotate
+  split <;> split <;> omega
+
 -- Both directions retain the frame (including the declared count),
 -- the label's name, event, identifier and possible defined? operand,
 -- and every word PC and destination.
 private def renumber (pack : Bool) (b : Body) : Body := Id.run do
+  let some n := b.frame.metadata[16]? | return b
   let mut code := #[]
   let mut next := 0
+  let mut base := 0
   for op in b.code do
     if let some i := slot op.label then
-      if !pack && i != token then return b
-      if pack && i != next then return b
-      code := code.push {op with label := assign op.label (if pack then token else next)}
+      if next == 0 then base := if pack then i else i - token
+      if n ≤ base || n ≤ next then return b
+      let raw := rotate n base next
+      if i != (if pack then raw else token + base) then return b
+      code := code.push {op with label := assign op.label (if pack then token + base else raw)}
       next := next+1
     else
       code := code.push op
-  if b.frame.metadata[16]? != some next then return b
+  if n != next then return b
   return {b with code}
 
 def pack (b : Body) := renumber true b
@@ -51,7 +66,7 @@ def enabled (args : List String) : Bool :=
 
 def project (args : List String) (a : Image) : Option Image := do
   if !enabled args then return a
-  guard (!a.bodies.any (fun b => b.code.any (fun op => slot op.label == some token)))
+  guard (!a.bodies.any (fun b => b.code.any (fun op => (slot op.label).any (· ≥ token))))
   let bs := a.bodies.map pack
   guard (bs.map restore = a.bodies)
   return {a with bodies := bs}

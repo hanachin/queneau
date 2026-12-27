@@ -10,6 +10,47 @@ class LeanLawsTest < RepoTest
   DECLARED = (BASE + ALIASES_AND_SLICES + %w[exception:App::Error non-nil:value truthy:ready? number:n number:@offset
                                              string:user utf8:path]).freeze
 
+  def test_negative_offsets_are_uniform_over_all_array_lengths
+    cases = (-8..8).to_a.product((1..9).to_a, %w[.. ...])
+    pairs = cases.map { |s, k, op| ["x[#{s}#{op}x.size - #{k}]", "x[#{s}#{op}-#{k}]"] }
+    decisions = compare(pairs, ['array-index'])
+    cases.zip(decisions).each do |(start, k, op), result|
+      # Distinct elements distinguish different positions. Include nil
+      # vs an empty array, both sides of k and the witness at k-1.
+      uniform = (0..(k + 2)).all? do |n|
+        a = (0...n).to_a
+        a[Range.new(start, n - k, op == '...')] == a[Range.new(start, -k, op == '...')]
+      end
+      assert_equal uniform, result.matched_by == 'prism_array_index', [start, k, op].inspect
+    end
+  end
+
+  def test_only_checked_array_arguments_and_repeatable_receiver_programs_can_disappear
+    laws = %w[array-index pure:items pure:fetch/1 pure:key pure:id]
+    nested = ['x.fetch(key.id)[x.fetch(key.id).length - 1]', 'x.fetch(key.id)[-1]']
+    check_pairs('array_index', [nested, ['self[length - 1]', 'self[-1]'],
+                                ['items[1..items.size - 2]', 'items[1..-2]'],
+                                ['2.times { n.times { x[x.count - 1] } }', '2.times { n.times { x[-1] } }'],
+                                ['x[0..x.count - 1]', 'x[0..-1]'],
+                                ['[x[x.size - 1], x[0...x.count - 2]]', '[x[-1], x[0...-2]]']], laws)
+    (laws - ['pure:items']).each { |law| held([nested], laws - [law]) }
+    held([['x[x.size - 2]', 'x[-2]'], ['x[x.length - 0]', 'x[0]'], ['x[x.size - 1]', 'x[1]'],
+          ['x[0..x.length - 2]', 'x[0..-2]'], ['x[1..x.size - 2]', 'x[1...-2]'],
+          ['x[1...x.count - 2]', 'x[2...-2]'], ['x[1..x.size - 2]', 'x[1..-3]'],
+          ['x[1..x.size - 2]', 'x[1..]'], ['x[x.count(1) - 1]', 'x[-1]'],
+          ['x[x.count { true } - 1]', 'x[-1]'], ['x[x.bytesize - 1]', 'x[-1]'],
+          ['x[x.size - 1.0]', 'x[-1]'], ['x[x.size + 1]', 'x[-1]'],
+          ['x[n.size - 1]', 'x[-1]'], ['x[x.length - 1]', 'n[-1]'],
+          ['items[items().size - 1]', 'items[-1]'], ['x[x.size - 1]', 'x[-1]; work'],
+          ['items.shuffle[1..items.shuffle.length - 2]', 'items.shuffle[1..-2]'],
+          ['x.fetch(1)[x.fetch(2).size - 1]', 'x.fetch(1)[-1]'],
+          ['[x[x.size - 1], -1]', '[x[-1], 1]'],
+          ['[x[0...x.size - 2], 0..-2]', '[x[0...-2], 0...-2]'],
+          ['[x[0...x.size - 2], 1..-2]', '[x[0...-2], 2..-2]'],
+          ['[x[x.size - 1], :length]', '[x[-1], :size]']], laws)
+    check_pairs('combined', [['[x[x.size - 1], x[2..-1]]', '[x[-1], x[2..]]']], laws + ['endless-slice'])
+  end
+
   def test_nested_orders_match_each_intermediate_in_both_directions
     args = %w[integer-order:foo integer-order:bar integer-order:x integer-order:user]
     pairs = [['2 == foo(1 == bar)', 'foo(bar == 1) == 2'],

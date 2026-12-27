@@ -20,7 +20,9 @@ module Queneau
                   SiteFallthrough.lean SiteReads.lean SiteIdentity.lean
                   SiteGlobals.lean
                   SiteExchange.lean
-                  SiteSeries.lean SiteLaws.lean SiteMeaning.lean
+                  SiteSeries.lean
+                  ArrayIndex.lean
+                  OffsetPool.lean SiteOffsets.lean SiteLaws.lean SiteMeaning.lean
                   BodySimulation.lean BodySegments.lean BodyJoin.lean BodyPredicate.lean BodyBranches.lean
                   BodyFallthrough.lean BodyIdentity.lean
                   BodyIdentityVM.lean
@@ -28,6 +30,7 @@ module Queneau
                   BodyGlobals.lean
                   BodyReads.lean
                   BodyReadChain.lean
+                  BodyReadFrame.lean
                   BodyReadContracts.lean
                   BodyReadVM.lean BodyShortCircuit.lean BodyPlan.lean
                   BodyTerminal.lean
@@ -41,7 +44,8 @@ module Queneau
                   BodyOperands.lean BodyFactory.lean BodyExceptionSources.lean BodyExceptions.lean
                   BodyExpression.lean BodyStrings.lean BodyStringSources.lean BodyHidden.lean
                   BodyMoved.lean
-                  BodyExchange.lean BodyTrailing.lean BodyDuplicate.lean
+                  BodyExchange.lean
+                  BodyOffsets.lean BodyOffsetInputs.lean BodyTrailing.lean BodyDuplicate.lean
                   BodyContext.lean BodyFile.lean BodyBindings.lean BodyRequirements.lean BodyRanges.lean
                   BodyConsumers.lean
                   BodyPrepared.lean BodyRangeInputs.lean BodyFallback.lean BodyMethods.lean BodyAliases.lean

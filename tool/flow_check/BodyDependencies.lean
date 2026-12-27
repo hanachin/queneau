@@ -265,8 +265,24 @@ def integers : Dependencies Context.integers where
     · exact keepBinding (by rw [v] at agree; exact agree) typed
     · exact typed
 
+def offsets : Dependencies Indexing.scheme where
+  slots r := match r.input with
+    | .subject .. => [.initial]
+    | .source data => preparedInput data
+  transfer := by
+    intro H args a host s t i d same h
+    obtain ⟨r,q⟩ := d
+    obtain ⟨laws,env,typed⟩ := h
+    refine ⟨laws,env,?_⟩
+    cases r with
+    | source => exact keepPrepared same typed
+    | subject =>
+      have eq : s = t := same .initial List.mem_cons_self
+      subst t
+      exact typed
+
 def all : Dependencies Context.all :=
-  integers.orElse (trailing.orElse (identities.orElse (skipped.orElse (reads.orElse other))))
+  offsets.orElse (integers.orElse (trailing.orElse (identities.orElse (skipped.orElse (reads.orElse other)))))
 
 end Dependencies
 end Site.Exec.Stack.Context

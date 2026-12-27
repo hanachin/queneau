@@ -130,7 +130,7 @@ theorem prefixOK (ready : Ready p vm q s) {g : Gate} (mem : g ∈ q.gates) : Inp
   apply fromContext ready base read
   exact List.mem_append_right _ (List.mem_filterMap.mpr ⟨g,mem,by simp [nil]⟩)
 
-private theorem local_load {n e : Nat} :
+theorem local_load {n e : Nat} :
     Loaded p vm (word "getlocal_WC_0" (n+3) e) (fun s => s.locals[n]?) := by
   intro s log t hist
   cases found : s.locals[n]? <;>
@@ -146,7 +146,7 @@ theorem loaded {base : Input} (ok : Stable p vm base) :
     refine ⟨fun s => some s.self,?_,?_⟩ <;> intro s log t hist <;>
       simp [Input.first,Input.next,scalar,step,advance,record,plain,put,eq_comm]
 
-private theorem inert {v : Value} (found : Methods.constant p l = some v) :
+theorem inert {v : Value} (found : Methods.constant p l = some v) :
     scalar p vm l (.live s log) = .live (put s v) log := by
   cases l
   simp only [Methods.constant] at found

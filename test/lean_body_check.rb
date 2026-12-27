@@ -13,6 +13,7 @@ require_relative '../tool/flow_check/mri/prepared'
 require_relative '../tool/flow_check/mri/filters'
 require_relative '../tool/flow_check/mri/read_chain'
 require_relative '../tool/flow_check/mri/retained_call'
+require_relative '../tool/flow_check/mri/array_offsets'
 require_relative '../tool/flow_check/mri/indexed_reads'
 require_relative '../tool/flow_check/mri/lexical_reads'
 require_relative '../tool/cop_audit/entry_report'
@@ -652,6 +653,41 @@ class LeanBodyTest < RepoTest
       files = SiteInventory.new(Dir.pwd, args).run(require_entries: true).fetch(:files)
       assert_equal sources.keys.sort, files.keys.sort
       files.each_value { |file| assert_equal 'Site.Exec.Stack.Getters.binary', file.fetch(:getters) }
+    end
+  end
+
+  def test_array_offsets_keep_short_array_counterexamples_out_of_commits
+    laws = ArrayOffsets::LAWS
+    sources = ArrayOffsets::FORMS.keys.to_h { |kind| ["#{kind}.rb", ArrayOffsets.definition(kind, 0)] }
+    project(sources, config: "#{CONFIG}\nStyle/NegativeArrayIndex:\n  Enabled: true\n") do
+      flags = ['-j2', "--lean=#{SiteInventory::CHECKER}"]
+      fix = [*flags, '--only=Style/NegativeArrayIndex']
+      assert_empty cli(*fix, '--diff')
+      all = "--assume=#{laws.join(',')}"
+      cli(*fix, all, '--commit=all')
+      ArrayOffsets::FORMS.each_key do |kind|
+        expected = ArrayOffsets.definition(kind, ArrayOffsets::HELD.include?(kind) ? 0 : 1)
+        assert_equal expected, File.read("#{kind}.rb")
+      end
+      verify = [*flags, '--verify=all', 'HEAD^..HEAD']
+      assert_equal 'verified', cli(*verify, all).first.fetch(:event)
+      laws.each do |law|
+        assert_includes cli(*verify, "--assume=#{(laws - [law]).join(',')}", exit_code: 2), 'verification failed'
+      end
+      files = SiteInventory.new(Dir.pwd, laws.join(',')).run(require_entries: true).fetch(:files)
+      assert_equal sources.keys.sort - ArrayOffsets::HELD.map { |kind| "#{kind}.rb" }, files.keys.sort
+      claims = files.transform_values do |file|
+        file.fetch(:bodies).find { |b| b.fetch(:label) == 'probe' }.fetch(:entry).fetch(:claims)
+      end
+      assert_equal 2, claims.fetch('two.rb').size
+      assert_equal true, claims.fetch('implicit.rb').first.dig(:receiver, :self)
+      assert_equal [1], claims.fetch('short.rb').first.fetch(:entry_slots)
+      assert_equal [0], files.dig('short.rb', :bodies, 0, :entry, :inputs, :arguments)
+      assert_equal ['items'], claims.fetch('method.rb').first.fetch(:pure)
+      assert_equal ['@items'], claims.fetch('field.rb').first.fetch(:pure)
+      assert_equal(-5, claims.fetch('negative.rb').first.fetch(:start))
+      assert_equal false, claims.fetch('open_end.rb').first.fetch(:inclusive)
+      assert_equal 3, claims.fetch('front.rb').first.fetch(:subtract)
     end
   end
 

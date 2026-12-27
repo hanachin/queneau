@@ -1,4 +1,4 @@
-import SiteSeries
+import SiteOffsets
 
 /-! Certificates for contiguous, single-entry replacements. Search uses
     the first differing label as a hint. Validation checks both full
@@ -88,6 +88,7 @@ def Slice.range (endless : Bool) : Slice → Array Label
 -- The right-hand instruction stream is constructed, not taken from the
 -- proposed program. A Match can only use one of these templates.
 inductive Rule where
+  | offset (q : Offsets.Change)
   | exchange (q : Exchange.Group)
   | aliasRead (target : Alias) (back : Bool)
   | slice (source : Slice)
@@ -98,6 +99,7 @@ inductive Rule where
   | trailing (value : Array Label) (lit : Label) (tail : Option Label)
 
 def Rule.old : Rule → Array Label
+  | .offset q => q.old
   | .exchange q => q.before
   | .aliasRead target back => target.inputs ++ #[target.label back]
   | .slice src => src.range false ++ #[send "[]" 1]
@@ -112,6 +114,7 @@ def Rule.old : Rule → Array Label
 def literalPart (l : Label) := {l with opcode := "putobject"}
 
 def Rule.new : Rule → Array Label
+  | .offset q => q.new
   | .exchange q => q.after
   | .aliasRead target back => target.inputs ++ #[target.label (!back)]
   | .slice src => src.range true ++ #[send "[]" 1]
@@ -131,6 +134,7 @@ def Rule.new : Rule → Array Label
        | some x => #[x] ++ convert ++ #[word "concatstrings" 4])
 
 def Rule.mode : Rule → Nat
+  | .offset .. => Offsets.mode
   | .exchange .. => 8388608
   | .exception .. => 64
   | .number .. | .reversed .. => 128
@@ -141,6 +145,7 @@ def Rule.mode : Rule → Nat
   | .slice .. => 2048
 
 def authorized (args : List String) (p : Pool) (f : Body) : Rule → Bool
+  | .offset q => q.valid args p f
   | .exchange q => Exchange.valid q args p (producer p f)
   | .aliasRead (.method call) _ => call.valid args p
   | .aliasRead (.globalRead q) _ => q.valid args p
@@ -186,7 +191,8 @@ def modes (mode : Nat) (args : List String) : List Nat :=
     let globals := if Globals.enabled args then [Globals.mode] else []
     let orders := if Exchange.enabled args then [Exchange.mode] else []
     aliases ++ ([("exception-construction",64), ("numeric-predicates",128), ("string-concatenation",256),
-     ("program-name-alias",512), ("hash-key-alias",1024), ("endless-slice",2048)].filterMap
+     ("program-name-alias",512), ("hash-key-alias",1024), ("endless-slice",2048),
+     ("array-index",Offsets.mode)].filterMap
       fun (name,flag) => if args.contains name then some flag else none) ++ globals ++ orders
 
 -- Outside the window all instructions and addresses must agree. No
@@ -232,6 +238,10 @@ def searchOne (mode : Nat) (args : List String) (p : Pool) (a b : Body)
         for w in [tail,none] do
           let e := Edit.mk j (.trailing (xs.extract j (k-1)) lit w)
           if atSite e then return e
+  | 16777216 =>
+    let (i,q) ← Offsets.suggest p a b j
+    let e := Edit.mk i (.offset q)
+    if atSite e then return e
   | 8388608 =>
     let ys := labels b
     for back in [false,true] do
@@ -271,6 +281,7 @@ def search (mode : Nat) (args : List String) (p : Pool) (a b : Body) : Option Ed
 -- A body may use only the largest temporary stack change justified
 -- by a site actually checked in that body. Other enabled laws add none.
 def Rule.slack (r : Rule) : Nat := match r with
+  | .offset q => 1 + q.start.before.size
   | .exchange q => q.changes.length
   | .leading .. | .trailing .. => 3
   | .aliasRead .. | .slice .. => 0
@@ -281,8 +292,14 @@ def Rule.slack (r : Rule) : Nat := match r with
 -- A marker can never establish a named operand or an inferred type.
 def Rule.mark : Rule → Marker
   | .aliasRead (.method q) _ => if q.guarded then .guarded else .site
-  | .leading .. | .trailing .. | .exchange .. => .value
+  | .leading .. | .trailing .. | .exchange .. | .offset .. => .value
   | _ => .site
+
+def Edit.left (e : Edit) (a : Body) : Option Body := do
+  let b ← collapse a e.start (e.start + e.rule.old.size) e.rule.mark
+  match e.rule with
+  | .offset q => q.receiver.base.release 1 b
+  | _ => return b
 
 -- The same proof of a guarded region is usable on its own or
 -- alongside other families. Recheck the selected kind in the plan.
@@ -292,7 +309,7 @@ def Guard.allowed (m kind : Nat) :=
 inductive Corresponds (mode : Nat) (args : List String) (p : Pool) : Nat → Body → Body → Prop where
   | last {slack a b} : equivalent a b slack → Corresponds mode args p slack a b
   | site {slack a b x y e} : validate mode args p a b e →
-    collapse a e.start (e.start + e.rule.old.size) e.rule.mark = some x →
+    e.left a = some x →
     collapse b e.start (e.start + e.rule.new.size) e.rule.mark = some y →
     Corresponds mode args p (max slack e.rule.slack) x y → Corresponds mode args p slack a b
 
@@ -405,7 +422,7 @@ private def advance (mode : Nat) (args : List String) (p : Pool) (hints : List H
       | _, _ => none
     else none
   if ok : validate mode args p a b e then
-    match h : collapse a e.start (e.start + e.rule.old.size) e.rule.mark,
+    match h : e.left a,
           k : collapse b e.start (e.start + e.rule.new.size) e.rule.mark with
     | some x, some y =>
       return ⟨.edit e,max slack e.rule.slack,x,y,.site ok h k⟩
@@ -457,7 +474,7 @@ def familiesOK (m : Nat) (a b : Image) (rows : List (Option Nat)) : Bool :=
   -- Apply this veto to proofs which actually rely on a conversion
   -- contract. Supplying an unused law must not disable another proof.
   (m != 4096 || mask &&& (mask-1) != 0) &&
-    (mask &&& (16 ||| Identity.mode) == 0 || !(a.invokes "using" || b.invokes "using"))
+    (mask &&& (16 ||| Identity.mode ||| Offsets.mode) == 0 || !(a.invokes "using" || b.invokes "using"))
 
 def check (mode : Nat) (args : List String) (a b : Image) : Bool :=
   decide (a.pool = b.pool ∧ a.bodies.size = b.bodies.size ∧ a.bodies ≠ b.bodies) &&
@@ -484,11 +501,11 @@ def read (x : IBF.Input) : Except String (Option Image) := do return image (← 
 
 def readFor (args : List String) (x : IBF.Input) : Except String (Option Image) := do
   let raw ← IBF.decode x
-  return (image raw (Exchange.extra args raw.literals)).bind (Caches.project args)
+  return (Offsets.project args raw).bind (Caches.project args)
 
 theorem readFor_recover {args : List String} {x : IBF.Input} {v : Image}
     (ok : readFor args x = .ok (some v)) :
-    ∃ raw, IBF.decode x = .ok raw ∧ image raw (Exchange.extra args raw.literals) = some (Caches.recover args v) := by
+    ∃ raw, IBF.decode x = .ok raw ∧ Offsets.project args raw = some (Caches.recover args v) := by
   cases h : IBF.decode x <;> simp [readFor,h,bind,Except.bind,pure,Except.pure] at ok
   rename_i raw
   refine ⟨raw,rfl,?_⟩

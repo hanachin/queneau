@@ -1,4 +1,5 @@
 import BodyReadContracts
+import BodyReadFrame
 
 /-! One family of read operations implements the declared assumptions.
     An ordinary return has no effect besides its value. Failure can
@@ -251,5 +252,49 @@ theorem declarations (p : Pool) (a : Body) (base : Runtime H) :
     obtain ⟨w,rfl,_⟩ := sent d (lookup ok) h live
     cases stack
     exact w.property.1 post
+
+-- Give pure operations only their own operands. A caller may have
+-- saved arbitrary temporaries below them. Captures still consult the
+-- world of the current evaluation, including any previous yield.
+def isolate : Interface args H := {d with
+  get := fun name s => d.get name {s with stack := []}
+  send := fun name l s => d.send name l {s with stack := s.stack.take (arity l+1)} }
+
+private theorem replayCall (named : methodName p l = some name) (auth : ("pure:" ++ name) ∈ args) :
+    Frame.Step p (runtime a base (isolate d)) l l (arity l+1) := by
+  intro s log t hist room success
+  have size : arity l < s.stack.length := room
+  simp only [scalar,step,callPrimitive named] at success
+  cases answer : (isolate d).send name l s with
+  | error => simp [runtime,named,auth,method,size,applyEffect,answer,emit] at success
+  | ok w =>
+    simp [runtime,named,auth,method,size,applyEffect,answer,emit,record] at success
+    refine ⟨w.val,success.1.symm,success.2.symm,fun ys => ?_⟩
+    let saved := Frame.keep s (arity l+1) ys
+    have length : (s.stack.take (arity l+1)).length = arity l+1 := by simp [room]
+    have enough : arity l < saved.stack.length := by
+      simp only [saved,Frame.keep,Frame.onStack,List.length_append,length]
+      omega
+    have repeatResult : (isolate d).send name l saved = .ok w := by
+      rw [← answer]
+      simp only [isolate,saved,Frame.keep,Frame.onStack,List.take_append,length,
+        Nat.sub_self,List.take_zero,List.append_nil,List.take_take,Nat.min_self]
+    have tail : consumed saved (arity l) = Frame.onStack s ys := by
+      simp only [consumed,saved,Frame.keep,Frame.onStack,List.drop_append,length,
+        Nat.sub_self,List.drop_zero,List.drop_take_self,List.nil_append]
+    change scalar _ _ _ (.live saved _) = _
+    simp only [scalar,step,callPrimitive named]
+    simp [runtime,named,auth,method,enough,applyEffect,repeatResult,emit,record,tail]
+
+theorem isolated (p : Pool) (a : Body) (base : Runtime H) :
+    Frame.Laws args p a (runtime a base (isolate d)) := by
+  constructor
+  · intro l r addr left right
+    exact Frame.same_load (captured _ left) (captured _ right) (fun _ _ => rfl)
+  · intro l r name named auth
+    obtain ⟨first,second⟩ := external named
+    exact Frame.same_load (loadedField _ first auth) (loadedField _ second auth) (fun _ _ => rfl)
+  · intro l name named auth
+    exact replayCall d (lookup named) auth
 
 end Site.Exec.Replay.Model

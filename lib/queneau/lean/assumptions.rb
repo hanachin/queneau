@@ -13,7 +13,8 @@ module Queneau
                 'hash-key-alias' => 1024, 'endless-slice' => 2048, 'sync-yield' => SYNC_YIELD,
                 'boolean-negation' => 32_768, 'nil-comparison' => 65_536,
                 'method-alias' => 131_072, 'repeated-read' => 262_144, 'identity' => 2_097_152,
-                'global-alias' => 4_194_304, 'integer-order' => 8_388_608 }.freeze
+                'global-alias' => 4_194_304, 'integer-order' => 8_388_608,
+                'array-index' => 16_777_216 }.freeze
       REQUIRES = { 'exception' => 'exception-construction', 'number' => 'numeric-predicates',
                    'utf8' => 'string-concatenation', 'string' => 'string-concatenation' }.freeze
       METHOD = /[a-zA-Z_]\w*[!?]?/

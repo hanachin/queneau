@@ -35,7 +35,7 @@ private theorem result {src : Producer} {code : List Label} {t : State H} {v : V
     · contradiction
   · contradiction
 
-private theorem push {l : Label} {x : Int} (found : immediate p l = some x) (e : Nat)
+theorem push {l : Label} {x : Int} (found : immediate p l = some x) (e : Nat)
     (s : State H) (log : History) :
     scalar p vm {l with event := e} (.live s log) = .live (put s (.integer x)) log := by
   unfold immediate at found
