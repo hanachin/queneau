@@ -275,8 +275,8 @@ queneau --assume=string-concatenation,utf8:path --diff
 | --- | --- | --- |
 | `exception-construction` | 対象の例外クラスと `raise` が標準の方法で例外を生成する | `raise ArgumentError.new(msg)` → `raise ArgumentError, msg` |
 | `non-false:lstat!` | 引数なしの `lstat!` は `nil` を返すことがあっても `false` は返さない | `s = lstat!` の後の `s && s.file?` → `s&.file?` |
-| `sync-yield:visit,yield-non-false:visit:x` | `visit` は同期的にブロックを呼び、判定時の `x` は毎回 `false` 以外 | `v = x && x.ok?` → `v = x&.ok?` |
-| `sync-yield:visit,yield-truthy:visit:x` | 同じ呼び出し方で、`x` は毎回 `nil` でも `false` でもない | `if x && x.ok?` → `if x&.ok?` |
+| `sync-yield:map,yield-non-false:map:x` | `map` は同期的にブロックを呼び、引数 `x` は毎回 `false` 以外 | `x && x.foo` → `x&.foo` |
+| `sync-yield:map,yield-truthy:map:x` | 同じ呼び出し方で、`x` は毎回 `nil` でも `false` でもない | `x.foo if x` → `x&.foo` |
 | `numeric-predicates` | `size` などの結果を通常の数値として比較できる | `xs.size > 0` → `xs.size.positive?` |
 | `string-concatenation,utf8:path` | `path` は UTF-8 の文字列で、連結と補間で値や副作用が変わらない | `path + "/"` → `"#{path}/"` |
 | `program-name-alias` | `$0` と `$PROGRAM_NAME` は同じ変数を読み出す | `File.basename($0)` → `File.basename($PROGRAM_NAME)` |
@@ -284,7 +284,7 @@ queneau --assume=string-concatenation,utf8:path --diff
 | `endless-slice` | 配列か文字列を整数位置から切り出し、範囲の生成に副作用がない | `a[i..-1]` → `a[i..]` |
 | `string-conversion` | `to_s` は文字列を返し、通常の文字列では副作用なく自身を返す | `x.to_s&.strip` → `x.to_s.strip`、`'hello'.to_s` → `'hello'` |
 
-`sync-yield:visit` は、`visit` がブロックを持ち出さず、前の呼び出しが終わってから次を呼び、脱出や例外をそのまま伝えるという前提です。`yield` は 0 回でも複数回でも構いません。引数の前提は `retry` や `redo` で判定をやり直すたびにも必要です。対象は [`rescue` と `ensure` を含む特定の形のブロック](doc/repeated-yields.ja.md)に限られます。
+`sync-yield:map` は、`map` がブロックを持ち出さず、前の呼び出しが終わってから次を呼び、脱出や例外をそのまま伝えるという前提です。メソッド名で指定するため、遅延評価する `xs.lazy.map` にも同じ前提が及びます。引数の条件は呼び出すたびに必要です。[通常のブロックと、`rescue`・`ensure` を含む場合の判定例](doc/repeated-yields.ja.md)
 
 同じファイルの中で複数の前提を組み合わせられます。`--commit=all` と `--verify=all` は変更前と最終版を直接比較します。[標準ライブラリで 234 件を一括検証した記録](doc/aliases-and-slices.ja.md#234-件を-1-コミットで検証)
 

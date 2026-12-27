@@ -1,0 +1,44 @@
+# frozen_string_literal: true
+
+module Queneau
+  module Lean
+    # Compile a positive and a negative example before trusting a checker
+    # with a requested law. Extra arguments belong only to this probe.
+    module Controls
+      YIELD_PROBE = <<~RUBY
+        # frozen_string_literal: true
+        def check
+          result = visit do |x, arg|
+            begin
+              v = x && x.ok?
+              if v
+                raise ArgumentError.new("bad: " + arg)
+              else
+                nil
+              end
+            rescue ArgumentError
+              retry if recover
+            ensure
+              cleanup
+            end
+          end
+          finish(result)
+        end
+      RUBY
+      PAIRS = {
+        'returns' => ['def f(x); x.a&.b; end', 'def f(x); x.a.b; end', 'non-nil:a'],
+        'exception-construction' => ['raise ArgumentError.new("a")', 'raise ArgumentError, "a"'],
+        'numeric-predicates' => ['def f(x); x == 0; end', 'def f(x); x.zero?; end', 'number:x'],
+        'string-concatenation' => ['def f(x); "a" + x; end', "def f(x); \"a\#{x}\"; end", 'utf8:x'],
+        'program-name-alias' => ['p $0', 'p $PROGRAM_NAME'],
+        'hash-key-alias' => ['def f(x); x.has_key?(:a); end', 'def f(x); x.key?(:a); end'],
+        'endless-slice' => ['def f(x,i); x[i..-1]; end', 'def f(x,i); x[i..]; end'],
+        'yield-guards' => ['xs.map { |x| x && x.foo }', 'xs.map { |x| x&.foo }',
+                           'sync-yield:map', 'yield-non-false:map:x'],
+        'sync-yield' => [YIELD_PROBE, YIELD_PROBE.sub('x && x.', 'x&.').freeze,
+                         'sync-yield:visit', 'yield-non-false:visit:x'],
+        'combined' => ['x.has_key?($0)', 'x.key?($PROGRAM_NAME)', 'program-name-alias', 'hash-key-alias']
+      }.transform_values(&:freeze).freeze
+    end
+  end
+end

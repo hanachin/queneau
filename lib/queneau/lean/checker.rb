@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require_relative 'controls'
+
 module Queneau
   module Lean
     # One persistent process. Each numbered request contains a short ASCII
@@ -7,44 +9,15 @@ module Queneau
     class Checker
       STRING_CONVERSION = 16
       COMBINED = 4096
-      KINDS = { 4 => 'flow', 8 => 'guards', COMBINED => 'combined' }.merge(Assumptions::MODES.invert).freeze
-      YIELD_PROBE = <<~RUBY
-        # frozen_string_literal: true
-        def check
-          result = visit do |x, arg|
-            begin
-              v = x && x.ok?
-              if v
-                raise ArgumentError.new("bad: " + arg)
-              else
-                nil
-              end
-            rescue ArgumentError
-              retry if recover
-            ensure
-              cleanup
-            end
-          end
-          finish(result)
-        end
-      RUBY
-      CONTROLS = {
-        32 => ['def f(x); x.a&.b; end', 'def f(x); x.a.b; end', 'non-nil:a'],
-        64 => ['raise ArgumentError.new("a")', 'raise ArgumentError, "a"'],
-        128 => ['def f(x); x == 0; end', 'def f(x); x.zero?; end', 'number:x'],
-        256 => ['def f(x); "a" + x; end', "def f(x); \"a\#{x}\"; end", 'utf8:x'],
-        512 => ['p $0', 'p $PROGRAM_NAME'],
-        1024 => ['def f(x); x.has_key?(:a); end', 'def f(x); x.key?(:a); end'],
-        2048 => ['def f(x,i); x[i..-1]; end', 'def f(x,i); x[i..]; end'],
-        Assumptions::SYNC_YIELD => [YIELD_PROBE, YIELD_PROBE.sub('x && x.', 'x&.').freeze,
-                                    'sync-yield:visit', 'yield-non-false:visit:x'],
-        COMBINED => ['x.has_key?($0)', 'x.key?($PROGRAM_NAME)', 'program-name-alias', 'hash-key-alias']
-      }.transform_values(&:freeze).freeze
+      YIELD_GUARDS = 16_384
+      KINDS = { 4 => 'flow', 8 => 'guards', COMBINED => 'combined',
+                YIELD_GUARDS => 'yield-guards' }.merge(Assumptions::MODES.invert).freeze
 
       def initialize(binary, timeout: 30, assume: [])
         @args = assume.flat_map { |value| Assumptions.parse(value) }
         @extra = Assumptions.modes(@args)
         @extra << COMBINED if (@extra - [Assumptions::SYNC_YIELD]).size > 1
+        @extra.unshift(YIELD_GUARDS) if @extra.include?(Assumptions::SYNC_YIELD)
         @timeout = timeout
         @sequence = @checks = @changed = 0
         @input, @output, @process = Open3.popen2([binary, 'flow-check'], '--ibf', pgroup: true)
@@ -59,7 +32,7 @@ module Queneau
       def compare(packet)
         generic = nil
         modes_for(packet).each do |flags|
-          left, right = flags >= 64 ? (generic ||= yield) : [packet.before, packet.after]
+          left, right = generic_instructions?(flags) ? (generic ||= yield) : [packet.before, packet.after]
           @checks += 1
           changed = query(left, right, flags)
           next unless changed
@@ -102,6 +75,10 @@ module Queneau
 
       private
 
+      def generic_instructions?(flag)
+        flag >= 64 && flag != YIELD_GUARDS
+      end
+
       def modes_for(packet)
         modes = [packet.flags].compact
         modes << 8 if packet.flags == 4 && packet.sources.include?('guards')
@@ -130,10 +107,10 @@ module Queneau
       end
 
       def probe_law!(flag)
-        before, after, *args = CONTROLS.fetch(flag)
-        options = flag >= 64 ? { specialized_instruction: false } : {}
+        before, after, *args = Controls::PAIRS.fetch(KINDS.fetch(flag))
+        options = generic_instructions?(flag) ? { specialized_instruction: false } : {}
         a, b, c = [before, after, "#{after}; other"].map { |s| Binary.compile(s, 'probe.rb', **options) }
-        if flag == Assumptions::SYNC_YIELD && args.any? { |arg| query(a, b, flag, [arg]) }
+        if [Assumptions::SYNC_YIELD, YIELD_GUARDS].include?(flag) && args.any? { |arg| query(a, b, flag, [arg]) }
           raise Error, 'Lean checker accepted an incomplete sync-yield contract'
         end
         return if query(a, b, flag, args) == 1 && !query(a, c, flag, args)

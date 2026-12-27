@@ -4,9 +4,96 @@
 
 **最初の呼び出しで成立した前提が、次の呼び出しで崩れることがあります。** そこで、修正箇所に実際に到達するたびに前提が成立するなら、何回繰り返しても修正前後で同じ状態に到達することを Lean 4 で証明しました。途中で例外が発生した場合や、割り込みで再試行が取り消された場合も含みます。
 
-MRI 4.1.0preview2（`30054fe83a`、Prism、`specialized_instruction: false`）、RuboCop 1.93.0、Lean 4.24.0 での実験です。Queneau の `--assume` から使えます。既定ではこの前提を使いません。
+MRI 4.1.0preview2（`30054fe83a`、Prism）、RuboCop 1.93.0、Lean 4.24.0 での実験です。Queneau の `--assume` から使えます。既定ではこの前提を使いません。
 
-## 呼び出し方と引数の値を指定する
+## 通常のブロック
+
+```diff
+-xs.map { |x| x && x.foo }
++xs.map { |x| x&.foo }
+```
+
+```sh
+queneau --assume=sync-yield:map,yield-non-false:map:x --diff
+```
+
+`sync-yield:map` は、`map` が定義元のメソッドに制御を返すまでに、ブロックを 0 回以上、1 回ずつ呼ぶという前提です。ブロックを保存して後で呼んだり、同じブロックを実行中に再び呼んだりせず、脱出や未処理の例外をそのまま伝えると仮定します。呼び出し先の名前だけで指定するため、`xs.lazy.map` のように呼び出しが遅延する場合にもこの前提が及びます。
+
+`yield-non-false:map:x` は `map` に渡したブロックの仮引数 `x` が、呼び出すたびに `false` 以外だという前提です。上の式で `x` が `nil` なら、どちらも `foo` を呼ばずに `nil` を返します。`false` なら、修正前は `false` を返し、修正後は `false.foo` を呼びます。標準の `FalseClass` では `NoMethodError` になります。
+
+同じ `x&.foo` への書き換えでも、元の式によって必要な条件が変わります。
+
+| 修正前 | `nil` のときに分岐命令に渡されるスタック | 必要な引数の前提 |
+| --- | --- | --- |
+| `x && x.foo` | 修正前後とも `[nil, nil]` | `yield-non-false:map:x` |
+| `x.foo if x` | `[nil]` から `[nil, nil]` に変わる | `yield-truthy:map:x` |
+
+後者も `nil` のときの返り値は同じです。Queneau は割り込み確認を伴う分岐の入力スタックも比較するため、この差が出る経路を除けなければ保留します。
+
+### どこまで自動で分かるか
+
+`if x; x && x.foo; end` の内側では、直前の分岐から `x` が真だと分かります。この例は `--lean --sources=iseq,flow,guards` だけで通ります。途中に別のメソッド呼び出しや割り込み確認があれば、そこでローカル変数の値が変わる可能性があります。ブロックに入ったときの前提を、そのまま次の読み出しには使いません。
+
+[固定例 20 件](../test/lean_yield_guards_check.rb)に `Style/SafeNavigation` を適用し、RuboCop が作ったファイル全体を比較しました。追加の前提は `map` と `filter_map`、仮引数 `x` と `y` に指定しました。各行は同じ 20 件に対する累計です。
+
+| 設定 | 採用 | 保留 |
+| --- | ---: | ---: |
+| `--lean --sources=iseq,flow,guards` | 2 | 18 |
+| 最初の設定と `sync-yield` | 2 | 18 |
+| 最初の設定と `sync-yield`、`yield-non-false` | 7 | 13 |
+| 最初の設定と `sync-yield`、`yield-truthy` | 10 | 10 |
+
+最も強い設定でも、別の呼び出しや割り込み確認をまたぐ例、引数の分解、既定値付き引数、式に付いた `rescue` などを保留しました。比較条件の境界を調べるための固定例です。標準ライブラリでの採用率はこの表からは分かりません。
+
+### 標準ライブラリで前提が成立しない例
+
+[保留していた 229 件](held-assumptions.ja.md#再現手順)も1 件ずつ再検査しました。既定の比較に `map` と `filter_map` の同期呼び出しと、`x` と `y` が真という前提を加えたときの追加採用は **0 件** でした。
+
+`Style/SafeNavigation` の 21 件中、ブロックの ISeq が変わったのは 2 件です。`open-uri.rb:876` で判定する `options[:progress_proc]` は、`retrbinary` のブロック引数 `str` とは別の値です。もう一つは `optparse.rb:2180` にあります。
+
+```diff
+-accept(Float, floatpat) { |s,| s.to_f if s }
++accept(Float, floatpat) { |s,| s&.to_f }
+```
+
+`sync-yield:accept,yield-truthy:accept:s` を与えると、この 1 件だけが検査を通りました。しかし `accept` は変換用のブロックを保存し、オプションを解析するときに呼び出します。`--rate` の値を省略すると `s` は `nil` になります。同期呼び出しと引数の両方で前提が崩れるため、この結果を採用数には含めていません。
+
+以下は上記の測定で使った `lib/optparse.rb` を引数にして、別の Ruby プロセスで実行した例です。出力は順に `parse`、`"1.2"`、`nil` でした。
+
+```ruby
+path = File.expand_path(ARGV.fetch(0))
+trace = TracePoint.new(:b_call) do |t|
+  p t.binding.local_variable_get(:s) if t.path == path && t.lineno == 2180
+end
+trace.enable do
+  load path
+  parser = OptionParser.new
+  parser.on('--rate[=RATE]', Float) {}
+  puts 'parse'
+  parser.parse!(%w[--rate=1.2])
+  parser.parse!(%w[--rate])
+end
+```
+
+### 証明と MRI での確認
+
+[YieldGuards.lean](../tool/flow_check/YieldGuards.lean) は通常のコンパイル設定を使います。`YieldGuards.binary` は IBF のリテラル表と ISeq の数を照合し、変更された各ブロックについて親の ISeq が変わらず、そのブロックを渡す `send` が指定の名前を持つことを確認します。`initial` は必須の位置引数だけを対象に、ローカル変数表から VM のスロットを特定して、指定された仮引数の条件を[分岐の検査](guard-flow.ja.md)に渡します。変更されたブロックのどれか一つでも検証できないと、そのファイルの組はこの検査を通りません。採用時の `matched_by` は `prism_yield_guards` です。
+
+`compose` は正常な戻り値とその時点の状態から次の呼び出しを決める共通の関数について、任意の回数で各回の開始状態と観測履歴が一致することを示します。例外や割り込みで終了したら次の呼び出しはありません。前提が必要なのは修正前に実際に到達する各回です。実行モデルはメソッド呼び出し、割り込み確認、終了状態を保ち、観測対象外のスタック操作などを除きます。共通の外部処理と、配列などの生成が成功すれば真の値を返すことを仮定します。実際の `map` の実装や、渡される引数の全履歴が前提を満たすかは証明していません。
+
+[計測用 MRI](../tool/flow_check/mri/yield_guards.rb) で同じ IBF を検査し、修正前後を実行しました。呼び出し 0 回から 3 回、2 回目の例外、分岐やブロック終了時、例外でフレームを外すときの割り込みなどを含みます。履歴には `foo` の呼び出し、割り込み確認時のスタック、フレームの終了、結果を含めました。
+
+| 入力の区分 | 組数 | 履歴の一致 | 結果の一致 |
+| --- | ---: | ---: | ---: |
+| 前提を満たす入力 | 96 | 96 | 96 |
+| `x.foo if x` の 2 回目に `nil` | 8 | 1 | 8 |
+| 2 回目に `false` | 16 | 2 | 2 |
+
+2 回目に到達する前に割り込んだ組も含みます。割り込みは計測用の MRI で指定位置に例外を注入したものです。
+
+## rescue と ensure を含むブロック
+
+ここからの例は `specialized_instruction: false` でコンパイルします。
 
 ```sh
 queneau --assume=sync-yield:visit,yield-non-false:visit:x --diff
@@ -23,7 +110,7 @@ queneau --assume=sync-yield:visit,yield-non-false:visit:x --diff
 
 `yield-truthy` はどちらの形にも使えます。`non-false:x` は引数なしのメソッド `x` の戻り値を指し、ブロックの引数には適用しません。判定をやり直す時点でも前提が必要です。実行中に値が書き換わる場合、最初に渡した値だけでは判断できません。
 
-対象は下の例のように、引数なしの呼び出しに 2 引数のブロックを渡し、戻り値を別のメソッドに渡す形です。ブロックには 1 層以上の `rescue` と `ensure` があり、真の側で文字列を組み立てて例外を発生させ、偽の側で `nil` を返します。`retry`、`redo`、先頭の `redo if repeat?` はそれぞれ省けます。この検査は 1 ファイルの比較につき、1 つのブロック内の変更を扱います。
+この検査の対象は下の例のように、引数なしの呼び出しに 2 引数のブロックを渡し、戻り値を別のメソッドに渡す形です。ブロックには 1 層以上の `rescue` と `ensure` があり、真の側で文字列を組み立てて例外を発生させ、偽の側で `nil` を返します。`retry`、`redo`、先頭の `redo if repeat?` はそれぞれ省けます。この検査は 1 ファイルの比較につき、1 つのブロック内の変更を扱います。
 
 条件式に加えて文字列連結と例外生成も一緒に変える場合は、変える部分の前提を追加できます。
 
@@ -144,6 +231,17 @@ queneau --assume=sync-yield:visit,yield-non-false:visit:x \
 
 ## 再現手順
 
+標準ライブラリの再検査には[保留した修正の抽出手順](held-assumptions.ja.md#再現手順)で作る `$out/real.jsonl` を使いました。
+
+```sh
+map='sync-yield:map,yield-truthy:map:x,yield-truthy:map:y'
+filter='sync-yield:filter_map,yield-truthy:filter_map:x,yield-truthy:filter_map:y'
+bundle exec ruby tool/cop_audit/assumptions.rb --assume="$map,$filter" "$out/real.jsonl" |
+  jq -s 'map(select(.before != .after)) | length'
+```
+
+固定例と証明は次のコマンドで検査できます。
+
 ```sh
 (
   cd tool/flow_check
@@ -152,6 +250,7 @@ queneau --assume=sync-yield:visit,yield-non-false:visit:x \
   lake env lean experiments/RepeatTests.lean
 )
 bundle exec ruby test/lean_repeat_check.rb
+bundle exec ruby test/lean_yield_guards_check.rb
 ```
 
 `archive` は MRI 4.1.0preview2 のソースアーカイブの絶対パスです。
@@ -161,4 +260,5 @@ cd tool/flow_check
 dir=$(mktemp -d)
 sh mri/build.sh "$archive" "$dir/probe"
 ruby mri/repeats.rb "$dir/probe/miniruby"
+ruby mri/yield_guards.rb "$dir/probe/miniruby"
 ```

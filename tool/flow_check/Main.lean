@@ -1,7 +1,7 @@
 import Wire
 import StringConversion
 import ReturnLaw
-import YieldLaw
+import YieldGuards
 
 open Lean Flow
 
@@ -28,6 +28,7 @@ private def readBytes (input : IO.FS.Stream) (size : Nat) : IO ByteArray := do
 
 private def verdict (flags : Nat) (args : List String) (a b : IBF.Input) : String :=
   let result := match flags with
+    | 16384 => YieldGuards.verify args a b
     | 8192 => YieldLaw.verify args a b
     | 64 | 128 | 256 | 512 | 1024 | 2048 | 4096 => Site.verify flags args a b
     | 32 => ReturnLaw.verify args a b
@@ -38,6 +39,7 @@ private def verdict (flags : Nat) (args : List String) (a b : IBF.Input) : Strin
   | .ok (some 0) => "iseq:0"
   | .ok (some n) =>
     let kind := match flags with
+      | 16384 => "yield-guards"
       | 8192 => "sync-yield"
       | 4096 => "combined"
       | 2048 => "endless-slice"
@@ -64,7 +66,7 @@ private def serve (input output : IO.FS.Stream) : IO Unit := do
     let some [id, flags, sizeA, hashA, sizeB, hashB] := (fields.take 6).mapM String.toNat?
       | throw (IO.userError "invalid IBF packet")
     let args := fields.drop 6
-    if (flags > 4 && ![8,16,32,64,128,256,512,1024,2048,4096,8192].contains flags) || (flags < 32 && !args.isEmpty) ||
+    if (flags > 4 && ![8,16,32,64,128,256,512,1024,2048,4096,8192,16384].contains flags) || (flags < 32 && !args.isEmpty) ||
        sizeA ≥ 2^32 || sizeB ≥ 2^32 then throw (IO.userError "invalid IBF header")
     let a ← readBytes input sizeA
     let b ← readBytes input sizeB

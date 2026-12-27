@@ -1,4 +1,4 @@
-import YieldLaw
+import YieldGuards
 import ReturnLaw
 import StringConversion
 import Flow
@@ -55,3 +55,6 @@ import Flow
 #print axioms YieldLaw.body_join
 #print axioms YieldLaw.sound
 #print axioms YieldLaw.binary
+#print axioms YieldGuards.initial
+#print axioms YieldGuards.compose
+#print axioms YieldGuards.binary
