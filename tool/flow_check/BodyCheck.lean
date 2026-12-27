@@ -52,12 +52,12 @@ def supported (op : Op) : Bool :=
     ["jump","branchif","branchunless","branchnil"].contains op.label.opcode && op.label.operands.isEmpty
   else !["opt_case_dispatch","checked-value","checked-site"].contains op.label.opcode
 
-def checkPoint (m : Nat) (args : List String) (p : Pool) (a b : Body) (r : Links)
+def checkUsing (left right : Nat → Option Op) (m : Nat) (args : List String) (p : Pool) (a b : Body) (r : Links)
     (t : Point) : Bool :=
   match t.part with
-  | .endPC => t.x == a.size && t.y == b.size && (fetch a t.x).isNone && (fetch b t.y).isNone
+  | .endPC => t.x == a.size && t.y == b.size && (left t.x).isNone && (right t.y).isNone
   | .same =>
-    match fetch a t.x, fetch b t.y with
+    match left t.x, right t.y with
     | some x,some y =>
       supported x && supported y && decide (x.label = y.label) && targets r x.dest y.dest &&
         r (nextPC x) (nextPC y)
@@ -71,6 +71,9 @@ def checkPoint (m : Nat) (args : List String) (p : Pool) (a b : Body) (r : Links
       straight b (active b v) v t.y rule.new.toList
   | .guard kind g h u v => m == 4096 && Region.check args p a b r kind g h t.x t.y u v
 
+abbrev checkPoint (m : Nat) (args : List String) (p : Pool) (a b : Body) :=
+  checkUsing (fetch a) (fetch b) m args p a b
+
 -- Tie each conditional rule to its own family and actual producer.
 def Permitted (m : Nat) (args : List String) (p : Pool) (a : Body) (t : Point) : Prop :=
   match t.part with
@@ -82,7 +85,7 @@ def Permitted (m : Nat) (args : List String) (p : Pool) (a : Body) (t : Point) :
 theorem permitted {t : Point} {r : Links} (ok : checkPoint m args p a b r t) :
     Permitted m args p a t := by
   obtain ⟨i,j,part⟩ := t
-  cases part <;> simp only [checkPoint,Permitted,Bool.and_eq_true,decide_eq_true_eq,beq_iff_eq] at ok ⊢
+  cases part <;> simp only [checkPoint,checkUsing,Permitted,Bool.and_eq_true,decide_eq_true_eq,beq_iff_eq] at ok ⊢
   · exact ⟨ok.1.1.1.1.1.1,ok.1.1.1.1.1.2,ok.1.1.1.1.2⟩
   · refine ⟨ok.1,?_⟩
     have h := ok.2
@@ -110,7 +113,7 @@ theorem point {allow : Label → Bool} {t : Point} {r : Links} (closed : Closed 
     localOnly allow t.part → Transit p rt a b r allow t.x t.y s log := by
   intro pass
   obtain ⟨i,j,part⟩ := t
-  cases part <;> simp only [checkPoint,Need,Bool.and_eq_true,decide_eq_true_eq,localOnly] at ok need pass
+  cases part <;> simp only [checkPoint,checkUsing,Need,Bool.and_eq_true,decide_eq_true_eq,localOnly] at ok need pass
   · split at ok
     · rename_i x y hx hy
       simp only [Bool.and_eq_true,decide_eq_true_eq] at ok

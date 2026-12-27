@@ -40,6 +40,8 @@ private def change (i v : Nat) :=
   {b with frame := {b.frame with handlers := b.frame.handlers.setIfInBounds i v}}
 
 #guard check b
+#guard Exec.Index.validate 128 args pool a b plan
+#guard !Exec.Index.validate 128 args pool a (set 1 ⟨plain "branchunless",2,some 13⟩) plan
 #guard entries a == [0,12] && entries b == [0,11]
 #guard link plan 10 9 && link plan 18 16 && !link plan 7 6
 #guard !Exec.validate 128 ["numeric-predicates"] pool a b plan

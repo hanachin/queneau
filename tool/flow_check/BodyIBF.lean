@@ -1,4 +1,4 @@
-import BodyCheck
+import BodyIndex
 
 /-! Production entry point. A successful body comparison still supplies
     the original Site certificate, with the very same family mask. -/
@@ -10,7 +10,7 @@ def result (m : Nat) (args : List String) (a b : Image) (i : Fin a.bodies.size) 
   let cert ← pair m args a.pool x y
   if x = y then return cert.used
   let plan ← schedule x y cert.hints
-  unless validate m args a.pool x y plan do none
+  unless Index.validate m args a.pool x y plan do none
   return cert.used
 
 def check (m : Nat) (args : List String) (a b : Image) : Bool :=
@@ -40,6 +40,7 @@ def Certified (m : Nat) (args : List String) (a b : Image) (i : Fin a.bodies.siz
 private theorem row {i : Fin a.bodies.size} (ok : (result m args a b i).isSome) :
     Site.result m args a b i = result m args a b i ∧ Certified m args a b i := by
   unfold Site.result result at *
+  simp only [Index.validate_eq] at *
   cases hx : a.bodies[i.val]? <;> cases hy : b.bodies[i.val]? <;>
     rw [hx,hy] at ok <;> try contradiction
   rename_i x y

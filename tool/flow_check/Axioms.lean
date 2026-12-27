@@ -61,6 +61,7 @@ import Flow
 #print axioms Site.Exec.Verified.agreement
 #print axioms Site.Exec.Verified.argument
 #print axioms Site.Exec.sound
+#print axioms Site.Exec.Index.validate_eq
 #print axioms Site.Exec.binary
 #print axioms Site.Exec.linked_image
 #print axioms Site.Exec.Stack.prepare_same
