@@ -403,21 +403,22 @@ class LeanLawsTest < RepoTest
       ['if n; a; finish; elsif x; b; finish; else; c; finish; end', 'if n; a; elsif x; b; else; c; end; finish'],
       ['if n; a; fn(1); else; b; fn(1); end', 'if n; a; else; b; end; fn(1)']
     ]
-    check_pairs('unobserved_forward_jumps', inputs, law)
-    held(inputs, ['literal-interpolation'])
-    held(inputs.map(&:reverse), law)
+    both = inputs + inputs.map(&:reverse)
+    check_pairs('unobserved_forward_jumps', both, law)
+    held(both, ['literal-interpolation'])
     first, second, third, last = inputs
-    held([[first.first, first.last.sub('1', '3')],
-          [first.first, first.last.sub('if n', 'if user')],
-          [second.first, second.last.sub('$x', '$other')],
-          [second.first, second.last.sub('else; b', 'else; a')],
-          [third.first, third.last.sub('finish', 'other')],
-          [last.first, last.last.sub('fn(1)', 'fn(2)')],
-          [last.first, last.last.sub('a;', 'a; another;')],
-          ['if n; value = 1; else; value = 2; end', 'value = if n; 1; else; 2; end'],
-          ['if n; value = 1; else; value = 2; end; Ractor.make_shareable(-> { value })',
-           'value = if n; 1; else; 2; end; Ractor.make_shareable(-> { value })'],
-          ['"#{x}/#{42}"', '"#{x}/42"']], law)
+    changes = [[first.first, first.last.sub('1', '3')],
+               [first.first, first.last.sub('if n', 'if user')],
+               [second.first, second.last.sub('$x', '$other')],
+               [second.first, second.last.sub('else; b', 'else; a')],
+               [third.first, third.last.sub('finish', 'other')],
+               [last.first, last.last.sub('fn(1)', 'fn(2)')],
+               [last.first, last.last.sub('a;', 'a; another;')],
+               ['if n; value = 1; else; value = 2; end', 'value = if n; 1; else; 2; end'],
+               ['if n; value = 1; else; value = 2; end; Ractor.make_shareable(-> { value })',
+                'value = if n; 1; else; 2; end; Ractor.make_shareable(-> { value })'],
+               ['"#{x}/#{42}"', '"#{x}/42"']]
+    held(changes + changes.map(&:reverse), law)
   end
 
   def test_forward_jumps_compose_with_checked_intervals_on_either_arm_or_the_condition
