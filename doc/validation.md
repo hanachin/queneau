@@ -6,7 +6,7 @@
 
 両パーサーでの測定には `--parsers=prism,parse.y` を指定します。過去の測定結果は測定時の条件で記載しています。
 
-[RuboCop 本体で実行結果に差が出た 56 例](safe-autocorrection.ja.md)と、[RSpec と Rails での `-a`・`-A` の比較](extensions.ja.md)を別に記録しています。
+[RuboCop 本体で実行結果に差が出た 57 例](safe-autocorrection.ja.md)と、[RSpec と Rails での `-a`・`-A` の比較](extensions.ja.md)を別に記録しています。
 
 ## `rubocop -a` 後に取り込めた `-A` の修正
 

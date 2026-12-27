@@ -69,6 +69,20 @@ class VerifierTest < Minitest::Test
     assert_equal 'ISeq', difference(before, after)
   end
 
+  def test_a_short_circuit_can_change_the_state_of_a_captured_variable
+    before = <<~RUBY
+      def self.run
+        if source
+          value = source
+        else
+          value = 0
+        end
+        Ractor.make_shareable(-> { value }).call
+      end
+    RUBY
+    assert_equal 'ISeq', difference(before, before.sub(/if source.*?end/m, 'value = source || 0'))
+  end
+
   def test_interpolation_can_change_symbol_or_key_rendering_even_with_a_dynamic_part
     pairs = [
       ["\"this is \#{a} with \#{{\"a\" => \"b\"}} now\"", %q("this is #{a} with {\"a\"=>\"b\"} now")],

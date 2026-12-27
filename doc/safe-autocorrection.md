@@ -2,7 +2,7 @@
 
 [日本語](safe-autocorrection.ja.md) · [Queneau](../README.md)
 
-This record covers **56 examples across 33 RuboCop core cops**. We collected the first 34 examples, [six additional examples](#six-additional-examples), two cases involving [interpolation](#interpolation-and-frozen-strings) and [method lookup](#refinements-and-to_s), [three examples of overridden predicates](#overriding-predicates-and-negation), [three examples of array and hash interpolation](#arrays-of-symbols-and-hashes-in-interpolation), [one example of sharing a Proc](#sharing-a-proc), [three involving constant lookup and return types](#constant-lookup-and-return-types), [one involving a repeated call](#a-repeated-call), [one involving the value of a conditional](#the-value-of-a-conditional) and [two involving operator results](#operator-results). With default settings, Queneau held back 44 edits, accepted 11 and skipped one file. See also [the RSpec and Rails results](extensions.md).
+This record covers **57 examples across 33 RuboCop core cops**. We collected the first 34 examples, [six additional examples](#six-additional-examples), two cases involving [interpolation](#interpolation-and-frozen-strings) and [method lookup](#refinements-and-to_s), [three examples of overridden predicates](#overriding-predicates-and-negation), [three examples of array and hash interpolation](#arrays-of-symbols-and-hashes-in-interpolation), [two examples of sharing a Proc](#sharing-a-proc), [three involving constant lookup and return types](#constant-lookup-and-return-types), [one involving a repeated call](#a-repeated-call), [one involving the value of a conditional](#the-value-of-a-conditional) and [two involving operator results](#operator-results). With default settings, Queneau held back 45 edits, accepted 11 and skipped one file. See also [the RSpec and Rails results](extensions.md).
 
 We ran `rubocop -a` on **34 examples across 23 cops** on **24 December 2026**. RuboCop reported each correction as safe. In one example, a method modified an array before forwarding its arguments. The next method received `[1]` before the correction and `[1, 2]` afterwards.
 
@@ -243,6 +243,29 @@ On MRI 4.1.0preview2 (`30054fe83a`), `Ractor.make_shareable` raised `Ractor::Iso
 The [compiler](https://github.com/ruby/ruby/blob/30054fe83a/compile.c#L1941) records the assignment sites in the local variable state. In the original method it marks `value` as `lvar_reassigned`. In the edited method it records `lvar_initialized`. [MRI consults this state when sharing the captured variable](https://github.com/ruby/ruby/blob/30054fe83a/vm.c#L1609).
 
 A [separate experiment with an instrumented MRI](forward-jumps.ja.md) injected an interrupt at a new forward jump after the same cop moved an assignment to a global variable. That experiment is outside the count above.
+
+On 27 December 2026 we also tried `--only Style/RedundantCondition` on the file below. Both `-a` and `-A` replaced lines 5–9 with `value = source || 0`. The JSON report recorded `correction.safe: true`.
+
+```ruby
+class Probe
+  def self.source = 1
+
+  def self.run
+    if source
+      value = source
+    else
+      value = 0
+    end
+    Ractor.make_shareable(-> { value }).call
+  rescue Ractor::IsolationError
+    :isolated
+  end
+end
+
+p Probe.run
+```
+
+The original printed `:isolated` after rescuing `Ractor::IsolationError`. The edited file printed `1`. Both calls to `source` in the original return the same integer. The change in `value`'s local variable state was the same as above. Queneau held this edit with the default settings and with `--lean --assume=pure:source,unobserved-branch-polls,unobserved-forward-jumps`.
 
 ## Six additional examples
 

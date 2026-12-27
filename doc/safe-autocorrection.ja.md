@@ -2,7 +2,7 @@
 
 [English](safe-autocorrection.md) · [Queneau](../README.ja.md)
 
-RuboCop 本体の **33 Cop、56 例**を記録しています。12 月 24 日の 34 例に、[12 月 26 日の追加 6 例](#追加検証した-6-例)、[文字列補間](#文字列補間と凍結状態)と[メソッド探索](#refinements-と-to_s)の例、[真偽と nil の判定に関する 3 例](#真偽と-nil-を調べるメソッドを再定義した場合)、[配列とハッシュを補間した 3 例](#シンボルの配列とハッシュを補間する場合)、[Proc を共有する 1 例](#proc-を共有する場合)、[定数の参照先と戻り値の型に関する 3 例](#定数の参照先と戻り値の型)、[同じメソッドを再度呼び出す 1 例](#同じメソッドを再度呼び出す場合)、[条件式の戻り値に関する 1 例](#条件式の戻り値)と[演算子の戻り値に関する 2 例](#演算子の戻り値)を加えました。Queneau の既定設定では合計 44 例を保留し、11 例を採用、1 例をスキップしました。拡張の結果は [RSpec と Rails の検証記録](extensions.ja.md)にまとめました。
+RuboCop 本体の **33 Cop、57 例**を記録しています。12 月 24 日の 34 例に、[12 月 26 日の追加 6 例](#追加検証した-6-例)、[文字列補間](#文字列補間と凍結状態)と[メソッド探索](#refinements-と-to_s)の例、[真偽と nil の判定に関する 3 例](#真偽と-nil-を調べるメソッドを再定義した場合)、[配列とハッシュを補間した 3 例](#シンボルの配列とハッシュを補間する場合)、[Proc を共有する 2 例](#proc-を共有する場合)、[定数の参照先と戻り値の型に関する 3 例](#定数の参照先と戻り値の型)、[同じメソッドを再度呼び出す 1 例](#同じメソッドを再度呼び出す場合)、[条件式の戻り値に関する 1 例](#条件式の戻り値)と[演算子の戻り値に関する 2 例](#演算子の戻り値)を加えました。Queneau の既定設定では合計 45 例を保留し、11 例を採用、1 例をスキップしました。拡張の結果は [RSpec と Rails の検証記録](extensions.ja.md)にまとめました。
 
 **2026 年 12 月 24 日**に、RuboCop が安全な自動修正と判定した **23 種類の Cop の 34 例**で、`rubocop -a` の実行前後を比較しました。たとえば、メソッド内で配列を変更してから引数を転送する例では、転送先が受け取った値が `[1]` から `[1, 2]` に変わりました。
 
@@ -243,6 +243,29 @@ MRI 4.1.0preview2（`30054fe83a`）では、修正前の `Ractor.make_shareable`
 [コンパイラ](https://github.com/ruby/ruby/blob/30054fe83a/compile.c#L1941)は代入箇所に応じてローカル変数の状態を記録します。`value` の状態は修正前が `lvar_reassigned`、修正後が `lvar_initialized` です。[MRI は Proc が捕捉した変数を共有するときにこの情報を参照します](https://github.com/ruby/ruby/blob/30054fe83a/vm.c#L1609)。
 
 同じ Cop によるグローバル変数への代入の移動では、[計測用 MRI で追加の前方ジャンプに割り込みを注入した実験](forward-jumps.ja.md)も行いました。冒頭の集計には含めていません。
+
+2026 年 12 月 27 日に次のファイルに `--only Style/RedundantCondition` を指定すると、`-a` と `-A` のどちらでも 5〜9 行目が `value = source || 0` に変わりました。JSON には `correction.safe: true` と記録されました。
+
+```ruby
+class Probe
+  def self.source = 1
+
+  def self.run
+    if source
+      value = source
+    else
+      value = 0
+    end
+    Ractor.make_shareable(-> { value }).call
+  rescue Ractor::IsolationError
+    :isolated
+  end
+end
+
+p Probe.run
+```
+
+修正前は `Ractor::IsolationError` を捕捉して `:isolated` を出力し、修正後は `1` を出力しました。修正前の 2 回の `source` は同じ整数を返します。`value` の再代入情報には上と同じ差がありました。Queneau は既定でも `--lean --assume=pure:source,unobserved-branch-polls,unobserved-forward-jumps` でもこの変更を保留しました。
 
 ## 追加検証した 6 例
 

@@ -25,6 +25,12 @@ class LeanLawsTest < RepoTest
     end
   end
 
+  def test_replay_preserves_reassignment_information_even_with_an_unobserved_poll
+    laws = %w[unobserved-branch-polls unobserved-forward-jumps pure:source]
+    tail = 'Ractor.make_shareable(-> { value }).call'
+    held([["if source; value = source; else; value = 0; end; #{tail}", "value = source || 0; #{tail}"]], laws)
+  end
+
   def test_short_circuits_need_contracts_only_for_values_that_escape
     poll = 'unobserved-branch-polls'
     inverse = [['x && ready? ? false : true', '!(x && ready?)'],
