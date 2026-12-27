@@ -169,3 +169,45 @@ single_options.scan(/(.)(:)?/) { |opt, val| handle(opt, val) } if single_options
 測定用の追加前提を含む Git tree `318d9fe929287d5b190ef993daa74a06e2c080b4` で、前提付きの 12 ファイルの 1,535 本、1,656 組の入口を再集計しました。変更された 83 本の 125 箇所すべてに条件が付き、変更されたハンドラを持つ親を含めると 84 本です。うち 16 本は入口のスロットに依存し、さらに 1 本が `getopts` のように実行状態を必要としました。
 
 [計測用 MRI での 62 通りの代入](../tool/flow_check/mri/unpack.rb)では、先頭・末尾の変数を 0〜3 個、余りの受け取りと `*` による展開の有無を変えました。空の配列から 8 要素まで、`nil` と `false` を含め、直前に `shift` する場合としない場合を試しました。[同じ IBF を読む Lean の予測](../tool/flow_check/experiments/UnpackCheck.lean)に対して **1,116 回の代入結果と 1,980 回の展開後のスタック**が一致しました。スタック上の配列参照は `object` と記録し、代入後には実際の要素も比較しています。
+
+## 式の評価をまたいでリテラルが動く場合
+
+`fullpath + '/.'` は、まず `fullpath` を読み、次に `'/.'` を積みます。`"#{fullpath}/."` では、空文字列を積んでから `fullpath` を読みます。`fullpath` の部分に呼び出しが来ると、途中で書き込みが起きたり例外が出たりします。
+
+[`Moved.operand`](../tool/flow_check/BodyMoved.lean) は、式が使うスタックの段数を各命令から調べ、式より前に積んだ値を除いて同じ処理を実行できることを示します。成功時には評価結果を一つだけ残し、保存した値を戻せます。途中で止まれば、同じ終了理由と割り込みの履歴が残ります。モデルの外にある命令には、式より下のスタックを参照したり変更したりしないこと、最初の命令のイベント情報で処理を変えないことなどを要求します。式に副作用があっても、その作用を両方の実行に残します。
+
+[`Trailing.established`](../tool/flow_check/BodyTrailing.lean) は、この性質と文字列の生成規則を使います。`fullpath` は `File.expand_path` の戻り値を代入したスロットまでたどれました。`Regexp.last_match(1) + ':'` は `last_match` の正常な戻り値に条件があります。文字列が同じバイト列とエンコーディングになる前提は依然として必要です。2 項の連結では最後の文字列の生成が例外で終わる場合も扱います。
+
+```ruby
+l.to_s.ljust(width) + ' ' + r
+"#{l.to_s.ljust(width)} #{r}"
+```
+
+`OptionParser::Switch#summarize` のように 3 項の連結になると、最初の `+` で生成される一時文字列が外から観測されず、生成に失敗しないことが必要です。現在の `Text.Temporary` はすべての対象文字列の連結にこの強い条件を課します。さらに、先の式を評価している間に `r` の値が変わらないことを使います。[入口の検査](../tool/flow_check/BodyRequirements.lean)で、2 つのループの `r` をそれぞれ `right[0]` と `right.shift` の代入にたどれました。どちらも `r` が真の経路のみに文字列の条件を課します。
+
+次はこの条件を外した実験です。
+
+```ruby
+def operand(frame)
+  frame.local_variable_set(:r, false)
+  'abc'
+end
+
+def probe(r)
+  operand(binding) + '_' + r
+end
+```
+
+`probe('end')` は `TypeError` を送出します。式を `"#{operand(binding)}_#{r}"` に変えると `"abc_false"` を返します。呼び出したときに `r` が文字列だったことだけでは不十分です。[計測用 MRI](../tool/flow_check/mri/moved.rb) では途中での例外、後続の例外、`+` が記録を追加する場合、分岐で割り込みを発生させる場合を含め、変更前後で計 24 回実行しました。
+
+### 標準ライブラリでの組み合わせ
+
+[グローバル変数の別名までの測定](global-aliases.ja.md#再現手順)に、[文字列について試した 8 個の宣言](after-laws.ja.md)を加えました。
+
+```sh
+laws="$laws,utf8:first,utf8:fullpath,utf8:last_match,utf8:join,utf8:sub,utf8:ljust,utf8:r,utf8:f"
+```
+
+同じ 35 ファイルで `--lean --commit=all` を実行し、`--verify=all HEAD^..HEAD` で最終版を検証しました。`Style/StringConcatenation` の保留が 16 から 7 に減り、元の Unsafe 347 件のうち 254 件から **263 件**に増えました。ほかの修正と重なって消えた 2 件、残った 82 件、新たに出た 1 件を区別しています。出力の Git tree は `8e467ac074631fec6a4268b0e2a97760f3b263e2` です。
+
+前提付きの 12 ファイルで、変更のある 97 本の ISeq に 146 箇所の変更区間がありました。`site_inventory.rb --require-entries` で、例外ハンドラに入る親を含め 1,535 本、1,656 組の入口について検査できました。うち 100 本に個別の条件が残ります。この測定は `first` や `join` などが該当する式で UTF-8 の文字列を返すと仮定した結果です。実際の引数やエンコーディングがその条件を常に満たすことは確認していません。

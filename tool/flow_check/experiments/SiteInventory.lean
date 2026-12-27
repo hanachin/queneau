@@ -297,11 +297,19 @@ private def earlier (args : List String) (a : Image) (i : Nat) : PreviousDemand 
      ("unobserved_repeat",if stable then .null else toJson (q.memoName a.pool)),
      ("pure",toJson (if stable then (c.map Reads.Contract.pureReads).getD [] else []))]
 
-private abbrev Demand := Identity.Change ⊕ PreviousDemand
+private abbrev Demand := Context.Suffix ⊕ Identity.Change ⊕ PreviousDemand
 
 private def required (args : List String) (a : Image) (i : Nat) : Demand → List (String × Json)
-  | .inr d => earlier args a i d
-  | .inl c =>
+  | .inl s =>
+    let following := match s.following with
+      | none => Json.null
+      | some (n,r) => value a i (.slot n r)
+    [("contract",.str "string-concatenation"),("input",value a i s.value),
+      ("trailing",.bool true),("temporary",.bool s.following.isSome),("following",following),
+      ("copied",.bool (s.literal.opcode == "dupstring")),
+      ("protected",toJson (s.expression.map (·.opcode)))]
+  | .inr (.inr d) => earlier args a i d
+  | .inr (.inl c) =>
     let fromCall := match c.info.basis with
       | .returned name => some name
       | _ => none

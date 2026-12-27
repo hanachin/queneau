@@ -1,6 +1,6 @@
 import BodyRangeInputs
 import BodyExceptions
-import BodyDuplicate
+import BodyTrailing
 import BodyArithmetic
 
 /-! Instantiate the entry checker with separately proved analyses.
@@ -81,6 +81,72 @@ def strings : Scheme TextInput where
         simp only [dup,if_true,copyHolds] at extra
         exact Duplicate.established ops finish valid source extra.1 extra.2 log
       · exact Strings.established ops finish valid source log
+    · contradiction
+
+structure Suffix where
+  value : Input
+  expression : Array Label
+  literal : Label
+  following : Option (Nat × Binding.Requirement)
+  deriving DecidableEq
+
+def laterInput (a : Image) (root i pc : Nat) (xs : Array Label) (w : Option Label) :
+    Option (Option (Nat × Binding.Requirement)) := do
+  let some n ← Trailing.last xs w | return none
+  return some (n,← Binding.inspect a root i n pc true)
+
+def laterHolds {H : Type} (a : Image) (host : Host H) (s : State H) (i : Nat) (d : Text.Strings H) :
+    Option (Nat × Binding.Requirement) → Prop
+  | none => True
+  | some (n,r) => Text.Temporary d ∧ Binding.Holds a host s i n (Strings.Ordinary d) r
+
+private theorem later {a : Image} {host : Host H} {s t : State H} {d : Text.Strings H}
+    {root i pc x : Nat} {xs : Array Label} {w : Option Label}
+    {r : Option (Nat × Binding.Requirement)}
+    (cert : laterInput a root i pc xs w = some r)
+    (init : Started a (start root x s)) (seen : At a host (start root x s) i pc t)
+    (calls : Scope.Opaque a host) (typed : laterHolds a host s i d r)
+    (u : State H) (run : Operands.Evaluation a.pool (host.vm i) (Moved.empty t) xs.toList.reverse u) :
+    Trailing.Later d {u with stack := t.stack} w := by
+  unfold laterInput Trailing.last at cert
+  split at cert
+  · trivial
+  · rename_i e n
+    split at cert
+    · rename_i safe
+      simp [Option.bind_eq_some_iff] at cert
+      obtain ⟨source,found,rfl⟩ := cert
+      obtain ⟨temporary,holds⟩ := typed
+      have privacy : Local.Private a host i n := by cases source <;> exact holds.1
+      obtain ⟨v,get,ok⟩ := Binding.resolved found init seen calls holds
+      have stable := Moved.kept privacy
+        (fun l h => List.all_eq_true.mp safe l (List.mem_reverse.mp h)) run
+      exact ⟨n,e,rfl,⟨v,stable.trans get,ok⟩,temporary⟩
+    · contradiction
+  · contradiction
+
+def trailing : Scheme Suffix where
+  inspect _ a root i pc
+    | .law _ (.trailing xs l w) _ _ => do
+      let src ← Trailing.check a.pool xs l
+      return ⟨← textInput a root i pc src,xs,l,← laterInput a root i pc xs w⟩
+    | _ => none
+  requires _ a host s i r :=
+    ∃ d, Strings.Standard d a.pool (host.vm i) ∧ Moved.Allowed a.pool (host.vm i) r.expression ∧
+      Trailing.copy d a.pool (host.vm i) r.literal ∧ textHolds a host s i d r.value ∧
+      laterHolds a host s i d r.following
+  sound := by
+    intro H args a root i pc part r host s t x ok init seen calls req log
+    split at ok
+    · simp [Option.bind_eq_some_iff] at ok
+      obtain ⟨src,valid,v,supplied,w,last,rfl⟩ := ok
+      obtain ⟨d,standard,ops,cp,typed,after⟩ := req
+      apply Trailing.established standard valid _ cp ops (later last init seen calls after) log
+      cases src with
+      | slot n =>
+        obtain ⟨r,found,rfl⟩ := Option.map_eq_some_iff.mp supplied
+        exact Binding.resolved found init seen calls typed
+      | operation => cases supplied; exact typed
     · contradiction
 
 structure NumberInput where
@@ -246,6 +312,6 @@ def identities : Scheme Identity.Change where
     · contradiction
 
 def ordinary := skipped.orElse (reads.orElse other)
-def all := identities.orElse ordinary
+def all := trailing.orElse (identities.orElse ordinary)
 
 end Site.Exec.Stack.Context

@@ -334,6 +334,19 @@ private def protectedText (arg : Array Label) := Stack.Duplicate.inspect textPoo
 #guard (Stack.Duplicate.inspect textPool (word "dupchilledstring" pool.size) #[load] none).isNone
 #guard (Stack.Duplicate.inspect textPool (word "dupstring" 0) #[load] none).isNone
 
+-- A saved empty string must originate in a real pool slot. Only an
+-- independent stack expression and a separate unwritten local qualify.
+private def tailText (arg : Array Label) := Stack.Trailing.check textPool arg text
+#guard tailText #[load] == some (.slot 0)
+#guard (tailText #[load,send "+" 1]).isNone
+#guard (tailText #[load,plain "dup"]).isNone
+#guard (Stack.Trailing.check #[] #[load] text).isNone
+#guard (Stack.Trailing.check textPool #[load] copyText).isSome
+#guard (Stack.Trailing.check textPool #[load] (word "dupchilledstring" pool.size)).isNone
+#guard Stack.Trailing.last #[load] (some flag) == some (some 1)
+#guard (Stack.Trailing.last #[load] (some (send "to_s" 0))).isNone
+#guard (Stack.Trailing.last #[word "setlocal_WC_0" 4] (some flag)).isNone
+
 -- A break table can mention a block without entering it as a handler.
 private def owner (kind : Nat) : Body :=
   {missing with frame := {missing.frame with handlers := #[2,kind,0,2,3,0]}}

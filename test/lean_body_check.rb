@@ -6,6 +6,7 @@ require_relative '../tool/flow_check/mri/frame_fixtures'
 require_relative '../tool/flow_check/mri/factory_fixtures'
 require_relative '../tool/flow_check/mri/predicates'
 require_relative '../tool/flow_check/mri/aliases'
+require_relative '../tool/flow_check/mri/moved'
 
 # Exercise the production branch, including IBF compilation from actual
 # RuboCop proposals. The MRI source is read and compiled, never executed.
@@ -106,6 +107,33 @@ class LeanBodyTest < RepoTest
       refute claim.fetch(:temporary)
       assert_equal 'tr', claim.dig(:input, :subject)
       assert_equal %w[getlocal_WC_0 dupstring dupstring send], claim.fetch(:protected)
+    end
+  end
+
+  def test_moving_an_empty_literal_preserves_the_operand_and_tracks_the_later_read
+    before, after = MovedOperand::PAIR.map { |expr| MovedOperand.definition(expr) }
+    laws = %w[string-concatenation utf8:operand utf8:r]
+    project({ 'suffix.rb' => before }) do
+      cop = 'Style/StringConcatenation'
+      assert_equal after, Queneau::Inspector.new([cop]).propose('suffix.rb', before, cop).text
+      base = ["--lean=#{SiteInventory::CHECKER}", '-j1']
+      run = [*base, '--only', cop]
+      assert_empty cli(*run, '--diff', "--assume=#{laws.first(2).join(',')}")
+      cli(*run, '--commit=all', "--assume=#{laws.join(',')}")
+      assert_equal after, File.read('suffix.rb')
+      verify = [*base, '--verify=all', 'HEAD^..HEAD']
+      assert_equal 'verified', cli(*verify, "--assume=#{laws.join(',')}").first.fetch(:event)
+      assert_includes cli(*verify, "--assume=#{laws.values_at(0, 2).join(',')}", exit_code: 2),
+                      'verification failed'
+      row = SiteInventory.new(Dir.pwd, laws.join(',')).run(require_entries: true).fetch(:files).fetch('suffix.rb')
+      claim = row.fetch(:bodies).find { |body| body[:label] == 'probe' }.dig(:entry, :claims, 0)
+      assert claim.fetch(:trailing)
+      assert claim.fetch(:temporary)
+      refute claim.fetch(:copied)
+      assert_equal 'operand', claim.dig(:input, :subject)
+      assert_equal %w[putself putself send send], claim.fetch(:protected)
+      assert_equal 0, claim.dig(:following, :argument)
+      assert_equal [1], claim.fetch(:entry_slots)
     end
   end
 

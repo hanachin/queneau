@@ -223,7 +223,29 @@ def identities : Dependencies Context.identities where
     intro H args a host s t i d same h
     exact h
 
-def all : Dependencies Context.all := identities.orElse (skipped.orElse (reads.orElse other))
+def laterSlots : Option (Nat × Binding.Requirement) → List Key
+  | none => []
+  | some (n,r) => binding n r
+
+def trailing : Dependencies Context.trailing where
+  slots d := input d.value ++ laterSlots d.following
+  transfer := by
+    intro H args a host s t i d same h
+    obtain ⟨data,ops,stack,cp,typed,extra⟩ := h
+    refine ⟨data,ops,stack,cp,?_,?_⟩
+    · cases v : d.value <;> rw [v] at typed
+      · rw [v] at same
+        exact keepBinding (fun n m => same n (List.mem_append_left _ m)) typed
+      · exact typed
+    · cases v : d.following with
+      | none => trivial
+      | some pair =>
+        obtain ⟨n,r⟩ := pair
+        rw [v] at extra same
+        exact ⟨extra.1,keepBinding (fun n m => same n (List.mem_append_right _ m)) extra.2⟩
+
+def all : Dependencies Context.all :=
+  trailing.orElse (identities.orElse (skipped.orElse (reads.orElse other)))
 
 end Dependencies
 end Site.Exec.Stack.Context

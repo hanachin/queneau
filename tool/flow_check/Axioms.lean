@@ -143,6 +143,9 @@ import Flow
 #print axioms Site.Exec.Stack.Ranges.ranges
 #print axioms Site.Exec.Stack.Ranges.applicable
 #print axioms Site.Exec.Stack.Hidden.expression
+#print axioms Site.Exec.Stack.Moved.operand
+#print axioms Site.Exec.Stack.Moved.kept
+#print axioms Site.Exec.Stack.Trailing.established
 #print axioms Site.Exec.Stack.Duplicate.established
 #print axioms Site.Predicate.checked
 #print axioms Site.Exec.Pred.evaluated
