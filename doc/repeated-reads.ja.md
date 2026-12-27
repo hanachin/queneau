@@ -163,6 +163,37 @@ queneau --diff --assume=pure:source,non-false:source,non-nil:one
 
 [通過する分岐の検査](../tool/flow_check/BodyFallthrough.lean)では、分岐が何個続いても、一つずつ元の命令で確かめます。受け取る値が `nil` ではないと分かれば `branchnil` を、真と分かれば `branchunless` も通過すると示せます。この検査は呼び出しの後ろで `&.` が増える場合と減る場合の両方に適用します。途中の別の分岐から飛び込める場合は保留します。
 
+### 引数とブロックを区別する
+
+```ruby
+# 変更前
+source && source.one(key) { |n| visit(n) }.perform
+
+# 変更後
+source&.one(key) { |n| visit(n) }&.perform
+```
+
+```sh
+queneau --diff --assume='pure:source,non-false:source,non-nil:one/1/block'
+```
+
+`non-nil`、`non-false`、`truthy` では、メソッド名の後に位置引数の個数を指定できます。ブロックを直接渡す場合はさらに `/block` を付けます。
+
+| 指定 | 対象 |
+| --- | --- |
+| `non-nil:one` | `x.one`、`one()` |
+| `non-nil:one/1` | `x.one(key)`、`one(key)` |
+| `non-nil:one/0/block` | `x.one { work }` |
+| `non-nil:one/1/block` | `x.one(key) { work }` |
+
+キーワード引数、`*args`、`&block` は対象外です。前提は同じ指定に合うすべての受け手と引数に適用します。`non-nil:fetch/1` を指定すると、`Hash#fetch` でキーに対応する値が `nil` の場合に前提が崩れます。引数やブロックの評価中に例外が出ることは許しています。
+
+[呼び出しの照合](../tool/flow_check/ReturnLaw.lean)では、実際の命令のフラグ、引数の個数、ブロックの有無を読みます。ブロック付きの呼び出しでは、[`block_bodies`](../tool/flow_check/BodyImage.lean) が[親の参照と子孫の範囲](../tool/flow_check/BodyBlocks.lean)を確認します。修正前後どちらから辿っても、ブロックとその内側にある ISeq の正規化後のコードとフレームは同じです。メソッドの呼び出しは引数の評価後に両側で同じ操作を行い、同じ作用や例外を生じるというモデルです。実際のメソッドの定義や Ruby VM のブロックの実装までは検証しません。
+
+[計測用の例](../tool/flow_check/mri/retained_call.rb)を MRI で 432 回実行しました。引数の途中での割り込み、2 回目の `yield` 中の例外、入れ子のブロック、`next` を含めて、作用の順序と `ensure` の実行を照合しました。`one` が `nil` を返すと元の式だけが `nil.perform` で失敗します。`one { break nil }` でも差があり、この例は分岐先の検査で保留になりました。
+
+同じ 6 組を別々のファイルに入れ、`Style/SafeNavigation` で 5 組の変更を `--commit=all` でまとめて `--verify=all` で検証できました。`break nil` のファイルは変更しませんでした。`source` の二つの条件と `one` の四つの条件のうち、いずれを外しても一括検証は通りません。
+
 ## `nil` を許すと保留になる例
 
 | 変更前 | 変更後 | `x` が `nil` のときに観測した差 |
@@ -228,6 +259,8 @@ queneau --diff --assume=pure:source,non-false:source,non-nil:one
 | `x && x.one { … }.two(baz) { … }` | 6 | この経路では差なし |
 
 126 組では、最初の分岐またはジャンプの割り込み確認で `Interrupt` を発生させると、修正前だけで例外を受け取りました。例えば `x.bar unless x.nil?` は `nil?` が偽のときに分岐してから `bar` に進みます。`x&.bar` は同じ値なら分岐せずに `bar` に進みます。これは VM の検査箇所で人工的に例外を発生させた結果です。通常の OS シグナルの到着頻度は測っていません。
+
+`non-nil:one/0/block` を加えるとブロック付きの 6 組が追加で通りました。`Style/SafeNavigation` は 318 組、全 Cop の `-A` は元の 3,500 組から 659 組増えて 4,159 組です。
 
 [照合手順](../tool/cop_audit/README.md#分岐を含む例と-mri-の試験を照合する)では、特殊命令の有無、修正前後、割り込みなし・1 回目・2 回目の組み合わせで 1,656 回の実行を比較します。
 

@@ -12,6 +12,7 @@ require_relative '../tool/flow_check/mri/ordered_arguments'
 require_relative '../tool/flow_check/mri/prepared'
 require_relative '../tool/flow_check/mri/filters'
 require_relative '../tool/flow_check/mri/read_chain'
+require_relative '../tool/flow_check/mri/retained_call'
 require_relative '../tool/cop_audit/entry_report'
 
 # Exercise the production branch, including IBF compilation from actual
@@ -629,6 +630,32 @@ class LeanBodyTest < RepoTest
       git('commit', '-qam', 'change the effect in ensure')
       failed = [*verify.take(3), 'HEAD~2..HEAD', "--assume=#{laws.join(',')}"]
       assert_includes cli(*failed, exit_code: 2), 'verification failed'
+    end
+  end
+
+  def test_qualified_returns_cover_arguments_and_repeated_literal_blocks
+    laws = RetainedCall::LAWS
+    config = "#{CONFIG}\nStyle/SafeNavigation:\n  MaxChainLength: 8\n  ConvertCodeThatCanStartToReturnNil: true\n"
+    sources = RetainedCall::FORMS.keys.to_h { |kind| ["#{kind}.rb", RetainedCall.definition(kind, 0)] }
+    project(sources, config: config) do
+      flags = ['-j2', "--lean=#{SiteInventory::CHECKER}"]
+      cli(*flags, '--only=Style/SafeNavigation', "--assume=#{laws.join(',')}", '--commit=all')
+      RetainedCall::FORMS.each_key do |kind|
+        expected = RetainedCall.definition(kind, kind == :escape ? 0 : 1)
+        assert_equal expected, File.read("#{kind}.rb")
+      end
+      verify = [*flags, '--verify=all', 'HEAD^..HEAD']
+      assert_equal 'verified', cli(*verify, "--assume=#{laws.join(',')}").first.fetch(:event)
+      laws.each do |law|
+        assert_includes cli(*verify, "--assume=#{(laws - [law]).join(',')}", exit_code: 2), 'verification failed'
+      end
+      files = SiteInventory.new(Dir.pwd, laws.join(',')).run(require_entries: true).fetch(:files)
+      assert_equal sources.keys.sort - ['escape.rb'], files.keys.sort
+      both = files.fetch('both.rb')
+      body = both.fetch(:bodies).find { |b| b.fetch(:label) == 'probe' }
+      assert body.fetch(:handlers)
+      used = body.fetch(:on_each_visit).flat_map { |point| point.fetch(:requires) }
+      assert_equal %w[non-false:source non-nil:one/2/block pure:source], used.sort
     end
   end
 

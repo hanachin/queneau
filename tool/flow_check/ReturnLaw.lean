@@ -1,17 +1,42 @@
 import CallContracts
 
-/-! Explicit postconditions on a zero-argument, blockless send. A
-    declaration is a premise about successful returns, never a license
-    to remove or duplicate the send. -/
+/-! An explicit postcondition on the normal return of a retained
+    call. The method, number of positional arguments and presence
+    of a literal block must agree with the declaration. -/
 namespace ReturnLaw
 open Flow Flow.Machine Contracts
 
+-- Bare names keep their original meaning. Reserve '/' as a separator
+-- even for methods dynamically defined with non-identifier names.
+def key (name : String) (n block : Nat) : String :=
+  if block != 0 then name ++ "/" ++ toString n ++ "/block"
+  else if n != 0 then name ++ "/" ++ toString n else name
+
+def simple (flags n block : Nat) : Bool :=
+  if block != 0 then [0,4].contains flags
+  else if n != 0 then [16,20].contains flags
+  else [16,20,28].contains flags
+
+def target (p : Pool) (i flags n block : Nat) : Option String := do
+  guard (simple flags n block)
+  let lit ← p[i]?
+  guard (lit.tag == 84 && lit.fields == #[2,1])
+  let name ← String.fromUTF8? lit.bytes
+  guard (!name.isEmpty && !name.contains '/' && !name.contains ':')
+  return key name n block
+
 def matchesCall (p : Pool) (name : String) (op : Label) : Bool :=
   match op with
-  | ⟨"opt_send_without_block",_,[.call (i+1) f 0 []]⟩
-  | ⟨"send",_,[.call (i+1) f 0 [],.word 0]⟩ =>
-    [16,20,28].contains f && decide (p[i]? = some ⟨84, #[2,1], name.toUTF8⟩)
+  | ⟨"opt_send_without_block",_,[.call (i+1) f n []]⟩ =>
+    decide (target p i f n 0 = some name)
+  | ⟨"send",_,[.call (i+1) f n [],.word block]⟩ =>
+    decide (target p i f n block = some name)
   | _ => false
+
+-- The child reference uses a one-based index in IBF.
+def literalBlock : Label → Option Nat
+  | ⟨"send",_,[.call _ _ _ _,.word (i+1)]⟩ => some i
+  | _ => none
 
 def parse (entry : String) : Option (String × Return) := do
   let [post, name] := entry.splitOn ":" | none
@@ -46,6 +71,9 @@ def check (a b : IBF.Raw) (args : List String) : Option (PLift (Accepted a b arg
   let y ← b.records[idx]?
   guard (!GuardIBF.guarded a.literals x y)
   let ⟨r,proof⟩ ← provePair a b idx
+  -- The isolated-graph checker has no access to the block's body.
+  -- Literal blocks require the linked image check in Site.Exec.
+  guard (literalBlock r.need.label).isNone
   for pair in (args.filterMap parse).attach do
     let name := pair.val.1
     let given := pair.val.2

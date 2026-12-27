@@ -782,4 +782,34 @@ private def endpoints (a : Nat := 0) (b : Nat := 0) (exclude : Nat := 0) :=
 #guard (Stack.Ranges.fixed ((endpoints).set! 4 {frozenRange 0 2 with tag := 9}) 4).isNone
 #guard (Stack.Ranges.fixed ((endpoints).pop) 4).isNone
 
+-- The declaration names the dispatch shape, including positional arity.
+private def invoke (flags n block : Nat) : Label :=
+  ⟨"send",0,[.call (atoms.size+1) flags n [],.word block]⟩
+
+#guard ReturnLaw.matchesCall pool "n" (invoke 28 0 0)
+#guard ReturnLaw.matchesCall pool "n/2" (invoke 20 2 0)
+#guard ReturnLaw.matchesCall pool "n/0/block" (invoke 4 0 2)
+#guard ReturnLaw.matchesCall pool "n/2/block" (invoke 0 2 2)
+#guard !ReturnLaw.matchesCall pool "n/1" (invoke 28 1 0)
+#guard !ReturnLaw.matchesCall pool "n" (invoke 0 0 2)
+#guard !ReturnLaw.matchesCall pool "n/2" (invoke 0 2 2)
+#guard !ReturnLaw.matchesCall pool "n/1/block" (invoke 0 2 2)
+#guard !ReturnLaw.matchesCall pool "n/2/block" (invoke 0 2 0)
+#guard !ReturnLaw.matchesCall pool "n/1/block" (invoke 1 1 2)
+#guard !ReturnLaw.matchesCall #[symbol "n/2"] "n/2" ⟨"send",0,[.call 1 16 0 [],.word 0]⟩
+#guard !ReturnLaw.matchesCall pool "n/2" ⟨"send",0,[.call (atoms.size+1) 16 2 [0],.word 0]⟩
+
+private def nestedBlock (parent : Nat) : Body :=
+  {a with frame := {a.frame with metadata :=
+    (a.frame.metadata.setIfInBounds 0 2).setIfInBounds 11 parent}}
+
+private def withBlocks (leaf : Body) : Image := ⟨pool,#[a,nestedBlock 1,leaf]⟩
+private def blocks := withBlocks (nestedBlock 2)
+private def kept : Plan := [⟨0,0,.skip ⟨invoke 0 0 2,"n/0/block",.nonNil,[],[.ifNil],false⟩ 3 6⟩]
+#guard Blocks.check blocks blocks 0 kept
+#guard !Blocks.check blocks blocks 2 kept
+#guard !Blocks.check blocks (withBlocks {nestedBlock 2 with size := 91}) 0 kept
+#guard !Blocks.check blocks (withBlocks (nestedBlock 1)) 0 kept
+#guard !Blocks.check (withBlocks (nestedBlock 3)) (withBlocks (nestedBlock 3)) 0 kept
+
 end BodyTests

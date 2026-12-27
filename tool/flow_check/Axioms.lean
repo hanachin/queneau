@@ -73,6 +73,7 @@ import Flow
 #print axioms Site.Exec.sound
 #print axioms Site.Exec.Index.validate_eq
 #print axioms Site.Exec.binary
+#print axioms Site.Exec.block_bodies
 #print axioms Site.Exec.linked_image
 #print axioms Site.Exec.Stack.prepare_same
 #print axioms Site.Exec.Stack.entry_at

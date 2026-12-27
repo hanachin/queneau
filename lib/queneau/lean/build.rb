@@ -32,7 +32,8 @@ module Queneau
                   BodyReadVM.lean BodyShortCircuit.lean BodyPlan.lean
                   BodyTerminal.lean
                   BodySteps.lean BodyMachine.lean BodyGuard.lean BodyLaws.lean BodyText.lean BodyCheck.lean
-                  BodyIndex.lean BodyIBF.lean
+                  BodyIndex.lean
+                  BodyBlocks.lean BodyIBF.lean
                   BodyBatch.lean BodyImage.lean BodyCalls.lean BodyStack.lean BodyOrigins.lean
                   BodyFrames.lean BodySources.lean BodyLocals.lean BodyParameters.lean BodyReach.lean
                   BodyAssignments.lean BodyTruth.lean BodyInputs.lean BodyArithmetic.lean BodyScope.lean

@@ -72,6 +72,16 @@ class LeanTest < RepoTest
     assert_equal [32], Queneau::Lean::Assumptions.modes(['non-nil:x'])
   end
 
+  def test_qualified_returns_distinguish_positional_arguments_and_literal_blocks
+    entries = %w[non-nil:read/1 truthy:[]/2 non-false:visit/0/block non-nil:fetch/10/block]
+    assert_equal entries, Queneau::Lean::Assumptions.parse(entries.join(','))
+    assert_equal [32], Queneau::Lean::Assumptions.modes(entries)
+    %w[non-nil:a/0 non-nil:a/00/block truthy:foo/01 non-false:foo/block truthy:foo/1/block/1
+       non-nil:@arg/1 non-nil:local:arg/0/block non-nil:foo/-1 pure:read/0/block].each do |arg|
+      assert_raises(Queneau::Error) { Queneau::Lean::Assumptions.parse(arg) }
+    end
+  end
+
   def test_assumption_syntax_and_dependencies
     %w[returns non-nil: truthy:@field! non-false:a:b exception:MyError number:amount string:arg utf8:name
        sync-yield sync-yield: sync-yield:foo:bar yield-truthy:each:x yield-non-false:visit:x

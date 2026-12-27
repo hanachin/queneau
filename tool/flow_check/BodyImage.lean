@@ -38,7 +38,7 @@ theorem linked_image {left right : IBF.Input} {n : Nat}
   ·
     intro i
     by_cases hi : i < a.bodies.size
-    · obtain ⟨x,y,ha,hb,rel⟩ := all ⟨i,hi⟩
+    · obtain ⟨x,y,ha,hb,_,rel⟩ := all ⟨i,hi⟩
       simp only [atIndex,ha,hb,Option.getD_some]
       rcases rel with rfl | h
       · simp only [selected,if_true]; exact .same
@@ -47,6 +47,24 @@ theorem linked_image {left right : IBF.Input} {n : Nat}
       simp only [atIndex,Array.getElem?_eq_none (Nat.le_of_not_lt hi),
         Array.getElem?_eq_none (Nat.le_of_not_lt hb)]
       simp only [selected,if_true]; exact .same
+
+theorem block_bodies {left right : IBF.Input} {n : Nat}
+    (ok : verify m args left right = .ok (some n))
+    (l : readFor args left = .ok (some a)) (r : readFor args right = .ok (some b))
+    (i : Fin a.bodies.size) {t : Point} {root j : Nat}
+    (mem : t ∈ plans m args a b i.val) (ref : Blocks.child t.part = some root)
+    (inside : Blocks.Inside a root j ∨ Blocks.Inside b root j) :
+    Blocks.parent a root = some i.val ∧
+    (a.bodies[root]? >>= (·.frame.metadata[0]?)) = some 2 ∧
+    ∃ body, a.bodies[j]? = some body ∧ b.bodies[j]? = some body := by
+  obtain ⟨_,a',b',ha,hb,_,all⟩ := binary ok
+  rw [l] at ha
+  rw [r] at hb
+  cases ha
+  cases hb
+  obtain ⟨x,y,ua,ub,blocks,_⟩ := all i
+  simp only [plans,atIndex,ua,ub,Option.getD_some] at mem
+  exact Blocks.subtree blocks mem ref inside
 
 theorem Rows.refl (xs : List Handler) : Rows (· == ·) xs xs := by
   induction xs with

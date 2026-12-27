@@ -265,6 +265,41 @@ class LeanLawsTest < RepoTest
     ], %w[non-nil:one non-nil:other]
   end
 
+  def test_return_conditions_follow_the_number_of_positional_arguments
+    laws = %w[non-nil:one/1 non-nil:[]/2]
+    calls = ['x.one(fetch)', 'x[1, 2]', 'one(work)']
+    pairs = calls.map { |call| ["#{call}&.run", "#{call}.run"] }
+    check_pairs('return_guards', pairs + pairs.map(&:reverse), laws)
+    held pairs, %w[non-nil:one non-nil:one/2 non-nil:[]/1 non-nil:one/1/block]
+    rejected = ['x.one', 'x.one(fetch, other)', 'x.one(*args)', 'one(k: fetch)', 'one(fetch, &blk)', 'x[1]']
+    held rejected.map { |call| ["#{call}&.run", "#{call}.run"] }, laws
+    held [['x.one(fetch)&.run', 'x.one(other).run']], laws
+  end
+
+  def test_retained_literal_blocks_require_the_exact_dispatch_and_subtree
+    laws = %w[non-nil:one/0/block non-nil:one/1/block]
+    calls = ['x.one { |a| a }', 'one { next nil }', 'x.one(1) { |a| a.fetch { 2 } }']
+    pairs = calls.map { |call| ["#{call}&.run", "#{call}.run"] }
+    check_pairs('return_guards', pairs + pairs.map(&:reverse), laws)
+    held pairs, %w[non-nil:one non-nil:one/1]
+    held pairs, %w[non-false:one/0/block non-false:one/1/block]
+    rejected = ['x.one { break nil }', 'x.one { return nil }', 'x.one(&blk)', 'x.one(1, 2) { b }']
+    held rejected.map { |call| ["#{call}&.run", "#{call}.run"] }, laws
+    held [['x.one { |a| a }&.run', 'x.one { |a| other }.run']], laws
+  end
+
+  def test_a_block_result_can_follow_a_short_circuit
+    first = %w[pure:foo non-false:foo]
+    calls = ['one { |a| b }', 'one { |a| b { a } }']
+    pairs = calls.map { |call| ["foo && foo.#{call}.next(baz) { |e| e.qux }", "foo&.#{call}&.next(baz) { |e| e.qux }"] }
+    laws = first + %w[non-nil:one/0/block]
+    check_pairs('combined', pairs, laws)
+    laws.each { |law| held(pairs, laws - [law]) }
+    held pairs, first + %w[non-nil:one non-nil:one/1/block]
+    changed = ['foo && foo.one { |a| b { !!!a } }.f', 'foo&.one { |a| b { !a } }&.f']
+    held [changed], laws + %w[boolean-negation]
+  end
+
   def test_each_new_guard_has_its_own_postcondition
     first = %w[pure:foo non-false:foo]
     check_pairs('repeated_read', [['foo && foo&.f', 'foo&.f']], first)
