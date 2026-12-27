@@ -145,7 +145,7 @@ theorem forwardOnly {d : Policy} {a b : Body} {w : Plan} {ma mb : List Nat}
 
 def check (d : Policy) (a b : Body) (w : Plan) (ma mb : List Nat) :=
   route d a b w ma mb &&
-  layout a b (w.foldl (fun n t => max n (slack t.part)) 0) &&
+  layoutFor d a b (w.foldl (fun n t => max n (slack t.part)) 0) &&
   frameCheck a b w && protectedPCs a b w && w.all (separate w) &&
   a.code.all (fun op => w.any (covers false op.pc)) &&
   b.code.all (fun op => w.any (covers true op.pc)) &&

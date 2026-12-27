@@ -1,4 +1,5 @@
 import BodyStack
+import LocalStates
 
 /-! Pair PCs by following both outcomes of every conditional branch.
     Several copies of a tail may match one shared copy. An extra
@@ -113,8 +114,15 @@ theorem changed_counts {a b : Body} {room : Nat} (ok : layout a b room)
   simp only [layout,Bool.and_eq_true,Bool.or_eq_true,beq_iff_eq] at ok
   exact ok.1.2.resolve_left diff
 
+-- Keep the stricter frame comparison available to all existing callers.
+-- The file-level screen verifies the capture tables before any plan
+-- relying on different assignment counts can be accepted.
+def layoutFor (d : Policy) (a b : Body) (room : Nat) : Bool :=
+  Reassignment.allowed d.args a b &&
+    layout {a with frame := {a.frame with states := b.frame.states}} b room
+
 def checkWith (d : Policy) (a b : Body) (g : Chart) : Bool :=
-  layout a b (g.plan.foldl (fun n t => max n (slack t.part)) 0) &&
+  layoutFor d a b (g.plan.foldl (fun n t => max n (slack t.part)) 0) &&
     !g.extra.isEmpty && frameCheck a b g.plan && protectedPCs a b g.plan &&
     a.code.all (fun op => g.plan.any (covers false op.pc)) &&
     b.code.all (fun op => g.plan.any (covers true op.pc)) &&
@@ -161,7 +169,7 @@ theorem extend_exact {a b : Body} {plan : Plan} {row : Point}
 
 def traverse (d : Policy) (a b : Body) (offer : Suggest) : Option Chart := do
   let limit := max (a.frame.metadata[19]?.getD 0) (b.frame.metadata[19]?.getD 0)
-  guard (layout a b (if d.mode == 4096 then limit else 0))
+  guard (layoutFor d a b (if d.mode == 4096 then limit else 0))
   let mut todo := (← roots a b).map fun (x,y) => (x,y,true)
   let mut plan := []
   let mut extra := []

@@ -579,6 +579,15 @@ private def describe (m : Nat) (args : List String) (a b : Image) : Option Json 
   for ((x,y),i) in (a.bodies.zip b.bodies).toList.zipIdx do
     if x = y then continue
     let plan := maps i
+    let reassigned ← if x.frame.states = y.frame.states then pure [] else do
+      guard (jump && Exec.Reassignment.row args a b i)
+      let slots ← (Exec.Reassignment.changes x y).mapM fun j => do
+        let sym ← a.pool[← x.frame.locals[j]?]?
+        return Json.mkObj [("slot",toJson j),("name",toJson (String.fromUTF8? sym.bytes)),
+          ("before",toJson (Exec.Reassignment.flag x j)),("after",toJson (Exec.Reassignment.flag y j)),
+          ("stores",toJson [Exec.Reassignment.stores x j,Exec.Reassignment.stores y j])]
+      pure [Json.mkObj [("theorem",.str "Site.Exec.Reassignment.observed"),
+        ("requires",toJson [Exec.Reassignment.name]),("locals",toJson slots)]]
     let before ← ((owedBefore.map (· i)).getD []).mapM (omittedPoll x true plan)
     let after ← ((owedAfter.map (· i)).getD []).mapM (omittedPoll y false plan)
     let omitted := before ++ after
@@ -619,7 +628,7 @@ private def describe (m : Nat) (args : List String) (a b : Image) : Option Json 
       ("nested",toJson nested), ("word_pairs",toJson plan.length),("terminal_pairs",toJson exits),
       ("paired_polls",toJson matched),
       ("entries",toJson ((Exec.entries x).zip (Exec.entries y))),
-      ("on_each_visit",toJson obligations), ("integer_entry",if jump then .null else integerEntry m args a b i),
+      ("frame_conditions",toJson reassigned),("on_each_visit",toJson obligations), ("integer_entry",if jump then .null else integerEntry m args a b i),
       ("branch",.bool (x.code.any (·.dest.isSome))), ("size_changed",.bool (x.size != y.size)),
       ("handlers",.bool (!x.frame.handlers.isEmpty)), ("optional",.bool (!x.frame.optional.isEmpty))]
   if jump then

@@ -60,7 +60,7 @@ module CopAudit
 
     def requirements(item)
       names = item.fetch(:bodies).flat_map do |body|
-        body.fetch(:on_each_visit).flat_map { |site| site.fetch(:requires) }
+        (body.fetch(:on_each_visit) + body.fetch(:frame_conditions, [])).flat_map { |site| site.fetch(:requires) }
       end
       extra = names - @assume
       raise "undeclared dependencies: #{extra.uniq.inspect}" if extra.any?

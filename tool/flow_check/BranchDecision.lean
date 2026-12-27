@@ -71,20 +71,27 @@ def family (m : Nat) (args : List String) (a b : Image) (rows : List (Option Nat
   (branch || (Jumps.enabled args && uses Jumps.mode)) &&
     familiesOK (if branch then mode else m) a b rows
 
-def accept (m : Nat) (args : List String) (a b : Image) : Bool :=
+private def flowOK (m : Nat) (args : List String) (a b : Image) : Bool :=
   requested m args &&
     decide (a.pool = b.pool ∧ a.bodies.size = b.bodies.size ∧ a.bodies ≠ b.bodies) &&
     (let rows := (List.range a.bodies.size).map fun i => (choose m args a b i).map (·.used)
      rows.all Option.isSome && family m args a b rows && Compatibility.approved args a (maps m args a b))
 
+def accept (m : Nat) (args : List String) (a b : Image) :=
+  flowOK m args a b && Reassignment.screen args a b
+
 variable {m : Nat} {args : List String} {a b : Image}
+
+theorem captures (ok : accept m args a b) : Reassignment.screen args a b :=
+  (Bool.and_eq_true_iff.mp ok).2
 
 theorem accepted (ok : accept m args a b) :
     requested m args ∧ Matched m args a b (maps m args a b) (leftMask m args a b) (rightMask m args a b) ∧
     (∀ i, Blocks.check a b i (maps m args a b i)) ∧
     (Jumps.enabled args = false → ∀ i pc, pc ∈ rightMask m args a b i → isTest (atIndex b i) pc) ∧
     Compatibility.approved args a (maps m args a b) := by
-  simp only [accept,Bool.and_eq_true,decide_eq_true_eq,List.all_map,List.all_eq_true,
+  have ok := (Bool.and_eq_true_iff.mp ok).1
+  simp only [flowOK,Bool.and_eq_true,decide_eq_true_eq,List.all_map,List.all_eq_true,
     Function.comp_apply,Option.isSome_map] at ok
   have size := ok.1.2.2.1
   have each (i : Nat) : ∃ c, choose m args a b i = some c := by

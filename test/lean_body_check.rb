@@ -17,6 +17,7 @@ require_relative '../tool/flow_check/mri/redirected_tests'
 require_relative '../tool/flow_check/mri/array_offsets'
 require_relative '../tool/flow_check/mri/interpolation'
 require_relative '../tool/flow_check/mri/forward_jumps'
+require_relative '../tool/flow_check/mri/local_states'
 require_relative '../tool/flow_check/mri/branch_polls'
 require_relative '../tool/flow_check/mri/branch_choices'
 require_relative '../tool/flow_check/mri/boolean_results'
@@ -981,6 +982,31 @@ class LeanBodyTest < RepoTest
     end
   end
 
+  def test_closed_captures_supply_frame_evidence_for_commit_and_verify
+    kinds = %i[direct other capture nested]
+    files = kinds.to_h { |kind| ["#{kind}.rb", LocalStates.definition(kind, 0)] }
+    project(files) do
+      flags = ['-j2', "--lean=#{SiteInventory::CHECKER}"]
+      fix = [*flags, '--only=Style/ConditionalAssignment']
+      arg = "--assume=#{LocalStates::FORWARD.join(',')}"
+      poll = "--assume=#{LocalStates::FORWARD.first}"
+      assert_empty cli(*fix, poll, '--diff')
+      cli(*fix, arg, '--commit=all')
+      kinds.each do |kind|
+        side = %i[direct other].include?(kind) ? 1 : 0
+        assert_equal LocalStates.definition(kind, side), File.read("#{kind}.rb")
+      end
+      %w[cop all].each do |mode|
+        verify = [*flags, "--verify=#{mode}", 'HEAD^..HEAD']
+        assert_equal 'verified', cli(*verify, arg).first.fetch(:event)
+        assert_includes cli(*verify, poll, exit_code: 2), 'verification failed'
+      end
+      entries = SiteInventory.new(Dir.pwd, LocalStates::FORWARD.join(',')).run(require_entries: true).fetch(:files)
+      assert_equal %w[direct.rb other.rb], entries.keys.sort
+      entries.each_value { |file| check_closed_captures(file) }
+    end
+  end
+
   def test_shared_tail_and_moved_assignment_verify_per_cop_and_as_one_change
     laws = SharedTail::LAWS
     files = SharedTail::FORMS.keys.to_h { |kind| ["#{kind}.rb", SharedTail.definition(kind, 0)] }
@@ -1725,6 +1751,15 @@ class LeanBodyTest < RepoTest
       assert(rows.all? { |row| row.fetch(:before).any? })
     end
     assert_equal %w[after before], body.fetch(:on_each_visit).filter_map { |p| p[:side] if p[:omitted] }.uniq.sort
+  end
+
+  def check_closed_captures(file)
+    assert_equal 'Site.Exec.Elision.file', file.dig(:file_entry, :theorem)
+    checks = file.fetch(:bodies).flat_map { |body| body.fetch(:frame_conditions) }
+    assert_equal 1, checks.size
+    assert_equal 'Site.Exec.Reassignment.observed', checks.first.fetch(:theorem)
+    assert_equal ['closed-captures'], checks.first.fetch(:requires)
+    assert_equal [{ slot: 1, name: 'value', before: 2, after: 1, stores: [2, 1] }], checks.first.fetch(:locals)
   end
 
   def check_shared_tail(name, file)

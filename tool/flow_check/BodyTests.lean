@@ -809,6 +809,45 @@ private def cacheUsers : Body := {oldField with
     ⟨⟨"setinstancevariable",2,[.word 1,.word 2]⟩,6,none⟩,
     ⟨⟨"definedivar",8,[.word 1,.word 3,.word 9]⟩,9,none⟩]}
 
+namespace Storage
+open Site.Exec.Reassignment
+private def v (n : Nat) := word "setlocal_WC_0" n
+private def frameWith (states : ByteArray) : IBF.Frame :=
+  {missing.frame with metadata := #[1,0,1], locals := #[0,1,2,3,4], states}
+-- Slots 1 and 4 differ across a byte boundary. Slot 0 is an argument.
+private def twice : Body :=
+  {missing with
+    frame := frameWith ⟨#[9,2]⟩,
+    code := #[⟨v 6,0,none⟩,⟨v 3,2,none⟩,⟨v 6,4,none⟩,⟨v 3,6,none⟩]}
+private def once : Body :=
+  {missing with
+    frame := frameWith ⟨#[5,1]⟩,
+    code := #[⟨v 6,0,none⟩,⟨⟨"setlocal",0,[.word 3,.word 0]⟩,2,none⟩]}
+private def used (x : Body) (slot : Nat) : Image :=
+  rawImage atoms #[x, {missing with frame := {missing.frame with captures := #[(slot,0)]}}]
+private def enabled := [Reassignment.name,Jumps.name]
+#guard changes twice once == [1,4]
+#guard !allowed [] twice once
+#guard allowed enabled twice once && allowed enabled once twice
+#guard !allowed enabled twice {once with code := twice.code}
+#guard !allowed enabled twice {once with frame := frameWith ⟨#[5,5]⟩} -- padding
+#guard !allowed enabled twice {once with frame := frameWith ⟨#[1,1]⟩} -- undefined
+#guard !allowed enabled twice {once with frame := frameWith ⟨#[13,1]⟩} -- reserved
+#guard !allowed enabled twice {once with frame := frameWith ⟨#[5]⟩}
+#guard !allowed enabled twice {once with frame := {once.frame with metadata := #[1,0,2]}}
+#guard !allowed enabled twice {once with
+  code := #[⟨v 6,0,none⟩,⟨⟨"setlocal",0,[.word 3,.word 1]⟩,2,none⟩]}
+#guard screen enabled (used twice 2) (used once 2)
+#guard screen enabled (used twice 1) (used twice 1)
+#guard !screen enabled (used twice 1) (used once 1)
+#guard !screen enabled (used twice 4) (used once 4)
+#guard !screen enabled (used twice 3) (used once 4)
+#guard !screen enabled (used twice 1) (used once 3)
+#guard !screen enabled (used twice 3) (used once 2)
+#guard answers (used once 2) [(0,2,2),(0,2,3),(1,2,0)] == [some (some 0),none,none]
+#guard answers (used twice 4) [(0,4,4)] != answers (used once 4) [(0,4,4)]
+end Storage
+
 private def packed := Caches.pack cacheUsers
 #guard decide (Caches.restore packed = cacheUsers)
 #guard (packed.code.map (Caches.slot ·.label)).all (· == some Caches.token)

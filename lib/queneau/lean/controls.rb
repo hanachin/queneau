@@ -36,6 +36,12 @@ module Queneau
         'hash-key-alias' => ['def f(x); x.has_key?(:a); end', 'def f(x); x.key?(:a); end'],
         'literal-interpolation' => ["def f(x); \"\#{x}/\#{42}\"; end",
                                     "def f(x); \"\#{x}/42\"; end", 'literal-interpolation'],
+        'closed-captures' => ['def f(c); if c; x = 1; else; x = 2; end; x; end',
+                              'def f(c); x = if c; 1; else; 2; end; x; end',
+                              'unobserved-forward-jumps', 'closed-captures'],
+        'closed-branch' => ['def f; if source; x = source; else; x = 2; end; end',
+                            'def f; x = source || 2; end',
+                            'unobserved-branch-polls', 'closed-captures', 'pure:source'],
         'boolean-result' => ['def f(x); x.ready? ? true : false; end', 'def f(x); x.ready?; end',
                              'boolean:ready?', 'unobserved-branch-polls'],
         'unobserved-branch-polls' => ['def f(x); x.ready || fallback; end', 'def f(x); x.ready; end',
@@ -57,6 +63,50 @@ module Queneau
                          'sync-yield:visit', 'yield-non-false:visit:x'],
         'combined' => ['x.has_key?($0)', 'x.key?($PROGRAM_NAME)', 'program-name-alias', 'hash-key-alias']
       }.transform_values(&:freeze).freeze
+
+      private
+
+      def probe_requested!
+        @extra.each { |flag| flag == Checker::STRING_CONVERSION ? probe_string_conversion! : probe_law!(flag) }
+        probe_captures! if @args.include?(Assumptions::CAPTURES)
+        return unless @args.include?('unobserved-branch-polls')
+
+        probe_law!(Checker::COMBINED, 'unobserved-branch-polls')
+        probe_law!(Checker::COMBINED, 'boolean-result') if @args.any? { |arg| arg.start_with?('boolean:') }
+      end
+
+      def probe_string_conversion!
+        a, b, c, d = ["'x'.to_s", "'x'", 'x.to_s&.strip', 'x.to_s.strip'].map { |s| Binary.compile(s, 'probe.rb') }
+        return if query(a, b, Checker::STRING_CONVERSION) == 1 && query(c, d, Checker::STRING_CONVERSION) == 1 &&
+                  !query(a, d, Checker::STRING_CONVERSION)
+
+        raise Error, 'Lean checker failed string-conversion controls'
+      end
+
+      def probe_captures!
+        flag = Assumptions::MODES.fetch('unobserved-forward-jumps')
+        flag, law = @extra.include?(flag) ? [flag, 'closed-captures'] : [Checker::COMBINED, 'closed-branch']
+        probe_law!(flag, law)
+        before, after, *args = PAIRS.fetch(law)
+        captured = [before, after].map do |source|
+          Binary.compile(source.sub(/(?:; x)?; end\z/, '; -> { x }; end'), 'probe.rb', specialized_instruction: false)
+        end
+        raise Error, 'Lean checker accepted a captured reassignment' if query(*captured, flag, args)
+      end
+
+      def probe_law!(flag, law = Checker::KINDS.fetch(flag))
+        before, after, *args = PAIRS.fetch(law)
+        options = generic_instructions?(flag) ? { specialized_instruction: false } : {}
+        a, b, c = [before, after, "#{after}; other"].map { |s| Binary.compile(s, 'probe.rb', **options) }
+        paired = [Assumptions::SYNC_YIELD, Checker::YIELD_GUARDS, Checker::COMBINED].include?(flag)
+        paired ||= args.include?(Assumptions::CAPTURES)
+        if paired && args.size > 1 && args.any? { |arg| query(a, b, flag, args - [arg]) }
+          raise Error, "Lean checker accepted an incomplete #{law} contract"
+        end
+        return if query(a, b, flag, args) == 1 && !query(a, c, flag, args)
+
+        raise Error, "Lean checker failed #{law} controls"
+      end
     end
   end
 end

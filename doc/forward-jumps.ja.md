@@ -33,7 +33,38 @@ $choice = if flag
 
 `rescue` 内で両方の分岐にある `finish` を一つにまとめた場合も確認しました。追加されたジャンプに割り込みを注入すると `finish` は呼ばれず、`ensure` の `cleanup` は実行されました。テスト用に決めた位置で例外を発生させています。通常の実行での発生頻度は測っていません。
 
-また、各分岐で初めて同じローカル変数に代入する例では、[Proc を共有できるかどうかが変わりました](safe-autocorrection.ja.md#proc-を共有する場合)。この差は割り込みに依存しません。ローカル変数の再代入情報は前提を付けても比較します。
+また、各分岐で初めて同じローカル変数に代入する例では、[Proc を共有できるかどうかが変わりました](safe-autocorrection.ja.md#proc-を共有する場合)。この差は割り込みに依存しません。割り込みの前提だけではこの変更を採用できません。
+
+## ローカル変数に代入する場合
+
+`if flag then value = 1 else value = 2 end` を `value = if flag then 1 else 2 end` に直すと、実行する代入はどちらも 1 回です。MRI 4.1 はコンパイル時に代入箇所が一つか複数かを記録します。`Ractor.make_shareable(-> { value })` ではこの違いが見えます。
+
+`--assume=closed-captures,unobserved-forward-jumps` では、**Proc の共有時に調べる名前は、比較するファイルの ISeq が捕捉する名前に限られる**と仮定します。`closed-captures` は `unobserved-branch-polls` とも組み合わせられます。分岐やジャンプで割り込みを確認する位置の違いはそれぞれの条件で別に検証します。
+
+[Lean の検査](../tool/flow_check/LocalStates.lean)は元のバイト列を残したまま、次の点を調べます。
+
+- 前後でローカル変数表と捕捉情報が同じ。変更する変数名は、どちらのファイルでも一つも捕捉されていない。別のメソッドで同じ名前の変数を捕捉する場合も保留する。
+- 変わる 2 ビットは引数以外の変数の `lvar_initialized` と `lvar_reassigned` の間の変更に限る。各 ISeq 内でその変数に書き込む命令を数え、一方が 1 箇所、他方が 2 箇所以上であることを確かめる。外側の変数への代入は数えない。
+- `binding` または `eval` を直接呼ぶファイルではこの差を許可しない。処理の順序、変数の位置、代入の内容、例外処理は従来どおり検査する。
+
+MRI の [`env_copy`](https://github.com/ruby/ruby/blob/30054fe83a/vm.c#L1594-L1645) は、Proc が読む名前を環境内で探し、該当する変数の再代入情報を参照します。`Reassignment.visible` は、許された名前で各スロットを調べると、名前が一致するかどうかと、一致した場合のフラグが前後で等しいことを示します。`Reassignment.adaptive` は、それまでの応答で検索順や打ち切りを決める関数にも使えます。MRI の C 実装とこのモデルの対応は実機でも調べました。
+
+### ファイルの外から変数を捕捉する例
+
+次の観測側のコードを別のファイルに置くと、メソッドの定義に `binding` もブロックもなくても、前提は崩れます。`target` は上の条件付き代入の後に `value` を返すクラスメソッド `probe` を持つクラスです。
+
+```ruby
+env = nil
+trace = TracePoint.new(:return) do |event|
+  env = event.binding if event.method_id == :probe && event.self == target
+end
+trace.enable { target.probe(true) }
+Ractor.make_shareable(eval("-> { value }", env)).call
+```
+
+MRI 4.1.0preview2（`30054fe83a`）でメソッドは両方とも `1` を返しました。最後の行は修正前に `Ractor::IsolationError`、修正後に `1` になりました。検査器は外部の観測者を検出できません。
+
+[固定入力の実行検査](../tool/flow_check/mri/local_states.rb)では、対象より前の変数を 0 個から 64 個までの 19 通りにし、条件に `nil`、`false`、`true`、`0` を渡しました。値を返す場合、別の変数だけを捕捉する場合は各 76 組で結果が一致しました。対象を直接捕捉する場合、入れ子で捕捉する場合、上のように後から捕捉する場合は各 76 組すべてで共有可否が変わりました。
 
 ## インスタンス変数に代入する場合
 
@@ -109,6 +140,8 @@ end
 
 キャッシュ番号の復元を加える前に、同じ入力全体で[調査用の宣言](../tool/cop_audit/spec-assumptions.txt)に下記の 8 宣言を足した 71 宣言と併用した場合も測定しました。`-a` は 6,885 組中 3,732 → 3,750 組、`-A` は 10,231 組中 4,246 → 4,273 組です。宣言の妥当性はプロジェクトごとに異なります。
 
+`closed-captures` を加えた別の試行では、`Style/ConditionalAssignment` は両モードで 320 組中 24 組から 43 組に増えました。新たに通った 19 組で共通の代入が 1 箇所にまとまりました。元の代入は 2 箇所が 11 組、3 箇所が 6 組、4 箇所が 2 組です。全組で使った宣言だけを残して候補の選択を再現しました。`frame_conditions` に変数名、スロット、前後のフラグと代入箇所の数が出ます。
+
 ## 再現方法
 
 [公式 spec の抽出](../tool/cop_audit/README.md#公式-spec-の抽出)で得た `$out` を使います。抽出したコードは実行しません。
@@ -118,6 +151,7 @@ root=$PWD
 out=$(cd "$out" && pwd)
 tools="$root/tool/cop_audit"
 (cd tool/flow_check && lake build flow-check)
+ruby tool/flow_check/mri/local_states.rb
 mkdir -p "$out/jumps"
 (
   cd "$out/jumps" || exit 1
@@ -130,6 +164,9 @@ mkdir -p "$out/jumps"
       "$law" example.rb "$cop.jsonl" > "$cop.json"
     jq '.summary, [.changes[].bodies[].on_each_visit[]] | if type == "array" then length else . end' "$cop.json"
   done
+  BUNDLE_GEMFILE="$root/Gemfile" bundle exec ruby "$tools/entry_report.rb" \
+    "$law,closed-captures" example.rb ConditionalAssignment.jsonl > closed.json
+  jq '.summary, [.changes[].bodies[].frame_conditions[].locals[].stores] | if type == "array" then group_by(.) | map([.[0],length]) else . end' closed.json
   base="$(paste -sd, "$tools/spec-assumptions.txt"),pure:baz,non-false:baz,non-nil:one/0/block"
   base="$base,pure:[]/1,truthy:[]/1,array-index,pure:arr,literal-interpolation"
   for flags in "$base" "$base,$law"; do

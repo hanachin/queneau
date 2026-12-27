@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative 'test_helper'
+require_relative '../tool/flow_check/mri/local_states'
 
 # Real MRI binaries and the packaged checker. No RuboCop names participate
 # in the verifier-level tests.
@@ -23,6 +24,39 @@ class LeanLawsTest < RepoTest
       changed = inputs.map { |before, after| [before, after.sub(/1|:a/, '3')] }
       held(changed, [*base, law])
     end
+  end
+
+  def test_closed_captures_require_exact_stores_and_no_reader_of_the_changed_slot
+    laws = LocalStates::FORWARD
+    pairs = lambda do |kind|
+      LocalStates::OFFSETS.map { |n| [0, 1].map { |side| LocalStates.expression(kind, side, n) } }
+    end
+    simple = pairs.call(:direct)
+    held(simple, laws.take(1))
+    check_pairs('unobserved_forward_jumps', simple, laws)
+    check_pairs('unobserved_forward_jumps', simple.map(&:reverse), laws)
+    check_pairs('unobserved_forward_jumps', pairs.call(:other), laws)
+    held(pairs.call(:capture) + pairs.call(:nested), laws)
+    held(simple.map { |x, y| [x, y.sub(/\b2\b$/, '3')] }, laws)
+    extra = ['binding', 'eval(src)', 'def another; value = 1; -> { value }; end']
+    held(extra.map { |tail| simple.first.map { |src| "#{src}; #{tail}" } }, laws)
+  end
+
+  def test_closed_captures_compose_with_repeated_reads_on_a_conditional_edge
+    laws = %w[unobserved-branch-polls closed-captures pure:source]
+    pair = ['if source; value = source; else; value = 0; end', 'value = source || 0']
+    check_pairs('combined', [pair], laws)
+    held([pair], laws - ['closed-captures'])
+    held([pair], laws - ['pure:source'])
+    all = [*laws, 'unobserved-forward-jumps']
+    check_pairs('combined', [pair.map { |src| "#{src}; value" }], all)
+    held([pair.map { |src| "#{src}; Ractor.make_shareable(-> { value }).call" }], all)
+  end
+
+  def test_an_external_observer_can_break_the_closed_capture_assumption
+    targets = [0, 1].map { |side| Class.new.tap { |t| t.class_eval(LocalStates.definition(:late, side)) } }
+    assert_equal([1, 1], targets.map { |target| target.probe(true) })
+    assert_equal([:isolated, 1], targets.map { |target| LocalStates.outcome(:late, target, true) })
   end
 
   def test_replay_preserves_reassignment_information_even_with_an_unobserved_poll

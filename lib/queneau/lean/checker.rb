@@ -7,6 +7,8 @@ module Queneau
     # One persistent process. Each numbered request contains a short ASCII
     # header followed by two length-delimited strings from ISeq#to_binary.
     class Checker
+      include Controls
+
       STRING_CONVERSION = 16
       RETURNS = 32
       COMBINED = 4096
@@ -26,11 +28,7 @@ module Queneau
         @input, @output, @process = Open3.popen2([binary, 'flow-check'], '--ibf', pgroup: true)
         @input.binmode.timeout = @output.binmode.timeout = timeout
         probe!
-        @extra.each { |flag| flag == STRING_CONVERSION ? probe_string_conversion! : probe_law!(flag) }
-        if @args.include?('unobserved-branch-polls')
-          probe_law!(COMBINED, 'unobserved-branch-polls')
-          probe_law!(COMBINED, 'boolean-result') if @args.any? { |arg| arg.start_with?('boolean:') }
-        end
+        probe_requested!
       rescue StandardError
         close
         raise
@@ -117,27 +115,6 @@ module Queneau
         raise Error, 'Lean checker failed positive control' unless query(b, d, 0)&.zero?
         raise Error, 'Lean checker failed negative control' if query(b, c, 4)
         raise Error, 'Lean checker failed flow control' unless query(a, b, 4) == 1
-      end
-
-      def probe_string_conversion!
-        a, b, c, d = ["'x'.to_s", "'x'", 'x.to_s&.strip', 'x.to_s.strip'].map { |s| Binary.compile(s, 'probe.rb') }
-        return if query(a, b, STRING_CONVERSION) == 1 && query(c, d, STRING_CONVERSION) == 1 &&
-                  !query(a, d, STRING_CONVERSION)
-
-        raise Error, 'Lean checker failed string-conversion controls'
-      end
-
-      def probe_law!(flag, law = KINDS.fetch(flag))
-        before, after, *args = Controls::PAIRS.fetch(law)
-        options = generic_instructions?(flag) ? { specialized_instruction: false } : {}
-        a, b, c = [before, after, "#{after}; other"].map { |s| Binary.compile(s, 'probe.rb', **options) }
-        paired = [Assumptions::SYNC_YIELD, YIELD_GUARDS, COMBINED].include?(flag) && args.size > 1
-        if paired && args.any? { |arg| query(a, b, flag, [arg]) }
-          raise Error, "Lean checker accepted an incomplete #{law} contract"
-        end
-        return if query(a, b, flag, args) == 1 && !query(a, c, flag, args)
-
-        raise Error, "Lean checker failed #{law} controls"
       end
 
       def reply(limit)

@@ -48,7 +48,7 @@ def choose (m : Nat) (args : List String) (a b : Image) (i : Nat) :
   let g ← if m == 4096 then
       (discover (atIndex a i) (atIndex b i)).orElse fun _ =>
         proposeWith d (atIndex a i) (atIndex b i)
-    else propose (atIndex a i) (atIndex b i)
+    else proposeWith d (atIndex a i) (atIndex b i)
   if ok : checkWith d (atIndex a i) (atIndex b i) g ∧ Blocks.check a b i g.plan then
     return ⟨g,g.used,ok.2,.inr ⟨ok.1⟩⟩
   else none
@@ -62,18 +62,25 @@ def maps (m : Nat) (args : List String) (a b : Image) : Maps :=
 def mask (m : Nat) (args : List String) (a b : Image) : Masks :=
   fun i => (chart m args a b i).extra
 
-def accept (m : Nat) (args : List String) (a b : Image) :=
+private def flowOK (m : Nat) (args : List String) (a b : Image) :=
   (m == mode || m == 4096) && enabled args &&
     decide (a.pool = b.pool ∧ a.bodies.size = b.bodies.size ∧ a.bodies ≠ b.bodies) &&
     (let rows := (List.range a.bodies.size).map fun i => (choose m args a b i).map (·.used)
      rows.all Option.isSome && rows.any (fun bits => bits.any (fun n => n &&& mode != 0)) && familiesOK m a b rows)
 
+def accept (m : Nat) (args : List String) (a b : Image) :=
+  flowOK m args a b && Reassignment.screen args a b
+
 variable {m : Nat} {args : List String} {a b : Image}
+
+theorem captures (ok : accept m args a b) : Reassignment.screen args a b :=
+  (Bool.and_eq_true_iff.mp ok).2
 
 theorem accepted (ok : accept m args a b) :
     enabled args ∧ Matched m args a b (maps m args a b) (mask m args a b) ∧
     ∀ i, Blocks.check a b i (maps m args a b i) := by
-  simp only [accept,Bool.and_eq_true,decide_eq_true_eq,List.all_map,List.all_eq_true,
+  have ok := (Bool.and_eq_true_iff.mp ok).1
+  simp only [flowOK,Bool.and_eq_true,decide_eq_true_eq,List.all_map,List.all_eq_true,
     Function.comp_apply,Option.isSome_map] at ok
   have size := ok.1.2.2.1
   have each (i : Nat) : ∃ c, choose m args a b i = some c := by

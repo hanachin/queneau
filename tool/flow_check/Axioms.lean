@@ -310,6 +310,14 @@ import Flow
 #print axioms Site.Caches.unique_count
 #print axioms Site.Exec.Jumps.extend_exact
 #print axioms Site.Exec.Jumps.changed_counts
+#print axioms Site.Exec.Jumps.captures
+#print axioms Site.Exec.Elision.captures
+#print axioms Site.Exec.Reassignment.reconstructed
+#print axioms Site.Exec.Reassignment.justified
+#print axioms Site.Exec.Reassignment.visible
+#print axioms Site.Exec.Reassignment.required
+#print axioms Site.Exec.Reassignment.observed
+#print axioms Site.Exec.Reassignment.adaptive
 #print axioms Site.Caches.private_slots
 #print axioms Site.Caches.anchor_derived
 #print axioms Site.Caches.lossless

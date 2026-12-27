@@ -300,6 +300,7 @@ queneau --assume=string-concatenation,utf8:path --diff
 | [`unobserved-branch-polls`](doc/branch-polls.ja.md#真偽の両方があり得る場合) | [検査が指定した分岐](doc/branch-polls.ja.md#複数の条件を短絡評価する場合)の割り込み確認は前後とも作用せず、対応づけた確認では値のコピーを観測しない。例の `x` はローカル変数 | `x ? x : fallback` → `x \|\| fallback` |
 | [`boolean:ready?,unobserved-branch-polls`](doc/branch-polls.ja.md#条件式から真偽値を取り出す場合) | `ready?` が正常に返す値は `true` か `false`。消える分岐の割り込み確認は状態を変えず、回数を観測しない | `ready? ? true : false` → `ready?` |
 | [`truthy:to_s,unobserved-branch-polls`](doc/branch-polls.ja.md) | `to_s` が正常に返す値は真で、消える分岐の割り込み確認は状態を変えず、回数を観測しない | `x.to_s or fallback` → `x.to_s` |
+| [`closed-captures,unobserved-forward-jumps`](doc/forward-jumps.ja.md#ローカル変数に代入する場合) | Proc の共有時に再代入情報を参照できるのはファイル内で捕捉された変数だけ。片側の前方ジャンプで割り込みが届かず、回数を観測しない | `if c then x = 1 else x = 2 end` → `x = if c then 1 else 2 end` |
 | [`unobserved-forward-jumps`](doc/forward-jumps.ja.md) | 片側にだけある前方ジャンプの割り込み確認は状態を変えず、確認回数を観測しない | `if c then $x = 1 else $x = 2 end` → `$x = if c then 1 else 2 end` |
 | [`unobserved-repeat:fetch,non-false:fetch`](doc/repeated-reads.ja.md#最初の読み取りで状態が変わる場合) | 初回に状態が変わっても、真と扱われる値が返れば 2 回目も同じ値を返し、追加の作用や内部の割り込み確認を観測しない | `fetch && fetch.succ` → `fetch&.succ` |
 | [`non-nil:local:x,nil-comparison,boolean-negation`](doc/repeated-reads.ja.md#条件にメソッド呼び出しがある場合) | ローカル変数 `x` は `false` でもよいが `nil` にはならず、二つの判定は通常どおりに動作する | `x.to_s if !x.nil?` → `x&.to_s` |

@@ -135,6 +135,7 @@ class LeanTest < RepoTest
        sync-yield sync-yield: sync-yield:foo:bar yield-truthy:each:x yield-non-false:visit:x
        sync-yield:each,yield-non-false:visit:x sync-yield:each,yield-truthy:each:@name
        sync-yield:each,yield-truthy:each:x! sync-yield:each,yield-non-false:each:
+       closed-captures closed-captures:foo closed-captures,pure:source
        unobserved-repeat unobserved-repeat: unobserved-repeat:@foo unobserved-repeat:$FOO
        unobserved-repeat:local:x unobserved-repeat:foo:bar
        pure pure: pure:local:x pure:foo:bar pure:@ pure:$ pure:@@1 pure:const:foo pure:const:Foo::

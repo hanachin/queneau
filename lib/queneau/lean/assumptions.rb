@@ -8,6 +8,8 @@ module Queneau
     # Only these ASCII declarations can enter an IBF header or Git trailer.
     # A typed operand refines a law, and never enables one implicitly.
     module Assumptions
+      CAPTURES = 'closed-captures'
+      POLLS = %w[unobserved-forward-jumps unobserved-branch-polls].freeze
       SYNC_YIELD = 8192
       BRANCH_POLLS = 134_217_728
       MODES = { 'string-conversion' => 16, 'returns' => 32, 'exception-construction' => 64,
@@ -57,6 +59,7 @@ module Queneau
         raise Error, 'empty entry in --assume' if values.empty? || values.include?('')
 
         values.each do |value|
+          next if value == CAPTURES
           next if MODES.key?(value) && !%w[returns sync-yield method-alias repeated-read identity
                                            global-alias integer-order].include?(value)
           next if named?(value)
@@ -66,6 +69,10 @@ module Queneau
       end
 
       def validate(values)
+        if values.include?(CAPTURES) && !values.intersect?(POLLS)
+          raise Error, "--assume=#{CAPTURES} requires #{POLLS.join(' or ')}"
+        end
+
         results = result_types(values)
         values.each do |value|
           validate_identity(value, results) if IDENTITY.match?(value)
@@ -78,7 +85,7 @@ module Queneau
       def modes(values)
         validate(values)
         values.filter_map do |value|
-          next if PARAMETER.match?(value)
+          next if value == CAPTURES || PARAMETER.match?(value)
           next MODES.fetch('repeated-read') if READ.match?(value)
           next MODES.fetch('identity') if RESULT.match?(value)
 
