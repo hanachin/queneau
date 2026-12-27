@@ -91,7 +91,7 @@ q_flow_op(VALUE op)
       case BIN(opt_ge): case BIN(opt_empty_p): case BIN(opt_or): case BIN(opt_nil_p): case BIN(opt_not):
       case BIN(opt_size): case BIN(opt_ltlt): case BIN(opt_regexpmatch2): case BIN(opt_reverse):
       case BIN(opt_newarray_send): case BIN(opt_succ): case BIN(adjuststack): case BIN(duphash):
-      case BIN(duparray):
+      case BIN(duparray): case BIN(newhash):
         return true;
       default:
         return false;

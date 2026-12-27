@@ -25,3 +25,8 @@ def destructure(x)
   else return 3
   end
 end
+
+# Dynamic keys use newhash. A literal hash alone can become duphash.
+def dynamic_pair(key, value)
+  {key => value}
+end
