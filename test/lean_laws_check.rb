@@ -131,6 +131,36 @@ class LeanLawsTest < RepoTest
           ['begin; ready? ? true : false; ensure; cleanup; end', 'begin; ready?; ensure; other; end']], laws)
   end
 
+  def test_private_cache_counts_follow_the_checked_reads_and_writes
+    read = %w[unobserved-branch-polls pure:@job]
+    pairs = [['@job ? @job : other', '@job || other'],
+             ['@dest = @job ? @job : other; @dest', '@dest = @job || other; @dest'],
+             ['[@job ? @job : other, defined?(@dest)]', '[@job || other, defined?(@dest)]'],
+             ['begin; @job ? @job : other; ensure; @seen = @job; end',
+              'begin; @job || other; ensure; @seen = @job; end']]
+    check_pairs('combined', pairs, read)
+    held(pairs, %w[unobserved-branch-polls pure:@other])
+    held([['@job ? @job : other', '@other || other'],
+          ['@job ? @other : other', '@job || other'],
+          ['@dest = @job ? @job : other; @dest', '@other = @job || other; @dest'],
+          ['[@job ? @job : other, defined?(@dest)]', '[@job || other, defined?(@job)]'],
+          ['begin; @job ? @job : other; ensure; @seen = @job; end',
+           'begin; @job || other; ensure; @seen = @other; end']], read)
+  end
+
+  def test_joined_stores_preserve_each_assignment_and_its_receiver
+    law = ['unobserved-forward-jumps']
+    before = 'if n; @dest = a; else; @dest = b; end'
+    after = '@dest = if n; a; else; b; end'
+    check_pairs('unobserved_forward_jumps', [[before, after]], law)
+    held([[before, after]], %w[unobserved-branch-polls pure:@dest])
+    held([[before, '@elsewhere = if n; a; else; b; end'],
+          ['if n; @dest = a; else; @elsewhere = b; end', after],
+          [before, '@dest = if n; b; else; a; end'],
+          ['if n; @dest = a; else; @dest = b; end; @seen = @dest',
+           '@dest = if n; a; else; b; end; @seen = @other']], law)
+  end
+
   def test_replaying_one_arm_needs_no_result_restriction
     poll = 'unobserved-branch-polls'
     local = [['x ? x : fallback', 'x || fallback'],

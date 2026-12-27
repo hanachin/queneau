@@ -60,6 +60,7 @@ MRI 4.1.0preview2 で **2,160 回**（5 種類の式、修正前後、引数の�
 | --- | --- |
 | メソッド引数など、そのフレームのローカル変数 `x` | `unobserved-branch-polls` |
 | `b ? b : c` の `b` が暗黙の受け手へのメソッド呼び出し | `unobserved-branch-polls,unobserved-repeat:b` |
+| `@item ? @item : fallback` | `unobserved-branch-polls,pure:@item` |
 | `b[:x] ? b[:x] : b[:y]` の `b` もメソッド呼び出し | `unobserved-branch-polls,pure:b,pure:[]/1` |
 
 `unobserved-repeat:b` は、最初の呼び出しが真の値を返したとき、その後の状態で直ちに呼び直すと同じ値を返し、追加の作用が観測されないという前提です。最初の呼び出しで状態が変わっても構いません。`pure:b` では正常終了する最初の呼び出しにも無作用を仮定します。どちらも再評価で何が起こるかについての条件です。`truthy:b` は再評価の条件を満たしません。[2 回目だけ別の値を返す例](safe-autocorrection.ja.md#同じメソッドを再度呼び出す場合)もあります。
@@ -84,7 +85,7 @@ value = item || fallback
 
 [値の再利用](../tool/flow_check/BodyRepeat.lean)と[分岐の証明](../tool/flow_check/BranchChoice.lean)を、同じ本体の別の条件式や数値比較と合成できます。最初の評価で例外が出たら、両方とも同じハンドラへ移ります。正常に返ったときは、実際の値に応じて進む先とそこに渡すスタックを検査します。`retry` 後にも改めて同じ条件が必要です。
 
-[計測用の MRI](../tool/flow_check/mri/branch_choices.rb)で、5 形式、12 入力、引数の省略と明示、変更前後、注入なしと 1〜5 回目の割り込み、特殊化の有無の計 **2,880 回**について、分岐の種類、スタック、処理の順序、実行結果を予想と照合しました。代入する形で `0` を返した場合、対応する 2 地点に割り込みを入れると、ともに `before, miss, ensure, caller` の順で `:interrupt` を返しました。`false` を返した場合、2 回目の割り込みを入れると、修正後だけ `fallback` と `after` を実行しました。再評価時に限って別の値を返す場合や、例外を起こす場合も含みます。全 5 ファイルを `--commit=all` と `--verify=all` で確認しました。
+[計測用の MRI](../tool/flow_check/mri/branch_choices.rb)で、6 形式、12 入力、引数の省略と明示、変更前後、注入なしと 1〜5 回目の割り込み、特殊化の有無の計 **3,456 回**について、分岐の種類、スタック、処理の順序、実行結果を予想と照合しました。代入する形で `0` を返した場合、対応する 2 地点に割り込みを入れると、ともに `before, miss, ensure, caller` の順で `:interrupt` を返しました。`false` を返した場合、2 回目の割り込みを入れると、修正後だけ `fallback` と `after` を実行しました。再評価時に限って別の値を返す場合や、例外を起こす場合も含みます。`@item` を読み、`@chosen` に書き、`ensure` でさらに `@saved` を更新する形も含め、全 6 ファイルを `--commit=all` と `--verify=all` で確認しました。
 
 ## 条件式から真偽値を取り出す場合
 

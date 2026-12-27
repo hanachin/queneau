@@ -5,9 +5,10 @@
 class ForwardJumps
   PATH = '<queneau-vm-test>'
   LAW = 'unobserved-forward-jumps'
-  INPUTS = %i[left middle right nil failure finish_error].freeze
+  INPUTS = %i[left middle right nil failure finish_error frozen].freeze
   FORMS = {
     local: ['x = ', %w[1 2]],
+    field: ['@choice = ', %w[fetch(1) fetch(2)]],
     global: ['$choice = ', %w[fetch(1) fetch(2)]],
     triple: ['x = ', %w[fetch(1) fetch(2) fetch(3)]],
     call: ['', %w[fetch(1) fetch(2)]],
@@ -67,7 +68,8 @@ class ForwardJumps
   # Observe the store at a precise interrupt checkpoint.
   # rubocop:disable Style/GlobalVars
   def sample
-    $choice = 0
+    $choice = @choice = 0
+    freeze if @input == :frozen
     flag = %i[left failure].include?(@input) unless @input == :nil
     value = begin
       probe(flag)
@@ -75,10 +77,12 @@ class ForwardJumps
       :interrupt
     rescue ArgumentError
       :error
+    rescue FrozenError
+      :frozen
     ensure
       @events << :ensure
     end
-    "#{value} #{$choice} #{@events.join(',')}"
+    "#{value} #{$choice} #{@choice} #{@events.join(',')}"
   end
 
   # rubocop:enable Style/GlobalVars
@@ -120,6 +124,7 @@ class ForwardJumps
     end
     target, values = FORMS.fetch(kind)
     poll.call(target.empty? ? 'j' : "j#{value}") if side == 1 && value < values.size
+    return :frozen if input == :frozen && kind == :field
     return value unless target.empty?
 
     events << :finish
@@ -136,7 +141,8 @@ class ForwardJumps
     value = catch(:stop) { outcome(kind, side, input, events, poll) }
     events << :cleanup if kind == :rescued
     choice = kind == :global && value.is_a?(Integer) ? value : 0
-    [polls, [value.to_s, choice.to_s, (events << :ensure).join(',')]]
+    field = kind == :field && value.is_a?(Integer) ? value : 0
+    [polls, [value.to_s, choice.to_s, field.to_s, (events << :ensure).join(',')]]
   end
 
   def self.check(rows, inject)

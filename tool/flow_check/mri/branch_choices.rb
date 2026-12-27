@@ -5,13 +5,14 @@
 class BranchChoices
   PATH = '<queneau-vm-test>'
   FORMS = {
+    field: "@item = source\n@chosen = @item ? @item : fallback\nvalue = @chosen",
     direct: "item = source\nvalue = item ? item : fallback",
     cache: 'value = source ? source : fallback',
     argument: "item = source\nvalue = echo(item) ? echo(item) : fallback",
     twice: "first = source ? source : fallback\nsave(first)\nvalue = source ? source : fallback",
     tail: 'source ? source : fallback'
   }.freeze
-  LAWS = %w[unobserved-branch-polls unobserved-repeat:source pure:echo/1].freeze
+  LAWS = %w[unobserved-branch-polls unobserved-repeat:source pure:echo/1 pure:@item].freeze
   INPUTS = %i[zero nil negative error interrupt restart fallback_error second_nil second_error
               changed hit_error hit_interrupt].freeze
   class Again < StandardError; end
@@ -38,6 +39,7 @@ class BranchChoices
 
   def self.wrap(kind, body)
     finish = EXIT unless kind == :tail
+    finish = EXIT.sub('record(:ensure)', "@saved = @chosen\n    record(:ensure)") if kind == :field
     <<~RUBY
       class #{name}
         def probe(option = 0)

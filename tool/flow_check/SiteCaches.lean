@@ -6,6 +6,11 @@ import SiteProgram
     when that reconstructs every original operand in the same body.
     No cache is shared by the semantic model. The token denotes a site,
     never a single replacement slot for the whole method. -/
+namespace Site.Catalog
+def branchName := "unobserved-branch-polls"
+def forwardName := "unobserved-forward-jumps"
+end Site.Catalog
+
 namespace Site.Caches
 open Flow
 
@@ -61,7 +66,47 @@ def restore (b : Body) := renumber false b
 
 def restoreImage (a : Image) : Image := {a with bodies := a.bodies.map restore}
 
+-- The count may change when two instructions in different arms are
+-- represented by a single site at a join. Check it from the actual
+-- instruction list on EACH side. A raw, shared or sparse table cannot
+-- satisfy this check. Keep all other metadata, including local states.
+def slots (b : Body) := b.code.toList.filterMap fun op => slot op.label
+
+def withCount (b : Body) (n : Nat) : Body :=
+  {b with frame := {b.frame with metadata := b.frame.metadata.setIfInBounds 16 n}}
+
+def recount (b : Body) := withCount b (slots b).length
+
+def derived (b : Body) : Bool :=
+  let ids := slots b
+  ids.head?.any (fun key => token ≤ key && key-token < ids.length &&
+    ids.all (· == key)) &&
+  decide (b.frame.metadata[16]? = some ids.length) &&
+  decide (recount (withCount b 0) = b)
+
+theorem recover_count {b : Body} (ok : derived b) :
+    recount (withCount b 0) = b := by
+  exact of_decide_eq_true (Bool.and_eq_true_iff.mp ok).2
+
+theorem allocation {b : Body} (ok : derived b) :
+    b.frame.metadata[16]? = some (slots b).length ∧
+    ∃ base, base < (slots b).length ∧
+      (∀ key ∈ slots b, key = token + base) ∧
+      ∀ i j, i < (slots b).length → j < (slots b).length →
+        (rotate (slots b).length base i = rotate (slots b).length base j ↔ i = j) := by
+  simp only [derived,Bool.and_eq_true,Option.any_eq_true,decide_eq_true_eq,
+    List.all_eq_true,beq_iff_eq] at ok
+  obtain ⟨⟨⟨key,_,⟨lo,hi⟩,every⟩,size⟩,_⟩ := ok
+  refine ⟨size,key-token,hi,?_,fun _ _ l r => (private_slots hi l r).2⟩
+  intro k mem
+  rw [every k mem,Nat.add_sub_of_le lo]
+
+theorem unique_count {a b : Body} (left : derived a) (right : derived b)
+    (same : withCount a 0 = withCount b 0) : a = b := by
+  exact (recover_count left).symm.trans ((congrArg recount same).trans (recover_count right))
+
 def enabled (args : List String) : Bool :=
+  args.contains Catalog.branchName || args.contains Catalog.forwardName ||
   args.any fun n => n.startsWith "pure:@" && !n.startsWith "pure:@@"
 
 def project (args : List String) (a : Image) : Option Image := do

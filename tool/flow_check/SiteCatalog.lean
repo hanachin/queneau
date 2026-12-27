@@ -6,8 +6,6 @@ import SiteOffsets
     including shape, encoding, flags and sharing, after relocation. -/
 namespace Site.Catalog
 
-def branchName := "unobserved-branch-polls"
-def forwardName := "unobserved-forward-jumps"
 def interpolation (args : List String) := args.contains "literal-interpolation"
 def enabled (args : List String) := interpolation args || args.contains forwardName || args.contains branchName
 

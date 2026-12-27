@@ -300,6 +300,10 @@ import Flow
 #print axioms Site.Exec.Stack.Indexing.typed
 #print axioms Site.Exec.Stack.Indexing.scheme
 #print axioms Site.Exec.Stack.Context.Dependencies.offsets
+#print axioms Site.Caches.recover_count
+#print axioms Site.Caches.allocation
+#print axioms Site.Caches.unique_count
+#print axioms Site.Exec.Jumps.changed_counts
 #print axioms Site.Caches.private_slots
 #print axioms Site.Caches.lossless
 #print axioms Site.Caches.unique

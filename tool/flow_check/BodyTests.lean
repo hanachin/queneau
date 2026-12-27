@@ -836,6 +836,29 @@ private def rotated : Body := {cacheUsers with
 #guard let bad := {rotated with code := rotated.code.setIfInBounds 0 ⟨cacheA,0,none⟩}
        decide (Caches.pack bad = bad)
 
+-- A change in cache count must be justified independently by
+-- every instruction on both sides. The layout comparison is just
+-- the frame precheck. It cannot justify a change to an operation.
+private def fewerSites := Caches.pack oldField
+#guard Caches.derived fewerSites
+#guard Caches.derived packed
+#guard Caches.derived (Caches.pack rotated)
+#guard Caches.enabled [Elision.name]
+#guard Caches.enabled [Jumps.name]
+#guard Jumps.layout packed fewerSites
+#guard !Jumps.layout cacheUsers oldField
+#guard !Jumps.layout cacheUsers fewerSites
+#guard !Jumps.layout packed oldField
+#guard !Jumps.layout (Caches.withCount packed 5) fewerSites
+#guard !Jumps.layout packed (Caches.withCount fewerSites 3)
+#guard !Jumps.layout packed {fewerSites with frame := {fewerSites.frame with states := ⟨#[1]⟩}}
+#guard !Jumps.layout packed {fewerSites with frame := {fewerSites.frame with
+         metadata := fewerSites.frame.metadata.setIfInBounds 17 1}}
+#guard !Caches.derived {packed with code := packed.code.setIfInBounds 0 ⟨cacheA,0,none⟩}
+#guard !Caches.derived {packed with code := packed.code.pop}
+#guard !Caches.derived {packed with
+  code := packed.code.setIfInBounds 0 ⟨⟨"getinstancevariable",1,[.word 0,.word (Caches.token+1)]⟩,0,none⟩}
+
 -- The raw references in the two ranges are identical. All operands
 -- of the relocated version must still select the signed endpoints.
 private def rangeLits : Site.Pool := #[Offsets.immediate (-3),Offsets.immediate 2,

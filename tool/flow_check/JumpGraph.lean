@@ -99,10 +99,19 @@ def validRow (d : Policy) (a b : Body) (g : Chart) (t : Point) : Bool :=
 def layout (a b : Body) (room := 0) : Bool :=
   let x := a.frame.metadata[19]?.getD 0
   let y := b.frame.metadata[19]?.getD 0
-  let info := a.frame.metadata.setIfInBounds 19 y
+  let equal := a.frame.metadata[16]? == b.frame.metadata[16]?
+  let front := if equal then a.frame else (Caches.withCount a 0).frame
+  let back := if equal then b.frame else (Caches.withCount b 0).frame
+  let info := front.metadata.setIfInBounds 19 y
   (x == y || (x > 0 && y > 0 && x ≤ y+room && y ≤ x+room)) &&
+    (equal || (Caches.derived a && Caches.derived b)) &&
     decide (a.outer = b.outer ∧
-      {a.frame with optional := b.frame.optional,handlers := b.frame.handlers,metadata := info} = b.frame)
+      {front with optional := b.frame.optional,handlers := b.frame.handlers,metadata := info} = back)
+
+theorem changed_counts {a b : Body} {room : Nat} (ok : layout a b room)
+    (diff : a.frame.metadata[16]? ≠ b.frame.metadata[16]?) : Caches.derived a ∧ Caches.derived b := by
+  simp only [layout,Bool.and_eq_true,Bool.or_eq_true,beq_iff_eq] at ok
+  exact ok.1.2.resolve_left diff
 
 def checkWith (d : Policy) (a b : Body) (g : Chart) : Bool :=
   layout a b (g.plan.foldl (fun n t => max n (slack t.part)) 0) &&
