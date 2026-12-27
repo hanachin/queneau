@@ -22,6 +22,7 @@ require_relative '../tool/flow_check/mri/branch_choices'
 require_relative '../tool/flow_check/mri/boolean_results'
 require_relative '../tool/flow_check/mri/boolean_paths'
 require_relative '../tool/flow_check/mri/nil_choices'
+require_relative '../tool/flow_check/mri/shared_tail'
 require_relative '../tool/flow_check/mri/optional_inputs'
 require_relative '../tool/flow_check/mri/value_paths'
 require_relative '../tool/flow_check/mri/dispatch_values'
@@ -980,6 +981,36 @@ class LeanBodyTest < RepoTest
     end
   end
 
+  def test_shared_tail_and_moved_assignment_verify_per_cop_and_as_one_change
+    laws = SharedTail::LAWS
+    files = SharedTail::FORMS.keys.to_h { |kind| ["#{kind}.rb", SharedTail.definition(kind, 0)] }
+    config = "#{CONFIG}\nStyle/IdenticalConditionalBranches:\n  Enabled: true\n"
+    project(files, config: config) do
+      flags = ['-j2', "--lean=#{SiteInventory::CHECKER}"]
+      fix = [*flags, '--only=Style/ConditionalAssignment,Style/IdenticalConditionalBranches']
+      assert_empty cli(*fix, '--diff')
+      args = "--assume=#{laws.join(',')}"
+      base = git('rev-parse', 'HEAD').strip
+      cli(*fix, args, '--commit=cop')
+      assert_equal 2, cli(*flags, args, '--verify=cop', base).size
+      assert_equal 'verified', cli(*flags, args, '--verify=all', base).first.fetch(:event)
+      first = cli(*flags, "--assume=#{laws.last}", '--verify=all', "#{base}..HEAD^")
+      assert_equal 'verified', first.first.fetch(:event)
+      git('switch', '-qc', 'together', base)
+      cli(*fix, args, '--commit=all')
+      SharedTail::FORMS.each_key do |kind|
+        assert_equal SharedTail.definition(kind, 1), File.read("#{kind}.rb")
+      end
+      assert_empty git('diff', 'main', 'together')
+      verify = [*flags, '--verify=all', 'HEAD^..HEAD']
+      assert_equal 'verified', cli(*verify, args).first.fetch(:event)
+      laws.each { |law| assert_includes cli(*verify, "--assume=#{law}", exit_code: 2), 'verification failed' }
+      entries = SiteInventory.new(Dir.pwd, laws.join(',')).run(require_entries: true).fetch(:files)
+      assert_equal files.keys.sort, entries.keys.sort
+      entries.each { |name, file| check_shared_tail(name, file) }
+    end
+  end
+
   def test_nil_guards_use_the_boolean_result_only_on_the_invoked_path
     laws = NilChoices::LAWS
     files = NilChoices::FORMS.keys.to_h { |kind| ["#{kind}.rb", NilChoices.definition(kind, 0)] }
@@ -1694,6 +1725,21 @@ class LeanBodyTest < RepoTest
       assert(rows.all? { |row| row.fetch(:before).any? })
     end
     assert_equal %w[after before], body.fetch(:on_each_visit).filter_map { |p| p[:side] if p[:omitted] }.uniq.sort
+  end
+
+  def check_shared_tail(name, file)
+    assert_equal 'Site.Exec.Elision.file', file.dig(:file_entry, :theorem)
+    probe = file.fetch(:bodies).find { |b| b.fetch(:label) == 'probe' }
+    assert_equal 2, probe.fetch(:entries).size
+    assert_equal name != 'tail.rb', probe.fetch(:handlers)
+    assert_empty(probe.dig(:entry, :claims).flat_map { |c| c.fetch(:requires) })
+    missed = probe.fetch(:on_each_visit).select { |p| p[:omitted] == 'poll' }
+    branch, jumps = missed.partition { |p| p.fetch(:opcode) != 'jump' }
+    assert_equal([%w[before branchunless], %w[after branchif]], branch.map { |p| p.values_at(:side, :opcode) })
+    assert_equal ['unobserved-branch-polls'], branch.flat_map { |p| p.fetch(:requires) }.uniq
+    expected = { 'tail.rb' => [], 'protected.rb' => %w[before], 'store.rb' => %w[before before after] }
+    assert_equal(expected.fetch(name), jumps.map { |p| p.fetch(:side) })
+    jumps.each { |p| assert_equal ['unobserved-forward-jumps'], p.fetch(:requires) }
   end
 
   def check_nil_guards(name, file)

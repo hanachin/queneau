@@ -44,17 +44,50 @@ def marks (a : Body) (left : Bool) (w : Plan) :=
   (w.flatMap fun t => (marker a left t).toList ++ pathMarks left t ++ (if left then
     (aligned left t).toList else [])).eraseDups
 
+-- A jump between two retained effects is outside a decision
+-- interval. It may be present on either side. A paired jump in a
+-- choice already has a partner and must keep its interrupt semantics.
+def shifts (a b : Body) (x y : Nat) :=
+  ((fetch a x).bind (forward a x)).isSome &&
+    (fetch b y).any fun op => op.label.opcode != "jump"
+
+def extraPC (a b : Body) (left : Bool) (t : Point) : Option Nat := do
+  let .same := t.part | none
+  if left then
+    guard (shifts a b t.x t.y)
+    return t.x
+  guard (shifts b a t.y t.x)
+  return t.y
+
+def cutMarks (a b : Body) (left : Bool) (w : Plan) :=
+  (marks (if left then a else b) left w ++ w.filterMap (extraPC a b left)).eraseDups
+
 def single (a : Body) (left : Bool) (t : Point) : Option Nat := do
   guard (left || (aligned left t).isNone)
   marker a left t
 
 def due (a : Body) (left : Bool) (w : Plan) (mask : List Nat) :=
   let owed := w.filterMap (single a left) ++ w.flatMap (pathPolls left)
-  if left then owed.eraseDups
-  else mask.filter (fun pc => !isTest a pc) ++ owed.eraseDups
+  let unmatched := mask.filter fun pc =>
+    !isTest a pc && !(left && w.any fun t => aligned true t == some pc)
+  if left then (owed ++ unmatched).eraseDups
+  else unmatched ++ (owed.filter fun pc => !unmatched.contains pc).eraseDups
 
 def leftMark (a : Body) (pc : Nat) :=
   isTest a pc || ((fetch a pc).bind (forward a pc)).isSome
+
+def rightMark (args : List String) (b : Body) (pc : Nat) :=
+  leftMark b pc && (Jumps.enabled args || isTest b pc)
+
+def forwardRow (a : Body) (mask owed : List Nat) (x : Nat) (next : Nat → Bool) :=
+  mask.contains x && owed.contains x && ((fetch a x).bind (forward a x)).any next
+
+def redirect (d : Policy) (a b : Body) (ma mb da db : List Nat) (r : Links) (t : Point) :=
+  match t.part with
+  | .same => Jumps.enabled d.args &&
+    ((shifts a b t.x t.y && forwardRow a ma da t.x (fun k => r k t.y)) ||
+     (shifts b a t.y t.x && forwardRow b mb db t.y (r t.x)))
+  | _ => false
 
 -- A certified local interval may contain a conditional instruction
 -- of its own. Exclude labels that actually occur at projected PCs,
@@ -79,7 +112,7 @@ def row (d : Policy) (a b : Body) (ma mb da db : List Nat) (r : Links) (t : Poin
     | .decision c i j => localOnly visible t.part &&
         Decision.check d.args d.pool a b ma mb da db r t.x t.y i j c
     | _ => false
-  else ordinary d a b ma mb r t
+  else ordinary d a b ma mb r t || redirect d a b ma mb da db r t
 
 def separate (w : Plan) (t : Point) : Bool :=
   if fork t.part then
@@ -87,14 +120,37 @@ def separate (w : Plan) (t : Point) : Bool :=
       w.all fun q => (q.x ≤ t.x || u ≤ q.x) && (q.y ≤ t.y || v ≤ q.y)
   else true
 
+def pointOnly (t : Point) := match t.part with
+  | .same | .endPC => true
+  | _ => false
+
+-- A forward jump may be removed, added, or moved across an effect.
+-- The dedicated forward-jumps mode has no authority to change a test
+-- or to use another law. The combined mode can compose both families.
+def route (d : Policy) (a b : Body) (w : Plan) (ma mb : List Nat) :=
+  if w.any (fork ·.part) then d.mode == 4096 && enabled d.args
+  else
+    (d.mode == 4096 || (d.mode == Jumps.mode && w.all pointOnly)) &&
+    Jumps.enabled d.args && !ma.isEmpty && !ma.any (isTest a) && !mb.any (isTest b)
+
+theorem forwardOnly {d : Policy} {a b : Body} {w : Plan} {ma mb : List Nat}
+    (ok : route d a b w ma mb) (direct : d.mode = Jumps.mode) :
+    Jumps.enabled d.args ∧ (∀ t ∈ w, pointOnly t) ∧
+      (∀ pc ∈ ma, isTest a pc = false) ∧ ∀ pc ∈ mb, isTest b pc = false := by
+  unfold route at ok
+  split at ok
+  · simp [direct,Jumps.mode] at ok
+  · simp [direct,Jumps.mode] at ok
+    exact ⟨ok.1.1.1.2,ok.1.1.1.1,ok.1.2,ok.2⟩
+
 def check (d : Policy) (a b : Body) (w : Plan) (ma mb : List Nat) :=
-  d.mode == 4096 && enabled d.args && w.any (fork ·.part) &&
+  route d a b w ma mb &&
   layout a b (w.foldl (fun n t => max n (slack t.part)) 0) &&
   frameCheck a b w && protectedPCs a b w && w.all (separate w) &&
   a.code.all (fun op => w.any (covers false op.pc)) &&
   b.code.all (fun op => w.any (covers true op.pc)) &&
-  decide (ma = marks a true w ∧ mb = marks b false w) &&
-  ma.all (leftMark a) && mb.all (isTest b) &&
+  decide (ma = cutMarks a b true w ∧ mb = cutMarks a b false w) &&
+  ma.all (leftMark a) && mb.all (rightMark d.args b) &&
   w.all (row d a b ma mb (due a true w ma) (due b false w mb) (link w))
 
 private def premise (args : List String) (p : Pool) (op : Label) : Option (String × Bool) := do
@@ -181,9 +237,15 @@ private def constantArm (d : Policy) (a b : Body) : Suggest := fun x ix y iy => 
   return (⟨x.pc,y.pc,part⟩,[(whereTo,← after.dest),(← i.dest,j.pc+4)])
 
 def discover (d : Policy) (a b : Body) : Option Plan := do
-  guard (a.code.any (fun x => tests x.label) || b.code.any (·.label.opcode == "branchif"))
+  guard (a.code.any (fun x => tests x.label || x.label.opcode == "jump") ||
+    b.code.any (·.label.opcode == "branchif"))
   let offer := pick d a b (index a)
   let chart ← Jumps.traverse d a b fun x ix y iy => do
+    if Jumps.enabled d.args && x.label.opcode == "jump" && y.label.opcode != "jump" then
+      return (⟨x.pc,y.pc,.same⟩,[(← forward a x.pc x,y.pc)])
+    if Jumps.enabled d.args && y.label.opcode == "jump" && x.label.opcode != "jump" then
+      return (⟨x.pc,y.pc,.same⟩,[(x.pc,← forward b y.pc y)])
+    guard (d.mode == 4096 && enabled d.args)
     if let some arm := constantArm d a b x ix y iy then return arm
     if let some choice := offer x ix y iy then return choice
     if let some (t,u,v) := replace d a b x y then return (t,[(u,v)])

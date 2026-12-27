@@ -31,12 +31,19 @@ def choose (m : Nat) (args : List String) (a b : Image) (i : Nat) :
   let x := atIndex a i
   let y := atIndex b i
   let w ← discover d x y
-  let left := marks x true w
-  let right := marks y false w
+  let left := cutMarks x y true w
+  let right := cutMarks x y false w
   if ok : check d x y w left right ∧ Blocks.check a b i w then
     let h : Checked d x y w left right := ⟨ok.1⟩
-    return ⟨⟨w,left,right,w.foldl (fun n t => n ||| families t.part) mode⟩,ok.2,.inr h,
-      .inr (.inr h.facts.2.2.1)⟩
+    let base := if w.any (fork ·.part) then mode else Jumps.mode
+    return ⟨⟨w,left,right,w.foldl (fun n t => n ||| families t.part) base⟩,ok.2,.inr h,
+      .inr (by
+        by_cases on : Jumps.enabled args
+        · exact .inl on
+        · right
+          intro pc mem
+          exact (Bool.or_eq_true_iff.mp (Bool.and_eq_true_iff.mp
+            (h.facts.2.2.1 pc mem)).2).resolve_left on)⟩
   else none
 
 def data (m : Nat) (args : List String) (a b : Image) (i : Nat) :=
@@ -52,21 +59,28 @@ def leftDue (m : Nat) (args : List String) (a b : Image) : Masks :=
 def rightDue (m : Nat) (args : List String) (a b : Image) : Masks :=
   obligations b false (maps m args a b) (rightMask m args a b)
 
+def requested (m : Nat) (args : List String) :=
+  (m == 4096 && enabled args) || ((m == 4096 || m == Jumps.mode) && Jumps.enabled args)
+
+def family (m : Nat) (args : List String) (a b : Image) (rows : List (Option Nat)) :=
+  let uses := fun bit => rows.any fun r => r.any fun n => n &&& bit != 0
+  -- A branch table can stand alone in combined mode. Pure jumps can
+  -- stand alone only in their dedicated mode. Other families still
+  -- pass the same refinement and multi-family checks.
+  let branch := m == 4096 && enabled args && uses mode
+  (branch || (Jumps.enabled args && uses Jumps.mode)) &&
+    familiesOK (if branch then mode else m) a b rows
+
 def accept (m : Nat) (args : List String) (a b : Image) : Bool :=
-  m == 4096 && enabled args &&
+  requested m args &&
     decide (a.pool = b.pool ∧ a.bodies.size = b.bodies.size ∧ a.bodies ≠ b.bodies) &&
     (let rows := (List.range a.bodies.size).map fun i => (choose m args a b i).map (·.used)
-     rows.all Option.isSome && rows.any (fun bits => bits.any (fun n => n &&& mode != 0)) &&
-     -- The wire format sends projected comparisons through 4096.
-     -- A table over all four inputs can use this family alone. The
-     -- explicit opt-in and a row using it are both checked above.
-     -- Keep the refinement veto for any other family in the file.
-     familiesOK mode a b rows && Compatibility.approved args a (maps m args a b))
+     rows.all Option.isSome && family m args a b rows && Compatibility.approved args a (maps m args a b))
 
 variable {m : Nat} {args : List String} {a b : Image}
 
 theorem accepted (ok : accept m args a b) :
-    enabled args ∧ Matched m args a b (maps m args a b) (leftMask m args a b) (rightMask m args a b) ∧
+    requested m args ∧ Matched m args a b (maps m args a b) (leftMask m args a b) (rightMask m args a b) ∧
     (∀ i, Blocks.check a b i (maps m args a b i)) ∧
     (Jumps.enabled args = false → ∀ i pc, pc ∈ rightMask m args a b i → isTest (atIndex b i) pc) ∧
     Compatibility.approved args a (maps m args a b) := by
@@ -75,12 +89,12 @@ theorem accepted (ok : accept m args a b) :
   have size := ok.1.2.2.1
   have each (i : Nat) : ∃ c, choose m args a b i = some c := by
     by_cases lt : i < a.bodies.size
-    · exact Option.isSome_iff_exists.mp (ok.2.1.1.1 i (List.mem_range.mpr lt))
+    · exact Option.isSome_iff_exists.mp (ok.2.1.1 i (List.mem_range.mpr lt))
     have eq : atIndex a i = atIndex b i := by
       have hi : b.bodies.size ≤ i := by omega
       simp [atIndex,Array.getElem?_eq_none (Nat.le_of_not_lt lt),Array.getElem?_eq_none hi]
     simp [choose,eq]
-  refine ⟨ok.1.1.2,⟨ok.1.2.1,size,?_⟩,?_,?_,ok.2.2⟩
+  refine ⟨ok.1.1,⟨ok.1.2.1,size,?_⟩,?_,?_,ok.2.2⟩
   · intro i
     obtain ⟨c,h⟩ := each i
     simp only [maps,leftMask,rightMask,data,h,Option.map_some,Option.getD_some]
@@ -145,7 +159,7 @@ theorem binary (ok : verify m args left right = .ok (some n)) :
 def dispatch (m : Nat) (args : List String) (prior : Option Batch.Saved) (left right : IBF.Input) :
     Except String (Option Nat) × Option Batch.Saved :=
   let previous := Compatibility.dispatch m args prior left right
-  if m == 4096 && enabled args then
+  if requested m args then
     match previous.1 with
     | .ok none =>
       let (inputs,next) := Batch.inputs args previous.2 left right

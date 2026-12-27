@@ -104,6 +104,41 @@ theorem embedUnmarked (a : Image) (host : Host H) (i : Nat) (rest : List (Saved 
     simp [read] at clear
   exact visibleStep off read allow
 
+-- Each unmatched forward step strictly consumes the remaining word
+-- range on its side. No cycle can be justified by silent steps only.
+theorem through {d : Policy} {j k : Nat} {l r : List (Saved H)} {s : State H} {log : History}
+    (cut : Checked d (atIndex a i) (atIndex b i) (maps i) (ma i) (mb i))
+    (ca : Controls a host) (cb : Controls b host)
+    (qa : Decision.QuietJump a host ma x i (obligations a true maps ma i))
+    (qb : Decision.QuietJump b host mb y i (obligations b false maps mb i))
+    (normal : ∀ t ∈ maps i,
+      Handled d (atIndex a i) (atIndex b i) (ma i) (mb i)
+        (obligations a true maps ma i) (obligations b false maps mb i) (links (maps i)) t →
+      Jumps.Reaches a host ma x (here i l t.x s log) → Jumps.Reaches b host mb y (here i r t.y s log) →
+      Next a b host maps ma mb (here i l t.x s log) (here i r t.y s log))
+    (eq : links (maps i) j k)
+    (before : Jumps.Reaches a host ma x (here i l j s log)) (after : Jumps.Reaches b host mb y (here i r k s log)) :
+    Next a b host maps ma mb (here i l j s log) (here i r k s log) := by
+  obtain ⟨t,mem,rfl,rfl,valid | ⟨_,step⟩⟩ := cut.point eq
+  · exact normal t mem valid before after
+  rcases step with ⟨op,dst,marked,owed,read,jump,hit⟩ | ⟨op,dst,marked,owed,read,jump,hit⟩
+  · have bounds := forward_ok jump
+    have no : ¬ isTest (atIndex a i) t.x := by
+      simp [isTest,read,bounds.2.1,tests,plain]
+    have move : projected a host ma (here i l t.x s log) = here i l dst s log :=
+      (Jumps.skip ca marked read jump (qa before owed no) l log).1
+    obtain ⟨n,m,_,hm,last⟩ := through cut ca cb qa qb normal hit (before.after move) after
+    exact ⟨n+1,m,Nat.succ_pos _,hm,by rw [walk,move]; exact last⟩
+  · have bounds := forward_ok jump
+    have no : ¬ isTest (atIndex b i) t.y := by
+      simp [isTest,read,bounds.2.1,tests,plain]
+    have move : projected b host mb (here i r t.y s log) = here i r dst s log :=
+      (Jumps.skip cb marked read jump (qb after owed no) r log).1
+    obtain ⟨n,m,hn,_,last⟩ := through cut ca cb qa qb normal hit before (after.after move)
+    exact ⟨n,m+1,hn,Nat.succ_pos _,by rw [walk,move]; exact last⟩
+termination_by ((atIndex a i).size - j) + ((atIndex b i).size - k)
+decreasing_by all_goals omega
+
 theorem simulation (h : Matched m args a b maps ma mb)
     (entry : Together maps x y) (demands : Demands args a maps host x)
     (ca : ∀ j, ControlsAt a host j) (cb : ∀ j, ControlsAt b host j)
@@ -121,11 +156,16 @@ theorem simulation (h : Matched m args a b maps ma mb)
   rcases h.bodies i with ⟨off,prior⟩ | cut
   · have controls : Controls b host := fun n label ok => cb n label (Bool.or_eq_true_iff.mpr (.inl ok))
     exact checkedProgress h.connections controls (qb.jumps prior) rest off prior need eq after
-  obtain ⟨t,mem,rfl,rfl,valid⟩ := cut.point eq
-  obtain ⟨pre,pass⟩ := need t mem rfl
+  have leftControl : Controls a host := fun n label ok => ca n label (Bool.or_eq_true_iff.mpr (.inl ok))
+  have rightControl : Controls b host := fun n label ok => cb n label (Bool.or_eq_true_iff.mpr (.inl ok))
+  refine through cut leftControl rightControl qa.forward qb.forward ?_ eq before after
+  intro t mem valid before after
+  unfold here
+  obtain ⟨n,hist,hit⟩ := before.actual_state
+  obtain ⟨pre,pass⟩ := demands i t mem s ⟨n,l,hist,hit⟩ log
   have ha := lift a host i l cut.facts.2.1
   have hb := lift (mask := mb) b host i r fun pc mem =>
-    Bool.or_eq_true_iff.mpr (.inl (cut.facts.2.2.1 pc mem))
+    (Bool.and_eq_true_iff.mp (cut.facts.2.2.1 pc mem)).1
   rcases valid with ⟨off,off',protectedSteps,checked | other⟩ | ⟨c,u,v,part,code⟩ |
     ⟨q,p,p',endRead,u,v,part,safe,code⟩ |
     ⟨d,u,v,part,safe,code⟩
@@ -220,6 +260,11 @@ theorem Matched.onlyPoll (h : Matched m args a b maps ma mb)
     · simp [empty] at mem
     · obtain ⟨op,dst,read,jump⟩ := checked.extras (List.contains_iff_mem.mpr mem)
       exact jumpOnly (cb i) read jump
-    · exact testOnly (cb i) (fresh.facts.2.2.1 pc mem)
+    · have mark := (Bool.and_eq_true_iff.mp (fresh.facts.2.2.1 pc mem)).1
+      rcases Bool.or_eq_true_iff.mp mark with branch | jump
+      · exact testOnly (cb i) branch
+      obtain ⟨_,found⟩ := Option.isSome_iff_exists.mp jump
+      obtain ⟨_,read,go⟩ := Option.bind_eq_some_iff.mp found
+      exact jumpOnly (cb i) read go
 
 end Site.Exec.Elision

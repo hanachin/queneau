@@ -1261,6 +1261,24 @@ private def flipOK (b : Body) (args := [Elision.name]) :=
 #guard !flipOK {swapped with code := swapped.code.setIfInBounds 2 ⟨zero,4,none⟩}
 #guard !flipOK {swapped with code := swapped.code.setIfInBounds 4 ⟨one,6,none⟩}
 
+-- The inverse layout has a left-hand jump. The jump-only route
+-- cannot silence any of the conditionals, even if more flags exist.
+private def moveBack (a : Body) (args := [Jumps.name]) :=
+  Elision.accept Jumps.mode args (image a) (image left)
+#guard moveBack right
+#guard moveBack chain
+#guard !moveBack right []
+#guard !moveBack right [Elision.name]
+#guard !moveBack swapped [Jumps.name,Elision.name]
+#guard !moveBack (change 3 ⟨plain "jump",5,some 5⟩)
+#guard !moveBack (change 3 ⟨plain "jump",5,some 0⟩)
+#guard !moveBack (change 3 ⟨plain "jump",5,some 7⟩)
+#guard !moveBack (change 3 ⟨plain "jump" 2,5,some 8⟩)
+#guard !moveBack (change 1 ⟨plain "branchif",2,some 7⟩)
+#guard !moveBack (change 2 ⟨one,4,none⟩)
+#guard !moveBack {right with frame := {localFrame with optional := optional 7}}
+#guard !moveBack {right with frame := {localFrame with handlers := #[1,3,0,7,8,0]}}
+
 -- Even a row reached by no ordinary successor must pair exactly.
 private def gap (b : Body) (target : Nat) (first := plain "putnil") : Body :=
   {b with size := b.size+4, code := b.code ++ #[

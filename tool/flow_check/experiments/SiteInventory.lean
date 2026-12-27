@@ -546,8 +546,11 @@ private def omittedPoll (b : Body) (left : Bool) (plan : Exec.Plan) (pc : Nat) :
     guard (!starts.isEmpty)
     pure (Exec.Elision.mode,Exec.Elision.name,← op.dest,starts.map (·.x))
   else do
-    let starts := plan.filter (fun t => if left then
-      (Exec.Elision.pathPolls left t).contains pc else t.y == pc)
+    let starts := plan.filter fun t =>
+      (Exec.Elision.pathPolls left t).contains pc ||
+        (match t.part with
+        | .same => (if left then t.x else t.y) == pc
+        | _ => false)
     guard (!starts.isEmpty)
     pure (Exec.Jumps.mode,Exec.Jumps.name,← Exec.Jumps.forward b pc op,starts.map (·.x))
   let side := if left then "before" else "after"
