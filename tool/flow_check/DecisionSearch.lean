@@ -6,8 +6,20 @@ import DecisionSite
 namespace Site.Exec.Decision
 open Flow Flow.Machine Jumps Elision
 
+-- Only a send or the putnil prefix of a binary nil comparison can
+-- produce an Input here. Avoid parsing the full list of assumptions
+-- for every ordinary instruction in a branch-heavy body.
+def call (l : Label) := l.opcode == "send" || l.opcode == "opt_send_without_block"
+
+private def possible (a : Body) (ix : Nat) (l : Label) : Bool := Id.run do
+  unless call l || l == plain "putnil" do return false
+  let look := if call l then 1 else 2
+  let some next := a.code[ix+look]? | return false
+  return tests next.label || next.label == plain "dup"
+
 def source (d : Policy) (a : Body) (ix : Nat) : Option Answer.Source := do
   let op ← a.code[ix]?
+  guard (possible a ix op.label)
   if let some key := d.args.findSome? (fun arg => match arg.splitOn ":" with
     | ["boolean",n] => if ReturnLaw.matchesCall d.pool n op.label then some n else none
     | _ => none) then return .send op.label key
@@ -61,6 +73,29 @@ private def options (d : Policy) (a : Body) (pc : Nat) (input : Token) (shared :
         choices := Trail.mk z log op.label :: choices
     return choices.reverse
 
+-- Follow only the edge retaining the value. The fallthrough pop
+-- ends its lifetime. A series of common tests can otherwise lead
+-- to a second entry with no information about the incoming value.
+private def sharedStart (a b : Body) (i j : Nat) : Bool := Id.run do
+  let mut u := i
+  let mut v := j
+  for _ in [:min a.code.size b.code.size] do
+    let some x := fetch a (u+1) | return false
+    let some y := fetch b (v+1) | return false
+    unless tests x.label && x.label == y.label do return false
+    let some l := x.dest.bind (fetch a) | return false
+    let some r := y.dest.bind (fetch b) | return false
+    if tests l.label && l.label != r.label then return true
+    unless l.label == plain "dup" && l.label == r.label && u < l.pc && v < r.pc do return false
+    u := l.pc
+    v := r.pc
+  return false
+
+private def stable (a b : Body) (l r : Trail) :=
+  l.ending.stack == r.ending.stack && l.next == r.next &&
+  !(l.next == plain "dup" && sharedStart a b l.ending.pc r.ending.pc) &&
+  !(tests l.next && sharedStart a b (l.ending.pc-1) (r.ending.pc-1))
+
 private def route (d : Policy) (a b : Body) (i j : Nat) (shared stay : Bool) (t : Token) :
     Option (Path × Nat × Nat) := do
   let trails := options d b j t shared
@@ -74,21 +109,9 @@ private def route (d : Policy) (a b : Body) (i j : Nat) (shared stay : Bool) (t 
       else pure (zero :: trails)
     else pure trails
   for l in options d a i t shared do
-    if let some r := ys.find? fun r => l.ending.stack == r.ending.stack && l.next == r.next then
+    if let some r := ys.find? (stable a b l) then
       return (⟨t,l.cells.reverse,r.cells.reverse⟩,l.ending.pc,r.ending.pc)
   none
-
--- A merged condition can arrive via a shared short circuit. In that
--- case keep the tested value along the taken edge until both sides
--- either discard it or agree on the result. Do not project an
--- unrelated common branch.
-private def sharedStart (a b : Body) (i j : Nat) : Bool := Id.run do
-  let some x := fetch a (i+1) | return false
-  let some y := fetch b (j+1) | return false
-  unless tests x.label && x.label == y.label do return false
-  let some l := x.dest.bind (fetch a) | return false
-  let some r := y.dest.bind (fetch b) | return false
-  return tests l.label && l.label != r.label
 
 private def rawStart (l : Label) :=
   l == plain "dup" || l == Predicate.Unary.negate.call
@@ -104,10 +127,12 @@ private def attempt (d : Policy) (a b : Body) (x : Op) (ix : Nat) (y : Op) (iy :
     guard (new.label == plain "dup" && sharedStart a b old.pc new.pc)
   else guard (tests old.label && !tests new.label)
   guard (Reads.matchesAt a ix g.code && Reads.matchesAt b iy g.code)
-  -- If the result is irrelevant, a later visit can check the branch
-  -- with all four tokens. Retain the producer as an ordinary call.
+  -- All inputs can continue without a return contract. Retain the
+  -- first shared instruction explicitly so a competing hint cannot
+  -- discard the false arm on the strength of an optional truthy rule.
   if g != .any && rawStart new.label &&
-      all.all (fun t => (route d a b old.pc new.pc shared false t).isSome) then none
+      all.all (fun t => (route d a b old.pc new.pc shared false t).isSome) then
+    return (⟨x.pc,y.pc,.same⟩,[(nextPC x,nextPC y)])
   let hits ← g.cases.mapM (route d a b old.pc new.pc shared (g != .any && !shared))
   let cut : Cut := ⟨g,hits.map Prod.fst⟩
   return (⟨x.pc,y.pc,.decision cut old.pc new.pc⟩,(hits.map Prod.snd).eraseDups)
@@ -115,7 +140,7 @@ private def attempt (d : Policy) (a b : Body) (x : Op) (ix : Nat) (y : Op) (iy :
 def offer (d : Policy) (a b : Body) : Suggest := fun x ix y iy => do
   if rawStart y.label then
     if let some hit := attempt d a b x ix y iy .any then return hit
-  guard (x.label == y.label)
+  guard (x.label == y.label && possible a ix x.label)
   let (partialPosts,strong) := (d.args.filterMap ReturnLaw.parse).partition fun x => x.2 != .truthy
   if let some pair := (partialPosts ++ strong).findSome? fun (key,post) =>
       if ReturnLaw.matchesCall d.pool key x.label then

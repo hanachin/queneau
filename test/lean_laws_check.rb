@@ -31,6 +31,28 @@ class LeanLawsTest < RepoTest
     held([["if source; value = source; else; value = 0; end; #{tail}", "value = source || 0; #{tail}"]], laws)
   end
 
+  def test_nested_negation_does_not_require_a_return_contract_even_when_supplied
+    pairs = [['unless foo && bar; work; end if baz', 'if baz && !(foo && bar); work; end'],
+             ['if foo; work unless bar && baz; end', 'if foo && !(bar && baz); work; end']]
+    base = %w[boolean-negation unobserved-branch-polls]
+    extra = %w[truthy:foo truthy:bar non-nil:bar pure:bar]
+    check_pairs('combined', pairs, base)
+    check_pairs('combined', pairs, base + extra)
+    check_pairs('combined', pairs, extra.reverse + base)
+    held(pairs, extra + ['unobserved-branch-polls'])
+  end
+
+  def test_information_from_an_earlier_taken_branch_survives_the_next_test
+    forms = ['x && ((y && maybe?) || result?)', '((x || y) && maybe?) && result?']
+    laws = %w[unobserved-branch-polls unobserved-forward-jumps boolean:maybe? boolean:result? non-nil:y]
+    expr = forms.last
+    check_pairs('combined', [["#{expr} ? true : false", expr]], laws)
+    held([["#{expr} ? true : false", expr]], laws - ['non-nil:y'])
+    first = forms.first.sub('x', 'first')
+    check_pairs('combined', [["save(#{first} ? true : false)", "save(#{first})"]], laws + ['non-nil:first'])
+    held([["#{first} ? true : false", first]], laws)
+  end
+
   def test_short_circuits_need_contracts_only_for_values_that_escape
     poll = 'unobserved-branch-polls'
     inverse = [['x && ready? ? false : true', '!(x && ready?)'],

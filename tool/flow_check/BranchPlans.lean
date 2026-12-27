@@ -96,14 +96,14 @@ private def testEnd (a : Body) (pc : Nat) : Option (Bool × Nat) := do
   return (atPC != pc,← (← fetch a atPC).dest)
 
 private def replace (d : Policy) (a b : Body) (x y : Op) : Option (Point × Nat × Nat) := do
-  guard (x.label = y.label)
+  guard (x.label == y.label && Decision.call x.label)
   let first := nextPC x
   let second := nextPC y
-  let (key,conv) ← premise d.args d.pool x.label
   let (left,u,v) ← match testEnd a first,testEnd b second with
     | some (keep,dst),none => some (true,dst,if keep then second else second+1)
     | none,some (keep,dst) => some (false,if keep then first else first+1,dst)
     | _,_ => none
+  let (key,conv) ← premise d.args d.pool x.label
   let c : Fallthrough.Change := ⟨x.label,key,.truthy,if left then [.ifTrue] else [],
     if left then [] else [.ifTrue],conv⟩
   return (⟨x.pc,y.pc,.skip c u v⟩,u,v)
