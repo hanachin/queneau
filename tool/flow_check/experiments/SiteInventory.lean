@@ -106,7 +106,7 @@ private def obligation (args : List String) (a : Image) (i : Nat) (x y : Body) (
     Option Json := do
   let p := a.pool
   let (u,v,mode,source,declared) ← match t.part with
-    | .same | .endPC => none
+    | .same | .endPC | .terminal _ => none
     | .law _ rule u v =>
       let contracts := match rule with
         | .aliasRead (.method q) _ => witness args p q
@@ -116,8 +116,8 @@ private def obligation (args : List String) (a : Image) (i : Nat) (x y : Body) (
       pure (u,v,32,some c.name,(returnClause (.returned c.call c.name c.given)).toList)
     | .read c _ _ u v => do
       let declaration ← c.contract p x
-      let needed := if c.pureOK args p x then declaration.required args
-        else Reads.memoRequired declaration.result args
+      let needed := if c.pureOK args p x then declaration.required c.consumed args
+        else Reads.memoRequired declaration.result c.consumed args
       pure (u,v,Reads.mode,some declaration.result,needed)
     | .observed c u v =>
       let post := if c.consumer.mark == .conditional then 2 else 0
@@ -256,6 +256,7 @@ private def required (args : List String) (a : Image) (i : Nat) : Demand → Lis
     let stable := q.pureOK args a.pool (Exec.atIndex a i)
     [("contract",.str "repeated-read"),("input",source),
      ("non_false",toJson (c.map Reads.Contract.result)),
+     ("requires_truthy",toJson q.consumed),
      ("unobserved_repeat",if stable then .null else toJson (q.memoName a.pool)),
      ("pure",toJson (if stable then (c.map Reads.Contract.pureReads).getD [] else []))]
 
@@ -322,7 +323,12 @@ private def describe (m : Nat) (args : List String) (a b : Image) : Option Json 
     let cert ← pair m args a.pool x y
     let plan ← Exec.schedule x y cert.hints
     guard (Exec.Index.validate m args a.pool x y plan)
-    let rules := cert.hints.map Hint.mode
+    let exits := plan.filterMap fun t => match t.part with
+      | .terminal _ => some [t.x,t.y]
+      | _ => none
+    let rules := (cert.hints.filter fun h => match h with
+      | .terminal _ => false
+      | _ => true).map Hint.mode
     let obligations := plan.filterMap (obligation args a i x y)
     guard (obligations.length == rules.length)
     let nested := cert.hints.countP fun
@@ -334,7 +340,7 @@ private def describe (m : Nat) (args : List String) (a b : Image) : Option Json 
       ("entry",ContractsReport.summary args a maps i),
       ("exception_entry",if exceptions then .str "Site.Exec.Stack.Exceptions.binary" else .null),
       ("index",toJson i), ("label",toJson (label a.pool x)), ("rules",toJson rules),
-      ("nested",toJson nested), ("word_pairs",toJson plan.length),
+      ("nested",toJson nested), ("word_pairs",toJson plan.length),("terminal_pairs",toJson exits),
       ("entries",toJson ((Exec.entries x).zip (Exec.entries y))),
       ("on_each_visit",toJson obligations), ("integer_entry",integerEntry m args a b i),
       ("branch",.bool (x.code.any (·.dest.isSome))), ("size_changed",.bool (x.size != y.size)),

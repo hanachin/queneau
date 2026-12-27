@@ -18,6 +18,8 @@ queneau --diff --assume=pure:source,non-false:source
 | 変更前 | 変更後 | `--assume` の指定 |
 | --- | --- | --- |
 | `x && x.run`（`x` は引数） | `x&.run` | `non-false:local:x` |
+| `x.run if x`（`x` は引数） | `x&.run` | `truthy:local:x` |
+| `source.run if source` | `source&.run` | `pure:source,truthy:source` |
 | `@job && @job.run` | `@job&.run` | `pure:@job,non-false:@job` |
 | `Jobs::DEFAULT && Jobs::DEFAULT.run` | `Jobs::DEFAULT&.run` | `pure:const:Jobs::DEFAULT,non-false:const:Jobs::DEFAULT` |
 | `source.job && source.job.run` | `source.job&.run` | `pure:source,pure:job,non-false:job` |
@@ -32,7 +34,7 @@ queneau --diff --assume=pure:source,non-false:source
 
 [名前から条件を導く証明](../tool/flow_check/BodyReadContracts.lean)と[読み取りを繰り返す証明](../tool/flow_check/BodyReads.lean)を組み合わせて、最初の評価が終わった後の状態を求めます。呼び出しを連ねた場合も、途中の読み取りにはそれぞれ `pure:` が必要です。最後に得た値だけが分岐の条件になります。
 
-[短絡評価の証明](../tool/flow_check/BodyShortCircuit.lean)は、変更前の `branchunless` と変更後の `branchnil` を実際の位置で調べます。
+`source && source.run` の[短絡評価の証明](../tool/flow_check/BodyShortCircuit.lean)は、変更前の `branchunless` と変更後の `branchnil` を実際の位置で調べます。
 
 1. 最初の評価で例外が出れば、両側で対応する例外処理に入ります。
 2. 結果が `nil` なら、どちらも `nil` が 2 個積まれた状態で割り込み確認を行います。割り込みが届く場合は有効な例外処理表も照合します。
@@ -76,13 +78,15 @@ queneau --diff --assume=pure:source,non-false:source,non-nil:one
 
 [通過する分岐の検査](../tool/flow_check/BodyFallthrough.lean)では、分岐が何個続いても、一つずつ元の命令で確かめます。受け取る値が `nil` ではないと分かれば `branchnil` を、真と分かれば `branchunless` も通過すると示せます。この検査は呼び出しの後ろで `&.` が増える場合と減る場合の両方に適用します。途中の別の分岐から飛び込める場合は保留します。
 
-## 保留になる例
+## `nil` を許すと保留になる例
 
 | 変更前 | 変更後 | `x` が `nil` のときに観測した差 |
 | --- | --- | --- |
 | `x && x.touch && :last` | `x&.touch && :last` | 元は末尾に飛ぶ。変更後は次の `&&` に進み、割り込み確認が 1 回増える |
 | `x && x.touch; :last` | `x&.touch; :last` | 元は割り込み確認時のスタックに `nil` が 1 個、変更後は 2 個 |
 | `if x; x.touch; end` | `x&.touch` | 同じくスタック上の `nil` が 1 個から 2 個になる |
+
+`x.run if x` の場合、`truthy:local:x` が成り立つと、割り込み確認の違いが出る側には進みません。メソッドの末尾では、変更前の命令に `leave`、`putnil`、`leave` が並ぶことがあります。[最初の `leave` の実行](../tool/flow_check/BodyTerminal.lean)を両側で対応付け、割り込みが届いた場合の例外処理表も照合します。残る `nil` を返す経路は、ほかの分岐や引数の初期化などから入れないことを確かめてから取り除きます。`run` の呼び出しは引き続き検査するので、`x&.other` に変えると保留になります。
 
 [計測用 MRI](../tool/flow_check/mri/reads.rb) で[固定した入力](../tool/flow_check/mri/read_fixtures.rb)を 150 回実行しました。割り込みを入れない場合と、分岐時の 1 回目または 2 回目に `Interrupt` を送出させた場合を照合しました。最初の例で 2 回目に送出させると、変更後だけ `rescue Interrupt` に入り、両側で `ensure` が実行されました。途中の `one` が記録を残してから例外を投げた場合も両側で同じ記録が残りました。`one` が `nil` を返すと、`non-nil:one` を満たさないため、実際に例外の有無が変わりました。OS のシグナルの到着時刻を再現した実験ではありません。
 

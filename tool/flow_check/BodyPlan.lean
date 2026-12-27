@@ -20,6 +20,7 @@ def core : Rule → Rule
 inductive Part where
   | same
   | endPC
+  | terminal (event : Nat)
   | law (first : Nat) (rule : Rule) (u v : Nat)
   | guard (kind : Nat) (g h : Graph) (u v : Nat)
   | read (c : Reads.Change) (i j u v : Nat)
@@ -54,6 +55,7 @@ private def applyHint (a b : Body) (xs ys : Array Nat) (hint : Hint) :
   let (start,i,j) := match hint with
     | .edit e => (e.start,e.start + e.rule.old.size,e.start + e.rule.new.size)
     | .guarded w _ => (w.start,w.left,w.right)
+    | .terminal e => (e.start,e.start+3,e.start+1)
     | .skip e => (e.start,e.start+e.change.old.length,e.start+e.change.new.length)
     | .read e => (e.start,e.start+e.change.old.length,e.start+e.change.new.length)
     | .observed e => (e.start,e.start+e.old.length,e.start+e.new.length)
@@ -64,11 +66,11 @@ private def applyHint (a b : Body) (xs ys : Array Nat) (hint : Hint) :
   let stop ← pcAt a u
   let stop' ← pcAt b v
   let item ← match hint with
+    | .terminal e => pure (EditSpan.mk x y u v (.terminal e.event))
     | .skip e => pure (EditSpan.mk x y u v (.skip e.change stop stop'))
     | .read e => do
-      let next := start + e.change.before.length
-      let first ← pcAt a (← xs[next]?)
-      let second ← pcAt b (← ys[next]?)
+      let first ← pcAt a (← xs[start + e.change.tested.length]?)
+      let second ← pcAt b (← ys[start + e.change.before.length]?)
       pure (EditSpan.mk x y u v (.read e.change first second stop stop'))
     | .observed e => do
       let skip := if e.change.consumer.mark == .conditional then 1 else 0

@@ -8,19 +8,16 @@ open Flow Flow.Machine Site.Reads
 variable {H : Type} {p : Pool} {a : Body} {vm : Runtime H} {q : Change}
   {args : List String} {m : Nat}
 
-def ExcludesFalse (args : List String) (name : String) :=
-  ("non-false:" ++ name) ∈ args ∨ ("truthy:" ++ name) ∈ args
-
 structure Declarations (args : List String) (p : Pool) (a : Body) (vm : Runtime H) : Prop where
-  memo : ∀ l name, callName p l = some name → ("unobserved-repeat:" ++ name) ∈ args →
-    ExcludesFalse args name → Cached p vm l
+  memo : ∀ l name {strong : Bool}, callName p l = some name → ("unobserved-repeat:" ++ name) ∈ args →
+    postName strong name args ∈ args → Cached p vm l strong
   external : ∀ l r name, externalName p a l r = some name →
     ("pure:" ++ name) ∈ args → Stable p vm (.external l r)
-  externalResult : ∀ l r name, externalName p a l r = some name →
-    ("pure:" ++ name) ∈ args → ExcludesFalse args name → NotFalse p vm l
+  externalResult : ∀ l r name {strong : Bool}, externalName p a l r = some name →
+    ("pure:" ++ name) ∈ args → postName strong name args ∈ args → Post p vm l strong
   method : ∀ l name, callName p l = some name → ("pure:" ++ name) ∈ args → Pure p vm l
-  methodResult : ∀ l name, callName p l = some name →
-    ("pure:" ++ name) ∈ args → ExcludesFalse args name → NotFalse p vm l
+  methodResult : ∀ l name {strong : Bool}, callName p l = some name →
+    ("pure:" ++ name) ∈ args → postName strong name args ∈ args → Post p vm l strong
 
 private theorem methods {ls : List Label} {names : List String}
     (ok : ls.mapM (callName p) = some names) :
@@ -63,14 +60,8 @@ private theorem pureDeclared (ok : q.pureOK args p a) (runtime : Declarations ar
     apply List.contains_iff_mem.mp
     apply declared
     exact List.mem_append_left _ (List.mem_map.mpr ⟨n,h,rfl⟩)
-  have post : ExcludesFalse args (names.getLast?.getD base) := by
-    let c := Contract.mk (prev ++ names) (names.getLast?.getD base)
-    have mem : c.post args ∈ args := List.contains_iff_mem.mp
-      (declared _ (List.mem_append_right _ (List.mem_singleton_self _)))
-    unfold Contract.post at mem
-    split at mem
-    · exact Or.inl mem
-    · exact Or.inr mem
+  have post : postName q.consumed (names.getLast?.getD base) args ∈ args :=
+    List.contains_iff_mem.mp (declared _ (List.mem_append_right _ (List.mem_singleton_self _)))
   obtain ⟨all,ending⟩ := methods found
   refine ⟨?_,?_,?_⟩
   · cases h : q.base with
@@ -108,15 +99,10 @@ theorem declared (ok : q.permitted m args p a) (runtime : Declarations args p a 
     simp only [Change.memoOK,Option.any_eq_true,memoRequired,List.all_cons,Bool.and_eq_true,
       List.contains_iff_mem] at memo
     obtain ⟨name,found,auth,post,_⟩ := memo
-    have nf : ExcludesFalse args name := by
-      unfold Contract.post at post
-      split at post
-      · exact .inl post
-      · exact .inr post
     unfold Change.memoName at found
     split at found
     · rename_i e l h k
-      exact ⟨e,l,h,k,runtime.memo l name found auth nf⟩
+      exact ⟨e,l,h,k,runtime.memo l name found auth post⟩
     · contradiction
 
 end Site.Exec.Replay

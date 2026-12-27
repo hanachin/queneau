@@ -461,7 +461,7 @@ private def once (exit : Nat := 8) : Body :=
     ⟨send "to_s" 0,5,none⟩,⟨plain "leave",8,none⟩],9⟩
 
 private def repeatPlan : Plan :=
-  [⟨0,0,.read ⟨.local 0 0,[],[]⟩ 3 3 8 5⟩,⟨8,5,.same⟩,⟨11,8,.same⟩,⟨12,9,.endPC⟩]
+  [⟨0,0,.read ⟨.local 0 0,[],[],false⟩ 3 3 8 5⟩,⟨8,5,.same⟩,⟨11,8,.same⟩,⟨12,9,.endPC⟩]
 
 private def readLaw := ["non-false:local:n"]
 #guard Exec.validate Reads.mode readLaw pool (twice) (once) repeatPlan
@@ -473,6 +473,32 @@ private def readLaw := ["non-false:local:n"]
 #guard !Exec.validate Reads.mode readLaw pool (twice) (once 5) repeatPlan
 #guard !Exec.validate Reads.mode readLaw pool (twice load 6) (once) repeatPlan
 #guard !Stack.Standard.only 4096 readLaw
+
+-- Branchunless consumes its input, so the original false arm would
+-- poll with one fewer value. Only a truthy premise can delete that arm.
+private def statement : Body :=
+  ⟨#[],{frame 0 0 0 with optional := .empty,handlers := #[]},#[
+    ⟨load,0,none⟩,⟨plain "branchunless",2,some 10⟩,⟨load,4,none⟩,
+    ⟨send "to_s" 0,6,none⟩,⟨plain "leave",9,none⟩,⟨plain "putnil",10,none⟩,
+    ⟨plain "leave",11,none⟩],12⟩
+
+private def statementPlan : Plan :=
+  [⟨0,0,.read ⟨.local 0 0,[],[],true⟩ 2 3 6 5⟩,⟨6,5,.same⟩,
+   ⟨9,8,.terminal 0⟩,⟨12,9,.endPC⟩]
+
+private def trueRead := ["truthy:local:n"]
+#guard Exec.validate Reads.mode trueRead pool statement (once) statementPlan
+#guard !Exec.validate Reads.mode readLaw pool statement (once) statementPlan
+#guard !Exec.validate Reads.mode trueRead pool
+  {statement with code := statement.code.setIfInBounds 4 ⟨plain "nop",9,none⟩} (once) statementPlan
+#guard !Exec.validate Reads.mode trueRead pool
+  {statement with code := statement.code.setIfInBounds 4 ⟨plain "leave" 16,9,none⟩} (once) statementPlan
+#guard !Exec.validate Reads.mode trueRead pool
+  {statement with frame := {statement.frame with optional := optional 10}}
+  {(once) with frame := {(once).frame with optional := optional 8}} statementPlan
+#guard (ReturnArm.Edit.left ⟨4,0⟩ statement).isNone
+#guard (ReturnArm.Edit.left ⟨4,0⟩ {statement with
+  code := statement.code.setIfInBounds 1 ⟨plain "branchunless",2,some 9⟩}).isSome
 
 private def cacheA : Label := ⟨"getinstancevariable",1,[.word 0,.word 0]⟩
 private def cacheB : Label := ⟨"getinstancevariable",0,[.word 0,.word 1]⟩

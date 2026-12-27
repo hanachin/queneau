@@ -31,6 +31,25 @@ class LeanLawsTest < RepoTest
     ], %w[pure:foo non-false:foo pure:bar non-false:bar]
   end
 
+  def test_a_consumed_condition_needs_a_truthy_receiver
+    locals = [['x.run if x', 'x&.run'], ['if x; x.run; end', 'x&.run'], ['x ? x.run : nil', 'x&.run'],
+              ['x && x.run; record', 'x&.run; record'], ['x && x.foo; x.run if x', 'x&.foo; x&.run']]
+    check_pairs('repeated_read', locals, %w[truthy:local:x])
+    held locals, %w[non-false:local:x]
+    held locals, %w[truthy:local:n]
+    methods = [['if source; source.run; end', 'source&.run'],
+               ['if source && source.run; record; end', 'if source&.run; record; end']]
+    check_pairs('repeated_read', methods, %w[truthy:source pure:source])
+    check_pairs('repeated_read', methods, %w[truthy:source unobserved-repeat:source])
+    held methods, %w[pure:source non-false:source]
+    held methods, %w[truthy:source]
+    held [
+      ['x.run if x', 'x&.other'], ['x ? x.run : false', 'x&.run'],
+      ['x.run if x', 'x&.run; nil'], ['x.run if x', 'n&.run'],
+      ['if x; x.run; end', 'x&.run; record'], ['record; x.run if x', 'x&.run']
+    ], %w[truthy:local:x truthy:local:n]
+  end
+
   def test_read_conditions_use_the_exact_variable_or_constant_path
     names = %w[@foo @@foo $FOO FOO FOO::BAR ::FOO]
     names.each do |name|

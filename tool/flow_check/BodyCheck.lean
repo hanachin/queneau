@@ -3,6 +3,7 @@ import BodyText
 import BodyBranches
 import BodyJoin
 import BodyShortCircuit
+import BodyTerminal
 
 /-! Validate an entire ISeq against the two uncollapsed bodies. Each
     point is checked independently. The search algorithm is not trusted
@@ -65,6 +66,7 @@ def sharedPrefix : Rule → Nat
 def checkUsing (left right : Nat → Option Op) (m : Nat) (args : List String) (p : Pool) (a b : Body) (r : Links)
     (t : Point) : Bool :=
   match t.part with
+  | .terminal e => Terminal.check a b r t.x t.y e
   | .endPC => t.x == a.size && t.y == b.size && (left t.x).isNone && (right t.y).isNone
   | .same =>
     match left t.x, right t.y with
@@ -119,6 +121,7 @@ theorem permitted {t : Point} {r : Links} (ok : checkPoint m args p a b r t) :
 -- used in that local proof, including calls on the other side.
 def localOnly (allow : Label → Bool) : Part → Bool
   | .law _ full _ _ => (core full).old.toList.all allow && (core full).new.toList.all allow
+  | .terminal e => allow (plain "leave" e)
   | .read c .. => Replay.permits allow c
   | .skip c _ _ => Skip.permits allow c
   | .observed c _ _ => Pred.permits allow c
@@ -141,6 +144,7 @@ theorem point {allow : Label → Bool} {t : Point} {r : Links} (closed : Closed 
     · contradiction
   · simp only [Option.isNone_iff_eq_none] at ok
     exact .missing ok.1.2 ok.2
+  · exact .localSteps (Terminal.sound ok pass s log)
   · refine .localSteps (Join.progress ok.2 pass (closed _ _ ok.1.2) ok.1.2 ?_)
     simpa only [along,Site.run,← Array.foldl_toList] using local_sound need
   · exact .localSteps (Region.sound closed ok.2 pass need log)

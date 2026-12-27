@@ -160,7 +160,7 @@ theorem conditions {a b : Image} {maps : Maps} {initial : Process H}
   have valid := (linked.bodies i).permits mem
   obtain ⟨u,v,part⟩ := t
   cases part with
-  | same | endPC => trivial
+  | same | endPC | terminal => trivial
   | guard => exact False.elim (by have h := valid.1; contradiction)
   | law _ rule _ _ =>
     have mode : rule.mode = 131072 := by simpa [modes] using valid.1

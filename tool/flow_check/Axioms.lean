@@ -118,6 +118,7 @@ import Flow
 #print axioms Site.Exec.Replay.Model.memoized
 #print axioms Site.Exec.Replay.Model.returned
 #print axioms Site.Exec.Stack.Getters.binary
+#print axioms Site.Exec.Terminal.sound
 #print axioms Site.Exec.Skip.through
 #print axioms Site.Exec.Skip.sound
 #print axioms Site.Exec.Replay.loaded

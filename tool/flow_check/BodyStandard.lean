@@ -87,6 +87,7 @@ theorem conditions {a b : Image} {maps : Maps} {initial : Process H}
   obtain ⟨u,v,part⟩ := t
   cases part with
   | same | endPC => exact ⟨trivial,rfl⟩
+  | terminal e => exact ⟨trivial,allows (l := plain "leave" e) rfl⟩
   | guard => exact False.elim (noGuard mode valid.2)
   | law _ rule _ _ => exact False.elim (noRule mode rule valid.1)
   | skip c _ _ =>

@@ -282,6 +282,7 @@ queneau --assume=string-concatenation,utf8:path --diff
 | `program-name-alias` | `$0` と `$PROGRAM_NAME` は同じ変数を読み出す | `File.basename($0)` → `File.basename($PROGRAM_NAME)` |
 | `hash-key-alias` | `has_key?` と `key?` は同じ Hash の実装を呼び、名前の違いは観測されない | `h.has_key?(k)` → `h.key?(k)` |
 | [`method-alias:Integer:day:days`](doc/extensions.ja.md#メソッドの別名を指定する) | 整数リテラルでは両方の名前が同じ実装を呼び、呼び出した名前で動作が変わらない | `1.days.ago` → `1.day.ago` |
+| [`truthy:local:x`](doc/repeated-reads.ja.md) | 判定する位置でローカル変数 `x` が `nil` でも `false` でもない | `x.run if x` → `x&.run` |
 | [`pure:source,non-false:source`](doc/repeated-reads.ja.md) | `source` を続けて呼んでも副作用がなく同じ値を返し、その値は `false` ではない。`nil` は許す | `source && source.run` → `source&.run` |
 | [`unobserved-repeat:fetch,non-false:fetch`](doc/repeated-reads.ja.md#最初の読み取りで状態が変わる場合) | 最初の呼び出しで状態が変わっても、2 回目は同じ値を返し、追加の作用や内部の割り込み確認を観測しない | `fetch && fetch.succ` → `fetch&.succ` |
 | `non-false:local:x` | 読み出したローカル変数 `x` は `false` ではない | `x && x.run` → `x&.run` |

@@ -43,7 +43,7 @@ structure Claim (α : Type) where
 def Scheme.point (f : Scheme α) (args : List String) (a : Image) (root i : Nat) (p : Point) :
     Option (List (Claim α)) :=
   match p.part with
-  | .same | .endPC => some []
+  | .same | .endPC | .terminal _ => some []
   | part => (f.inspect args a root i p.x part).map fun r => [⟨i,p.x,r⟩]
 
 def collect (f : α → Option (List β)) : List α → Option (List β)
@@ -104,6 +104,9 @@ theorem Scheme.conditions (f : Scheme α)
   split at row
   · rw [show p.part = .same from by assumption]; trivial
   · rw [show p.part = .endPC from by assumption]; trivial
+  · rename_i e h
+    rw [h]
+    trivial
   · obtain ⟨r,source,rfl⟩ := Option.map_eq_some_iff.mp row
     exact f.sound source init seen calls (facts _ (inside _ (sub _ (List.mem_singleton_self _)))) log
 

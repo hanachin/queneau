@@ -8,7 +8,7 @@ namespace Site.Exec.Replay.Model
 open Flow Flow.Machine Site.Reads
 
 abbrev Allowed (args : List String) (name : String) :=
-  {v : Value // (ExcludesFalse args name → v ≠ .bool false) ∧
+  {v : Value // (∀ {strong : Bool}, postName strong name args ∈ args → Accept strong v) ∧
     ∀ r, (name,r) ∈ args.filterMap ReturnLaw.parse → r.info.ok v}
 
 def declaredReturn (args : List String) (name : String) :=
@@ -34,7 +34,7 @@ structure Interface (args : List String) (H : Type) where
   effect : (name : String) → State H → Except (Result H) (State H × Allowed args name)
 
 variable {H : Type} {args : List String} {p : Pool} {a : Body}
-    {l : Label} {name : String} {base : Runtime H}
+    {l : Label} {name : String} {strong : Bool} {base : Runtime H}
 
 private def emit (s : State H) : Except (Result H) (Allowed args name) → Except (Result H) (State H)
   | .ok v => .ok (put s v.val)
@@ -108,8 +108,8 @@ private theorem loadedField (h : fieldName p a l = some name)
     constructor <;> rintro ⟨rfl,rfl⟩ <;> exact ⟨rfl,rfl⟩
 
 private theorem stable (h : fieldName p a l = some name) (auth : ("pure:" ++ name) ∈ args)
-    (post : ExcludesFalse args name) :
-    NotFalse p (runtime a base d) l := by
+    (post : postName strong name args ∈ args) :
+    Post p (runtime a base d) l strong := by
   intro s log t hist v rest ok stack
   obtain ⟨w,get,rfl,_⟩ := (loadedField d h auth _ _ _ _).mp ok
   cases result : d.get name s with
@@ -177,8 +177,8 @@ private theorem nextHit {s u : State H} {w : Allowed args name}
       simp [cached,put,written.property nn]
 
 theorem memoized (h : callName p l = some name) (auth : ("unobserved-repeat:" ++ name) ∈ args)
-    (post : ExcludesFalse args name) :
-    Cached p (runtime a base d) l := by
+    (post : postName strong name args ∈ args) :
+    Cached p (runtime a base d) l strong := by
   intro s log t hist live
   by_cases clean : "pure:" ++ name ∈ args
   · obtain ⟨_,_,stk,w,eq,histEq⟩ := sent d h clean live
@@ -209,18 +209,18 @@ theorem memoized (h : callName p l = some name) (auth : ("unobserved-repeat:" ++
 theorem declarations (p : Pool) (a : Body) (base : Runtime H) :
     Declarations args p a (runtime a base d) := by
   constructor
-  · intro l n ok h post
+  · intro l n strong ok h post
     exact memoized d ok h post
   · intro l r n ok h
     obtain ⟨f,g⟩ := external ok
     exact ⟨_,loadedField d f h,loadedField d g h⟩
-  · intro l r n ok h post
+  · intro l r n strong ok h post
     exact stable d (external ok).1 h post
   · intro l n ok h s v log t hist live
     obtain ⟨_,_,st,w,rfl,rfl⟩ := sent d ok h live
     cases st
     exact ⟨_,rfl,rfl⟩
-  · intro l n ok h post s log t hist v rest live stack
+  · intro l n strong ok h post s log t hist v rest live stack
     obtain ⟨_,_,_,w,rfl,_⟩ := sent d ok h live
     cases stack
     exact w.property.1 post

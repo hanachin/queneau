@@ -195,7 +195,7 @@ def reads : Scheme ReadInput where
   requires _ a host s i
     | .operation q => Replay.Rules a.pool (host.vm i) q
     | .variable q n f => Replay.Rules a.pool (host.vm i) q ∧
-      f.Holds a host s i n (fun v => v ≠ .bool false)
+      f.Holds a host s i n (Replay.Accept q.consumed)
   sound := by
     intro H args a root i pc part r host s t x ok init seen calls req log
     split at ok
@@ -209,14 +209,15 @@ def reads : Scheme ReadInput where
       · rename_i n selected
         obtain ⟨f,known,rfl⟩ := Option.map_eq_some_iff.mp ok
         obtain ⟨rules,input⟩ := req
-        obtain ⟨v,read,notFalse⟩ := Binding.variable_value (property := fun v => v ≠ .bool false)
-          known init seen calls input
+        obtain ⟨v,read,notFalse⟩ := Binding.variable_value known init seen calls input
         refine ⟨rules,?_⟩
         intro index h
         rw [selected] at h
         cases h
-        rw [read]
-        exact fun eq => notFalse (Option.some.inj eq)
+        intro w eq
+        rw [read] at eq
+        cases eq
+        exact notFalse
     · contradiction
 
 def skipped : Scheme Fallthrough.Change where

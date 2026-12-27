@@ -114,7 +114,7 @@ theorem point (pair : Pair m args p a b plan) (rules : Protocol args p a vm allo
   have permission := pair.permits mem
   obtain ⟨x,y,part⟩ := t
   cases part with
-  | same | endPC => trivial
+  | same | endPC | terminal => trivial
   | skip c _ _ =>
     have auth : c.permitted m args p := permission
     simp only [Fallthrough.Change.permitted,Bool.and_eq_true,decide_eq_true_eq] at auth

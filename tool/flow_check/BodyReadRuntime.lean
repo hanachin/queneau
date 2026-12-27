@@ -10,7 +10,7 @@ variable {H : Type} {a b : Image} {m : Nat} {args : List String}
 
 def builtin (args : List String) (p : Pool) (l : Label) :=
   ["getlocal_WC_0","putself","getinstancevariable","getclassvariable","getglobal",
-   "opt_getconstant_path","dup","pop","branchunless","branchnil"].contains l.opcode ||
+   "opt_getconstant_path","dup","pop","branchunless","branchnil","leave"].contains l.opcode ||
   (Reads.callName p l).any (fun n => args.contains ("pure:" ++ n) || args.contains ("unobserved-repeat:" ++ n) ||
       declaredReturn args n)
 
@@ -21,7 +21,7 @@ def install (a : Image) (d : Nat → Interface args H) (base : Host H) : Host H 
 def covered (args : List String) (p : Pool) : Part → Bool
   | .read c .. => (Replay.slot c).isNone && Replay.permits (builtin args p) c
   | .skip c .. => decide (Reads.callName p c.call = some c.name) && Skip.permits (builtin args p) c
-  | .same | .endPC => true
+  | .same | .endPC | .terminal _ => true
   | _ => false
 
 def covers (args : List String) (a : Image) (maps : Maps) :=
@@ -58,6 +58,11 @@ theorem conditions {d : Nat → Interface args H} {base : Host H} {initial : Pro
   obtain ⟨x,y,part⟩ := t
   cases part with
   | same | endPC => exact ⟨trivial,rfl⟩
+  | terminal e =>
+    have ok : builtin args a.pool (plain "leave" e) := rfl
+    refine ⟨trivial,?_⟩
+    change (install a d base).router.allow _ i (plain "leave" e)
+    simp [install,Router.allow,ok]
   | guard | law | observed => contradiction
   | read c pc pc' u v =>
     obtain ⟨noSlot,pass⟩ := Bool.and_eq_true_iff.mp ok

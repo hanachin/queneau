@@ -220,9 +220,12 @@ inductive Checked (m : Nat) (args : List String) (p : Pool) : Nat → Body → B
   | skip {slack a b x y} (e : Fallthrough.Edit) : e.check m args p a b →
     e.left a = some x → e.right b = some y →
     Checked m args p (max slack 1) x y → Checked m args p slack a b
-  | read {slack a b x y} (e : Reads.Edit) : e.check m args p a b →
+  | terminal {slack a b x y} (e : ReturnArm.Edit) : e.check a b →
     e.left a = some x → e.right b = some y →
     Checked m args p slack x y → Checked m args p slack a b
+  | read {slack a b x y} (e : Reads.Edit) : e.check m args p a b →
+    e.left a = some x → e.right b = some y →
+    Checked m args p (max slack e.change.slack) x y → Checked m args p slack a b
 
   | observed {slack a b x y} (e : Predicate.SiteAt) : e.check m args p a b →
     (∀ v, e.change.source.admits v → e.change.same v) →
@@ -239,6 +242,7 @@ theorem checked {m args p slack x y} (h : Corresponds m args p slack x y) : Chec
   induction h with
   | last eq => exact .last eq
   | skip t ok a b _ ih => exact .skip t ok a b ih
+  | terminal t ok a b _ ih => exact .terminal t ok a b ih
   | read t ok a b _ ih => exact .read t ok a b ih
   | observed t ok a b _ ih =>
     have valid := ok

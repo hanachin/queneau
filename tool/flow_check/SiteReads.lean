@@ -86,14 +86,18 @@ structure Change where
   base : Input
   calls : List Label
   trailer : List Predicate.Jump
+  consumed : Bool
   deriving DecidableEq
 
 def Change.initial (q : Change) := q.base.first :: q.calls
 def Change.again (q : Change) := q.base.next :: q.calls
 def Change.before (q : Change) := q.initial ++ [plain "dup"]
-def Change.rest (q : Change) := plain "pop" :: q.again
-def Change.old (q : Change) := q.before ++ plain "branchunless" :: q.rest ++ q.trailer.flatMap Fallthrough.test
+def Change.tested (q : Change) := if q.consumed then q.initial else q.before
+def Change.rest (q : Change) := if q.consumed then q.again else plain "pop" :: q.again
+def Change.old (q : Change) :=
+  q.tested ++ plain "branchunless" :: q.rest ++ q.trailer.flatMap Fallthrough.test
 def Change.afterRead (q : Change) (u : Nat) := u - q.trailer.length * 3
+def Change.slack (q : Change) := if q.consumed then 1 else 0
 def Change.new (q : Change) := q.before ++ [plain "branchnil"]
 
 structure Contract where
@@ -119,11 +123,13 @@ def Change.contract (q : Change) (p : Pool) (b : Body) : Option Contract := do
   guard (!last.isEmpty)
   return ⟨prior ++ names,last⟩
 
-def Contract.post (c : Contract) (args : List String) :=
-  if args.contains ("non-false:" ++ c.result) then "non-false:" ++ c.result else "truthy:" ++ c.result
+-- The fallthrough-only variant has no proof for a nil receiver. In
+-- particular non-false is insufficient if the first branch consumes it.
+def postName (strong : Bool) (name : String) (args : List String) :=
+  if !strong && args.contains ("non-false:" ++ name) then "non-false:" ++ name else "truthy:" ++ name
 
-def Contract.required (c : Contract) (args : List String) :=
-  c.pureReads.map ("pure:" ++ ·) ++ [c.post args]
+def Contract.required (c : Contract) (strong : Bool) (args : List String) :=
+  c.pureReads.map ("pure:" ++ ·) ++ [postName strong c.result args]
 
 def enabled (args : List String) := args.any fun s =>
   s.startsWith "pure:" || s.startsWith "unobserved-repeat:" || s.startsWith "non-false:local:" || s.startsWith "truthy:local:"
@@ -135,14 +141,14 @@ def Change.memoName (q : Change) (p : Pool) : Option String :=
   | .self _,[l] => callName p l
   | _,_ => none
 
-def memoRequired (name : String) (args : List String) :=
-  ["unobserved-repeat:" ++ name,(Contract.mk [] name).post args]
+def memoRequired (name : String) (strong : Bool) (args : List String) :=
+  ["unobserved-repeat:" ++ name,postName strong name args]
 
 def Change.pureOK (q : Change) (args : List String) (p : Pool) (a : Body) :=
-  (q.contract p a).any fun c => (c.required args).all args.contains
+  (q.contract p a).any fun c => (c.required q.consumed args).all args.contains
 
 def Change.memoOK (q : Change) (args : List String) (p : Pool) :=
-  (q.memoName p).any fun name => (memoRequired name args).all args.contains
+  (q.memoName p).any fun name => (memoRequired name q.consumed args).all args.contains
 
 def Change.permitted (q : Change) (m : Nat) (args : List String) (p : Pool) (a : Body) :=
   (m == mode || m == 4096 && enabled args) && (q.pureOK args p a || q.memoOK args p)
@@ -160,23 +166,54 @@ def Edit.check (e : Edit) (m : Nat) (args : List String) (p : Pool) (a b : Body)
 
 def Edit.left (e : Edit) (a : Body) : Option Body := do
   let q := e.change
-  let b ← collapse a e.start (e.start+q.old.length) (.testAt q.before.length)
+  let mark := if q.consumed then Marker.fallthrough else .testAt q.before.length
+  let b ← collapse a e.start (e.start+q.old.length) mark
   match q.base.cache with
   | none => return b
   | some n => return {b with frame := {b.frame with metadata := b.frame.metadata.setIfInBounds 16 n}}
 
-def Edit.right (e : Edit) (b : Body) := collapse b e.start (e.start+e.change.new.length) .conditional
+def Edit.right (e : Edit) (b : Body) :=
+  collapse b e.start (e.start+e.change.new.length) (if e.change.consumed then .fallthrough else .conditional)
 
 def search (a : Body) (j : Nat) : Option Edit := do
-  guard (2 ≤ j && decide ((← a.code[j]?).label = plain "branchunless"))
-  let mut start := j-2
+  guard (1 ≤ j && decide ((← a.code[j]?).label = plain "branchunless"))
+  let copied := decide ((← a.code[j-1]?).label = plain "dup")
+  let endInput := if copied then j-1 else j
+  guard (0 < endInput)
+  let mut start := endInput-1
   for _ in [:j] do
     unless (← a.code[start]?).label.opcode == "send" do break
     guard (0 < start)
     start := start-1
-  let origin := input (← a.code[start]?).label (← a.code[j+2]?).label
-  let calls := ((a.code.extract (start+1) (j-1)).map Op.label).toList
-  return ⟨start,⟨origin,calls,Fallthrough.scan a (j+3+calls.length)⟩⟩
+  let again := if copied then j+2 else j+1
+  let origin := input (← a.code[start]?).label (← a.code[again]?).label
+  let calls := ((a.code.extract (start+1) endInput).map Op.label).toList
+  return ⟨start,⟨origin,calls,Fallthrough.scan a (again+1+calls.length),!copied⟩⟩
 
 end Reads
+
+-- A fallthrough-only condition can leave an unreachable nil return
+-- after a common leave. Keep the first leave and validate it again
+-- in the original words. 'collapse' refuses every external entrance.
+namespace ReturnArm
+
+structure Edit where
+  start : Nat
+  event : Nat
+
+def Edit.check (e : Edit) (a b : Body) : Bool := Id.run do
+  let some nilOp := a.code[e.start+1]? | return false
+  let some exit := a.code[e.start+2]? | return false
+  let ret := plain "leave" e.event
+  return Reads.matchesAt a e.start [ret,plain "putnil" nilOp.label.event,plain "leave" exit.label.event] &&
+    Reads.matchesAt b e.start [ret]
+
+def Edit.left (e : Edit) (a : Body) := collapse a e.start (e.start+3)
+def Edit.right (e : Edit) (b : Body) := collapse b e.start (e.start+1)
+
+def search (a : Body) (i : Nat) : Option Edit := do
+  guard (0 < i)
+  return ⟨i-1,(← a.code[i-1]?).label.event⟩
+
+end ReturnArm
 end Site

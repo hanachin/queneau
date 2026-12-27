@@ -277,9 +277,12 @@ inductive Corresponds (mode : Nat) (args : List String) (p : Pool) : Nat → Bod
   | skip {slack a b x y} (e : Fallthrough.Edit) : e.check mode args p a b →
     e.left a = some x → e.right b = some y →
     Corresponds mode args p (max slack 1) x y → Corresponds mode args p slack a b
-  | read {slack a b x y} (e : Reads.Edit) : e.check mode args p a b →
+  | terminal {slack a b x y} (e : ReturnArm.Edit) : e.check a b →
     e.left a = some x → e.right b = some y →
     Corresponds mode args p slack x y → Corresponds mode args p slack a b
+  | read {slack a b x y} (e : Reads.Edit) : e.check mode args p a b →
+    e.left a = some x → e.right b = some y →
+    Corresponds mode args p (max slack e.change.slack) x y → Corresponds mode args p slack a b
   | observed {slack a b x y} (e : Predicate.SiteAt) : e.check mode args p a b →
     collapse a e.start (e.start + e.old.length) e.change.consumer.mark = some x →
     collapse b e.start (e.start + e.new.length) e.change.consumer.mark = some y →
@@ -295,6 +298,7 @@ inductive Corresponds (mode : Nat) (args : List String) (p : Pool) : Nat → Bod
 inductive Hint where
   | edit (e : Edit)
   | skip (e : Fallthrough.Edit)
+  | terminal (e : ReturnArm.Edit)
   | read (e : Reads.Edit)
   | observed (e : Predicate.SiteAt)
   | guarded (region : Guard.Region) (kind : Nat)
@@ -302,6 +306,7 @@ inductive Hint where
 def Hint.mode : Hint → Nat
   | .edit e => e.rule.mode
   | .skip _ => 32
+  | .terminal _ => 0
   | .read _ => Reads.mode
   | .observed e => e.change.used
   | .guarded _ k => k
@@ -319,15 +324,25 @@ private structure Step (mode : Nat) (args : List String) (p : Pool)
   right : Body
   extend : Corresponds mode args p next left right → Corresponds mode args p slack a b
 
-private def advance (mode : Nat) (args : List String) (p : Pool)
+private def consumed : Hint → Bool
+  | .read e => e.change.consumed
+  | _ => false
+
+private def advance (mode : Nat) (args : List String) (p : Pool) (hints : List Hint)
     (slack : Nat) (a b : Body) : Option (Step mode args p slack a b) := do
   let some e := search mode args p a b | do
     if mode == Reads.mode || mode == 4096 then
       if let some e := Reads.search a (firstDiff a b) then
         if ok : e.check mode args p a b then
           match h : e.left a, k : e.right b with
-          | some x, some y => return ⟨.read e,slack,x,y,.read e ok h k⟩
+          | some x, some y => return ⟨.read e,max slack e.change.slack,x,y,.read e ok h k⟩
           | _,_ => none
+      if hints.any consumed then
+        if let some e := ReturnArm.search a (firstDiff a b) then
+          if ok : e.check a b then
+            match h : e.left a, k : e.right b with
+            | some x, some y => return ⟨.terminal e,slack,x,y,.terminal e ok h k⟩
+            | _,_ => none
     if mode == Fallthrough.mode || mode == 4096 then
       if let some e := Fallthrough.search args p a b (firstDiff a b) then
         if ok : e.check mode args p a b then
@@ -365,7 +380,7 @@ private def collect (mode : Nat) (args : List String) (p : Pool) {P : Prop} :
   | 0, _, _, _, _, _, _ => none
   | fuel+1, used, hints, slack, a, b, extend =>
     if done : equivalent a b slack then some ⟨used,hints.reverse,extend (.last done)⟩
-    else match advance mode args p slack a b with
+    else match advance mode args p hints slack a b with
       | none => none
       | some s => collect mode args p fuel (used ||| s.hint.mode) (s.hint :: hints)
           s.next s.left s.right (fun h => extend (s.extend h))

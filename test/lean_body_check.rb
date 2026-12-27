@@ -311,6 +311,44 @@ class LeanBodyTest < RepoTest
     end
   end
 
+  def test_safe_navigation_proves_the_common_return_and_checks_the_entry
+    before = <<~RUBY
+      def example(x)
+        x.run if x
+      end
+
+      def other
+        if source
+          source.run
+        end
+      end
+    RUBY
+    after = before.sub('x.run if x', 'x&.run').sub(/if source.*?end/m, 'source&.run')
+    laws = %w[truthy:local:x pure:source truthy:source]
+    weak = laws.map { |law| law.sub('truthy:', 'non-false:') }
+    flags = ['-j1', "--lean=#{SiteInventory::CHECKER}"]
+    project({ 'probe.rb' => before }) do
+      only = '--only=Style/SafeNavigation'
+      assert_empty cli('--diff', *flags, only, "--assume=#{weak.join(',')}")
+      cli('--commit=all', *flags, only, "--assume=#{laws.join(',')}")
+      assert_equal after, File.read('probe.rb')
+      verify = [*flags, '--verify=all', 'HEAD^..HEAD']
+      assert_equal 'verified', cli(*verify, "--assume=#{laws.join(',')}").first.fetch(:event)
+      assert_includes cli(*verify, "--assume=#{weak.join(',')}", exit_code: 2), 'verification failed'
+      row = SiteInventory.new(Dir.pwd, laws.join(',')).run(require_entries: true).dig(:files, 'probe.rb')
+      assert_equal 'Site.Exec.Stack.Context.Scheme.file', row.dig(:file_entry, :theorem)
+      assert_nil row.fetch(:getters)
+      bodies = row.fetch(:bodies).select { |body| %w[example other].include?(body[:label]) }
+      assert_equal 2, bodies.size
+      example = bodies.find { |body| body[:label] == 'example' }
+      assert_equal [0], example.dig(:entry, :claims, 0, :entry_slots)
+      bodies.each do |body|
+        assert_equal 1, body.fetch(:terminal_pairs).size
+        assert body.dig(:entry, :claims, 0, :requires_truthy)
+      end
+    end
+  end
+
   def test_inspect_an_unobserved_repeat_with_a_concrete_cache_body
     before = <<~RUBY
       def fetch
