@@ -10,14 +10,14 @@ module Queneau
       STRING_CONVERSION = 16
       COMBINED = 4096
       YIELD_GUARDS = 16_384
+      RETURN_GUARDS = 524_288
       KINDS = { 4 => 'flow', 8 => 'guards', COMBINED => 'combined',
-                YIELD_GUARDS => 'yield-guards' }.merge(Assumptions::MODES.invert).freeze
+                YIELD_GUARDS => 'yield-guards', RETURN_GUARDS => 'return-guards' }
+              .merge(Assumptions::MODES.invert).freeze
 
       def initialize(binary, timeout: 30, assume: [])
         @args = assume.flat_map { |value| Assumptions.parse(value) }
-        @extra = Assumptions.modes(@args)
-        @extra << COMBINED if (@extra - [Assumptions::SYNC_YIELD]).size > 1
-        @extra.unshift(YIELD_GUARDS) if @extra.include?(Assumptions::SYNC_YIELD)
+        @extra = additional_checks
         @timeout = timeout
         @sequence = @checks = @changed = 0
         @input, @output, @process = Open3.popen2([binary, 'flow-check'], '--ibf', pgroup: true)
@@ -74,6 +74,14 @@ module Queneau
       end
 
       private
+
+      def additional_checks
+        checks = Assumptions.modes(@args)
+        checks << COMBINED if (checks - [Assumptions::SYNC_YIELD]).size > 1
+        checks << RETURN_GUARDS if @args.any? { |arg| Assumptions::NON_NIL.match?(arg) }
+        checks.unshift(YIELD_GUARDS) if checks.include?(Assumptions::SYNC_YIELD)
+        checks
+      end
 
       def generic_instructions?(flag)
         flag >= 64 && flag != YIELD_GUARDS

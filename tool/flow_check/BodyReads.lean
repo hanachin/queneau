@@ -106,7 +106,7 @@ private theorem end_value (laws : Rules p vm q)
       exact final u h t hist v _ ok stk
   | some n =>
     have no := input n h
-    rcases q with ⟨base,ls⟩
+    rcases q with ⟨base,ls,trail⟩
     cases base <;> cases ls <;> simp [slot] at h
     rename_i i e
     subst n

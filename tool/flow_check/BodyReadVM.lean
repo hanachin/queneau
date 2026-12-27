@@ -8,11 +8,16 @@ namespace Site.Exec.Replay.Model
 open Flow Flow.Machine Site.Reads
 
 abbrev Allowed (args : List String) (name : String) :=
-  {v : Value // ExcludesFalse args name → v ≠ .bool false}
+  {v : Value // (ExcludesFalse args name → v ≠ .bool false) ∧
+    ∀ r, (name,r) ∈ args.filterMap ReturnLaw.parse → r.info.ok v}
+
+def declaredReturn (args : List String) (name : String) :=
+  (args.filterMap ReturnLaw.parse).any (fun pair => pair.1 == name)
 
 structure Interface (args : List String) (H : Type) where
   get : (name : String) → State H → Except (Result H) (Allowed args name)
   send : (name : String) → State H → Except (Result H) (Allowed args name)
+  effect : (name : String) → State H → Except (Result H) (State H × Allowed args name)
 
 variable {H : Type} {args : List String} {p : Pool} {a : Body}
     {l : Label} {name : String} {base : Runtime H}
@@ -26,10 +31,18 @@ private def method (d : Interface args H) (name : String) (s : State H) : Except
   | _ :: tail => emit {s with stack := tail} (d.send name s)
   | [] => .error .invalid
 
+private def effectful (d : Interface args H) (name : String) (s : State H) : Except (Result H) (State H) :=
+  match d.effect name s with
+  | .error e => .error e
+  | .ok (t,v) => .ok (put t v.val)
+
 def runtime (a : Body) (base : Runtime H) (d : Interface args H) := {base with
   primitive := fun p l s =>
     match callName p l,fieldName p a l with
-    | some n,_ => if args.contains ("pure:" ++ n) then method d n s else base.primitive p l s
+    | some n,_ =>
+      if args.contains ("pure:" ++ n) then method d n s
+      else if declaredReturn args n then effectful d n s
+      else base.primitive p l s
     | none,some n => if args.contains ("pure:" ++ n) then emit s (d.get n s) else base.primitive p l s
     | _,_ => base.primitive p l s }
 
@@ -73,7 +86,7 @@ private theorem stable (h : fieldName p a l = some name) (auth : ("pure:" ++ nam
     simp [result,Except.toOption] at get
     subst w
     cases stack
-    exact u.property post
+    exact u.property.1 post
 
 private theorem sent (h : callName p l = some name) (auth : ("pure:" ++ name) ∈ args)
     {s t : State H} {log hist : History}
@@ -91,6 +104,30 @@ private theorem sent (h : callName p l = some name) (auth : ("pure:" ++ name) �
       obtain ⟨rfl,rfl⟩ := ok
       exact ⟨v,tail,rfl,w,rfl,rfl⟩
 
+theorem returned {r : Contracts.Return} {s t : State H} (h : callName p l = some name)
+    (given : (name,r) ∈ args.filterMap ReturnLaw.parse)
+    (live : (step p (runtime a base d) l s).2 = .take 0 t) :
+    ∃ v rest, t.stack = v :: rest ∧ r.info.ok v := by
+  have declared : declaredReturn args name := List.any_eq_true.mpr ⟨(name,r),given,by simp⟩
+  simp only [step,callPrimitive h,runtime,h,declared,if_true] at live
+  split at live
+  · cases st : s.stack with
+    | nil => simp [method,st,applyEffect] at live
+    | cons v tail =>
+      cases out : d.send name s with
+      | error => simp [method,st,applyEffect,out,emit] at live
+      | ok w =>
+        simp [method,st,applyEffect,out,emit] at live
+        subst t
+        exact ⟨_,_,rfl,w.property.2 r given⟩
+  · cases out : d.effect name s with
+    | error => simp [effectful,out,applyEffect] at live
+    | ok pair =>
+      obtain ⟨u,w⟩ := pair
+      simp [effectful,out,applyEffect] at live
+      subst t
+      exact ⟨_,_,rfl,w.property.2 r given⟩
+
 theorem declarations (p : Pool) (a : Body) (base : Runtime H) :
     Declarations args p a (runtime a base d) := by
   constructor
@@ -106,6 +143,6 @@ theorem declarations (p : Pool) (a : Body) (base : Runtime H) :
   · intro l n ok h post s log t hist v rest live stack
     obtain ⟨_,_,_,w,rfl,_⟩ := sent d ok h live
     cases stack
-    exact w.property post
+    exact w.property.1 post
 
 end Site.Exec.Replay.Model

@@ -461,7 +461,7 @@ private def once (exit : Nat := 8) : Body :=
     ⟨send "to_s" 0,5,none⟩,⟨plain "leave",8,none⟩],9⟩
 
 private def repeatPlan : Plan :=
-  [⟨0,0,.read ⟨.local 0 0,[]⟩ 3 3 8 5⟩,⟨8,5,.same⟩,⟨11,8,.same⟩,⟨12,9,.endPC⟩]
+  [⟨0,0,.read ⟨.local 0 0,[],[]⟩ 3 3 8 5⟩,⟨8,5,.same⟩,⟨11,8,.same⟩,⟨12,9,.endPC⟩]
 
 private def readLaw := ["non-false:local:n"]
 #guard Exec.validate Reads.mode readLaw pool (twice) (once) repeatPlan

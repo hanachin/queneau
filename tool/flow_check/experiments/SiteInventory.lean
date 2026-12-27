@@ -112,6 +112,8 @@ private def obligation (args : List String) (a : Image) (i : Nat) (x y : Body) (
         | .aliasRead (.method q) _ => witness args p q
         | _ => name rule :: args.filter fun arg => !authorized (args.erase arg) p x rule
       pure (u,v,rule.mode,subject p x rule,contracts)
+    | .skip c u v =>
+      pure (u,v,32,some c.name,(returnClause (.returned c.call c.name c.given)).toList)
     | .read c _ _ u v => do
       let declaration ← c.contract p x
       pure (u,v,Reads.mode,some declaration.result,declaration.required args)
@@ -236,11 +238,15 @@ private def previous (a : Image) (i : Nat) : Other → List (String × Json)
     ("receiver",operand a i r.receiver),("start",operand a i r.start)]
   | .inr (.inr other) => aliasOrValue a i other
 
-private abbrev Demand := Context.ReadInput ⊕ Other
+private abbrev Demand := Fallthrough.Change ⊕ Context.ReadInput ⊕ Other
 
 private def required (a : Image) (i : Nat) : Demand → List (String × Json)
-  | .inr other => previous a i other
-  | .inl item =>
+  | .inl c =>
+    [("contract",.str "return-guards"),
+     ("postcondition",toJson (returnClause (.returned c.call c.name c.given))),
+     ("left",toJson (c.left.map Predicate.Jump.name)),("right",toJson (c.right.map Predicate.Jump.name))]
+  | .inr (.inr other) => previous a i other
+  | .inr (.inl item) =>
     let (q,source) := match item with
       | .operation q => (q,Json.null)
       | .variable q n f => (q,variableInput a i n f)

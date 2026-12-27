@@ -115,6 +115,10 @@ theorem point (pair : Pair m args p a b plan) (rules : Protocol args p a vm allo
   obtain ⟨x,y,part⟩ := t
   cases part with
   | same | endPC => trivial
+  | skip c _ _ =>
+    have auth : c.permitted m args p := permission
+    simp only [Fallthrough.Change.permitted,Bool.and_eq_true,decide_eq_true_eq] at auth
+    exact fun s t => rules.returns _ _ auth.1.1.1.1.2 c.call s t auth.1.1.1.2
   | read c i j u v =>
     refine ⟨Replay.declared permission (rules.reads (List.any_eq_true.mpr ⟨_,mem,rfl⟩)),?_⟩
     have absent : Replay.slot c = none := Option.isNone_iff_eq_none.mp uniform

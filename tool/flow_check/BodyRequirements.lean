@@ -219,8 +219,20 @@ def reads : Scheme ReadInput where
         exact fun eq => notFalse (Option.some.inj eq)
     · contradiction
 
+def skipped : Scheme Fallthrough.Change where
+  inspect _ _ _ _ _
+    | .skip c _ _ => some c
+    | _ => none
+  requires _ a host _ i c := Skip.need a.pool (host.vm i) c
+  sound := by
+    intro H args a root i pc part r host s t x ok _ _ _ req log
+    split at ok
+    · cases ok
+      exact req
+    · contradiction
+
 def other := predicates.orElse (Ranges.scheme.orElse (Aliases.scheme.orElse values))
 
-def all := reads.orElse other
+def all := skipped.orElse (reads.orElse other)
 
 end Site.Exec.Stack.Context

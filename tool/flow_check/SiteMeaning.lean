@@ -217,6 +217,9 @@ inductive Checked (m : Nat) (args : List String) (p : Pool) : Nat → Body → B
     collapse b e.start (e.start + e.rule.new.size) e.rule.mark = some y →
     Checked m args p (max slack e.rule.slack) x y → Checked m args p slack a b
 
+  | skip {slack a b x y} (e : Fallthrough.Edit) : e.check m args p a b →
+    e.left a = some x → e.right b = some y →
+    Checked m args p (max slack 1) x y → Checked m args p slack a b
   | read {slack a b x y} (e : Reads.Edit) : e.check m args p a b →
     e.left a = some x → e.right b = some y →
     Checked m args p slack x y → Checked m args p slack a b
@@ -235,6 +238,7 @@ inductive Checked (m : Nat) (args : List String) (p : Pool) : Nat → Body → B
 theorem checked {m args p slack x y} (h : Corresponds m args p slack x y) : Checked step m args p slack x y := by
   induction h with
   | last eq => exact .last eq
+  | skip t ok a b _ ih => exact .skip t ok a b ih
   | read t ok a b _ ih => exact .read t ok a b ih
   | observed t ok a b _ ih =>
     have valid := ok

@@ -1,0 +1,71 @@
+import SiteMethods
+
+/-! A normal result can exclude a branch while preserving its producer.
+    The destination then need not exist on the other side. No incoming
+    edge may enter a deleted test. The word-PC proof rechecks every dup
+    and every branch, without assuming that the search succeeded. -/
+namespace Site.Fallthrough
+open Flow Predicate Contracts
+
+def mode := 524288
+
+def test (j : Jump) : List Label := [plain "dup",plain j.name]
+
+def extendsInfo (r : Return) : Jump → Bool
+  | .ifNil => r.covers .nonNil
+  | .ifFalse => r.covers .truthy
+  | .ifTrue => false
+
+def passes (r : Return) (xs : List Jump) := xs.all (extendsInfo r)
+
+-- A search hint. There is no limit on the number of consecutive tests.
+def scan (b : Body) (i : Nat) : List Jump := Id.run do
+  let mut found := []
+  let mut pos := i
+  for _ in [i:b.code.size] do
+    let some x := b.code[pos]? | break
+    unless x.label = plain "dup" do break
+    let some y := b.code[pos+1]? | break
+    let some k := [Jump.ifFalse,.ifNil].find? fun k => decide (y.label = plain k.name) | break
+    found := k :: found
+    pos := pos+2
+  return found.reverse
+
+structure Change where
+  call : Label
+  name : String
+  given : Return
+  left : List Jump
+  right : List Jump
+
+def Change.old (c : Change) := c.call :: c.left.flatMap test
+def Change.new (c : Change) := c.call :: c.right.flatMap test
+
+def Change.permitted (c : Change) (m : Nat) (args : List String) (p : Pool) :=
+  (m == mode || m == 4096) && decide ((c.name,c.given) ∈ args.filterMap ReturnLaw.parse) &&
+    ReturnLaw.matchesCall p c.name c.call && passes c.given c.left && passes c.given c.right &&
+    decide (c.left ≠ c.right)
+
+structure Edit where
+  start : Nat
+  change : Change
+
+def Edit.check (e : Edit) (m : Nat) (args : List String) (p : Pool) (a b : Body) :=
+  e.change.permitted m args p &&
+  decide (((a.code.extract e.start (e.start+e.change.old.length)).map Op.label).toList = e.change.old) &&
+  decide (((b.code.extract e.start (e.start+e.change.new.length)).map Op.label).toList = e.change.new)
+
+def Edit.left (e : Edit) (a : Body) := collapse a e.start (e.start+e.change.old.length) .fallthrough
+def Edit.right (e : Edit) (b : Body) := collapse b e.start (e.start+e.change.new.length) .fallthrough
+
+def search (args : List String) (p : Pool) (a b : Body) (i : Nat) : Option Edit := do
+  guard (0 < i)
+  let l := (← a.code[i-1]?).label
+  let left := scan a i
+  let right := scan b i
+  guard (left ≠ right)
+  let (name,r) ← (args.filterMap ReturnLaw.parse).find? (fun (name,r) =>
+    ReturnLaw.matchesCall p name l && passes r left && passes r right)
+  return ⟨i-1,l,name,r,left,right⟩
+
+end Site.Fallthrough

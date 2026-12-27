@@ -51,6 +51,42 @@ class LeanLawsTest < RepoTest
     check_pairs('repeated_read', [['x.foo && x.foo.bar', 'x.foo&.bar']], %w[pure:foo non-false:foo])
   end
 
+  def test_return_guards_keep_the_original_call_and_require_the_last_return
+    calls = [['x.one&.run; x.one&.run', 'x.one.run; x.one.run']]
+    check_pairs('return_guards', calls + calls.map(&:reverse), %w[non-nil:one])
+    held calls, %w[non-false:one]
+    held calls, %w[non-nil:run]
+    held [
+      ['x.one&.run; x.one&.run', 'x.other.run; x.one.run'],
+      ['x.one(e)&.run; x.one&.run', 'x.one(e).run; x.one.run'],
+      ['x.one&.run; x.one&.run', 'x.one.run; x.one.run; extra']
+    ], %w[non-nil:one non-nil:other]
+  end
+
+  def test_each_new_guard_has_its_own_postcondition
+    first = %w[pure:foo non-false:foo]
+    check_pairs('repeated_read', [['foo && foo&.f', 'foo&.f']], first)
+    check_pairs('repeated_read', [['x && x&.f', 'x&.f']], %w[non-false:local:x])
+    pair = [['foo && foo.one.f', 'foo&.one&.f'],
+            ['foo && foo.one.f(fetch(x))', 'foo&.one&.f(fetch(x))'],
+            ['begin; foo && foo.one.f; rescue; retry; end', 'begin; foo&.one&.f; rescue; retry; end']]
+    check_pairs('combined', pair, first + %w[non-nil:one])
+    check_pairs('combined', pair, first + %w[truthy:one])
+    held pair, first + %w[pure:one non-false:one]
+    held pair, first + %w[non-nil:f]
+    chain = [['foo && foo.one.two.f', 'foo&.one&.two&.f']]
+    args = first + %w[non-nil:one non-nil:two]
+    check_pairs('combined', chain, args)
+    args.each { |arg| held(chain, args - [arg]) }
+    held [
+      ['foo && foo.one { block }.f', 'foo&.one { block }&.f'],
+      ['foo && foo.one(e).f', 'foo&.one(e)&.f'],
+      ['foo && foo.one.f', 'foo&.one.f'],
+      ['foo&.first&.one&.f', 'foo&.first&.one.f'],
+      ['foo && foo.one.f', 'foo&.one&.other']
+    ], args
+  end
+
   def test_method_alias_restricts_the_class_and_preserves_arguments
     int = %w[method-alias:Integer:day:days]
     other = %w[method-alias:Float:days:day method-alias:String:start_with?:starts_with?

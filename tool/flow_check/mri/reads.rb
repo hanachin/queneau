@@ -35,8 +35,23 @@ module ReadChecks
     [polls, [key == :discarded ? ':last' : 'nil', 'ensure']]
   end
 
+  def self.chain(side, name, inject)
+    case name
+    when :error then [[], %w[:error ensure]]
+    when :one_error then [[], [':error', 'one,ensure']]
+    when :downstream then [[], [':error', 'one,touch,ensure']]
+    when :bad_nil
+      return [[], [':missing', 'one,ensure']] if side.zero?
+
+      [['nn'], [inject == 1 ? ':interrupt' : 'nil', 'one,ensure']]
+    when :one_false then [[], [':missing', 'one,ensure']]
+    else [[], [':first', 'one,touch,ensure']]
+    end
+  end
+
   def self.expected(key, side, name, inject)
     return nil_case(key, side, inject) if name == :nil
+    return chain(side, name, inject) if key == :chain
     return [[], [':last', 'touch,ensure']] if %i[extra discarded].include?(key)
     return [[], EXAMPLES.fetch(name)] unless side.zero?
 
@@ -51,7 +66,8 @@ module ReadChecks
 
   def self.check(ruby, inject)
     rows = traces(ruby, inject)
-    abort "missing samples (#{rows.size})" unless rows.size == (EXAMPLES.size + ((PAIRS.size - 1) * 2)) * 2
+    count = PAIRS.each_key.sum { |k| ReadFixtures.samples(k).size * 2 }
+    abort "missing samples (#{rows.size})" unless rows.size == count
 
     rows.each do |id, actual|
       want = expected(*id, inject)

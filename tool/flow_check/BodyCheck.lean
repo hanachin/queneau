@@ -42,6 +42,7 @@ def Need (args : List String) (p : Pool) (vm : Runtime H) (s : State H) (log : H
     Part → Prop
   | .law _ full _ _ => Local p vm s log full
   | .read c .. => Replay.Ready p vm c s
+  | .skip c _ _ => Skip.need p vm c
   | .observed c _ _ => Pred.Requires p vm c
   | .guard _ g h _ _ => Region.pre args p vm g h s
   | _ => True
@@ -77,6 +78,7 @@ def checkUsing (left right : Nat → Option Op) (m : Nat) (args : List String) (
       straight a (active a u) t.x first (setup full).toList &&
       r u v && Join.check a b u v (sharedPrefix rule) t.x t.y rule.old.toList rule.new.toList
   | .read c i j u v => c.permitted m args p a && Replay.check a b r t.x t.y i j u v c
+  | .skip c u v => c.permitted m args p && Skip.check a b r t.x t.y u v c
   | .observed c i j => c.permitted m args p && Pred.check a b r t.x t.y i j c
   | .guard kind g h u v => m == 4096 && Region.check args p a b r kind g h t.x t.y u v
 
@@ -89,6 +91,7 @@ def Permitted (m : Nat) (args : List String) (p : Pool) (a : Body) (t : Point) :
   | .law first full u _ => full.mode ∈ modes m args ∧ authorized args p a full ∧
       straight a (active a u) t.x first (setup full).toList
   | .read c .. => c.permitted m args p a
+  | .skip c _ _ => c.permitted m args p
   | .observed c _ _ => c.permitted m args p
   | .guard kind g h _ _ => m = 4096 ∧ Guard.Agrees args p g h kind
   | _ => True
@@ -109,6 +112,7 @@ theorem permitted {t : Point} {r : Links} (ok : checkPoint m args p a b r t) :
     exact ⟨_,q.proof⟩
   · exact ok.1
   · exact ok.1
+  · exact ok.1
 
 -- Only common instructions can switch to an explicit method frame.
 -- Reject a routing policy at a visit if it would intercept a primitive
@@ -116,12 +120,13 @@ theorem permitted {t : Point} {r : Links} (ok : checkPoint m args p a b r t) :
 def localOnly (allow : Label → Bool) : Part → Bool
   | .law _ full _ _ => (core full).old.toList.all allow && (core full).new.toList.all allow
   | .read c .. => Replay.permits allow c
+  | .skip c _ _ => Skip.permits allow c
   | .observed c _ _ => Pred.permits allow c
   | .guard _ g h _ _ => Region.permitted allow g && Region.permitted allow h
   | _ => true
 
 theorem unrestricted (part : Part) : localOnly (fun _ => true) part := by
-  cases part <;> simp [localOnly,Region.permitted,Replay.permits,Pred.permits,Pred.localOps]
+  cases part <;> simp [localOnly,Region.permitted,Replay.permits,Skip.permits,Skip.letsThrough,Pred.permits,Pred.localOps]
 
 theorem point {allow : Label → Bool} {t : Point} {r : Links} (closed : Closed r a b)
     (ok : checkPoint m args p a b r t) (need : Need args p rt.vm s log t.part) :
@@ -140,6 +145,7 @@ theorem point {allow : Label → Bool} {t : Point} {r : Links} (closed : Closed 
     simpa only [along,Site.run,← Array.foldl_toList] using local_sound need
   · exact .localSteps (Region.sound closed ok.2 pass need log)
   · exact .localSteps (Replay.sound closed ok.2 pass need log)
+  · exact .localSteps (Skip.sound closed ok.1 ok.2 pass need s log)
   · exact .localSteps (Pred.sound closed ok.1 ok.2 pass need s log)
 
 def validate (m : Nat) (args : List String) (p : Pool) (a b : Body) (plan : Plan) :=

@@ -89,6 +89,10 @@ theorem conditions {a b : Image} {maps : Maps} {initial : Process H}
   | same | endPC => exact ⟨trivial,rfl⟩
   | guard => exact False.elim (noGuard mode valid.2)
   | law _ rule _ _ => exact False.elim (noRule mode rule valid.1)
+  | skip c _ _ =>
+    have auth : c.permitted m args a.pool := valid
+    simp only [only,Bool.and_eq_true,List.isEmpty_iff] at mode
+    simp [Fallthrough.Change.permitted,mode.2] at auth
   | read c _ _ _ _ =>
     have auth : c.permitted m args a.pool _ := valid
     have disabled : Reads.enabled args = false := by

@@ -16,8 +16,10 @@ module Queneau
                   Opcodes.lean Images.lean Machine.lean Facts.lean GuardFlow.lean GuardIBF.lean
                   CallContracts.lean StringConversion.lean ReturnLaw.lean SiteProgram.lean SiteGuard.lean
                   SitePredicates.lean SiteEffects.lean SiteAliases.lean SiteMethods.lean
+                  SiteFallthrough.lean
                   SiteReads.lean SiteLaws.lean SiteMeaning.lean
                   BodySimulation.lean BodySegments.lean BodyJoin.lean BodyPredicate.lean BodyBranches.lean
+                  BodyFallthrough.lean
                   BodyReads.lean
                   BodyReadContracts.lean
                   BodyReadVM.lean BodyShortCircuit.lean BodyPlan.lean

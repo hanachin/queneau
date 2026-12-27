@@ -42,6 +42,28 @@ queneau --diff --assume=pure:source,non-false:source
 
 名前に対する前提は利用者の宣言です。Ruby が実行時にその動作をするかは証明の外です。例えば `source` 自体のメソッド呼び出しを数えるトレーサーがある場合は、読み取り 1 回分の差を観測できます。
 
+## 途中の呼び出しに `&.` を付ける場合
+
+```ruby
+# 変更前
+source && source.one.two
+
+# 変更後
+source&.one&.two
+```
+
+`source` が返す値への条件だけでは足りません。`one` が `nil` を返すと、元は `nil.two` に進み、変更後は `two` を呼びません。
+
+```sh
+queneau --diff --assume=pure:source,non-false:source,non-nil:one
+```
+
+`one` を呼ぶ回数は変わりません。`one` は状態を更新しても、例外を投げても構いません。正常に戻ったときの値が `nil` でなければ、追加した `branchnil` は通過するだけです。`false` でもこの条件を満たします。引数やブロックを受け取る `one` は、この名前による前提の対象外です。
+
+反対に、`source && source&.two` から `source&.two` に変わるとき、読み直しまで到達した値は既に真と扱われています。`source` が `nil` を返すことを禁止する必要はありません。
+
+[通過する分岐の検査](../tool/flow_check/BodyFallthrough.lean)では、分岐が何個続いても、一つずつ元の命令で確かめます。受け取る値が `nil` ではないと分かれば `branchnil` を、真と分かれば `branchunless` も通過すると示せます。この検査は呼び出しの後ろで `&.` が増える場合と減る場合の両方に適用します。途中の別の分岐から飛び込める場合は保留します。
+
 ## 保留になる例
 
 | 変更前 | 変更後 | `x` が `nil` のときに観測した差 |
@@ -50,23 +72,27 @@ queneau --diff --assume=pure:source,non-false:source
 | `x && x.touch; :last` | `x&.touch; :last` | 元は割り込み確認時のスタックに `nil` が 1 個、変更後は 2 個 |
 | `if x; x.touch; end` | `x&.touch` | 同じくスタック上の `nil` が 1 個から 2 個になる |
 
-[計測用 MRI](../tool/flow_check/mri/reads.rb) で[固定した入力](../tool/flow_check/mri/read_fixtures.rb)を 96 回実行しました。割り込みを入れない場合と、分岐時の 1 回目または 2 回目に `Interrupt` を送出させた場合を照合しました。最初の例で 2 回目に送出させると、変更後だけ `rescue Interrupt` に入り、両側で `ensure` が実行されました。OS のシグナルの到着時刻を再現した実験ではありません。
+[計測用 MRI](../tool/flow_check/mri/reads.rb) で[固定した入力](../tool/flow_check/mri/read_fixtures.rb)を 150 回実行しました。割り込みを入れない場合と、分岐時の 1 回目または 2 回目に `Interrupt` を送出させた場合を照合しました。最初の例で 2 回目に送出させると、変更後だけ `rescue Interrupt` に入り、両側で `ensure` が実行されました。途中の `one` が記録を残してから例外を投げた場合も両側で同じ記録が残りました。`one` が `nil` を返すと、`non-nil:one` を満たさないため、実際に例外の有無が変わりました。OS のシグナルの到着時刻を再現した実験ではありません。
 
 ## 公式 spec での測定
 
 2026 年 12 月 27 日、MRI 4.1.0preview2、Prism 2.1.0、RuboCop 1.93.0、Lean 4.24.0 で測定しました。[真偽の検査の測定と同じ入力と設定](predicate-observations.ja.md#再現手順)を使い、`--assume` の値だけを下のように変更しました。
 
 ```sh
---assume='pure:foo,non-false:foo,pure:bar,non-false:bar,pure:baz,non-false:baz,pure:@foo,non-false:@foo,pure:@@foo,non-false:@@foo,pure:$FOO,non-false:$FOO,pure:const:FOO,non-false:const:FOO,pure:const:FOO::BAR,non-false:const:FOO::BAR'
+--assume='pure:foo,non-false:foo,pure:bar,non-false:bar,pure:baz,non-false:baz,pure:@foo,non-false:@foo,pure:@@foo,non-false:@@foo,pure:$FOO,non-false:$FOO,pure:const:FOO,non-false:const:FOO,pure:const:FOO::BAR,non-false:const:FOO::BAR,non-nil:one'
 ```
 
 抽出した 12,228 件に、対象の Cop をそれぞれ単独で適用しました。分母は各モードで実際に書き換えがあった組数です。`-A` は `-a` で変更されたものも含みます。
 
 | 判定 | `-a` 6,885 組 | `-A` 10,232 組 |
 | --- | ---: | ---: |
-| 既定 → 上記の前提を追加 | 3,428 → 3,428 | 3,520 → 3,577 |
-| `--lean` → `--lean` に上記の前提を追加 | 3,404 → 3,404 | 3,500 → 3,557 |
+| 既定 → 上記の前提を追加 | 3,428 → 3,428 | 3,520 → 3,607 |
+| `--lean` → `--lean` に上記の前提を追加 | 3,404 → 3,404 | 3,500 → 3,587 |
 
-増えた 57 組は全て `Style/SafeNavigation` の `-A` による変更です。この Cop の 451 組では、`pure:` の指定のみ、または `non-false:` の指定のみで追加採用できたものはそれぞれ 0 組でした。どちらのモードでも採用から保留に変わった組はありません。57 組をファイルに分けて `SiteInventory` で再検査すると、全組で `getters` とファイル全体の入口検査が通りました。
+増えた 87 組は全て `Style/SafeNavigation` の `-A` による変更です。この Cop の 451 組では、`pure:` の指定のみ、または `non-false:` の指定のみで追加採用できたものはそれぞれ 0 組でした。どちらのモードでも採用から保留に変わった組はありません。87 組をファイルに分けて `SiteInventory` で再検査すると、全組で `getters` とファイル全体の入口検査が通りました。
+
+内訳は、`source && source.run` などが 57 組、`source && source&.run` などが 6 組、`non-nil:one` も必要なものが 24 組でした。`one` にブロックを渡す 6 組は最後の 24 組と見た目が似ていますが、前提の対象外です。
+
+一方、[標準ライブラリの保留 125 件](after-laws.ja.md)のうち、この Cop の 14 件はいずれも元の条件分岐で値を複製しません。`nil` を許す前提だけでは、今回の検査で新しく採用できるものは 0 件です。
 
 これは spec の例に登場する名前について前提を置いた計測です。実プロジェクトでその前提が成り立つ割合や修正できる割合を表す数値ではありません。

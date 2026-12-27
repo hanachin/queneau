@@ -1,4 +1,5 @@
 import BodyReads
+import BodyFallthrough
 
 /-! A short-circuit exit can rejoin any corresponding outer PCs.
     Keep both targets and the original operand stack on a taken edge.
@@ -14,11 +15,12 @@ def check (a b : Body) (r : Links) (x y i j u v : Nat) (q : Change) :=
     straight a (active a u) i x q.before &&
     straight b (active b v) j y q.before &&
     decide (active a (i+2) = active a u) &&
-    straight a (active a u) u (i+2) q.rest &&
+    (straight a (active a u) (q.afterRead u) (i+2) q.rest &&
+     Skip.checkPath a u (q.afterRead u) q.trailer && Fallthrough.passes .truthy q.trailer) &&
     (Pred.target a i .ifFalse).any fun l => (Pred.target b j .ifNil).any (r l)
 
 def permits (allow : Label → Bool) (q : Change) :=
-  q.before.all allow && q.rest.all allow && allow (plain "branchunless") && allow (plain "branchnil")
+  q.before.all allow && (q.rest.all allow && Skip.letsThrough allow q.trailer) && allow (plain "branchunless") && allow (plain "branchnil")
 
 private theorem append {n m : Nat} {start via finish : Cursor H}
     (first : Path p rt a allow n start via) (last : Path p rt a allow m via finish) :
@@ -34,7 +36,7 @@ private theorem twice {q : Change} (vm : Runtime H) (s : State H) (log : History
 
 private theorem rest {q : Change} (value : Value)
     (reload : along p rt.vm q.again (.live s log) = .live (put s value) log)
-    (code : straight a (active a u) u (i+2) q.rest) (allowed : q.rest.all allow) :
+    {rows : List Handler} (code : straight a rows u (i+2) q.rest) (allowed : q.rest.all allow) :
     ∃ n, Path p rt a allow n ⟨.pc (i+2) (put s value),log⟩ ⟨.pc u (put s value),log⟩ := by
   obtain ⟨n,_,path⟩ := following p rt code allowed (put s value) log
   have pop : scalar p rt.vm (plain "pop") (.live (put s value) log) = .live s log := by cases s; rfl
@@ -94,7 +96,9 @@ theorem sound (closed : Closed r a b) (ok : check a b r x y i j u v q) (pass : p
     · obtain ⟨oldEnd,newEnd⟩ := cont (a := a) (b := b) (i := i) (j := j) (l := l) (k := k) nf nil s log rt
       rw [oldEnd] at old
       rw [newEnd] at new
-      obtain ⟨size,path⟩ := rest v reload suffix pass.1.1.2
-      exact ⟨size+(n+1),m+1,_,_,by omega,Nat.succ_pos _,append old path,new,.pc fall⟩
+      obtain ⟨size,path⟩ := rest v reload suffix.1.1 pass.1.1.2.1
+      obtain ⟨k,extra⟩ := Skip.through rt p (put s v) log suffix.1.2 pass.1.1.2.2 suffix.2
+        (w := v) (tail := s.stack) rfl ⟨fun _ => nil,fun _ => nf⟩
+      exact ⟨k+size+(n+1),m+1,_,_,by omega,Nat.succ_pos _,append old (append path extra),new,.pc fall⟩
 
 end Site.Exec.Replay

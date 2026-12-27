@@ -274,6 +274,9 @@ inductive Corresponds (mode : Nat) (args : List String) (p : Pool) : Nat → Bod
     collapse b e.start (e.start + e.rule.new.size) e.rule.mark = some y →
     Corresponds mode args p (max slack e.rule.slack) x y → Corresponds mode args p slack a b
 
+  | skip {slack a b x y} (e : Fallthrough.Edit) : e.check mode args p a b →
+    e.left a = some x → e.right b = some y →
+    Corresponds mode args p (max slack 1) x y → Corresponds mode args p slack a b
   | read {slack a b x y} (e : Reads.Edit) : e.check mode args p a b →
     e.left a = some x → e.right b = some y →
     Corresponds mode args p slack x y → Corresponds mode args p slack a b
@@ -291,12 +294,14 @@ inductive Corresponds (mode : Nat) (args : List String) (p : Pool) : Nat → Bod
 -- are hints only. The whole-body checker rechecks the original words.
 inductive Hint where
   | edit (e : Edit)
+  | skip (e : Fallthrough.Edit)
   | read (e : Reads.Edit)
   | observed (e : Predicate.SiteAt)
   | guarded (region : Guard.Region) (kind : Nat)
 
 def Hint.mode : Hint → Nat
   | .edit e => e.rule.mode
+  | .skip _ => 32
   | .read _ => Reads.mode
   | .observed e => e.change.used
   | .guarded _ k => k
@@ -322,6 +327,12 @@ private def advance (mode : Nat) (args : List String) (p : Pool)
         if ok : e.check mode args p a b then
           match h : e.left a, k : e.right b with
           | some x, some y => return ⟨.read e,slack,x,y,.read e ok h k⟩
+          | _,_ => none
+    if mode == Fallthrough.mode || mode == 4096 then
+      if let some e := Fallthrough.search args p a b (firstDiff a b) then
+        if ok : e.check mode args p a b then
+          match h : e.left a, k : e.right b with
+          | some x, some y => return ⟨.skip e,max slack 1,x,y,.skip e ok h k⟩
           | _,_ => none
     if let some t := Predicate.search mode args p a b (firstDiff a b) then
       if ok : t.check mode args p a b then

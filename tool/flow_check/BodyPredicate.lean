@@ -93,7 +93,7 @@ def Promises (p : Pool) (vm : Runtime H) : Source → Prop
 def Requires (p : Pool) (vm : Runtime H) (c : Change) :=
   Rules p vm (c.left ++ c.right) ∧ Promises p vm c.source
 
-private theorem first {name : String} {l : Label} {s t : State H} {k : Nat}
+theorem first {name : String} {l : Label} {s t : State H} {k : Nat}
     (matched : ReturnLaw.matchesCall p name l)
     (go : (step p vm l s).2 = .take k t) : k = 0 := by
   rcases successor go with h | ⟨_,branch⟩

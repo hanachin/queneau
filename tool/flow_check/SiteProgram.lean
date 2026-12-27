@@ -202,7 +202,7 @@ structure Context where
   deriving DecidableEq
 
 inductive Marker where
-  | site | value | guarded | conditional
+  | site | value | guarded | conditional | fallthrough
   | testAt (offset : Nat)
   deriving DecidableEq
 
@@ -210,6 +210,13 @@ def Marker.branch (start stop : Nat) : Marker → Option Nat
   | .conditional => some (stop-1)
   | .testAt k => some (start+k)
   | _ => none
+
+-- Extra conditional edges in these two markers are checked against
+-- their original words and proved untaken by the execution checker.
+def Marker.untaken (start i : Nat) : Marker → Bool
+  | .fallthrough => true
+  | .testAt k => start+k < i
+  | _ => false
 
 def context (b : Body) (start stop : Nat) (mark : Marker) : Option Context := do
   guard (start < stop && stop ≤ b.code.size)
@@ -220,7 +227,7 @@ def context (b : Body) (start stop : Nat) (mark : Marker) : Option Context := do
     guard (item.label.opcode != "opt_case_dispatch")
     if start ≤ i && i < stop then
       guard (item.dest.isNone || (mark == .guarded && item.dest == some s.stop) ||
-        (mark.branch start stop == some i))
+        (mark.branch start stop == some i) || mark.untaken start i)
     else
       let dst ← item.dest.mapM s.map
       kept := kept.push {item with pc := ← s.map item.pc, dest := dst}

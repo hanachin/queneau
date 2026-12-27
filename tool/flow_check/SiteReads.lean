@@ -1,4 +1,4 @@
-import SiteMethods
+import SiteFallthrough
 
 /-! Common reads on both sides of a short circuit. The second read
     is removed only when it can be replayed without observable effects.
@@ -85,13 +85,15 @@ def callName (p : Pool) (l : Label) : Option String := do
 structure Change where
   base : Input
   calls : List Label
+  trailer : List Predicate.Jump
   deriving DecidableEq
 
 def Change.initial (q : Change) := q.base.first :: q.calls
 def Change.again (q : Change) := q.base.next :: q.calls
 def Change.before (q : Change) := q.initial ++ [plain "dup"]
 def Change.rest (q : Change) := plain "pop" :: q.again
-def Change.old (q : Change) := q.before ++ plain "branchunless" :: q.rest
+def Change.old (q : Change) := q.before ++ plain "branchunless" :: q.rest ++ q.trailer.flatMap Fallthrough.test
+def Change.afterRead (q : Change) (u : Nat) := u - q.trailer.length * 3
 def Change.new (q : Change) := q.before ++ [plain "branchnil"]
 
 structure Contract where
@@ -159,7 +161,7 @@ def search (a : Body) (j : Nat) : Option Edit := do
     start := start-1
   let origin := input (← a.code[start]?).label (← a.code[j+2]?).label
   let calls := ((a.code.extract (start+1) (j-1)).map Op.label).toList
-  return ⟨start,⟨origin,calls⟩⟩
+  return ⟨start,⟨origin,calls,Fallthrough.scan a (j+3+calls.length)⟩⟩
 
 end Reads
 end Site

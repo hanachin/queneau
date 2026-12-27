@@ -180,7 +180,13 @@ def reads : Dependencies Context.reads where
 
 def other : Dependencies Context.other := predicates.orElse (ranges.orElse (aliases.orElse values))
 
-def all : Dependencies Context.all := reads.orElse other
+def skipped : Dependencies Context.skipped where
+  slots _ := []
+  transfer := by
+    intro H args a host s t i d same h
+    exact h
+
+def all : Dependencies Context.all := skipped.orElse (reads.orElse other)
 
 end Dependencies
 end Site.Exec.Stack.Context

@@ -278,6 +278,39 @@ class LeanBodyTest < RepoTest
     end
   end
 
+  def test_safe_navigation_can_add_two_guarded_calls_without_removing_an_effect
+    before = <<~RUBY
+      def perform
+        source && source.one.two
+      rescue Problem
+        recover
+      ensure
+        finish
+      end
+    RUBY
+    after = before.sub('source && source.one.two', 'source&.one&.two')
+    flags = ['-j1', "--lean=#{SiteInventory::CHECKER}"]
+    laws = %w[pure:source non-false:source non-nil:one]
+    project({ 'probe.rb' => before }) do
+      only = '--only=Style/SafeNavigation'
+      assert_empty cli('--diff', *flags, only, "--assume=#{laws.take(2).join(',')}")
+      cli('--commit=all', *flags, only, "--assume=#{laws.join(',')}")
+      assert_equal after, File.read('probe.rb')
+      verify = [*flags, '--verify=all', 'HEAD^..HEAD']
+      assert_equal 'verified', cli(*verify, "--assume=#{laws.join(',')}").first.fetch(:event)
+      laws.each do |law|
+        assert_includes cli(*verify, "--assume=#{(laws - [law]).join(',')}", exit_code: 2), 'verification failed'
+      end
+      row = SiteInventory.new(Dir.pwd, laws.join(',')).run(require_entries: true).dig(:files, 'probe.rb')
+      assert_equal 'Site.Exec.Stack.Getters.binary', row.fetch(:getters)
+      claims = row.fetch(:bodies).filter_map { |b| b.dig(:entry, :claims) }.flatten
+      assert_equal %w[repeated-read return-guards], claims.map { |c| c.fetch(:contract) }.sort
+      post = claims.find { |c| c[:contract] == 'return-guards' }
+      assert_equal 'non-nil:one', post.fetch(:postcondition)
+      assert_equal ['branchnil'], post.fetch(:right)
+    end
+  end
+
   def test_independent_reads_use_the_same_contract_for_multiple_entry_states
     text = <<~RUBY
       def query(x)
