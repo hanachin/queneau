@@ -4,6 +4,7 @@ require_relative 'test_helper'
 require_relative '../tool/cop_audit/classify'
 require_relative '../tool/cop_audit/optimizations'
 require_relative '../tool/cop_audit/remaining'
+require_relative '../tool/cop_audit/literal_aliases'
 require_relative '../tool/cop_audit/report'
 
 class CopAuditTest < RepoTest
@@ -19,6 +20,19 @@ class CopAuditTest < RepoTest
     assert classifier.classify(row.merge(cop: 'Example/Other'))
     assert classifier.classify(row.merge(path: 'test.rb', line: 1))
     assert classifier.classify(row.merge(path: 'test.rb', line: 2))
+  end
+
+  def test_alias_candidates_use_the_loaded_methods_without_evaluating_the_input
+    audit = CopAudit::LiteralAliases
+    text = "raise '実行禁止'; [].size"
+    item = audit.compare(text, text.sub('size', 'length'))
+    assert_equal({ receiver: 'Array', names: %i[size length], lookup: 'same_definition' }, item)
+    assert_equal 'different', audit.compare('[1].first', '[1].last').fetch(:lookup)
+    assert_equal 'unavailable', audit.compare('1.no_method_a', '1.no_method_b').fetch(:lookup)
+    assert_nil audit.compare('x.size', 'x.length')
+    assert_nil audit.compare('[1].size', '[2].length')
+    assert_nil audit.compare('[].size', '[].length # new')
+    assert_nil audit.compare('1.', '1.length')
   end
 
   def test_comparison_variants_do_not_change_the_default

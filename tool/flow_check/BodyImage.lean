@@ -30,7 +30,7 @@ def plans (m : Nat) (args : List String) (a b : Image) : Maps :=
 
 theorem linked_image {left right : IBF.Input} {n : Nat}
     (ok : verify m args left right = .ok (some n)) :
-    ∃ a b, read left = .ok (some a) ∧ read right = .ok (some b) ∧
+    ∃ a b, readFor args left = .ok (some a) ∧ readFor args right = .ok (some b) ∧
       LinkedImage m args a b (plans m args a b) := by
   obtain ⟨_,a,b,l,r,ev,all⟩ := binary ok
   refine ⟨a,b,l,r,ev.1,ev.2.1,?_⟩

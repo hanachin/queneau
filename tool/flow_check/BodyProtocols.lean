@@ -68,9 +68,13 @@ def globalRead : Part → Bool
   | .law _ (.aliasRead (.programName _) _) _ _ => true
   | _ => false
 
+def methodCall : Part → Bool
+  | .law _ (.aliasRead (.method _) _) _ _ => true
+  | _ => false
+
 def supports (args : List String) (p : Pool) : Part → Bool
   | .guard _ g h _ _ => (Guard.proveGraphs args p g h).isSome
-  | .law x q i j => globalRead (.law x q i j)
+  | .law x q i j => globalRead (.law x q i j) || methodCall (.law x q i j)
   | _ => true
 
 -- Calls may enter another checked frame anywhere outside the
@@ -80,6 +84,7 @@ structure Protocol (args : List String) (p : Pool) (vm : Runtime H)
   operators : Pred.Operators args p vm
   returns : Pred.Returns args p vm
   globals : w.any (fun q => globalRead q.part) → Nonempty (Aliases.Globals p vm)
+  methods : w.any (fun q => methodCall q.part) → Nonempty (Method.Protocol args p vm)
   allocations : w.any (fun q => guarded q.part) → Facts.Allocations p vm
   conversion : w.any (fun q => guarded q.part) → "string-conversion" ∈ args →
     StringConversion.Returns p vm ∧ ∃ exact, StringConversion.Identity p vm exact
@@ -115,6 +120,9 @@ theorem point (pair : Pair m args p a b plan) (rules : Protocol args p vm allow 
     rename_i target _
     cases target with
     | hashKey => contradiction
+    | method q =>
+      obtain ⟨d⟩ := rules.methods (List.any_eq_true.mpr ⟨_,mem,rfl⟩)
+      exact Method.applicable d (q := q) permission.2.1 s log
     | programName e =>
       obtain ⟨g⟩ := rules.globals (List.any_eq_true.mpr ⟨_,mem,rfl⟩)
       exact Aliases.global g s e log
@@ -166,7 +174,7 @@ theorem complete (linked : LinkedImage m args left right (plans m args left righ
 -- covers the common runtime even if the first entry is a handler, or
 -- uses a nonzero optional-argument offset, or calls itself forever.
 theorem binary {x y : IBF.Input} {count : Nat} (ok : verify m args x y = .ok (some count)) :
-    ∃ a b, Site.read x = .ok (some a) ∧ Site.read y = .ok (some b) ∧
+    ∃ a b, Site.readFor args x = .ok (some a) ∧ Site.readFor args y = .ok (some b) ∧
       LinkedImage m args a b (plans m args a b) ∧
       (covers args a (plans m args a b) →
       ∀ {H : Type} (host : Host H), Holds args a host (plans m args a b) →

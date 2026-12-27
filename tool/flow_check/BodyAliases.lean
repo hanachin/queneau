@@ -1,4 +1,5 @@
 import BodyFallback
+import BodyMethods
 
 /-! Aliases are assumptions on *dispatch*, not the spelling of an
     instruction. Global reads share a location. Key tests must resolve
@@ -99,15 +100,18 @@ theorem keys {q : Receiver} (ok : find a root i pc = some q)
 inductive Demand where
   | globals
   | keys (q : Receiver)
+  | method (q : Methods.Call)
   deriving DecidableEq
 
 def scheme : Context.Scheme Demand where
-  inspect _ a root i pc
+  inspect args a root i pc
     | .law _ (.aliasRead (.programName _) _) _ _ => some .globals
     | .law _ (.aliasRead .hashKey _) _ _ => (find a root i pc).map Demand.keys
+    | .law _ (.aliasRead (.method q) _) _ _ => if q.valid args a.pool then some (.method q) else none
     | _ => none
-  requires _ a host s i
+  requires args a host s i
     | .globals => Nonempty (Globals a.pool (host.vm i))
+    | .method _ => Nonempty (Method.Protocol args a.pool (host.vm i))
     | .keys q => ∃ d : Dictionaries a.pool (host.vm i), q.source.Holds a host s i q.slot d.eligible
   sound := by
     intro H args a root i pc part r host s t x ok init seen calls req log
@@ -118,6 +122,12 @@ def scheme : Context.Scheme Demand where
     · obtain ⟨q,found,rfl⟩ := Option.map_eq_some_iff.mp ok
       obtain ⟨d,typed⟩ := req
       exact keys found init seen calls d typed log
+    · split at ok
+      · rename_i valid
+        cases ok
+        obtain ⟨d⟩ := req
+        exact Method.applicable d valid t log
+      · contradiction
     · contradiction
 
 end Site.Exec.Stack.Aliases

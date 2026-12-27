@@ -90,7 +90,7 @@ theorem whole {x : Nat} (init : Started a (start i x s)) (cert : check args a ma
 
 theorem binary {left right : IBF.Input} {m count : Nat}
     (ok : verify m args left right = .ok (some count)) :
-    ∃ a b, Site.read left = .ok (some a) ∧ Site.read right = .ok (some b) ∧
+    ∃ a b, Site.readFor args left = .ok (some a) ∧ Site.readFor args right = .ok (some b) ∧
       ∀ {H : Type} (host : Host H) (i x y : Nat) (s : State H),
         ((x = 0 ∧ y = 0) ∨
           (x,y) ∈ (entries (atIndex a i)).zip (entries (atIndex b i))) →

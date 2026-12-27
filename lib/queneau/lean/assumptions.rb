@@ -9,10 +9,12 @@ module Queneau
       MODES = { 'string-conversion' => 16, 'returns' => 32, 'exception-construction' => 64,
                 'numeric-predicates' => 128, 'string-concatenation' => 256, 'program-name-alias' => 512,
                 'hash-key-alias' => 1024, 'endless-slice' => 2048, 'sync-yield' => SYNC_YIELD,
-                'boolean-negation' => 32_768, 'nil-comparison' => 65_536 }.freeze
+                'boolean-negation' => 32_768, 'nil-comparison' => 65_536,
+                'method-alias' => 131_072 }.freeze
       REQUIRES = { 'exception' => 'exception-construction', 'number' => 'numeric-predicates',
                    'utf8' => 'string-concatenation', 'string' => 'string-concatenation' }.freeze
       METHOD = /[a-zA-Z_]\w*[!?]?/
+      ALIAS = /\Amethod-alias:(?:Integer|Float|String|Array):(#{METHOD}):(#{METHOD})\z/
       PARAMETER = /\A(?:yield-non-false|yield-truthy):(#{METHOD}):[a-z_]\w*\z/
       ENTRY = /\A(?:(?:non-false|non-nil|truthy):#{METHOD}|
                 sync-yield:#{METHOD}|
@@ -29,7 +31,9 @@ module Queneau
               'hash-key-alias: has_key? and key? call the same Hash implementation',
               'endless-slice: ordinary Array or String slicing from an integer index',
               'boolean-negation: ! is pure and returns the boolean inverse of Ruby truthiness',
-              'nil-comparison: nil?, == nil, === nil and != nil are pure boolean tests for nil'].freeze
+              'nil-comparison: nil?, == nil, === nil and != nil are pure boolean tests for nil',
+              'method-alias:CLASS:NAME:NAME: same dispatch independent of the called name',
+              '  for Integer, Float, String or Array literal receivers'].freeze
 
       module_function
 
@@ -38,8 +42,9 @@ module Queneau
         raise Error, 'empty entry in --assume' if values.empty? || values.include?('')
 
         values.each do |value|
-          next if MODES.key?(value) && !%w[returns sync-yield].include?(value)
+          next if MODES.key?(value) && !%w[returns sync-yield method-alias].include?(value)
           next if ENTRY.match?(value) || PARAMETER.match?(value)
+          next if ALIAS.match(value) { |match| match[1] != match[2] }
 
           raise Error, "unknown --assume entry: #{value}"
         end

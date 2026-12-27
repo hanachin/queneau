@@ -102,7 +102,7 @@ theorem conditions {a b : Image} {maps : Maps} {initial : Process H}
 
 theorem binary {left right : IBF.Input} {count : Nat} (mode : only m args)
     (ok : verify m args left right = .ok (some count)) :
-    ∃ a b, Site.read left = .ok (some a) ∧ Site.read right = .ok (some b) ∧
+    ∃ a b, Site.readFor args left = .ok (some a) ∧ Site.readFor args right = .ok (some b) ∧
       ∀ {H : Type} (base : Host H) (i pc pc' : Nat) (s : State H),
         ((pc = 0 ∧ pc' = 0) ∨ (pc,pc') ∈ (entries (atIndex a i)).zip (entries (atIndex b i))) →
         Agreement a b (install base) (start i pc s) (start i pc' s) := by

@@ -43,22 +43,22 @@ theorem Scheme.indexed (f : Scheme α) {args : List String} {a : Image} {maps : 
 
 def Scheme.audit (f : Scheme α) (m : Nat) (args : List String) (left right : IBF.Input) :
     Except String (Option (Rows α)) := do
-  let some a ← Site.read left | return none
-  let some b ← Site.read right | return none
+  let some a ← Site.readFor args left | return none
+  let some b ← Site.readFor args right | return none
   if check m args a b then return f.inventory args a (plans m args a b)
   return none
 
 variable {args : List String} {left right : IBF.Input} {m : Nat} {rows : Rows α}
 
 private theorem decoded (f : Scheme α) (ok : f.audit m args left right = .ok (some rows)) :
-    ∃ a b count, Site.read left = .ok (some a) ∧ Site.read right = .ok (some b) ∧
+    ∃ a b count, Site.readFor args left = .ok (some a) ∧ Site.readFor args right = .ok (some b) ∧
       verify m args left right = .ok (some count) ∧ a.bodies.size = b.bodies.size ∧
       f.inventory args a (plans m args a b) = some rows := by
-  cases hl : Site.read left <;> simp [Scheme.audit,hl,bind,Except.bind,pure,Except.pure] at ok
+  cases hl : Site.readFor args left <;> simp [Scheme.audit,hl,bind,Except.bind,pure,Except.pure] at ok
   rename_i a
   cases a <;> simp at ok
   rename_i a
-  cases hr : Site.read right <;> simp [hr] at ok
+  cases hr : Site.readFor args right <;> simp [hr] at ok
   rename_i b
   cases b <;> simp at ok
   rename_i b
@@ -74,7 +74,7 @@ private theorem decoded (f : Scheme α) (ok : f.audit m args left right = .ok (s
 -- body under one common host. A handler also occurs in the row of every
 -- owner which can enter it. No global assumption on intermediate PCs.
 theorem Scheme.file (f : Scheme α) (ok : f.audit m args left right = .ok (some rows)) :
-    ∃ a b count, Site.read left = .ok (some a) ∧ Site.read right = .ok (some b) ∧
+    ∃ a b count, Site.readFor args left = .ok (some a) ∧ Site.readFor args right = .ok (some b) ∧
       verify m args left right = .ok (some count) ∧
       rows.length = a.bodies.size ∧ rows.length = b.bodies.size ∧
       ∀ i, i < a.bodies.size → ∃ cs, rows[i]? = some cs ∧

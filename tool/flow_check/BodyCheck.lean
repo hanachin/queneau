@@ -1,6 +1,7 @@
 import BodyGuard
 import BodyText
 import BodyBranches
+import BodyJoin
 
 /-! Validate an entire ISeq against the two uncollapsed bodies. Each
     point is checked independently. The search algorithm is not trusted
@@ -54,6 +55,10 @@ def supported (op : Op) : Bool :=
     ["jump","branchif","branchunless","branchnil"].contains op.label.opcode && op.label.operands.isEmpty
   else !["opt_case_dispatch","checked-value","checked-site"].contains op.label.opcode
 
+def sharedPrefix : Rule → Nat
+  | .aliasRead (.method q) _ => if q.guarded then 1 + q.guards.length else 0
+  | _ => 0
+
 def checkUsing (left right : Nat → Option Op) (m : Nat) (args : List String) (p : Pool) (a b : Body) (r : Links)
     (t : Point) : Bool :=
   match t.part with
@@ -68,9 +73,7 @@ def checkUsing (left right : Nat → Option Op) (m : Nat) (args : List String) (
     let rule := core full
     decide (full.mode ∈ modes m args) && authorized args p a full &&
       straight a (active a u) t.x first (setup full).toList &&
-      r u v && decide (rule.old.toList ≠ [] ∧ rule.new.toList ≠ []) &&
-      straight a (active a u) u t.x rule.old.toList &&
-      straight b (active b v) v t.y rule.new.toList
+      r u v && Join.check a b u v (sharedPrefix rule) t.x t.y rule.old.toList rule.new.toList
   | .observed c i j => c.permitted m args p && Pred.check a b r t.x t.y i j c
   | .guard kind g h u v => m == 4096 && Region.check args p a b r kind g h t.x t.y u v
 
@@ -90,7 +93,7 @@ theorem permitted {t : Point} {r : Links} (ok : checkPoint m args p a b r t) :
     Permitted m args p a t := by
   obtain ⟨i,j,part⟩ := t
   cases part <;> simp only [checkPoint,checkUsing,Permitted,Bool.and_eq_true,decide_eq_true_eq,beq_iff_eq] at ok ⊢
-  · exact ⟨ok.1.1.1.1.1.1,ok.1.1.1.1.1.2,ok.1.1.1.1.2⟩
+  · exact ⟨ok.1.1.1.1,ok.1.1.1.2,ok.1.1.2⟩
   · refine ⟨ok.1,?_⟩
     have h := ok.2
     unfold Region.check at h
@@ -127,8 +130,8 @@ theorem point {allow : Label → Bool} {t : Point} {r : Links} (closed : Closed 
     · contradiction
   · simp only [Option.isNone_iff_eq_none] at ok
     exact .missing ok.1.2 ok.2
-  · exact .localSteps (straight_progress ok.1.2 ok.2 ok.1.1.2 pass (closed _ _ ok.1.1.1.2)
-      ok.1.1.1.2 (local_sound need))
+  · refine .localSteps (Join.progress ok.2 pass (closed _ _ ok.1.2) ok.1.2 ?_)
+    simpa only [along,Site.run,← Array.foldl_toList] using local_sound need
   · exact .localSteps (Region.sound closed ok.2 pass need log)
   · exact .localSteps (Pred.sound closed ok.1 ok.2 pass need s log)
 

@@ -5,6 +5,7 @@ require_relative '../tool/flow_check/experiments/site_inventory'
 require_relative '../tool/flow_check/mri/frame_fixtures'
 require_relative '../tool/flow_check/mri/factory_fixtures'
 require_relative '../tool/flow_check/mri/predicates'
+require_relative '../tool/flow_check/mri/aliases'
 
 # Exercise the production branch, including IBF compilation from actual
 # RuboCop proposals. The MRI source is read and compiled, never executed.
@@ -198,6 +199,76 @@ class LeanBodyTest < RepoTest
       assert_equal %w[! !], claims.find { |c| c[:use] == 'discard' }.fetch(:left)
       assert_equal %w[predicates], claims.map { |c| c[:contract] }.uniq
       assert_equal 2, claims.map { |c| c[:body] }.uniq.size
+    end
+  end
+
+  def test_all_literal_sends_in_the_mri_alias_matrix
+    options = Queneau::ComparisonOptions.new
+    OptionParser.new { |parser| options.register(parser) }.parse(%w[--lean])
+    names = AliasFixtures::NAMES.join(':')
+    matrix = AliasFixtures.samples.map { |type, versions| [type.name, versions] }
+    AliasFixtures::RECEIVERS.values.uniq.each do |type|
+      law = "method-alias:#{type.name}:#{names}"
+      Queneau::VerificationPool.open(1, lean: SiteInventory::CHECKER, assume: [law]) do |pool|
+        rows = pool.map(matrix) do |(actual, (before, after)), worker|
+          check = worker.verifier(before, 'probe.rb', **options.policy).compare(after)
+          [actual, before, check.matched_by || check.reason]
+        end
+        rows.each do |actual, before, reason|
+          assert_equal(actual == type.name ? 'prism_method_alias' : 'ISeq', reason, [law, before].inspect)
+        end
+      end
+    end
+  end
+
+  def test_more_than_128_replacements_share_one_verification
+    before = "1.days\n" * 202
+    after = "1.day\n" * 202
+    project({ 'many.rb' => before }) do
+      File.write('many.rb', after)
+      git('commit', '-qam', 'many aliases')
+      args = ["--lean=#{SiteInventory::CHECKER}", '--verify=all', 'HEAD^..HEAD', '-j1',
+              '--assume=method-alias:Integer:days:day']
+      assert_equal 'verified', cli(*args).first.fetch(:event)
+      File.write('many.rb', after.sub(/1\.day\n\z/, "2.day\n"))
+      git('commit', '--amend', '--no-edit', '-qa')
+      assert_includes cli(*args, exit_code: 2), 'verification failed'
+    end
+  end
+
+  def test_literal_receivers_share_a_file_with_guards_and_handlers
+    before = <<~RUBY
+      def f(x)
+        note(1.days.ago)
+        "name"&.starts_with?(fetch(x), x.to_s)
+      rescue Problem
+        [x].prepend(recover)
+      ensure
+        record(x == nil)
+      end
+    RUBY
+    after = before.sub('1.days', '1.day').sub('starts_with?', 'start_with?')
+                  .sub('prepend', 'unshift').sub('x == nil', 'x.nil?')
+    laws = %w[method-alias:Integer:day:days method-alias:String:starts_with?:start_with?
+              method-alias:Array:prepend:unshift nil-comparison]
+    project({ 'names.rb' => before }) do
+      File.write('names.rb', after)
+      git('commit', '-qam', 'mixed aliases')
+      verify = ["--lean=#{SiteInventory::CHECKER}", '--verify=all', 'HEAD^..HEAD', '-j1']
+      assert_equal 'verified', cli(*verify, "--assume=#{laws.join(',')}").first.fetch(:event)
+      laws.each do |law|
+        assert_includes cli(*verify, "--assume=#{(laws - [law]).join(',')}", exit_code: 2), 'verification failed'
+      end
+      result = SiteInventory.new(Dir.pwd, laws.join(',')).run(require_entries: true)
+      row = result.fetch(:files).fetch('names.rb')
+      assert_equal 'prism_combined', row.fetch(:matched_by)
+      assert_equal 'Site.Exec.Stack.Uniform.binary', row.fetch(:uniform)
+      parent = row.fetch(:bodies).find { |item| item.fetch(:label) == 'f' }
+      calls = parent.dig(:entry, :claims).select { |c| c[:contract] == 'method-alias' }
+      assert_equal %w[Array Integer String], calls.map { |c| c.fetch(:class) }.sort
+      guarded = calls.find { |c| c[:guarded] }
+      assert_equal %w[starts_with? start_with?], guarded.fetch(:names)
+      assert_equal 2, guarded.fetch(:argc)
     end
   end
 

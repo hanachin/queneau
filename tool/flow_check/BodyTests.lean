@@ -419,4 +419,33 @@ private def varargs : Body :=
 #guard (Dependencies.aliases.required {formal with frame := {formal.frame with
     metadata := #[1,3,2,1,1,0,0]}} optionalInputs).isNone
 
+-- Change the hidden jump, the class or the argument height while
+-- reusing a valid certificate. The label of the send alone cannot suffice.
+private def spellings := ["method-alias:Integer:days:day"]
+private def aliasPool := atoms ++ Methods.extra spellings
+private def duration : Methods.Call :=
+  ⟨.integer,atoms.size,atoms.size+1,0,plain "putobject_INT2FIX_1_",true,0,[]⟩
+
+private def guardedCall (side : Bool) (exit : Nat := 7) : Body :=
+  ⟨#[],{frame 0 0 0 with optional := .empty, handlers := #[], locals := #[]},#[
+    ⟨duration.load,0,none⟩,⟨plain "dup",1,none⟩,⟨plain "branchnil",2,some exit⟩,
+    ⟨duration.send side,4,none⟩,⟨plain "leave",7,none⟩],8⟩
+
+private def calls : Plan :=
+  [⟨0,0,.law 0 (.aliasRead (.method duration) false) 7 7⟩,⟨7,7,.same⟩,⟨8,8,.endPC⟩]
+
+#guard duration.valid spellings aliasPool
+#guard !({duration with kind := .float}).valid spellings aliasPool
+#guard !({duration with second := duration.first}).valid spellings aliasPool
+#guard !({duration with argc := 1}).valid spellings aliasPool
+#guard !({duration with arguments := [plain "dup"], argc := 2}).valid spellings aliasPool
+#guard !({duration with arguments := [send "to_s" 0], argc := 1}).valid spellings aliasPool
+#guard ({duration with arguments := [load,send "to_s" 0], argc := 1}).valid spellings aliasPool
+#guard Exec.validate 131072 spellings aliasPool (guardedCall false) (guardedCall true) calls
+#guard Exec.validate 4096 spellings aliasPool (guardedCall false) (guardedCall true) calls
+#guard !Exec.validate 4096 [] aliasPool (guardedCall false) (guardedCall true) calls
+#guard !Exec.validate 131072 spellings aliasPool (guardedCall false) (guardedCall true 4) calls
+#guard !Exec.validate 131072 spellings aliasPool (guardedCall false 4) (guardedCall true 4) calls
+#guard !Exec.validate 131072 spellings aliasPool (guardedCall false) (guardedCall true 8) calls
+
 end BodyTests

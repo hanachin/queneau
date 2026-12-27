@@ -9,18 +9,6 @@ open Flow Flow.Machine Origin
 
 variable {H : Type}
 
-def effect (l : Label) : Option (Nat × Nat) :=
-  match l.opcode,l.operands with
-  | "putself",[] | "putnil",[] | "putobject_INT2FIX_0_",[] | "putobject_INT2FIX_1_",[]
-  | "putobject",[.word _] | "getlocal_WC_0",[.word _] | "getlocal",[.word _,.word 0] =>
-    some (0,1)
-  | "dup",[] => some (1,2)
-  | "getlocal_WC_1",_ | "getinstancevariable",_ | "getglobal",_ | "opt_getconstant_path",_
-  | "dupstring",_ | "dupchilledstring",_ | "duparray",_ | "duphash",_
-  | "objtostring",_ | "anytostring",_ | "send",_
-  | "concatstrings",_ | "newarray",_ | "newhash",_ => Site.effect l
-  | _,_ => none
-
 def Delta (take give : Nat) (s t : State H) :=
   t.self = s.self ∧ take ≤ s.stack.length ∧
     ∃ vs, vs.length = give ∧ t.stack = vs ++ s.stack.drop take
@@ -30,16 +18,6 @@ def Delta (take give : Nat) (s t : State H) :=
 def Primitives (p : Pool) (vm : Runtime H) :=
   ∀ l take give, effect l = some (take,give) → ∀ s t,
     vm.primitive p l s = .ok t → Delta take give s t
-
--- Labels in reverse execution order. Start with an empty temporary
--- stack so an expression cannot borrow even one word from its caller.
-def height : List Label → Option Nat
-  | [] => some 0
-  | l :: older => do
-    let h ← height older
-    let (take,give) ← effect l
-    guard (take ≤ h)
-    return (h-take+give)
 
 variable {p : Pool} {vm : Runtime H} {l : Label} {k take give : Nat} {s t : State H}
 

@@ -2,6 +2,7 @@ import BodyCaptured
 import BodyRequirements
 import BodyFile
 import BodyStandard
+import BodyDispatch
 import BodyProjection
 import experiments.CompositionIBF
 import experiments.Observation
@@ -30,6 +31,7 @@ private def name : Rule → String
   | .leading .. | .trailing .. => "string-concatenation"
   | .aliasRead (.programName _) _ => "program-name-alias"
   | .aliasRead .hashKey _ => "hash-key-alias"
+  | .aliasRead (.method _) _ => "method-alias"
   | .slice .. => "endless-slice"
 
 open Exec.Stack.Local in
@@ -91,14 +93,24 @@ private def returnClause : Predicate.Source → Option String
     some (word ++ ":" ++ name)
   | _ => none
 
+-- Several paths may justify the same name change. Removing each
+-- declaration in isolation can then report an empty set. Retain one
+-- sufficient subset, preferring earlier declarations.
+private def witness (args : List String) (p : Pool) (q : Methods.Call) :=
+  args.foldr (fun arg keep =>
+    let less := keep.erase arg
+    if q.valid less p then less else keep) args
+
 private def obligation (args : List String) (a : Image) (i : Nat) (x y : Body) (t : Exec.Point) :
     Option Json := do
   let p := a.pool
   let (u,v,mode,source,declared) ← match t.part with
     | .same | .endPC => none
     | .law _ rule u v =>
-      let required := args.filter fun arg => !authorized (args.erase arg) p x rule
-      pure (u,v,rule.mode,subject p x rule,name rule :: required)
+      let contracts := match rule with
+        | .aliasRead (.method q) _ => witness args p q
+        | _ => name rule :: args.filter fun arg => !authorized (args.erase arg) p x rule
+      pure (u,v,rule.mode,subject p x rule,contracts)
     | .observed c u v =>
       let post := if c.consumer.mark == .conditional then 2 else 0
       let names := ((c.left ++ c.right).map Predicate.Unary.assumption).eraseDups
@@ -186,6 +198,8 @@ private def fromValue (a : Image) (i : Nat) :
 
 private def aliasOrValue (a : Image) (i : Nat) : Aliases.Demand ⊕ ValueDemand → List (String × Json)
   | .inl .globals => [("contract",.str "program-name-alias")]
+  | .inl (.method q) => [("contract",.str "method-alias"),("class",.str q.kind.name),
+    ("names",toJson [sym a.pool q.first,sym a.pool q.second]),("argc",toJson q.argc),("guarded",.bool q.guarded)]
   | .inl (.keys q) => [("contract",.str "hash-key-alias"),
     ("receiver_pc",toJson q.pc),("input",variableInput a i q.slot q.source)]
   | .inr other => fromValue a i other
@@ -302,6 +316,7 @@ private def describe (m : Nat) (args : List String) (a b : Image) : Option Json 
   let uniform := Exec.Stack.Uniform.covers args a (Exec.plans m args a b)
   let ordinary := Exec.Stack.Standard.only m args
   return Json.mkObj [("ordinary",if ordinary then .str "Site.Exec.Stack.Standard.binary" else .null),
+    ("dispatch",if m == 131072 then .str "Site.Exec.Stack.Dispatch.binary" else .null),
     ("uniform",if uniform then .str "Site.Exec.Stack.Uniform.binary" else .null),
     ("bodies",.arr bodies), ("composition",.bool single.isSome),
     ("file_entry",ContractsReport.file args a b (Exec.plans m args a b)),
@@ -315,7 +330,7 @@ def main (argv : List String) : IO Unit := do
     if row.isEmpty then continue
     let [flag,left,right] := row.splitOn " " | throw <| IO.userError "invalid pair"
     let some m := flag.toNat? | throw <| IO.userError "invalid mode"
-    let .ok (some a) := Site.read (← Observation.input (dir ++ "/" ++ left)) | throw <| IO.userError left
-    let .ok (some b) := Site.read (← Observation.input (dir ++ "/" ++ right)) | throw <| IO.userError right
+    let .ok (some a) := Site.readFor args (← Observation.input (dir ++ "/" ++ left)) | throw <| IO.userError left
+    let .ok (some b) := Site.readFor args (← Observation.input (dir ++ "/" ++ right)) | throw <| IO.userError right
     let some report := describe m args a b | throw <| IO.userError s!"inventory failed: {row}"
     IO.println report.compress

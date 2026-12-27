@@ -193,7 +193,7 @@ theorem dispatch_target (a : Image) (calls : Bool) :
 
 theorem routed_binary {left right : IBF.Input} {m count : Nat} {args : List String}
     (ok : Site.Exec.verify m args left right = .ok (some count)) :
-    ∃ a b, Site.read left = .ok (some a) ∧ Site.read right = .ok (some b) ∧
+    ∃ a b, Site.readFor args left = .ok (some a) ∧ Site.readFor args right = .ok (some b) ∧
       (names a.pool → ∀ (calls : Bool) (w : Fields.Layout),
         Routes.checked a (plans m args a b) w ((runtime a calls).router.allow a.pool)
           (classify a.pool) (target a) →
@@ -225,7 +225,7 @@ def certify (a b : Image) (calls : Bool) : Option (Nat × List Nat) := do
 -- No finite traversal or assumption at a visit to an instruction.
 theorem certified {left right : IBF.Input} {count : Nat}
     (ok : Site.Exec.verify 128 laws left right = .ok (some count)) :
-    ∃ a b, Site.read left = .ok (some a) ∧ Site.read right = .ok (some b) ∧
+    ∃ a b, Site.readFor laws left = .ok (some a) ∧ Site.readFor laws right = .ok (some b) ∧
       ∀ calls i ns, certify a b calls = some (i,ns) →
         ∀ x y (s : S), (x,y) ∈ (entries (atIndex a i)).zip (entries (atIndex b i)) →
         Formals.Integers s ns →

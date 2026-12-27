@@ -281,6 +281,7 @@ queneau --assume=string-concatenation,utf8:path --diff
 | `string-concatenation,utf8:path` | `path` は UTF-8 の文字列で、連結と補間で値や副作用が変わらない | `path + "/"` → `"#{path}/"` |
 | `program-name-alias` | `$0` と `$PROGRAM_NAME` は同じ変数を読み出す | `File.basename($0)` → `File.basename($PROGRAM_NAME)` |
 | `hash-key-alias` | `has_key?` と `key?` は同じ Hash の実装を呼び、名前の違いは観測されない | `h.has_key?(k)` → `h.key?(k)` |
+| [`method-alias:Integer:day:days`](doc/extensions.ja.md#メソッドの別名を指定する) | 整数リテラルでは両方の名前が同じ実装を呼び、呼び出した名前で動作が変わらない | `1.days.ago` → `1.day.ago` |
 | [`nil-comparison`](doc/predicate-observations.ja.md) | `nil?` と `nil` を右辺に置いた比較が、副作用なしで通常の真偽値を返す | `x == nil` → `x.nil?` |
 | `boolean-negation` | `!` が副作用なしで真偽を反転する | `!work; done` → `work; done` |
 | `endless-slice` | 配列か文字列を整数位置から切り出し、範囲の生成に副作用がない | `a[i..-1]` → `a[i..]` |

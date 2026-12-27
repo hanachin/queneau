@@ -102,7 +102,7 @@ theorem agreement {i x y n : Nat} {s : State H}
 
 theorem binary {i x y n count : Nat} {s : State H} {left right : IBF.Input}
     (accepted : Exec.verify m args left right = .ok (some count))
-    (l : Site.read left = .ok (some a)) (r : Site.read right = .ok (some b))
+    (l : Site.readFor args left = .ok (some a)) (r : Site.readFor args right = .ok (some b))
     (entry : (x,y) ∈ (entries (atIndex a i)).zip (entries (atIndex b i)))
     (ok : check args a (plans m args a b) host n (Stack.start i x s)) :
     Stack.Agreement a b host (Stack.start i x s) (Stack.start i y s) ∧

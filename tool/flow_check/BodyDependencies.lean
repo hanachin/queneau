@@ -157,12 +157,12 @@ def ranges : Dependencies Ranges.scheme where
 
 def aliases : Dependencies Aliases.scheme where
   slots
-    | .globals => []
+    | .globals | .method _ => []
     | .keys r => variableSlots r.slot r.source
   transfer := by
     intro H args a host s t i d same h
     cases d with
-    | globals => exact h
+    | globals | method => exact h
     | keys r =>
       obtain ⟨dict,recv⟩ := h
       exact ⟨dict,keepVariable same recv⟩

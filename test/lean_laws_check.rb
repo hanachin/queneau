@@ -10,6 +10,51 @@ class LeanLawsTest < RepoTest
   DECLARED = (BASE + ALIASES_AND_SLICES + %w[exception:App::Error non-nil:value truthy:ready? number:n number:@offset
                                              string:user utf8:path]).freeze
 
+  def test_method_alias_restricts_the_class_and_preserves_arguments
+    int = %w[method-alias:Integer:day:days]
+    other = %w[method-alias:Float:days:day method-alias:String:start_with?:starts_with?
+               method-alias:Array:prepend:unshift]
+    singles = [
+      ['1.days.ago', '1.day.ago'], ['0.day', '0.days'], ['(-1).days', '(-1).day'],
+      ['12345678901234567890123456789.days', '12345678901234567890123456789.day'],
+      ['1.days(:days)', '1.day(:days)'], ['1&.days', '1&.day'],
+      ['1.days + 2.day', '1.day + 2.days']
+    ]
+    check_pairs('method_alias', singles, int)
+    held(singles, other)
+    calls = [
+      ['0.5.days', '0.5.day'],
+      ['"s"&.starts_with?(n)', '"s"&.start_with?(n)'],
+      ['"s".starts_with?("a", "b")', '"s".start_with?("a", "b")'],
+      ['[1, 2].prepend(user)', '[1, 2].unshift(user)'],
+      ['[n].prepend(fetch(x), path.read)', '[n].unshift(fetch(x), path.read)'],
+      ['[].prepend(user, [1, n])', '[].unshift(user, [1, n])']
+    ]
+    check_pairs('method_alias', calls, other)
+    held(calls, int)
+    held [
+      ['x.days', 'x.day'], ['x.to_i.days', 'x.to_i.day'], ['x = 1; x.days', 'x = 1; x.day'],
+      ['"x".days', '"x".day'], ['1.days', '1.hours'], ['1.days', '2.day'],
+      ['1.days(:days)', '1.day(:day)'], ['1.days; p :days', '1.day; p :day'],
+      ['1.days(n)', '1.day(user)'], ['1.days(n)', '1.day'], ['1.days { 1 }', '1.day { 1 }'],
+      ['1.days(n: 2)', '1.day(n: 2)'], ['1&.days', '1.day'],
+      ['[].prepend(fetch(x))', '[].unshift(fetch(y))'],
+      ['[].prepend(a, b)', '[].unshift(b, a)'],
+      ['[].prepend(work) rescue nil', '[].unshift(work) rescue false']
+    ], int + other
+    held [['1.day', '1.days']], []
+  end
+
+  def test_method_names_compose_only_along_declared_paths_on_one_class
+    chain = %w[method-alias:Integer:a:b method-alias:Integer:c:b method-alias:Integer:c:d]
+    pairs = [['1.a', '1.d'], ['2.c', '2.a'], ['1.d(x); 1.b', '1.a(x); 1.c']]
+    check_pairs('method_alias', pairs, chain)
+    check_pairs('method_alias', pairs, chain.reverse + %w[method-alias:Integer:a:c])
+    cross = %w[method-alias:Integer:a:b method-alias:Float:c:b method-alias:Integer:c:d]
+    held(pairs, cross)
+    held [['1.a', '1.e'], ['1.a(:a)', '1.d(:d)'], ['0.5.a', '0.5.d']], chain
+  end
+
   def test_a_predicate_depends_on_its_consumer
     negated = ['boolean-negation']
     nil_test = ['nil-comparison']

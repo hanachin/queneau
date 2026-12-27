@@ -2,6 +2,7 @@ import BodyRoutes
 import BodyRequirements
 import BodyFile
 import BodyStandard
+import BodyDispatch
 import BodyProjection
 import YieldGuards
 import ReturnLaw
@@ -105,6 +106,18 @@ import Flow
 #print axioms Site.Exec.Stack.Binding.variable_value
 #print axioms Site.Exec.Stack.Aliases.global
 #print axioms Site.Exec.Stack.Aliases.keys
+#print axioms Site.NamePairs.forced
+#print axioms Site.NamePairs.exact_iff
+#print axioms Site.Methods.path
+#print axioms Site.Exec.Stack.Dispatch.fresh_kind
+#print axioms Site.Exec.Stack.Dispatch.protocol
+#print axioms Site.Exec.Stack.Dispatch.binary
+#print axioms Site.Exec.Join.progress
+#print axioms Site.Exec.Stack.Method.loaded
+#print axioms Site.Exec.Stack.Method.guarded
+#print axioms Site.Exec.Stack.Method.place
+#print axioms Site.Exec.Stack.Method.delivered
+#print axioms Site.Exec.Stack.Method.applicable
 #print axioms Site.Exec.Stack.Consumer.admitted
 #print axioms Site.Exec.Stack.Consumer.resolved
 #print axioms Site.Exec.Stack.Ranges.ranges

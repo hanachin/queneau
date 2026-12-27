@@ -248,7 +248,7 @@ def certify (a b : Image) (i : Nat) : Bool :=
 
 theorem certified {left right : IBF.Input} {count : Nat}
     (ok : Site.Exec.verify 4096 laws left right = .ok (some count)) :
-    ∃ a b, Site.read left = .ok (some a) ∧ Site.read right = .ok (some b) ∧
+    ∃ a b, Site.readFor laws left = .ok (some a) ∧ Site.readFor laws right = .ok (some b) ∧
       ∀ i, certify a b i → ∀ (s : S), s.locals[0]? = some (.ref a.pool.size) →
         Agreement a b host (start i 0 s) (start i 0 s) := by
   obtain ⟨a,b,l,r,proof⟩ := Context.values.binary ok

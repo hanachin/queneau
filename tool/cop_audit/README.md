@@ -131,22 +131,37 @@ jq -sr '
 
 ### 公開メソッドの定義を照合する
 
-`Rails/PluralizationGrammar` で提案される単数形と複数形を調べる例です。対象のコードは読み込まず、検証用の Active Support だけを読み込みます。`-ractive_support/all` で、次の出力は `[Integer, []]` と `[Float, [:month, :year]]` でした。公式 spec は一部の数値を乱数で作るため、入力の値や重複排除後の件数が変わる場合があります。
+[別名を指定した測定](../../doc/extensions.ja.md#別名を指定した場合の結果)では、`literal_aliases.rb` で 1 つのメソッド名だけが変わる組を抽出しました。Prism の `message_loc` に対応するバイト列だけを置換し、残りが最終版と一致するかを調べます。入力は実行しません。検証用に Active Support 8.1.4.1 を読み込んだプロセスで、両方が公開メソッドか、`UnboundMethod#==` が真かを調べました。後者だけで名前の違いが観測できないとは言えません。
 
-```ruby
-units = %i[second minute hour day week fortnight month year byte kilobyte
-           megabyte gigabyte terabyte petabyte exabyte zettabyte]
-[Integer, Float].each do |klass|
-  unresolved = units.reject do |unit|
-    plural = "#{unit}s"
-    klass.public_method_defined?(unit) && klass.public_method_defined?(plural) &&
-      klass.instance_method(unit) == klass.instance_method(plural)
-  end
-  p [klass, unresolved]
-end
+下記の `aliases` はこの試行で置いた仮定です。アプリケーションがどの前提を満たすかは測っていません。公式 spec には数値を乱数で作る例があり、重複排除後の件数は変わり得ます。
+
+```sh
+ruby -ractive_support/all "$tool/literal_aliases.rb" \
+  "$out/rails-prism.jsonl" "$out/rails-whitequark.jsonl" > "$out/names.jsonl"
+jq -r 'select(.lookup=="same_definition") |
+  "method-alias:"+.receiver+":"+(.names|sort|join(":"))' "$out/names.jsonl" |
+  LC_ALL=C sort -u > "$out/pairs"
+wc -l "$out/pairs"
+aliases=$(paste -sd, "$out/pairs")
+
+(
+  cd "$out/project" || exit 1
+  for kind in rails rspec; do
+    path=app/models/example.rb
+    if [ "$kind" = rspec ]; then path=spec/example_spec.rb; fi
+    ruby "$tool/assumptions.rb" --lean --assume="$aliases" --replay "$path" \
+      "$out/$kind-prism.jsonl" "$out/$kind-whitequark.jsonl" > "$out/$kind-names.jsonl" || exit 1
+    jq -sr '
+      ["safe_mode","all_mode"][] as $mode |
+      map(select(.[$mode])) |
+      [$mode, length, (map(select(.[$mode].after | startswith("prism_")))|length),
+       (map(select(.[$mode].after=="prism_method_alias"))|length)] | @tsv
+    ' "$out/$kind-names.jsonl"
+  done
+)
 ```
 
-集計時は `rails-class.jsonl` の `file` と `row` から元の `versions` を取得し、初版と最終版を Prism で解析しました。リテラルをレシーバーに持つ呼び出しの `message_loc` を 1 か所だけ修正後の名前で置換し、全体のバイト列が最終版と一致した組を調べています。`Rails/ActiveSupportAliases` の 6 組は `String` の `starts_with?` と `start_with?`、`ends_with?` と `end_with?`、`Array` の `prepend` と `unshift` が各 2 組でした。これは検証の候補を数えるための実験です。
+出力はモード、修正された入力数、採用数、別名を根拠に採用した数の順です。`--lean` を省くと通常の比較を先に行います。`--replay` を省くと spec 固有の設定で得た修正前後を直接比較します。
 
 ## 同じ修正案で比較条件を変える
 

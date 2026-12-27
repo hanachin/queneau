@@ -101,7 +101,7 @@ theorem arbitrary (p : Dependencies f) (none : p.inputs cs = [])
 -- rest arguments, receiver, world and stack differ from the witness.
 theorem file (p : Dependencies f) {m : Nat} {x y : IBF.Input} {rows : Rows α}
     (ok : f.audit m args x y = .ok (some rows)) :
-    ∃ a b count, Site.read x = .ok (some a) ∧ Site.read y = .ok (some b) ∧
+    ∃ a b count, Site.readFor args x = .ok (some a) ∧ Site.readFor args y = .ok (some b) ∧
       verify m args x y = .ok (some count) ∧
       rows.length = a.bodies.size ∧ rows.length = b.bodies.size ∧
       ∀ i, i < a.bodies.size → ∃ cs, rows[i]? = some cs ∧

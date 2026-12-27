@@ -19,8 +19,8 @@ def check (m : Nat) (args : List String) (a b : Image) : Bool :=
      rows.all Option.isSome && (m != 4096 || mixedEnough rows))
 
 def verify (m : Nat) (args : List String) (x y : IBF.Input) : Except String (Option Nat) := do
-  let some a ← read x | return none
-  let some b ← read y | return none
+  let some a ← readFor args x | return none
+  let some b ← readFor args y | return none
   if check m args a b then
     return some ((a.bodies.zip b.bodies).filter (fun (l,r) => decide (l ≠ r))).size
   return none
@@ -76,13 +76,13 @@ theorem checked (ok : check m args a b) :
 theorem binary {left right : IBF.Input} {n : Nat}
     (ok : verify m args left right = .ok (some n)) :
     Site.verify m args left right = .ok (some n) ∧
-    ∃ a b, read left = .ok (some a) ∧ read right = .ok (some b) ∧
+    ∃ a b, readFor args left = .ok (some a) ∧ readFor args right = .ok (some b) ∧
       Evidence m args a b ∧ ∀ i : Fin a.bodies.size, Certified m args a b i := by
-  cases hl : read left <;> simp [verify,hl,bind,Except.bind,pure,Except.pure] at ok
+  cases hl : readFor args left <;> simp [verify,hl,bind,Except.bind,pure,Except.pure] at ok
   rename_i a
   cases a <;> simp at ok
   rename_i a
-  cases hr : read right <;> simp [hr] at ok
+  cases hr : readFor args right <;> simp [hr] at ok
   rename_i b
   cases b <;> simp at ok
   rename_i b

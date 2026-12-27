@@ -281,6 +281,7 @@ queneau --assume=string-concatenation,utf8:path --diff
 | `string-concatenation,utf8:path` | `path` is a UTF-8 string and interpolation preserves the result and effects of concatenation | `path + "/"` → `"#{path}/"` |
 | `program-name-alias` | `$0` and `$PROGRAM_NAME` read the same global variable | `File.basename($0)` → `File.basename($PROGRAM_NAME)` |
 | `hash-key-alias` | `has_key?` and `key?` call the same Hash implementation and the method name is unobserved | `h.has_key?(k)` → `h.key?(k)` |
+| [`method-alias:Integer:day:days`](doc/extensions.md#declaring-method-aliases) | On an integer literal, both names select the same method and the called name has no effect | `1.days.ago` → `1.day.ago` |
 | [`nil-comparison`](doc/predicate-observations.ja.md) | `nil?` and comparisons with `nil` on the right give the usual booleans without side effects | `x == nil` → `x.nil?` |
 | `boolean-negation` | `!` inverts truthiness without side effects | `!work; done` → `work; done` |
 | `endless-slice` | An Array or String is sliced from an integer index and building the range has no side effects | `a[i..-1]` → `a[i..]` |

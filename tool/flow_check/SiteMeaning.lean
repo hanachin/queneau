@@ -115,7 +115,7 @@ structure SliceProtocol (src : Slice) (s : S) where
 -- For the trailing form the expression runs above an additional empty
 -- literal. Preserve its effects and the byte sequence it returns.
 def Ready (s : S) : Rule → Prop
-  | .aliasRead target _ => Nonempty (AliasProtocol step target s)
+  | .aliasRead target _ => Nonempty (AliasProtocol step target (run step target.inputs s))
   | .slice src => Nonempty (SliceProtocol step src s)
   | .exception load n => Nonempty (ExceptionProtocol step n (run step load s))
   | .number load t => Nonempty (NumericProtocol step t (run step load s))
@@ -143,7 +143,7 @@ theorem local_sound (s : S) (r : Rule) (ok : Ready step s r) :
   cases r with
   | aliasRead target back =>
     obtain ⟨d⟩ := ok
-    cases back <;> simp only [Rule.old,Rule.new,single,d.dispatch,Bool.not_false,Bool.not_true,d.shared]
+    cases back <;> simp only [Rule.old,Rule.new,append,single,d.dispatch,Bool.not_false,Bool.not_true,d.shared]
   | slice src =>
     obtain ⟨d⟩ := ok
     simp only [Rule.old,Rule.new,append,single,d.closed,d.endless,d.index,same_slice]
@@ -241,7 +241,7 @@ theorem checked {m args p slack x y} (h : Corresponds m args p slack x y) : Chec
     exact .site _ m allowed proof a b ih
 
 theorem binary_windows {m args left right n} (ok : verify m args left right = .ok (some n)) :
-    ∃ a b, read left = .ok (some a) ∧ read right = .ok (some b) ∧
+    ∃ a b, readFor args left = .ok (some a) ∧ readFor args right = .ok (some b) ∧
       a.pool = b.pool ∧ a.bodies.size = b.bodies.size ∧ a.bodies ≠ b.bodies ∧
       ∀ i : Fin a.bodies.size, ∃ x y, a.bodies[i.val]? = some x ∧ b.bodies[i.val]? = some y ∧
         (x = y ∨ Checked step m args a.pool 0 x y) := by

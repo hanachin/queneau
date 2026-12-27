@@ -4,6 +4,8 @@
 
 On 26 December 2026 we ran `-a` and `-A` on code from both plugins’ upstream specs. **Queneau’s default checks accepted 79 RSpec edits that adjusted blank lines or brace alignment. No Rails edit in this sample passed.** Some corrections produced different results depending on the input, even within one cop.
 
+A [separate run with 33 explicit method aliases](#declaring-method-aliases) accepted 202 Rails changes. All 202 were available to `-a`.
+
 ## Replaying corrections under one configuration
 
 Each input is one cop and one original source. Both modes started from that source. The denominator counts inputs the mode actually changed. The numerator counts changes that passed Queneau’s default checks when comparing the original with the final source.
@@ -170,11 +172,18 @@ Queneau accepted the blank line and the Unsafe `and` → `&&` correction from Ru
 
 ### Conditions for extending the checks
 
-- **Method aliases.** We looked for upstream examples where only one method name on a literal receiver changed. With `active_support/all` loaded, the two public methods compared equal by `UnboundMethod#==` for 196 of 208 `Rails/PluralizationGrammar` pairs and all six `Rails/ActiveSupportAliases` pairs. The other 12 involved months or years on `Float`, where we could not resolve both names. These are candidates for investigation. Applications can redefine methods or use refinements, and even one implementation can observe the name through `__callee__`. We excluded these candidates from the accepted totals.
 - **State and evaluation order.** A verifier needs to account for side effects and object identity, as illustrated by the number of `items.shift` calls and the array observed by `change`.
 - **Return values and exceptions.** Two operations can refer to the same file and still differ in types, string representations or exceptions. Treating `exist?` and `children` alike would miss this distinction.
 
-Even when `UnboundMethod#==` returns true, aliases can produce different results as shown below. None of these candidates changes Queneau’s acceptance policy.
+## Declaring method aliases
+
+```sh
+queneau --assume=method-alias:Integer:day:days --diff
+```
+
+This allows `1.days.ago` to become `1.day.ago`. It says nothing about `1.0.days` or `account.days`. The checker identifies `Integer`, `Float`, `String` and `Array` receivers from literal instructions. Names can be linked through other names declared for the same class. Arguments may have effects or raise. Both sides must evaluate the same instructions, in order, and retain the receiver. The call must have positional arguments only and no block.
+
+The declaration assumes that **when the send occurs**, either name reaches the same implementation with the same visibility and the name itself has no observable effect. Application code or refinements can change lookup. Replacing just one method during argument evaluation can break the assumption. Even when `UnboundMethod#==` returns true, the method can observe the name.
 
 ```ruby
 class Unit
@@ -185,6 +194,19 @@ end
 p Unit.instance_method(:day) == Unit.instance_method(:days) # true
 p [Unit.new.day, Unit.new.days] # [:day, :days]
 ```
+
+### Results with explicit assumptions
+
+On 27 December 2026 we [replayed the same inputs](../tool/cop_audit/README.md#公開メソッドの定義を照合する) with 33 pairs of names. With Active Support 8.1.4.1 loaded in the audit process, both names were public and `UnboundMethod#==` returned true. We chose these pairs as hypotheses for the experiment. Queneau never infers a declaration from the installed gems.
+
+| Plugin | `-a` | All of `-A` | Changed only by `-A` |
+| --- | ---: | ---: | ---: |
+| rubocop-rails | 202 / 652 | 202 / 1,581 | 0 / 929 |
+| rubocop-rspec | 79 / 401 | 79 / 475 | 0 / 74 |
+
+The totals were the same with `--assume` alone and with `--lean --sources=iseq,flow,guards` added. No previously accepted input was lost. The increase came from `Rails/PluralizationGrammar` (196 of 208) and `Rails/ActiveSupportAliases` (6 of 6). The remaining 12 use months or years on `Float`, where we could not find both public methods.
+
+In a separate Git repository we combined those 214 expressions into one file and ran both cops with `--commit=all`. It committed 202 changes. `--verify=all HEAD^..HEAD` passed with the same declarations. A second run produced an empty diff. [Proof and MRI checks (Japanese)](method-aliases.ja.md)
 
 ## Method
 

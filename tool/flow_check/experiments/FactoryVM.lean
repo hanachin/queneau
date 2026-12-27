@@ -175,7 +175,7 @@ def laws := ["exception-construction","exception:Problem"]
 
 theorem certified {left right : IBF.Input} {count : Nat}
     (ok : Site.Exec.verify 64 laws left right = .ok (some count)) :
-    ∃ a b, Site.read left = .ok (some a) ∧ Site.read right = .ok (some b) ∧
+    ∃ a b, Site.readFor laws left = .ok (some a) ∧ Site.readFor laws right = .ok (some b) ∧
       ∀ i, Exceptions.check laws a (plans 64 laws a b) i →
         ∀ (s : S), Agreement a b host (start i 0 s) (start i 0 s) := by
   obtain ⟨a,b,l,r,proof⟩ := Exceptions.binary ok

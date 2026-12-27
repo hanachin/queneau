@@ -51,29 +51,30 @@ def relocate (ids : Array Nat) (v : IBF.Literal) : Option IBF.Literal := do
 
 -- Reserve both alternatives for each eligible literal range. Their
 -- indices are distinct. Only a checked [] window can exchange them.
-def slots (p : Pool) : Option (Array Nat × Pool) := do
+def slots (p : Pool) (extra : Pool := #[]) : Option (Array Nat × Pool) := do
+  let reserved := atoms ++ extra
   let mut ids := #[]
   let mut rest := #[]
   let mut seen := #[]
   let mut ranges := #[]
   for lit in p do
-    if let some i := atoms.findIdx? (fun v => decide (v = lit)) then
+    if let some i := reserved.findIdx? (fun v => decide (v = lit)) then
       guard (!seen.contains i)
       seen := seen.push i
       ids := ids.push i
     else if let some endless := sliceStop p lit then
       ranges := ranges.push rest.size
-      ids := ids.push (atoms.size + rest.size + (if endless then 1 else 0))
+      ids := ids.push (reserved.size + rest.size + (if endless then 1 else 0))
       rest := (rest.push lit).push lit
     else
-      ids := ids.push (atoms.size + rest.size)
+      ids := ids.push (reserved.size + rest.size)
       rest := rest.push lit
   let mut pool ← rest.mapM (relocate ids)
   for i in ranges do
     let v ← pool[i]?
     pool := pool.setIfInBounds i (withStop v minusOne)
     pool := pool.setIfInBounds (i+1) (withStop v nilValue)
-  return (ids, atoms ++ pool)
+  return (ids, reserved ++ pool)
 
 structure Op where
   label : Label
@@ -161,8 +162,8 @@ structure Image where
   pool : Pool
   bodies : Array Body
 
-def image (a : IBF.Raw) : Option Image := do
-  let (ids,pool) ← slots a.literals
+def image (a : IBF.Raw) (extra : Pool := #[]) : Option Image := do
+  let (ids,pool) ← slots a.literals extra
   let bodies ← a.records.toArray.mapM (program ids)
   let linked ← bodies.mapM fun b => do
     match b.frame.metadata[11]? with

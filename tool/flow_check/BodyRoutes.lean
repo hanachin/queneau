@@ -140,7 +140,7 @@ def checked (a : Image) (maps : Maps) (w : Layout) (allow : Captured.Allow)
 -- of a value inside a call. The static constraints supply all three.
 theorem binary {left right : IBF.Input} {m count : Nat} {args : List String}
     (ok : verify m args left right = .ok (some count)) :
-    ∃ a b, Site.read left = .ok (some a) ∧ Site.read right = .ok (some b) ∧
+    ∃ a b, Site.readFor args left = .ok (some a) ∧ Site.readFor args right = .ok (some b) ∧
       ∀ {H : Type} (host : Host H) (parent : Parent H) (w : Layout) (kind : Operator) (target : Target),
         checked a (plans m args a b) w (host.router.allow a.pool) kind target →
         RuntimeFacts a host parent → Operators a host kind → Determines a host target →

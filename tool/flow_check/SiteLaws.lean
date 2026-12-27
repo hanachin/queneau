@@ -1,4 +1,4 @@
-import SitePredicates
+import SiteMethods
 
 /-! Certificates for contiguous, single-entry replacements. Search uses
     the first differing label as a hint. Validation checks both full
@@ -13,33 +13,6 @@ def sym (p : Pool) (i : Nat) : Option String := do
 
 def convert : Array Label :=
   #[plain "dup", ⟨"objtostring",0,[(send "to_s" 0 20).operands.headD (.word 0)]⟩, plain "anytostring"]
-
--- A stack island consumes no input from below its entry and produces
--- exactly one value. In particular it cannot steal a receiver, mutate a
--- saved argument with setn, or forward a block.
-def effect (l : Label) : Option (Nat × Nat) := do
-  if ["putobject","putnil","putself","putobject_INT2FIX_0_","putobject_INT2FIX_1_",
-      "getlocal_WC_0","getlocal_WC_1","getlocal","getinstancevariable","getglobal",
-      "opt_getconstant_path","dupstring","dupchilledstring","duparray","duphash"].contains l.opcode then
-    return (0,1)
-  match l.opcode, l.operands with
-  | "checked-value", [] => return (0,1)
-  | "dup", [] => return (1,2)
-  | "anytostring", [] => return (2,1)
-  | "objtostring", [.call _ 20 0 []] => return (1,1)
-  | "send", [.call (_+1) flags n [],.word 0] =>
-    guard ([16,20,28].contains flags)
-    return (n+1,1)
-  | "concatstrings", [.word n] | "newarray", [.word n] | "newhash", [.word n] => return (n,1)
-  | _, _ => none
-
-def expression (xs : Array Label) : Bool := Id.run do
-  let mut h := 0
-  for op in xs do
-    let some (take,give) := effect op | return false
-    if take > h then return false
-    h := h - take + give
-  return h == 1
 
 def pathName (p : Pool) (f : Body) (l : Label) : Option String := do
   let ⟨"opt_getconstant_path",_,[.word i]⟩ := l | none
@@ -104,10 +77,16 @@ def Test.pred : Test → String
 inductive Alias where
   | programName (event : Nat)
   | hashKey
+  | method (call : Methods.Call)
+
+def Alias.inputs : Alias → Array Label
+  | .method q => q.labels
+  | _ => #[]
 
 def Alias.label (second : Bool) : Alias → Label
   | .programName e => word "getglobal" (atomId (symbol (if second then "$PROGRAM_NAME" else "$0"))) e
   | .hashKey => send (if second then "key?" else "has_key?") 1
+  | .method q => q.send second
 
 inductive Slice where
   | dynamic (load : Label)
@@ -130,7 +109,7 @@ inductive Rule where
   | trailing (value : Array Label) (lit : Label) (tail : Option Label)
 
 def Rule.old : Rule → Array Label
-  | .aliasRead target back => #[target.label back]
+  | .aliasRead target back => target.inputs ++ #[target.label back]
   | .slice src => src.range false ++ #[send "[]" 1]
   | .exception load n => load ++ #[send "new" n,send "raise" 1 20]
   | .number load t => load ++ #[plain "putobject_INT2FIX_0_",send t.op 1]
@@ -143,7 +122,7 @@ def Rule.old : Rule → Array Label
 def literalPart (l : Label) := {l with opcode := "putobject"}
 
 def Rule.new : Rule → Array Label
-  | .aliasRead target back => #[target.label (!back)]
+  | .aliasRead target back => target.inputs ++ #[target.label (!back)]
   | .slice src => src.range true ++ #[send "[]" 1]
   | .exception load n => load ++ #[send "raise" (n+1) 20]
   | .number load t => load.push (send t.pred 0)
@@ -166,9 +145,11 @@ def Rule.mode : Rule → Nat
   | .leading .. | .trailing .. => 256
   | .aliasRead (.programName _) _ => 512
   | .aliasRead .hashKey _ => 1024
+  | .aliasRead (.method _) _ => 131072
   | .slice .. => 2048
 
 def authorized (args : List String) (p : Pool) (f : Body) : Rule → Bool
+  | .aliasRead (.method call) _ => call.valid args p
   | .aliasRead .. => true
   | .slice (.dynamic l) => (producer p f l).isSome
   | .slice (.literal i _) => p[i]?.any fun v =>
@@ -207,9 +188,10 @@ def fits (b : Body) (i : Nat) (xs : Array Label) : Bool :=
 -- only explicitly selected families. Operand declarations refine a family.
 def modes (mode : Nat) (args : List String) : List Nat :=
   if mode != 4096 then [mode] else
-    [("exception-construction",64), ("numeric-predicates",128), ("string-concatenation",256),
+    let aliases := if args.any (fun s => (Methods.parse s).isSome) then [131072] else []
+    aliases ++ ([("exception-construction",64), ("numeric-predicates",128), ("string-concatenation",256),
      ("program-name-alias",512), ("hash-key-alias",1024), ("endless-slice",2048)].filterMap
-      fun (name,flag) => if args.contains name then some flag else none
+      fun (name,flag) => if args.contains name then some flag else none)
 
 -- Outside the window all instructions and addresses must agree. No
 -- handler, dispatch table or jump may enter the middle of either side.
@@ -254,6 +236,10 @@ def searchOne (mode : Nat) (args : List String) (p : Pool) (a b : Body)
         for w in [tail,none] do
           let e := Edit.mk j (.trailing (xs.extract j (k-1)) lit w)
           if atSite e then return e
+  | 131072 =>
+    let (start,call) ← Methods.suggest p a b j
+    let e := Edit.mk start (.aliasRead (.method call) false)
+    if atSite e then return e
   | 512 | 1024 =>
     let op ← xs[j]?
     let target := if mode == 512 then Alias.programName op.event else Alias.hashKey
@@ -289,6 +275,7 @@ def Rule.slack (r : Rule) : Nat := match r with
 -- result. They can be an argument of a surrounding checked expression.
 -- A marker can never establish a named operand or an inferred type.
 def Rule.mark : Rule → Marker
+  | .aliasRead (.method q) _ => if q.guarded then .guarded else .site
   | .leading .. | .trailing .. => .value
   | _ => .site
 
@@ -326,37 +313,56 @@ structure Certificate (P : Prop) where
   hints : List Hint
   proof : P
 
-def certify (mode : Nat) (args : List String) (p : Pool) :
-    Nat → (slack : Nat) → (a b : Body) → Option (Certificate (Corresponds mode args p slack a b))
-  | 0, _, _, _ => none
-  | fuel+1, slack, a, b => do
-    if done : equivalent a b slack then return ⟨0,[],.last done⟩
-    let some e := search mode args p a b | do
-      if let some t := Predicate.search mode args p a b (firstDiff a b) then
-        if ok : t.check mode args p a b then
-          match h : collapse a t.start (t.start+t.old.length) t.change.consumer.mark,
-                k : collapse b t.start (t.start+t.new.length) t.change.consumer.mark with
-          | some x, some y =>
-            let rest ← certify mode args p fuel (max slack 1) x y
-            return ⟨t.change.used ||| rest.used,.observed t :: rest.hints,.observed t ok h k rest.proof⟩
-          | _, _ => none
-      if mixed : mode = 4096 then
-        let r ← Guard.locate a (firstDiff a b)
-        let ⟨kind,proof⟩ ← Guard.prove args p a b r
-        match h : collapse a r.start r.left .guarded, k : collapse b r.start r.right .guarded with
-        | some x, some y =>
-          let rest ← certify mode args p fuel (max slack 1) x y
-          return ⟨kind ||| rest.used,.guarded r kind :: rest.hints,.guarded mixed proof h k rest.proof⟩
+private structure Step (mode : Nat) (args : List String) (p : Pool)
+    (slack : Nat) (a b : Body) where
+  hint : Hint
+  next : Nat
+  left : Body
+  right : Body
+  extend : Corresponds mode args p next left right → Corresponds mode args p slack a b
+
+private def advance (mode : Nat) (args : List String) (p : Pool)
+    (slack : Nat) (a b : Body) : Option (Step mode args p slack a b) := do
+  let some e := search mode args p a b | do
+    if let some t := Predicate.search mode args p a b (firstDiff a b) then
+      if ok : t.check mode args p a b then
+        match h : collapse a t.start (t.start+t.old.length) t.change.consumer.mark,
+              k : collapse b t.start (t.start+t.new.length) t.change.consumer.mark with
+        | some x, some y => return ⟨.observed t,max slack 1,x,y,.observed t ok h k⟩
         | _, _ => none
-      else none
-    if ok : validate mode args p a b e then
-      match h : collapse a e.start (e.start + e.rule.old.size) e.rule.mark,
-            k : collapse b e.start (e.start + e.rule.new.size) e.rule.mark with
+    if mixed : mode = 4096 then
+      let r ← Guard.locate a (firstDiff a b)
+      let ⟨kind,proof⟩ ← Guard.prove args p a b r
+      match h : collapse a r.start r.left .guarded, k : collapse b r.start r.right .guarded with
       | some x, some y =>
-        let rest ← certify mode args p fuel (max slack e.rule.slack) x y
-        return ⟨e.rule.mode ||| rest.used,.edit e :: rest.hints,.site ok h k rest.proof⟩
+        return ⟨.guarded r kind,max slack 1,x,y,.guarded mixed proof h k⟩
       | _, _ => none
     else none
+  if ok : validate mode args p a b e then
+    match h : collapse a e.start (e.start + e.rule.old.size) e.rule.mark,
+          k : collapse b e.start (e.start + e.rule.new.size) e.rule.mark with
+    | some x, some y =>
+      return ⟨.edit e,max slack e.rule.slack,x,y,.site ok h k⟩
+    | _, _ => none
+  else none
+
+-- Each step consumes original instructions. Use the size of the input
+-- as the search budget. Accumulate the proof as an erased continuation
+-- so a long sequence of edits does not retain all intermediate bodies.
+private def collect (mode : Nat) (args : List String) (p : Pool) {P : Prop} :
+    Nat → Nat → List Hint → (slack : Nat) → (a b : Body) →
+    (Corresponds mode args p slack a b → P) → Option (Certificate P)
+  | 0, _, _, _, _, _, _ => none
+  | fuel+1, used, hints, slack, a, b, extend =>
+    if done : equivalent a b slack then some ⟨used,hints.reverse,extend (.last done)⟩
+    else match advance mode args p slack a b with
+      | none => none
+      | some s => collect mode args p fuel (used ||| s.hint.mode) (s.hint :: hints)
+          s.next s.left s.right (fun h => extend (s.extend h))
+
+def certify (mode : Nat) (args : List String) (p : Pool) (a b : Body) :
+    Option (Certificate (Corresponds mode args p 0 a b)) :=
+  collect mode args p (a.code.size+b.code.size+1) 0 [] 0 a b id
 
 def Related (mode : Nat) (args : List String) (p : Pool) (a b : Body) :=
   a = b ∨ (labels a ≠ labels b ∧ Corresponds mode args p 0 a b)
@@ -370,7 +376,7 @@ def pair (mode : Nat) (args : List String) (p : Pool) (x y : Body) :
     Option (Certificate (Related mode args p x y)) := do
   if eq : x = y then return ⟨0,[],.inl eq⟩
   if diff : labels x ≠ labels y then
-    let proof ← certify mode args p 129 0 x y
+    let proof ← certify mode args p x y
     return ⟨proof.used,proof.hints,.inr ⟨diff,proof.proof⟩⟩
   else none
 
@@ -407,21 +413,24 @@ theorem evidence {m args a b} (ok : check m args a b) : Evidence m args a b := b
 
 def read (x : IBF.Input) : Except String (Option Image) := do return image (← IBF.decode x)
 
+def readFor (args : List String) (x : IBF.Input) : Except String (Option Image) := do
+  return image (← IBF.decode x) (Methods.extra args)
+
 def verify (mode : Nat) (args : List String) (left right : IBF.Input) : Except String (Option Nat) := do
-  let some a ← read left | return none
-  let some b ← read right | return none
+  let some a ← readFor args left | return none
+  let some b ← readFor args right | return none
   if check mode args a b then
     return some ((a.bodies.zip b.bodies).filter (fun (x,y) => decide (x ≠ y))).size
   return none
 
 theorem binary {mode : Nat} {args : List String} {left right : IBF.Input} {n : Nat}
     (ok : verify mode args left right = .ok (some n)) :
-    ∃ a b, read left = .ok (some a) ∧ read right = .ok (some b) ∧ Evidence mode args a b := by
-  cases hl : read left <;> simp [verify,hl,bind,Except.bind,pure,Except.pure] at ok
+    ∃ a b, readFor args left = .ok (some a) ∧ readFor args right = .ok (some b) ∧ Evidence mode args a b := by
+  cases hl : readFor args left <;> simp [verify,hl,bind,Except.bind,pure,Except.pure] at ok
   rename_i a
   cases a <;> simp at ok
   rename_i a
-  cases hr : read right <;> simp [hr] at ok
+  cases hr : readFor args right <;> simp [hr] at ok
   rename_i b
   cases b <;> simp at ok
   rename_i b

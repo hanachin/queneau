@@ -50,6 +50,9 @@ class LeanTest < RepoTest
        sync-yield sync-yield: sync-yield:foo:bar yield-truthy:each:x yield-non-false:visit:x
        sync-yield:each,yield-non-false:visit:x sync-yield:each,yield-truthy:each:@name
        sync-yield:each,yield-truthy:each:x! sync-yield:each,yield-non-false:each:
+       method-alias method-alias:Integer method-alias:Integer:day method-alias:Integer:day:
+       method-alias:Integer:day:day method-alias:Numeric:day:days method-alias:Integer:day:days:extra
+       method-alias:Array:push:<< method-alias:Integer:day:$name
        numeric-predicates,number: exception-construction,exception:foo non-nil:bad/name].each do |list|
       assert_includes cli("--assume=#{list}", exit_code: 2), '--assume'
     end

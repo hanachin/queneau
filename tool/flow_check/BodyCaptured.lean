@@ -86,7 +86,7 @@ theorem conditions {x : Nat} (init : Started a (start i x s))
 
 theorem binary {left right : IBF.Input} {m count : Nat}
     (ok : verify m args left right = .ok (some count)) :
-    ∃ a b, Site.read left = .ok (some a) ∧ Site.read right = .ok (some b) ∧
+    ∃ a b, Site.readFor args left = .ok (some a) ∧ Site.readFor args right = .ok (some b) ∧
       ∀ {H : Type} (host : Host H) (parent : Parent H) (w : Layout),
         check a (plans m args a b) (host.router.allow a.pool) w →
         RuntimeFacts a host parent → ∀ i x y (s : State H),
