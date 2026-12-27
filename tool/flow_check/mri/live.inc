@@ -6,6 +6,8 @@ static const char *q_point;
 static bool q_nested;
 static bool q_repeat;
 static bool q_calls;
+static bool q_poll_inputs;
+static const VALUE *q_branch_base;
 static int q_skip;
 
 static bool
@@ -18,6 +20,7 @@ q_fixture(const rb_control_frame_t *cfp)
         q_nested = q_unwind && getenv("QUENEAU_TEST_NESTED");
         q_repeat = q_nested && getenv("QUENEAU_TEST_REPEAT");
         q_calls = q_unwind && getenv("QUENEAU_TEST_CALLS");
+        q_poll_inputs = getenv("QUENEAU_TEST_POLL_INPUTS") != NULL;
     }
     if (!enabled || !cfp || !VM_FRAME_RUBYFRAME_P(cfp)) return false;
     const rb_iseq_t *iseq = CFP_ISEQ(cfp);
@@ -61,8 +64,15 @@ q_unwind_pop(const rb_control_frame_t *cfp)
 }
 
 static void
-q_poll(void)
+q_poll(const rb_control_frame_t *cfp)
 {
+    /* Observe the live SP at CHECK_INTS, before the branch trailer.
+     * q_enter just recorded the base in the same fixture frame. */
+    if (q_poll_inputs && q_branch) {
+        fputs("Q", stderr);
+        for (const VALUE *p = cfp->sp; p > q_branch_base;) q_value(*--p);
+        fputc('\n', stderr);
+    }
     fputs(q_mark_branches && q_branch ? "B\n" : "P\n", stderr);
     if (q_point) {
         const char *point = q_point;
@@ -142,6 +152,7 @@ q_enter(const rb_control_frame_t *cfp, const VALUE *pc, const VALUE *base, const
     }
     q_branch = !q_point && (type == ISEQ_TYPE_METHOD || type == ISEQ_TYPE_BLOCK) &&
         (!strcmp(name, "branchunless") || !strcmp(name, "branchnil") || !strcmp(name, "branchif"));
+    if (q_poll_inputs && q_branch) q_branch_base = base;
     fprintf(stderr, "I %ld %s", (long)(pc - ISEQ_BODY(CFP_ISEQ(cfp))->iseq_encoded), name);
     for (const VALUE *p = cfp->sp; p > base;) q_value(*--p);
     fputc('\n', stderr);
@@ -154,6 +165,6 @@ q_enter(const rb_control_frame_t *cfp, const VALUE *pc, const VALUE *base, const
 
 #undef RUBY_VM_CHECK_INTS
 #define RUBY_VM_CHECK_INTS(ec) do { \
-    if (q_fixture((ec)->cfp)) q_poll(); \
+    if (q_fixture((ec)->cfp)) q_poll((ec)->cfp); \
     rb_vm_check_ints(ec); \
 } while (0)

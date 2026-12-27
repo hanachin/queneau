@@ -4,6 +4,7 @@ require_relative 'test_helper'
 require_relative '../tool/flow_check/experiments/site_inventory'
 require_relative '../tool/flow_check/mri/frame_fixtures'
 require_relative '../tool/flow_check/mri/factory_fixtures'
+require_relative '../tool/flow_check/mri/predicates'
 
 # Exercise the production branch, including IBF compilation from actual
 # RuboCop proposals. The MRI source is read and compiled, never executed.
@@ -104,6 +105,58 @@ class LeanBodyTest < RepoTest
       refute claim.fetch(:temporary)
       assert_equal 'tr', claim.dig(:input, :subject)
       assert_equal %w[getlocal_WC_0 dupstring dupstring send], claim.fetch(:protected)
+    end
+  end
+
+  def test_which_mri_poll_inputs_survive_predicate_comparison
+    options = Queneau::ComparisonOptions.new
+    OptionParser.new { |parser| options.register(parser) }.parse(%w[--lean])
+    laws = %w[nil-comparison boolean-negation]
+    Queneau::VerificationPool.open(1, lean: SiteInventory::CHECKER, assume: laws) do |pool|
+      results = pool.map(PredicateFixtures::PAIRS.to_a) do |(name, versions), worker|
+        original, revised = versions.map { |condition| PredicateFixtures.source(condition) }
+        result = worker.verifier(original, 'probe.rb', **options.policy).compare(revised)
+        [name, result.matched_by || result.reason]
+      end
+      assert_equal({ accepted: 'prism_combined', different_input: 'ISeq', inverted: 'ISeq' }, results.to_h)
+    end
+  end
+
+  def test_predicate_uses_including_discard_and_rescue_survive_all_commit
+    before = <<~RUBY
+      def f(x, y = x)
+        !!work
+        x != nil
+      rescue ArgumentError
+        y == nil
+      ensure
+        release
+      end
+    RUBY
+    after = before.sub('!!work', '!work.nil?').sub('x != nil', '!x.nil?').sub('y == nil', 'y.nil?')
+    checks = ['-j1', "--lean=#{SiteInventory::CHECKER}"]
+    laws = %w[nil-comparison boolean-negation]
+    project({ 'probe.rb' => before }) do
+      only = '--only=Style/DoubleNegation,Style/NilComparison,Style/NonNilCheck'
+      assumption = "--assume=#{laws.join(',')}"
+      assert_empty cli('--diff', *checks, only)
+      cli('--commit=all', *checks, only, assumption)
+      assert_equal after, File.read('probe.rb')
+      assert_equal '2', git('rev-list', '--count', 'HEAD')
+      verify = [*checks, '--verify=all', 'HEAD^..HEAD']
+      assert_equal 'verified', cli(*verify, assumption).first.fetch(:event)
+      laws.each do |law|
+        assert_includes cli(*verify, "--assume=#{law}", exit_code: 2), 'verification failed'
+      end
+      result = SiteInventory.new(Dir.pwd, laws.join(',')).run(require_entries: true)
+      row = result.fetch(:files).fetch('probe.rb')
+      assert_equal 'prism_combined', row.fetch(:matched_by)
+      parent = row.fetch(:bodies).find { |item| item.fetch(:label) == 'f' }
+      claims = parent.dig(:entry, :claims)
+      assert_equal %w[discard value value], claims.map { |c| c.fetch(:use) }.sort
+      assert_equal %w[! !], claims.find { |c| c[:use] == 'discard' }.fetch(:left)
+      assert_equal %w[predicates], claims.map { |c| c[:contract] }.uniq
+      assert_equal 2, claims.map { |c| c[:body] }.uniq.size
     end
   end
 

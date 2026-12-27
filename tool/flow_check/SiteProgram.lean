@@ -17,7 +17,7 @@ def minusOne : IBF.Literal := ⟨245, #[2^64 - 1], ByteArray.empty⟩
 def nilValue : IBF.Literal := ⟨241, #[4], ByteArray.empty⟩
 def atoms : Pool :=
   (#["new","raise","==","<",">","zero?","negative?","positive?","+","to_s",
-     "$0","$PROGRAM_NAME","has_key?","key?","[]"]).map symbol ++ #[minusOne,nilValue,blank]
+     "$0","$PROGRAM_NAME","has_key?","key?","[]","!","nil?","!=","==="]).map symbol ++ #[minusOne,nilValue,blank]
 
 def atomId (v : IBF.Literal) := atoms.findIdx (fun x => decide (x = v))
 
@@ -201,7 +201,7 @@ structure Context where
   deriving DecidableEq
 
 inductive Marker where
-  | site | value | guarded
+  | site | value | guarded | conditional
   deriving DecidableEq
 
 def context (b : Body) (start stop : Nat) (mark : Marker) : Option Context := do
@@ -212,7 +212,8 @@ def context (b : Body) (start stop : Nat) (mark : Marker) : Option Context := do
     let item ← b.code[i]?
     guard (item.label.opcode != "opt_case_dispatch")
     if start ≤ i && i < stop then
-      guard (item.dest.isNone || (mark == .guarded && item.dest == some s.stop))
+      guard (item.dest.isNone || (mark == .guarded && item.dest == some s.stop) ||
+        (mark == .conditional && i+1 == stop))
     else
       let dst ← item.dest.mapM s.map
       kept := kept.push {item with pc := ← s.map item.pc, dest := dst}
@@ -221,7 +222,12 @@ def context (b : Body) (start stop : Nat) (mark : Marker) : Option Context := do
 def collapse (b : Body) (start stop : Nat) (mark : Marker := .site) : Option Body := do
   let c ← context b start stop mark
   let name := if mark == .value then "checked-value" else "checked-site"
-  let op : Op := ⟨⟨name,0,[]⟩,(← b.code[start]?).pc,none⟩
+  let first := (← b.code[start]?).pc
+  let dest ← if mark == .conditional then do
+      let s : Span := ⟨first,(b.code[stop]?.map Op.pc).getD b.size⟩
+      pure (some (← s.map (← (← b.code[stop-1]?).dest)))
+    else pure none
+  let op : Op := ⟨⟨name,0,[]⟩,first,dest⟩
   return ⟨b.outer,c.frame,c.before.push op ++ c.after,c.size⟩
 
 -- The only derived field allowed to vary after collapsing a site.

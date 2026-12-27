@@ -15,20 +15,17 @@ module Queneau
                   Compact.lean IBFReader.lean Literals.lean IBF.lean IBFWriter.lean Roundtrip.lean Linear.lean
                   Opcodes.lean Images.lean Machine.lean Facts.lean GuardFlow.lean GuardIBF.lean
                   CallContracts.lean StringConversion.lean ReturnLaw.lean SiteProgram.lean SiteGuard.lean
-                  SiteLaws.lean SiteMeaning.lean BodySteps.lean BodyMachine.lean BodySimulation.lean
-                  BodySegments.lean BodyPlan.lean BodyGuard.lean BodyLaws.lean BodyText.lean BodyCheck.lean
+                  SitePredicates.lean SiteLaws.lean SiteMeaning.lean BodySteps.lean BodyMachine.lean
+                  BodySimulation.lean BodySegments.lean BodyPredicate.lean BodyBranches.lean BodyPlan.lean
+                  BodyGuard.lean BodyLaws.lean BodyText.lean BodyCheck.lean
                   BodyIndex.lean BodyIBF.lean BodyImage.lean BodyCalls.lean BodyStack.lean BodyOrigins.lean
                   BodyFrames.lean BodySources.lean BodyLocals.lean BodyParameters.lean BodyReach.lean
                   BodyAssignments.lean BodyTruth.lean BodyInputs.lean BodyArithmetic.lean BodyScope.lean
                   BodyFormals.lean BodyFields.lean BodyCaptured.lean BodyArguments.lean BodyRoutes.lean
                   BodyOperands.lean BodyFactory.lean BodyExceptionSources.lean BodyExceptions.lean
-                  BodyExpression.lean BodyStrings.lean BodyStringSources.lean
-                  BodyHidden.lean BodyDuplicate.lean BodyContext.lean
-                  BodyFile.lean
-                  BodyBindings.lean BodyRequirements.lean
-                  BodyRanges.lean
-                  BodyConsumers.lean BodyRangeInputs.lean
-                  BodyFallback.lean BodyAliases.lean
+                  BodyExpression.lean BodyStrings.lean BodyStringSources.lean BodyHidden.lean BodyDuplicate.lean
+                  BodyContext.lean BodyFile.lean BodyBindings.lean BodyRequirements.lean BodyRanges.lean
+                  BodyConsumers.lean BodyRangeInputs.lean BodyFallback.lean BodyAliases.lean
                   YieldLaw.lean YieldGuards.lean Wire.lean Main.lean] + CONTEXTS).freeze
 
       module_function

@@ -354,4 +354,23 @@ private def ownedClaims (kind : Nat) (args : List String) (w : Plan := builds) :
 #guard (ownedClaims 9 []).isNone
 #guard (ownedClaims 5 ["exception:n"] (builds ++ [⟨0,0,.law 0 (.leading load #[] none) 6 6⟩])).isNone
 
+-- The exact predicate result is required when it can escape. When
+-- discarded, no difference in the operand survives to continuation.
+private def sameWhere (xs ys : List Predicate.Unary) (view : Predicate.Consumer) :=
+  (Predicate.Change.mk xs ys view).valid
+#guard sameWhere [.eqNil] [.nilTest] .value
+#guard sameWhere [.caseNil] [.nilTest] .value
+#guard sameWhere [.neNil] [.nilTest,.negate] .value
+#guard sameWhere [.negate,.negate,.negate] [.negate] .value
+#guard !sameWhere [.negate] [.negate] .value
+#guard !sameWhere [.negate,.negate] [.nilTest,.negate] .value
+#guard sameWhere [.negate,.negate] [.nilTest,.negate] .discard
+#guard sameWhere [.negate] [] .discard
+#guard !sameWhere [.negate] [] (.test .ifFalse .ifTrue)
+#guard !sameWhere [.negate,.negate] [] (.test .ifFalse .ifFalse) -- false vs nil at poll
+#guard !sameWhere [.negate,.negate] [] (.test .ifTrue .ifTrue) -- true vs 0 at poll
+#guard sameWhere [.nilTest,.negate] [.negate,.negate] (.test .ifNil .ifNil)
+#guard sameWhere [.neNil] [.nilTest,.negate] (.test .ifFalse .ifFalse)
+#guard !sameWhere [.neNil] [.nilTest,.negate] (.test .ifTrue .ifFalse)
+
 end BodyTests

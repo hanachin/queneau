@@ -170,6 +170,18 @@ def guards : Scheme (Option Contracts.Need) where
 
 def values := exceptions.orElse (strings.orElse (numbers.orElse guards))
 
-def all := Ranges.scheme.orElse (Aliases.scheme.orElse values)
+def predicates : Scheme Predicate.Change where
+  inspect _ _ _ _ _
+    | .observed c _ _ => some c
+    | _ => none
+  requires _ a host _ i c := Pred.Rules a.pool (host.vm i) (c.left ++ c.right)
+  sound := by
+    intro H args a root i pc part r host s t x ok _ _ _ req log
+    split at ok
+    · cases ok
+      exact req
+    · contradiction
+
+def all := predicates.orElse (Ranges.scheme.orElse (Aliases.scheme.orElse values))
 
 end Site.Exec.Stack.Context

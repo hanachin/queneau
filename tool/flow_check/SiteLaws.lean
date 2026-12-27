@@ -1,4 +1,4 @@
-import SiteGuard
+import SitePredicates
 
 /-! Certificates for contiguous, single-entry replacements. Search uses
     the first differing label as a hint. Validation checks both full
@@ -10,11 +10,6 @@ def sym (p : Pool) (i : Nat) : Option String := do
   let v ← p[i]?
   guard (v.tag == 84 && v.fields == #[2,1])
   String.fromUTF8? v.bytes
-
-def plain (op : String) (event : Nat := 0) : Label := ⟨op,event,[]⟩
-def word (op : String) (i : Nat) (event : Nat := 0) : Label := ⟨op,event,[.word i]⟩
-def send (name : String) (argc : Nat) (flags : Nat := 16) : Label :=
-  ⟨"send",0,[.call (atomId (symbol name) + 1) flags argc [],.word 0]⟩
 
 def convert : Array Label :=
   #[plain "dup", ⟨"objtostring",0,[(send "to_s" 0 20).operands.headD (.word 0)]⟩, plain "anytostring"]
@@ -304,6 +299,11 @@ inductive Corresponds (mode : Nat) (args : List String) (p : Pool) : Nat → Bod
     collapse b e.start (e.start + e.rule.new.size) e.rule.mark = some y →
     Corresponds mode args p (max slack e.rule.slack) x y → Corresponds mode args p slack a b
 
+  | observed {slack a b x y} (e : Predicate.SiteAt) : e.check mode args p a b →
+    collapse a e.start (e.start + e.old.length) e.change.consumer.mark = some x →
+    collapse b e.start (e.start + e.new.length) e.change.consumer.mark = some y →
+    Corresponds mode args p (max slack 1) x y → Corresponds mode args p slack a b
+
   | guarded {slack a b x y r kind} : mode = 4096 → Guard.Evidence args p a b r kind →
     collapse a r.start r.left .guarded = some x →
     collapse b r.start r.right .guarded = some y →
@@ -313,10 +313,12 @@ inductive Corresponds (mode : Nat) (args : List String) (p : Pool) : Nat → Bod
 -- are hints only. The whole-body checker rechecks the original words.
 inductive Hint where
   | edit (e : Edit)
+  | observed (e : Predicate.SiteAt)
   | guarded (region : Guard.Region) (kind : Nat)
 
 def Hint.mode : Hint → Nat
   | .edit e => e.rule.mode
+  | .observed e => e.change.used
   | .guarded _ k => k
 
 structure Certificate (P : Prop) where
@@ -330,6 +332,14 @@ def certify (mode : Nat) (args : List String) (p : Pool) :
   | fuel+1, slack, a, b => do
     if done : equivalent a b slack then return ⟨0,[],.last done⟩
     let some e := search mode args p a b | do
+      if let some t := Predicate.search mode args p a b (firstDiff a b) then
+        if ok : t.check mode args p a b then
+          match h : collapse a t.start (t.start+t.old.length) t.change.consumer.mark,
+                k : collapse b t.start (t.start+t.new.length) t.change.consumer.mark with
+          | some x, some y =>
+            let rest ← certify mode args p fuel (max slack 1) x y
+            return ⟨t.change.used ||| rest.used,.observed t :: rest.hints,.observed t ok h k rest.proof⟩
+          | _, _ => none
       if mixed : mode = 4096 then
         let r ← Guard.locate a (firstDiff a b)
         let ⟨kind,proof⟩ ← Guard.prove args p a b r

@@ -36,7 +36,7 @@ flowchart TD
 - 通常の整形で変わる位置情報は比較しません。たとえば、空行の削除で `__LINE__` の値が変わっても修正を採用できます。
 - コードの振る舞いに影響しやすい情報は比較します。たとえば、文字列リテラルを凍結する `# frozen_string_literal: true` が消える修正は保留します。
 
-[RuboCop 1.93.0 で検証した 42 例](doc/safe-autocorrection.ja.md)では、`rubocop -a` の前後で戻り値や例外、ツールの出力が変わった例を、Queneau が採用したものも含めて紹介しています。[RSpec と Rails の検証記録](doc/extensions.ja.md)では、両拡張の `-a` と `-A` の結果を比較しています。
+[RuboCop 1.93.0 で検証した 45 例](doc/safe-autocorrection.ja.md)では、`rubocop -a` の前後で戻り値や例外、ツールの出力が変わった例を、Queneau が採用したものも含めて紹介しています。[RSpec と Rails の検証記録](doc/extensions.ja.md)では、両拡張の `-a` と `-A` の結果を比較しています。
 
 </details>
 
@@ -281,6 +281,8 @@ queneau --assume=string-concatenation,utf8:path --diff
 | `string-concatenation,utf8:path` | `path` は UTF-8 の文字列で、連結と補間で値や副作用が変わらない | `path + "/"` → `"#{path}/"` |
 | `program-name-alias` | `$0` と `$PROGRAM_NAME` は同じ変数を読み出す | `File.basename($0)` → `File.basename($PROGRAM_NAME)` |
 | `hash-key-alias` | `has_key?` と `key?` は同じ Hash の実装を呼び、名前の違いは観測されない | `h.has_key?(k)` → `h.key?(k)` |
+| [`nil-comparison`](doc/predicate-observations.ja.md) | `nil?` と `nil` を右辺に置いた比較が、副作用なしで通常の真偽値を返す | `x == nil` → `x.nil?` |
+| `boolean-negation` | `!` が副作用なしで真偽を反転する | `!work; done` → `work; done` |
 | `endless-slice` | 配列か文字列を整数位置から切り出し、範囲の生成に副作用がない | `a[i..-1]` → `a[i..]` |
 | `string-conversion` | `to_s` は文字列を返し、通常の文字列では副作用なく自身を返す | `x.to_s&.strip` → `x.to_s.strip`、`'hello'.to_s` → `'hello'` |
 

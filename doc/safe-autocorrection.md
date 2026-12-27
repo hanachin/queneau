@@ -2,7 +2,7 @@
 
 [日本語](safe-autocorrection.ja.md) · [Queneau](../README.md)
 
-This record covers **42 examples across 28 RuboCop core cops**. We collected the first 34 examples, [six additional examples](#six-additional-examples) and two cases involving [interpolation](#interpolation-and-frozen-strings) and [method lookup](#refinements-and-to_s). With default settings, Queneau held back 30 edits, accepted 11 and skipped one file. See also [the RSpec and Rails results](extensions.md).
+This record covers **45 examples across 31 RuboCop core cops**. We collected the first 34 examples, [six additional examples](#six-additional-examples), two cases involving [interpolation](#interpolation-and-frozen-strings) and [method lookup](#refinements-and-to_s), and [three examples of overridden predicates](#overriding-predicates-and-negation). With default settings, Queneau held back 33 edits, accepted 11 and skipped one file. See also [the RSpec and Rails results](extensions.md).
 
 We ran `rubocop -a` on **34 examples across 23 cops** on **24 December 2026**. RuboCop reported each correction as safe. In one example, a method modified an array before forwarding its arguments. The next method received `[1]` before the correction and `[1, 2]` afterwards.
 
@@ -39,6 +39,44 @@ For the other examples we replaced `Style/ArgumentsForwarding` with the cop name
 [RuboCop’s guide for this version](https://github.com/rubocop/rubocop/blob/v1.93.0/docs/modules/ROOT/pages/usage/autocorrect.adoc#safe-vs-unsafe) distinguishes the safety of an offense detection (`Safe`) from that of its correction (`SafeAutoCorrect`). We included an edit only when the JSON report from `-a` recorded both `corrected: true` and `correction.safe: true`. A cop’s activation is a separate setting. For example, [the configuration for this version](https://github.com/rubocop/rubocop/blob/v1.93.0/config/default.yml) marks `Style/ArgumentsForwarding` as pending.
 
 We also ran `queneau --diff --only COP example.rb` on each original file in the first set. With its default comparisons, the Queneau development build held back 22 of these 34 examples, accepted 11 and skipped one file containing `__END__`. Queneau compares bytecode, syntax trees and comments. The results below come from running the examples separately.
+
+## Overriding predicates and negation
+
+On 27 December 2026 we ran each file with only the named cop enabled for the check. We used the versions and settings above. The `-a` JSON report recorded `corrected: true` and `correction.safe: true` for each edit. These examples rely on Ruby allowing an object to override individual methods.
+
+### Style/NilComparison
+
+```ruby
+x = Object.new
+def x.==(other) = true
+p(x == nil)
+```
+
+The expression became `p(x.nil?)`. The output changed from `true` to `false`. The object defines its own `==` and inherits `nil?`.
+
+### Style/NonNilCheck
+
+```ruby
+x = Object.new
+def x.!=(other) = false
+p(x != nil)
+```
+
+The expression became `p(!x.nil?)`. The output changed from `false` to `true`. This object’s `!=` returns a different value from the negation of `nil?`.
+
+### Lint/Void
+
+```ruby
+def probe = @probe
+@probe = Object.new
+def @probe.! = puts('negated')
+!probe
+puts 'done'
+```
+
+The expression `!probe` became `probe`. The original printed `negated` followed by `done`. The corrected version printed only `done`. The return value of `!` was unused, but the call produced output.
+
+Queneau held back all three edits with the defaults and with `--lean` alone. It accepted all three with `--lean --assume=nil-comparison,boolean-negation`. The overrides violate the [assumptions that these operations are pure and return the usual booleans](predicate-observations.ja.md) (Japanese).
 
 ## Refinements and `to_s`
 

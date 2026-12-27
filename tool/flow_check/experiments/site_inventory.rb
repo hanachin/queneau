@@ -8,8 +8,8 @@ require_relative '../../../lib/queneau'
 class SiteInventory
   ROOT = File.expand_path('..', __dir__).freeze
   CHECKER = File.join(ROOT, '.lake/build/bin/flow-check').freeze
-  KINDS = Queneau::Lean::Checker::KINDS
-  SITE_MODES = [64, 128, 256, 512, 1024, 2048, 4096].freeze
+  KINDS = Queneau::Lean::Checker::KINDS.merge((32_768 | 65_536) => 'combined').freeze
+  SITE_MODES = [64, 128, 256, 512, 1024, 2048, 4096, 32_768, 65_536].freeze
 
   def initialize(repo, assumptions)
     @repo = Queneau::Repository.new(repo)

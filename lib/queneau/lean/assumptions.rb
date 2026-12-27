@@ -8,7 +8,8 @@ module Queneau
       SYNC_YIELD = 8192
       MODES = { 'string-conversion' => 16, 'returns' => 32, 'exception-construction' => 64,
                 'numeric-predicates' => 128, 'string-concatenation' => 256, 'program-name-alias' => 512,
-                'hash-key-alias' => 1024, 'endless-slice' => 2048, 'sync-yield' => SYNC_YIELD }.freeze
+                'hash-key-alias' => 1024, 'endless-slice' => 2048, 'sync-yield' => SYNC_YIELD,
+                'boolean-negation' => 32_768, 'nil-comparison' => 65_536 }.freeze
       REQUIRES = { 'exception' => 'exception-construction', 'number' => 'numeric-predicates',
                    'utf8' => 'string-concatenation', 'string' => 'string-concatenation' }.freeze
       METHOD = /[a-zA-Z_]\w*[!?]?/
@@ -26,7 +27,9 @@ module Queneau
               'string-concatenation: ordinary concatenation (extend with utf8:NAME or string:NAME)',
               'program-name-alias: $0 and $PROGRAM_NAME read the same global',
               'hash-key-alias: has_key? and key? call the same Hash implementation',
-              'endless-slice: ordinary Array or String slicing from an integer index'].freeze
+              'endless-slice: ordinary Array or String slicing from an integer index',
+              'boolean-negation: ! is pure and returns the boolean inverse of Ruby truthiness',
+              'nil-comparison: nil?, == nil, === nil and != nil are pure boolean tests for nil'].freeze
 
       module_function
 

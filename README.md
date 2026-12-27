@@ -36,7 +36,7 @@ Queneau moves to the next cop when the current one can make no further changes. 
 - Queneau allows differences that are usually incidental to formatting. For example, removing a blank line can change the value of `__LINE__`.
 - Queneau checks details that are likely to affect behavior. For example, it holds back an edit that removes `# frozen_string_literal: true`, which freezes string literals.
 
-[42 examples from RuboCop 1.93.0](doc/safe-autocorrection.md) show how `rubocop -a` affected return values, exceptions and tool output, including changes Queneau accepted. The [RSpec and Rails results](doc/extensions.md) cover both `-a` and `-A` for the two plugins.
+[45 examples from RuboCop 1.93.0](doc/safe-autocorrection.md) show how `rubocop -a` affected return values, exceptions and tool output, including changes Queneau accepted. The [RSpec and Rails results](doc/extensions.md) cover both `-a` and `-A` for the two plugins.
 
 </details>
 
@@ -281,6 +281,8 @@ queneau --assume=string-concatenation,utf8:path --diff
 | `string-concatenation,utf8:path` | `path` is a UTF-8 string and interpolation preserves the result and effects of concatenation | `path + "/"` → `"#{path}/"` |
 | `program-name-alias` | `$0` and `$PROGRAM_NAME` read the same global variable | `File.basename($0)` → `File.basename($PROGRAM_NAME)` |
 | `hash-key-alias` | `has_key?` and `key?` call the same Hash implementation and the method name is unobserved | `h.has_key?(k)` → `h.key?(k)` |
+| [`nil-comparison`](doc/predicate-observations.ja.md) | `nil?` and comparisons with `nil` on the right give the usual booleans without side effects | `x == nil` → `x.nil?` |
+| `boolean-negation` | `!` inverts truthiness without side effects | `!work; done` → `work; done` |
 | `endless-slice` | An Array or String is sliced from an integer index and building the range has no side effects | `a[i..-1]` → `a[i..]` |
 | `string-conversion` | `to_s` returns a string and returns its receiver without side effects on plain strings | `x.to_s&.strip` → `x.to_s.strip`, `'hello'.to_s` → `'hello'` |
 

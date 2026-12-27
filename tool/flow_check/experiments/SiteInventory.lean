@@ -88,6 +88,10 @@ private def obligation (args : List String) (a : Image) (i : Nat) (x y : Body) (
     | .law _ rule u v =>
       let required := args.filter fun arg => !authorized (args.erase arg) p x rule
       pure (u,v,rule.mode,subject p x rule,name rule :: required)
+    | .observed c u v =>
+      let post := if c.consumer.mark == .conditional then 2 else 0
+      let names := ((c.left ++ c.right).map Predicate.Unary.assumption).eraseDups
+      pure (u+post,v+post,c.used,none,names)
     | .guard kind g h u v => do
       let q ← Guard.proveGraphs args p g h
       let source := q.need.bind fun c => producer p x c.label
@@ -180,12 +184,19 @@ private def operand (a : Image) (i : Nat) : Ranges.Source → Json
         ("subject",toJson (producer a.pool (Exec.atIndex a i) r.call))]
     Json.mkObj [("slot",toJson n),("on_return_from",toJson witnesses)]
 
-private abbrev Demand := Ranges.Demand ⊕ Aliases.Demand ⊕ ValueDemand
+private abbrev Demand := Predicate.Change ⊕ Ranges.Demand ⊕ Aliases.Demand ⊕ ValueDemand
 
 private def required (a : Image) (i : Nat) : Demand → List (String × Json)
-  | .inl r => [("contract",.str "endless-slice"),("receiver_pc",toJson r.pc),
+  | .inl c =>
+    let result := match c.consumer with
+      | .value => "value"
+      | .discard => "discard"
+      | .test .. => "branch"
+    [("contract",.str "predicates"),("use",.str result),
+     ("left",toJson (c.left.map Predicate.Unary.name)),("right",toJson (c.right.map Predicate.Unary.name))]
+  | .inr (.inl r) => [("contract",.str "endless-slice"),("receiver_pc",toJson r.pc),
     ("receiver",operand a i r.receiver),("start",operand a i r.start)]
-  | .inr other => aliasOrValue a i other
+  | .inr (.inr other) => aliasOrValue a i other
 
 private def claimsFor (a : Image) (items : List (Context.Claim Demand)) :=
   items.map fun c => Json.mkObj

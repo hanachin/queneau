@@ -109,6 +109,9 @@ import Flow
 #print axioms Site.Exec.Stack.Ranges.applicable
 #print axioms Site.Exec.Stack.Hidden.expression
 #print axioms Site.Exec.Stack.Duplicate.established
+#print axioms Site.Predicate.checked
+#print axioms Site.Exec.Pred.evaluated
+#print axioms Site.Exec.Pred.sound
 #print axioms Site.Exec.Stack.Context.all
 #print axioms Site.Exec.Stack.Context.Scheme.indexed
 #print axioms Site.Exec.Stack.Context.Scheme.file

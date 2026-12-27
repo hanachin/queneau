@@ -217,6 +217,12 @@ inductive Checked (m : Nat) (args : List String) (p : Pool) : Nat → Body → B
     collapse b e.start (e.start + e.rule.new.size) e.rule.mark = some y →
     Checked m args p (max slack e.rule.slack) x y → Checked m args p slack a b
 
+  | observed {slack a b x y} (e : Predicate.SiteAt) : e.check m args p a b →
+    (∀ v, e.change.same v) →
+    collapse a e.start (e.start + e.old.length) e.change.consumer.mark = some x →
+    collapse b e.start (e.start + e.new.length) e.change.consumer.mark = some y →
+    Checked m args p (max slack 1) x y → Checked m args p slack a b
+
   | guarded {slack a b x y r kind} : m = 4096 → Guard.Evidence args p a b r kind →
     collapse a r.start r.left .guarded = some x →
     collapse b r.start r.right .guarded = some y →
@@ -225,6 +231,10 @@ inductive Checked (m : Nat) (args : List String) (p : Pool) : Nat → Body → B
 theorem checked {m args p slack x y} (h : Corresponds m args p slack x y) : Checked step m args p slack x y := by
   induction h with
   | last eq => exact .last eq
+  | observed t ok a b _ ih =>
+    have valid := ok
+    simp only [Predicate.SiteAt.check,Bool.and_eq_true] at valid
+    exact .observed t ok (Predicate.checked valid.1.1.1).2 a b ih
   | guarded mixed proof a b _ ih => exact .guarded mixed proof a b ih
   | site ok a b _ ih =>
     obtain ⟨m,allowed,proof⟩ := validated step ok

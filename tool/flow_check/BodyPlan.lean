@@ -22,6 +22,7 @@ inductive Part where
   | endPC
   | law (first : Nat) (rule : Rule) (u v : Nat)
   | guard (kind : Nat) (g h : Graph) (u v : Nat)
+  | observed (c : Predicate.Change) (i j : Nat)
 
 structure Point where
   x : Nat
@@ -51,6 +52,7 @@ private def applyHint (a b : Body) (xs ys : Array Nat) (hint : Hint) :
   let (start,i,j) := match hint with
     | .edit e => (e.start,e.start + e.rule.old.size,e.start + e.rule.new.size)
     | .guarded w _ => (w.start,w.left,w.right)
+    | .observed e => (e.start,e.start+e.old.length,e.start+e.new.length)
   let x ← xs[start]?
   let y ← ys[start]?
   let u ← xs[i]?
@@ -58,6 +60,11 @@ private def applyHint (a b : Body) (xs ys : Array Nat) (hint : Hint) :
   let stop ← pcAt a u
   let stop' ← pcAt b v
   let item ← match hint with
+    | .observed e => do
+      let skip := if e.change.consumer.mark == .conditional then 1 else 0
+      let first ← pcAt a (u-skip)
+      let second ← pcAt b (v-skip)
+      pure (EditSpan.mk x y u v (.observed e.change first second))
     | .guarded _ k => do
       let g ← Guard.graph a x u
       let h ← Guard.graph b y v

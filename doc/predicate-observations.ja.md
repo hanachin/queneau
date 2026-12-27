@@ -1,0 +1,100 @@
+# 真偽を調べた結果はどこで使われるか
+
+`!!x` と `!x.nil?` は、`x` が `false` のときに違う値を返します。
+
+| `x` | `!!x` | `!x.nil?` |
+| --- | --- | --- |
+| `nil` | `false` | `false` |
+| `false` | `false` | `true` |
+| `0` など、真として扱われる値 | `true` | `true` |
+
+戻り値や引数ならこの違いが伝わります。次の二つのメソッドでは、最初の式の結果をどちらも捨てます。
+
+```ruby
+def before
+  !!work
+  done
+end
+
+def after
+  !work.nil?
+  done
+end
+```
+
+`work` が副作用を起こしても、その呼び出しは同じ場所に 1 回ずつ残っています。例外を送出すると、どちらも後続の判定や `done` には進みません。`work` が正常に戻った場合、`!` と `nil?` 自体に観測できる作用がなく通常の真偽値を返せば、`done` に入るときの状態が一致します。
+
+## 指定する前提
+
+```sh
+queneau --assume=nil-comparison,boolean-negation --diff
+```
+
+- `nil-comparison` は `nil?`、`== nil`、`=== nil` がレシーバーが `nil` のときだけ `true` を返し、`!= nil` がその逆を返すと仮定します。
+- `boolean-negation` は `!` が `nil` と `false` に対して `true`、それ以外に対して `false` を返すと仮定します。
+
+どちらも置き換える判定が正常に戻り、副作用を起こさないという前提を含みます。二項演算の右辺は `nil` に限定しています。`x == nil` → `x.nil?` には前者だけ、`x != nil` → `!x.nil?` には両方が必要です。Ruby でメソッドを再定義した場合に前提が崩れる[実行例](safe-autocorrection.ja.md#真偽と-nil-を調べるメソッドを再定義した場合)があります。メソッドの呼び出し回数を数える `TracePoint` なども、この仮定の範囲外です。
+
+## 分岐先が同じでも保留する例
+
+MRI は条件分岐の片方の経路で割り込みを確認します。確認時には条件の値がまだスタックに残っています。[計測用の MRI](../tool/flow_check/mri/live.inc) で `RUBY_VM_CHECK_INTS` の位置の値を記録しました。
+
+| 変更前 → 変更後 | 入力 | 変更前の確認 | 変更後の確認 | 判定 |
+| --- | --- | --- | --- | --- |
+| `if x != nil` → `if !x.nil?` | `nil` | `false` | `false` | 採用 |
+| `if !!x` → `if x` | `nil` | `false` | `nil` | 保留 |
+| `if !x` → `unless x` | `false` | なし | `false` | 保留 |
+
+2 行目は確認時の値だけが違います。この実験の範囲で Ruby の戻り値は同じです。3 行目で確認時に割り込みを発生させると、変更前は条件が真のときの処理に進み、変更後は `rescue Interrupt` に入ります。`ensure` は両方で実行されます。
+
+[実験](../tool/flow_check/mri/predicates.rb)の 1 組目には、結果を捨てる `!!x` → `!x.nil?` も含めました。3 組の変更前後それぞれで、`nil`、`false`、`true`、`0`、文字列、レシーバーを得る途中の例外の 6 通りを使いました。割り込みを入れる場合と入れない場合の合計 72 回です。[同じソースを使うテスト](../test/lean_body_check.rb)で、`--lean` と二つの前提を指定したときの判定も照合しました。
+
+## Lean での検査
+
+[`Site.Predicate.checked`](../tool/flow_check/SitePredicates.lean) は、連続した判定をまとめて比較します。判定が連なる長さや Cop ごとに規則を用意する必要はありません。結果が外に渡るときは値、捨てるときは結果を除いた状態、分岐では確認の有無とその時点で見える値を比べます。`nil`、`false`、`0` の 3 例による検査がモデルの全値に通用することを証明しています。入力がそのまま残る場合は代表値 `0` を元の値に戻すので、真として扱われるオブジェクトと `true` の違いも残ります。
+
+[`Pred.evaluated`](../tool/flow_check/BodyPredicate.lean) は個々の呼び出しの前提から判定列の実行結果を導きます。[`Pred.sound`](../tool/flow_check/BodyBranches.lean) で両側の実際の命令、分岐先、割り込みと例外処理を検査し、[ファイル全体の実行](whole-iseq.ja.md)につなぎます。前提を指定しても、上の表の 2 行目と 3 行目はこの経路で採用されません。
+
+## RuboCop の spec に対する測定
+
+2026 年 12 月 27 日、MRI 4.1.0preview2、Prism 2.1.0、RuboCop 1.93.0、Lean 4.24.0 での記録です。[公式 spec から抽出した入力](../tool/cop_audit/README.md)を Cop と元のソースで重複除去し、12,228 件を対象にしました。各 Cop の `-a` と `-A` を同じ入力に個別に適用しました。表の分母は各モードで実際に変更があった組数です。`-A` の件数には `-a` の分も含みます。
+
+| 比較経路 | RuboCop | 二つの前提なし | 両方あり | 増加 |
+| --- | --- | ---: | ---: | ---: |
+| 通常 | `-a` | 3,428 / 6,885 | 3,443 | 15 |
+| 通常 | `-A` | 3,520 / 10,232 | 3,542 | 22 |
+| `--lean --sources=iseq,flow,guards` | `-a` | 3,404 / 6,885 | 3,419 | 15 |
+| `--lean --sources=iseq,flow,guards` | `-A` | 3,500 / 10,232 | 3,522 | 22 |
+
+追加されたのは両経路とも、`Lint/Void` の 2 組、`Style/NilComparison` の 6 組、`Style/NonNilCheck` の 7 組、`-A` のみの `Style/DoubleNegation` の 7 組です。これまで採用した組はすべて同じ理由で採用されました。ここで数えているのは指定した条件での一致です。入力を実行して個々のメソッドの実装を確認する実験ではありません。
+
+### 再現手順
+
+[入力ファイルの用意](../tool/cop_audit/README.md)に続き、`out` を 4 個の JSONL を置いたディレクトリの絶対パスとして実行します。`--lean` を付けた測定は、スクリプトが `iseq,flow,guards` を指定します。
+
+```sh
+root=$PWD
+export BUNDLE_GEMFILE="$root/Gemfile"
+set -- "$out"/{parser,index-parser}_{prism,whitequark}.jsonl
+(
+  cd "$(mktemp -d)" || exit 1
+  printf 'AllCops:\n  TargetRubyVersion: 4.1\n  NewCops: disable\n' > .rubocop.yml
+  for mode in ordinary lean; do
+    flags=()
+    if [ "$mode" = lean ]; then flags+=(--lean); fi
+    bundle exec ruby "$root/tool/cop_audit/assumptions.rb" "${flags[@]}" \
+      --assume=nil-comparison,boolean-negation --replay example.rb "$@" \
+      > "$out/$mode.jsonl"
+  done
+)
+for mode in ordinary lean; do
+  jq -s '
+    ["safe_mode","all_mode"][] as $m |
+    map(select(.[$m].after)) |
+    [$m, length,
+     (map(select(.[$m].before|startswith("prism_")))|length),
+     (map(select(.[$m].after|startswith("prism_")))|length),
+     (map(select(.[$m].before!=.[$m].after))|group_by(.cop)|map([.[0].cop,length]))]
+  ' "$out/$mode.jsonl"
+done
+```

@@ -2,7 +2,7 @@
 
 [English](safe-autocorrection.md) · [Queneau](../README.ja.md)
 
-RuboCop 本体の **28 Cop、42 例**を記録しています。12 月 24 日の 34 例に、[12 月 26 日の追加 6 例](#追加検証した-6-例)、[文字列補間](#文字列補間と凍結状態)と[メソッド探索](#refinements-と-to_s)の例を加えました。Queneau の既定設定では合計 30 例を保留し、11 例を採用、1 例をスキップしました。拡張の結果は [RSpec と Rails の検証記録](extensions.ja.md)にまとめました。
+RuboCop 本体の **31 Cop、45 例**を記録しています。12 月 24 日の 34 例に、[12 月 26 日の追加 6 例](#追加検証した-6-例)、[文字列補間](#文字列補間と凍結状態)と[メソッド探索](#refinements-と-to_s)の例、[真偽と nil の判定に関する 3 例](#真偽と-nil-を調べるメソッドを再定義した場合)を加えました。Queneau の既定設定では合計 33 例を保留し、11 例を採用、1 例をスキップしました。拡張の結果は [RSpec と Rails の検証記録](extensions.ja.md)にまとめました。
 
 **2026 年 12 月 24 日**に、RuboCop が安全な自動修正と判定した **23 種類の Cop の 34 例**で、`rubocop -a` の実行前後を比較しました。たとえば、メソッド内で配列を変更してから引数を転送する例では、転送先が受け取った値が `[1]` から `[1, 2]` に変わりました。
 
@@ -39,6 +39,44 @@ ruby example.rb
 [このバージョンの RuboCop のガイド](https://github.com/rubocop/rubocop/blob/v1.93.0/docs/modules/ROOT/pages/usage/autocorrect.adoc#safe-vs-unsafe)では、設計上、誤検出が起こり得るかを示す `Safe` と、修正がコードの意味を保つかを示す `SafeAutoCorrect` を区別しています。ここでは `-a` の JSON 出力で `corrected: true` と `correction.safe: true` の両方を確認できた修正を取り上げます。Cop が有効かどうかは別の設定です。たとえば [このバージョンの既定の設定](https://github.com/rubocop/rubocop/blob/v1.93.0/config/default.yml)で `Style/ArgumentsForwarding` は pending です。
 
 12 月 24 日の各ファイルに対して `queneau --diff --only COP example.rb` も実行しました。検証時の開発版の既定設定では、34 例のうち 22 例を保留し、11 例を採用しました。`__END__` を含む 1 例は対象外でした。Queneau が比較するのはコンパイル結果や構文木などです。以下の実行結果は、検証のために別途コードを実行して得たものです。
+
+## 真偽と nil を調べるメソッドを再定義した場合
+
+2026 年 12 月 27 日に、上記の環境と設定で確認しました。三つのファイルでそれぞれ見出しの Cop だけを指定し、`-a` の JSON で `corrected: true` と `correction.safe: true` を確認しました。どの例もメソッドの再定義に依存します。
+
+### Style/NilComparison
+
+```ruby
+x = Object.new
+def x.==(other) = true
+p(x == nil)
+```
+
+`p(x.nil?)` に変わり、出力は `true` から `false` になりました。修正前はこのオブジェクトに定義した `==` を呼びます。`nil?` は継承した実装を呼びます。
+
+### Style/NonNilCheck
+
+```ruby
+x = Object.new
+def x.!=(other) = false
+p(x != nil)
+```
+
+`p(!x.nil?)` に変わり、出力は `false` から `true` になりました。`!=` に指定した返り値と、`nil?` の結果を反転した値が異なります。
+
+### Lint/Void
+
+```ruby
+def probe = @probe
+@probe = Object.new
+def @probe.! = puts('negated')
+!probe
+puts 'done'
+```
+
+`!probe` が `probe` に変わりました。前者では `negated` と `done` がこの順に出力され、後者では `done` だけが出力されました。`!` の返り値は使われていませんが、呼び出しには出力という作用があります。
+
+Queneau は既定設定と `--lean` 単独では 3 件とも保留し、`--lean --assume=nil-comparison,boolean-negation` では 3 件とも採用しました。これらの入力は[比較や否定が通常の真偽値を副作用なしで返すという前提](predicate-observations.ja.md)を満たしていません。
 
 ## Refinements と `to_s`
 

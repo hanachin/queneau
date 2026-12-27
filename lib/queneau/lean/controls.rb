@@ -33,6 +33,8 @@ module Queneau
         'program-name-alias' => ['p $0', 'p $PROGRAM_NAME'],
         'hash-key-alias' => ['def f(x); x.has_key?(:a); end', 'def f(x); x.key?(:a); end'],
         'endless-slice' => ['def f(x,i); x[i..-1]; end', 'def f(x,i); x[i..]; end'],
+        'boolean-negation' => ['def f(x); !!!x; end', 'def f(x); !x; end', 'boolean-negation'],
+        'nil-comparison' => ['def f(x); x == nil; end', 'def f(x); x.nil?; end', 'nil-comparison'],
         'yield-guards' => ['xs.map { |x| x && x.foo }', 'xs.map { |x| x&.foo }',
                            'sync-yield:map', 'yield-non-false:map:x'],
         'sync-yield' => [YIELD_PROBE, YIELD_PROBE.sub('x && x.', 'x&.').freeze,

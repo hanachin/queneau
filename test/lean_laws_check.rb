@@ -10,6 +10,36 @@ class LeanLawsTest < RepoTest
   DECLARED = (BASE + ALIASES_AND_SLICES + %w[exception:App::Error non-nil:value truthy:ready? number:n number:@offset
                                              string:user utf8:path]).freeze
 
+  def test_a_predicate_depends_on_its_consumer
+    negated = ['boolean-negation']
+    nil_test = ['nil-comparison']
+    both = negated + nil_test
+    check_pairs('boolean_negation', [['!!!x', '!x'], ['!!work; other', 'work; other']], negated)
+    check_pairs('nil_comparison', [['x == nil', 'x.nil?'], ['x === nil', 'x.nil?'],
+                                   ['nil if x == nil', 'nil if x.nil?']], nil_test)
+    mixed = [
+      ['x != nil', '!x.nil?'],
+      ['!!x; other', '!x.nil?; other'],
+      ['!!callback; more; !!callback; done', '!callback.nil?; more; !callback.nil?; done'],
+      ['begin; !!work; other; rescue; recover; end', 'begin; !work.nil?; other; rescue; recover; end']
+    ]
+    check_pairs('combined', mixed, both)
+    [nil_test, negated, []].each { |args| held(mixed, args) }
+    held [
+      ['!!x', '!x.nil?'], ['!!x', 'x'], ['!x', 'x'],
+      ['use(!!x)', 'use(!x.nil?)'], ['n = !!x; n', 'n = !x.nil?; n'],
+      ['x == false', 'x.nil?'], ['nil == x', 'x.nil?'], ['x == other', 'x.nil?'],
+      ['x === nil', '!x.nil?'], ['x.eql?(nil)', 'x.nil?'], ['x.equal?(nil)', 'x.nil?'],
+      ['x == nil', 'other.nil?'], ['x.nil?(n)', 'x == nil'],
+      ['if !!x; a; else; b; end', 'if x; a; else; b; end'],
+      ['if !x; a; else; b; end', 'if x; b; else; a; end'],
+      ['!!work; other', '!work.nil?; changed'],
+      ['!!work; other', '!other.nil?; other'],
+      ['x == nil; def g = 1', 'x.nil?; def g = 2'],
+      ['x == nil rescue a', 'x.nil? rescue b']
+    ], both
+  end
+
   def test_exception_arguments_and_whole_image
     check_pairs('exception_construction', [
                   ['raise ArgumentError.new(msg)', 'raise ArgumentError, msg'],
