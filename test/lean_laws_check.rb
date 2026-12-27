@@ -197,6 +197,30 @@ class LeanLawsTest < RepoTest
     end, laws)
   end
 
+  def test_unmarked_nil_tests_keep_their_local_result_proof
+    poll = 'unobserved-branch-polls'
+    fallbacks = { to_s: "''", to_i: '0', to_a: '[]', to_h: '{}', to_f: '0.0' }
+    pairs = fallbacks.map { |name, empty| ["foo&.#{name} || #{empty}", "foo.#{name}"] }
+    returns = %w[truthy:to_i truthy:to_a truthy:to_h truthy:to_f string-conversion]
+    check_pairs('combined', pairs, [poll, 'truthy:foo', *returns])
+    held(pairs, ['truthy:foo', *returns])
+    held(pairs, [poll, *returns])
+    held(pairs, [poll, 'truthy:foo'])
+  end
+
+  def test_switching_the_taken_edge_needs_no_assumption_on_the_value_of_the_test
+    before = "if source\n  finish\nelse\n  prepare\n  finish\nend"
+    after = "if source\nelse\n  prepare\nend\nfinish"
+    pairs = [[before, after], ["tasks.each { #{before} }", "tasks.each { #{after} }"]]
+    poll = ['unobserved-branch-polls']
+    check_pairs('combined', pairs, poll)
+    held(pairs, [])
+    held(pairs, %w[unobserved-forward-jumps boolean:source pure:finish])
+    held([[before, after.sub('source', 'other')], [before, after.sub('if', 'unless')],
+          [before, after.sub('finish', 'changed')], [before, after.sub('prepare', 'changed')],
+          [before, after.sub('prepare', 'finish')]], poll)
+  end
+
   def test_replaying_one_arm_needs_no_result_restriction
     poll = 'unobserved-branch-polls'
     local = [['x ? x : fallback', 'x || fallback'],

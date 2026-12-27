@@ -117,16 +117,23 @@ private def route (d : Policy) (a b : Body) (i j : Nat) (shared stay : Bool) (t 
 private def rawStart (l : Label) :=
   l == plain "dup" || l == Predicate.Unary.negate.call
 
+-- A conditional with one shared tail can change which arm is laid
+-- out first. Compare both outgoing edges for every input, even for
+-- unlike tests such as branchnil and branchunless. In particular
+-- there is no assumption that opposite-looking tests are complements.
+private def crossed (l r : Label) := tests l && tests r && l != r
+
 private def attempt (d : Policy) (a b : Body) (x : Op) (ix : Nat) (y : Op) (iy : Nat)
     (g : Input) : Option (Point × Relation) := do
   let n := g.code.length
   let old ← a.code[ix+n]?
   let new ← b.code[iy+n]?
-  if g == .any then guard (rawStart new.label)
+  let changed := g == .any && crossed old.label new.label
+  if g == .any then guard (rawStart new.label || changed)
   let shared := old.label == new.label
   if shared then
     guard (new.label == plain "dup" && sharedStart a b old.pc new.pc)
-  else guard (tests old.label && !tests new.label)
+  else guard (changed || (tests old.label && !tests new.label))
   guard (Reads.matchesAt a ix g.code && Reads.matchesAt b iy g.code)
   -- All inputs can continue without a return contract. Retain the
   -- first shared instruction explicitly so a competing hint cannot
@@ -139,7 +146,7 @@ private def attempt (d : Policy) (a b : Body) (x : Op) (ix : Nat) (y : Op) (iy :
   return (⟨x.pc,y.pc,.decision cut old.pc new.pc⟩,(hits.map Prod.snd).eraseDups)
 
 def offer (d : Policy) (a b : Body) : Suggest := fun x ix y iy => do
-  if rawStart y.label then
+  if rawStart y.label || crossed x.label y.label then
     if let some hit := attempt d a b x ix y iy .any then return hit
   guard (x.label == y.label && possible a ix x.label)
   let (partialPosts,strong) := (d.args.filterMap ReturnLaw.parse).partition fun x => x.2 != .truthy

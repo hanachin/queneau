@@ -166,6 +166,34 @@ queneau --diff --assume='boolean:ready?,unobserved-branch-polls'
 
 この件数は 6 個までの生成例に対する測定です。Lean の[経路の証明](../tool/flow_check/DecisionWalk.lean)には、式に使う呼び出しを 6 個までとする制限はありません。探索で証明を見つけられなければ保留します。
 
+## 同じ末尾をまとめる場合
+
+```ruby
+if source
+  finish
+else
+  prepare
+  finish
+end
+```
+
+```ruby
+unless source
+  prepare
+end
+finish
+```
+
+メソッドの末尾にある場合、修正前は条件を満たさない側で `branchunless`、修正後は満たす側で `branchif` が飛びます。`source` が何を返しても、`prepare` を呼ぶかどうか、`finish` に進むかどうかが一致する必要があります。`prepare` が例外で止まる場合も同様です。[分岐の向きが違う場合の探索](../tool/flow_check/DecisionSearch.lean)では、`nil` と `false` と `true`、その他の真と扱われる値のすべてで、残る命令とスタックを照合します。`source` が真偽値を返すという前提は必要ありません。
+
+割り込みの機会には差があります。例えば `source` が `true` なら、修正後だけ `finish` を呼ぶ直前に割り込みを確認します。`unobserved-branch-polls` は、その差を観測せず、この確認で割り込みが届かず状態も変わらないという前提です。
+
+### 標準ライブラリの `pp.rb`
+
+2026 年 12 月 27 日に [270 件の試行](repeated-reads.ja.md#ブロックから外側の変数を読む場合)の前提に `unobserved-branch-polls` だけを加え、同じ `rubocop -a` 後の 35 ファイルに `--lean --commit=all` を実行しました。`lib/pp.rb` の `MatchData#pretty_print` にあるブロックで、1 周目に `Style/IdenticalConditionalBranches` が二つの `q.pp self[i]` をまとめ、2 周目に `Lint/EmptyConditionalBody` が空の分岐を整理しました。前回と差のあるファイルはこの 1 本です。最終差分では、同じブロックの数値比較と分岐の向きを一緒に検査しました。
+
+5 周で収束し、18 ファイルをまとめた 1 コミットの `--verify=all HEAD^..HEAD` にも成功しました。元の Unsafe 347 件のうち **272 件**が採用され、2 件は他の修正に伴い消えました。元の保留 73 件と新たに現れた 1 件が残りました。Git tree は `ec60653ec45a51e2756029c788407486bd7743bb` でした。前提付きの 13 ファイルでは、変更された 102 本の ISeq で 156 区間を記録し、変更のない親を含む 1,579 本の 1,702 組の入口を検査しました。156 区間には分岐の対応表 1 件と両側の割り込み確認 2 件を含みます。測定用の仮定には[成り立たない具体例](stdlib-observations.ja.md#引数と添字の読み直しで実行回数が変わる)もあります。
+
 ## RuboCop 1.93.0 の spec での測定
 
 [本体の修正案](spec-entries.ja.md)のうち `Lint/UselessOr` には `-A` で 70 組、`-a` で 0 組ありました。14 種類のメソッドが各 5 組です。

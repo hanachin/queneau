@@ -56,8 +56,17 @@ def due (a : Body) (left : Bool) (w : Plan) (mask : List Nat) :=
 def leftMark (a : Body) (pc : Nat) :=
   isTest a pc || ((fetch a pc).bind (forward a pc)).isSome
 
+-- A certified local interval may contain a conditional instruction
+-- of its own. Exclude labels that actually occur at projected PCs,
+-- including those projected on the other side of the comparison.
+def unmarked (a : Body) (mask : List Nat) (op : Label) :=
+  mask.all fun pc => (fetch a pc).all (fun x => x.label != op)
+
+def kept (a b : Body) (ma mb : List Nat) (op : Label) :=
+  unmarked a ma op && unmarked b mb op
+
 def ordinary (d : Policy) (a b : Body) (ma mb : List Nat) (r : Links) (t : Point) :=
-  !ma.contains t.x && !mb.contains t.y && localOnly visible t.part &&
+  !ma.contains t.x && !mb.contains t.y && localOnly (kept a b ma mb) t.part &&
     (checkPoint d.mode d.args d.pool a b r t ||
       ((match t.part with | .same => true | _ => false) && Jumps.row a b [] r t))
 

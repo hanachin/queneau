@@ -57,7 +57,11 @@ def accept (m : Nat) (args : List String) (a b : Image) : Bool :=
     decide (a.pool = b.pool ∧ a.bodies.size = b.bodies.size ∧ a.bodies ≠ b.bodies) &&
     (let rows := (List.range a.bodies.size).map fun i => (choose m args a b i).map (·.used)
      rows.all Option.isSome && rows.any (fun bits => bits.any (fun n => n &&& mode != 0)) &&
-     familiesOK m a b rows && Compatibility.approved args a (maps m args a b))
+     -- The wire format sends projected comparisons through 4096.
+     -- A table over all four inputs can use this family alone. The
+     -- explicit opt-in and a row using it are both checked above.
+     -- Keep the refinement veto for any other family in the file.
+     familiesOK mode a b rows && Compatibility.approved args a (maps m args a b))
 
 variable {m : Nat} {args : List String} {a b : Image}
 

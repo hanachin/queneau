@@ -1,6 +1,6 @@
 import BodyCompatibility
 import JumpEntry
-import BranchRows
+import BranchDecision
 import BodyRoutes
 import BodyRequirements
 import BodyFile
@@ -1244,6 +1244,22 @@ private def image (b : Body) : Image := (rawImage pool #[b])
 #guard !accepts {right with frame := {localFrame with optional := optional 7}}
 #guard !accepts {right with frame := {localFrame with handlers := #[1,3,0,7,8,0]}}
 #guard !accepts {right with code := right.code.push ⟨plain "leave",6,none⟩}
+
+-- Several copies of one tail can meet one shared copy. Each
+-- outcome must choose the original effect. No result contract.
+private def swapped : Body := {left with code := #[
+  ⟨flag,0,none⟩,⟨plain "branchif",2,some 6⟩,
+  ⟨one,4,none⟩,⟨plain "leave",5,none⟩,
+  ⟨zero,6,none⟩,⟨plain "leave",7,none⟩]}
+private def flipOK (b : Body) (args := [Elision.name]) :=
+  Elision.accept 4096 args (image left) (image b)
+#guard flipOK swapped
+#guard !flipOK swapped []
+#guard !flipOK swapped [Jumps.name]
+#guard !flipOK {swapped with code := swapped.code.setIfInBounds 1 ⟨plain "branchnil",2,some 6⟩}
+#guard !flipOK {swapped with code := swapped.code.setIfInBounds 1 ⟨plain "branchunless",2,some 6⟩}
+#guard !flipOK {swapped with code := swapped.code.setIfInBounds 2 ⟨zero,4,none⟩}
+#guard !flipOK {swapped with code := swapped.code.setIfInBounds 4 ⟨one,6,none⟩}
 
 -- Even a row reached by no ordinary successor must pair exactly.
 private def gap (b : Body) (target : Nat) (first := plain "putnil") : Body :=

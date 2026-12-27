@@ -90,6 +90,20 @@ private theorem lift (a : Image) (host : Host H) (i : Nat) (rest : List (Saved H
       simp [visible,(forward_ok go).2.1,plain] at showOp
   exact visibleStep off read allow
 
+theorem embedUnmarked (a : Image) (host : Host H) (i : Nat) (rest : List (Saved H))
+    (mask : Masks) (keep : Label → Bool)
+    (only : ∀ op, keep op → unmarked (atIndex a i) (mask i) op) :
+    Embeds a.pool (service host i) (atIndex a i) (fun l => host.router.allow a.pool i l && keep l)
+      (projected a host mask) (Process.mk i rest) := by
+  intro pc s log op read yes
+  obtain ⟨allow,showOp⟩ := Bool.and_eq_true_iff.mp yes
+  have off : (mask i).contains pc = false := by
+    apply Bool.eq_false_iff.mpr
+    intro mark
+    have clear := List.all_eq_true.mp (only op.label showOp) pc (List.contains_iff_mem.mp mark)
+    simp [read] at clear
+  exact visibleStep off read allow
+
 theorem simulation (h : Matched m args a b maps ma mb)
     (entry : Together maps x y) (demands : Demands args a maps host x)
     (ca : ∀ j, ControlsAt a host j) (cb : ∀ j, ControlsAt b host j)
@@ -123,9 +137,10 @@ theorem simulation (h : Matched m args a b maps ma mb)
     | localSteps hop =>
       obtain ⟨n,m,_,_,hn,hm,left,right,aligned⟩ := hop
       refine ⟨n,m,hn,hm,?_⟩
-      rw [left.embed ha]
+      let keep := kept (atIndex a i) (atIndex b i) (ma i) (mb i)
+      rw [left.embed (embedUnmarked a host i l ma keep fun _ h => (Bool.and_eq_true_iff.mp h).1)]
       rw [h.pool] at right
-      rw [right.embed hb]
+      rw [right.embed (embedUnmarked b host i r mb keep fun _ h => (Bool.and_eq_true_iff.mp h).2)]
       exact ⟨rest,aligned⟩
   · cases other with
     | absent _ hx hy => exact regular h.connections rest off off' (.inr ⟨hx,hy⟩)

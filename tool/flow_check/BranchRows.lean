@@ -61,7 +61,7 @@ theorem test_has_target {p : Nat} (test : isTest a p) :
   exact ⟨l,k,read,h,lo,hi⟩
 
 def Handled (d : Policy) (a b : Body) (ma mb da db : List Nat) (r : Links) (t : Point) :=
-  (ma.contains t.x = false ∧ mb.contains t.y = false ∧ localOnly visible t.part ∧
+  (ma.contains t.x = false ∧ mb.contains t.y = false ∧ localOnly (kept a b ma mb) t.part ∧
      (checkPoint d.mode d.args d.pool a b r t ∨ Jumps.Row a b r [] t.x t.y)) ∨
   (∃ q u v, t.part = .skip q u v ∧ checkCall d.args d.pool a b ma mb da db r t.x t.y u v q) ∨
   (∃ q i j k u v, t.part = .pick q i j k u v ∧ localOnly visible t.part ∧
