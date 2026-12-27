@@ -1,5 +1,6 @@
 import BodyRoutes
 import BodyRequirements
+import BodyFile
 
 /-! Word-PC and execution controls. Mutate the target *after* the search.
     No malformed example is passed to MRI. -/
@@ -342,5 +343,15 @@ private def hasChild (kind : Nat) : Image := ⟨pool,#[owner kind,makeBody]⟩
 #guard (Stack.Scope.scope (hasChild 3) 0).contains 1
 #guard (Stack.Scope.scope (hasChild 5) 0).contains 1
 #guard !Stack.Scope.containsHandlers (hasChild 3) [0]
+
+private def ownedClaims (kind : Nat) (args : List String) (w : Plan := builds) :=
+  Stack.Context.all.inventory args (hasChild kind) (fun i => if i = 1 then w else [])
+-- The owner has no changes. A handler is covered at both entries.
+#guard (ownedClaims 3 ["exception:n"]).map (·.map List.length) == some [1,1]
+#guard (ownedClaims 5 ["exception:n"]).map (·.map List.length) == some [1,1]
+#guard (ownedClaims 9 ["exception:n"]).map (·.map List.length) == some [0,1]
+#guard (ownedClaims 3 []).isNone
+#guard (ownedClaims 9 []).isNone
+#guard (ownedClaims 5 ["exception:n"] (builds ++ [⟨0,0,.law 0 (.leading load #[] none) 6 6⟩])).isNone
 
 end BodyTests

@@ -24,6 +24,7 @@ module Queneau
                   BodyOperands.lean BodyFactory.lean BodyExceptionSources.lean BodyExceptions.lean
                   BodyExpression.lean BodyStrings.lean BodyStringSources.lean
                   BodyHidden.lean BodyDuplicate.lean BodyContext.lean
+                  BodyFile.lean
                   BodyBindings.lean BodyRequirements.lean
                   BodyRanges.lean
                   BodyConsumers.lean BodyRangeInputs.lean

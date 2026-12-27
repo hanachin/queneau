@@ -65,11 +65,17 @@ theorem contained {f : α → Option (List β)} {xs : List α} {ys : List β}
     · obtain ⟨zs,found,sub⟩ := ih right tail
       exact ⟨zs,found,fun z h => List.mem_append_right _ (sub z h)⟩
 
-def Scheme.analyze (f : Scheme α) (args : List String) (a : Image) (maps : Maps)
+def Scheme.gather (f : Scheme α) (args : List String) (a : Image) (maps : Maps)
     (root : Nat) : Option (List (Claim α)) := do
   let indices := Scope.scope a root
-  guard (indices.contains root && Scope.containsHandlers a indices && !(maps root).isEmpty)
+  guard (indices.contains root && Scope.containsHandlers a indices)
   collect (fun i => collect (f.point args a root i) (maps i)) indices
+
+-- The per-edit report is restricted to changed roots. A whole-file
+-- check must gather claims even for an unchanged owner of a handler.
+def Scheme.analyze (f : Scheme α) (args : List String) (a : Image) (maps : Maps)
+    (root : Nat) : Option (List (Claim α)) :=
+  if (maps root).isEmpty then none else f.gather args a maps root
 
 def Scheme.Holds (f : Scheme α) (args : List String) (a : Image) (host : Host H)
     (s : State H) (claims : List (Claim α)) :=
@@ -79,18 +85,18 @@ variable {a : Image} {host : Host H} {s : State H} {args : List String} {maps : 
   {root x : Nat} {claims : List (Claim α)}
 
 theorem Scheme.conditions (f : Scheme α)
-    (ok : f.analyze args a maps root = some claims)
+    (ok : f.gather args a maps root = some claims)
     (init : Started a (start root x s)) (calls : Scope.Opaque a host)
     (facts : f.Holds args a host s claims) :
     Conditions args a maps host (start root x s) := by
   intro k i rest pc t log run p member eq
   subst pc
   have seen : At a host (start root x s) i p.x t := ⟨k,rest,log,run⟩
-  simp [analyze,guard,Option.bind_eq_some_iff] at ok
+  simp [gather,guard,Option.bind_eq_some_iff] at ok
   have routes : Scope.Targets a host (start root x s) (Scope.scope a root) := by
     intro u _ _ _ _ _ _ _ route
     simp [calls u] at route
-  have here := Scope.within init ok.1.1 ok.1.2.1 routes seen
+  have here := Scope.within init ok.1.1 ok.1.2 routes seen
   obtain ⟨_,found,inside⟩ := contained ok.2 here
   obtain ⟨_,row,sub⟩ := contained found member
   refine ⟨?_,by rw [calls i]; exact unrestricted _⟩
@@ -101,10 +107,10 @@ theorem Scheme.conditions (f : Scheme α)
   · obtain ⟨r,source,rfl⟩ := Option.map_eq_some_iff.mp row
     exact f.sound source init seen calls (facts _ (inside _ (sub _ (List.mem_singleton_self _)))) log
 
-theorem Scheme.binary (f : Scheme α) {left right : IBF.Input} {m count : Nat}
+theorem Scheme.gathered (f : Scheme α) {left right : IBF.Input} {m count : Nat}
     (ok : verify m args left right = .ok (some count)) :
     ∃ a b, Site.read left = .ok (some a) ∧ Site.read right = .ok (some b) ∧
-      ∀ i claims, f.analyze args a (plans m args a b) i = some claims →
+      ∀ i claims, f.gather args a (plans m args a b) i = some claims →
         ∀ {H : Type} (host : Host H) (x y : Nat) (s : State H),
         ((x = 0 ∧ y = 0) ∨ (x,y) ∈ (entries (atIndex a i)).zip (entries (atIndex b i))) →
         Scope.Opaque a host → f.Holds args a host s claims →
@@ -118,5 +124,21 @@ theorem Scheme.binary (f : Scheme α) {left right : IBF.Input} {m count : Nat}
   rcases ent with ⟨rfl,rfl⟩ | mem
   · simp [entry]
   · exact Bool.or_eq_true_iff.mpr (.inr (List.contains_iff_mem.mpr (List.of_mem_zip mem).1))
+
+theorem Scheme.binary (f : Scheme α) {left right : IBF.Input} {m count : Nat}
+    (ok : verify m args left right = .ok (some count)) :
+    ∃ a b, Site.read left = .ok (some a) ∧ Site.read right = .ok (some b) ∧
+      ∀ i claims, f.analyze args a (plans m args a b) i = some claims →
+        ∀ {H : Type} (host : Host H) (x y : Nat) (s : State H),
+        ((x = 0 ∧ y = 0) ∨ (x,y) ∈ (entries (atIndex a i)).zip (entries (atIndex b i))) →
+        Scope.Opaque a host → f.Holds args a host s claims →
+        Agreement a b host (start i x s) (start i y s) := by
+  obtain ⟨a,b,l,r,proof⟩ := f.gathered ok
+  refine ⟨a,b,l,r,?_⟩
+  intro i claims checked
+  unfold analyze at checked
+  split at checked
+  · contradiction
+  · exact proof i claims checked
 
 end Site.Exec.Stack.Context

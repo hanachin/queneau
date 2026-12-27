@@ -35,6 +35,8 @@
 
 [`Site.Exec.Stack.binary`](../tool/flow_check/BodyStack.lean) による再測定では、12 ファイルの 76 本すべてを、別の変更を含んだまま検証しました。先頭と省略可能引数の入口が計 86 組、終端を含む位置の対応が計 4,541 組あります。**実行時に各区間に入るたびにその条件が成立すれば**、元の命令列の入口から実行した結果が一致します。実際の入力で前提が成り立つかは別の問題です。[前提の検査と実機との照合](whole-iseq.ja.md)も行いました。再測定の入力・出力ツリーは初回と同一です。
 
+[入口の条件を集める検査](entry-conditions.ja.md)では、12 ファイルのすべての ISeq について、区間ごとの条件を入口の値と共通の実行環境に関する条件に置き換えました。変更のない ISeq も含めて 1,535 本、入口 1,656 組が対象です。個別の条件が必要な 77 本には `resolv.rb` の `get_label` が含まれます。この本体が実行する `rescue` だけが変わっています。
+
 ## 前提付きの 76 本の ISeq
 
 前提付きの検査に使う `specialized_instruction: false` の IBF から、[リテラル参照を揃えた後](../tool/flow_check/SiteProgram.lean)に変化した ISeq を数えました。規則の適用回数には、同じ式の内側と外側を別々に検査する場合も含みます。
@@ -75,7 +77,7 @@
 )
 cd "$root"
 (cd tool/flow_check && lake build flow-check composition-check)
-bundle exec ruby tool/flow_check/experiments/site_inventory.rb "$audit/repo" "$laws" > "$audit/sites.json"
+bundle exec ruby tool/flow_check/experiments/site_inventory.rb --require-entries "$audit/repo" "$laws" > "$audit/sites.json"
 jq '[.files[] | select(.path | test("/(erb|mkmf|securerandom)\\.rb$") | not)
     | .offenses[] | select(.correction.safe == false)] | length' "$audit/pass-2.json" "$audit/final.json"
 jq '[.files[].bodies[]?] | {iseqs: length, applications: ([.[].rules[]] | length),
@@ -83,7 +85,7 @@ jq '[.files[].bodies[]?] | {iseqs: length, applications: ([.[].rules[]] | length
     simple_entry: (map(select((.handlers or .optional) | not)) | length)}' "$audit/sites.json"
 ```
 
-[集計ツール](../tool/flow_check/experiments/site_inventory.rb)は、明示した前提で親と HEAD の Git オブジェクトを再検査します。[Lean 側](../tool/flow_check/experiments/SiteInventory.lean)では 本体の `Site.Exec.check` を通した上で、元のワード位置に戻した規則、到達時に必要な宣言、例外処理の再開位置を出力します。この集計は Queneau の採否に影響しません。
+[集計ツール](../tool/flow_check/experiments/site_inventory.rb)は、明示した前提で親と HEAD の Git オブジェクトを再検査します。[Lean 側](../tool/flow_check/experiments/SiteInventory.lean)では本体の `Site.Exec.check` を通した上で、元のワード位置に戻した規則、到達時に必要な宣言、例外処理の再開位置を出力します。`--require-entries` はこの集計ツールのオプションです。`prism_iseq` 以外のファイルで[全入口の条件](entry-conditions.ja.md#変更がない本体から例外ハンドラに入る場合)を列挙できなければエラーにします。この集計は Queneau の採否に影響しません。
 
 - 入力ツリーは `ec37ad9861b2d1080bf618978057e7048badf0f0`
 - 出力ツリーは `47625c6e2d1260d635302ca31c8e7b2e8c353013`

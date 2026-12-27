@@ -107,6 +107,38 @@ class LeanBodyTest < RepoTest
     end
   end
 
+  def test_unchanged_owner_still_needs_the_edited_rescue
+    source = <<~RUBY
+      def get_label(name = get_string)
+        Label::Str.new(name)
+      rescue ArgumentError => e
+        raise DecodeError.new(e.message)
+      end
+    RUBY
+    project({ 'owner.rb' => source }) do
+      cop = 'Style/RaiseArgs'
+      batch = Queneau::Inspector.new([cop]).propose('owner.rb', source, cop)
+      assert_equal source.sub('DecodeError.new(e.message)', 'DecodeError, e.message'), batch.text
+      File.write('owner.rb', batch.text)
+      git('commit', '-qam', 'change only a rescue')
+      inventory = SiteInventory.new(Dir.pwd, 'exception-construction,exception:DecodeError')
+      report = inventory.run(require_entries: true).fetch(:files).fetch('owner.rb')
+      assert_equal 1, report.fetch(:bodies).length
+      child = report.fetch(:bodies).first
+      assert_equal 'rescue in get_label', child.fetch(:label)
+      file = report.fetch(:file_entry)
+      assert_equal 'Site.Exec.Stack.Context.Scheme.file', file.fetch(:theorem)
+      assert_equal 3, file.fetch(:bodies)
+      assert_equal 4, file.fetch(:entries)
+      assert_equal 2, file.fetch(:with_conditions)
+      parent = file.fetch(:inherited).fetch(0)
+      assert_equal 'get_label', parent.fetch(:label)
+      assert_equal 2, parent.fetch(:entries).size
+      assert_includes parent.fetch(:scope), child.fetch(:index)
+      assert_equal child.dig(:entry, :claims), parent.fetch(:claims)
+    end
+  end
+
   def test_lookup_survives_argument_evaluation
     project({ 'factory.rb' => FactoryFixtures::BEFORE }) do
       cop = 'Style/RaiseArgs'
@@ -268,7 +300,11 @@ class LeanBodyTest < RepoTest
       assert_equal 3, batch.pending
       File.write('paths.rb', batch.text)
       git('commit', '-qam', 'slices')
-      report = SiteInventory.new(Dir.pwd, 'endless-slice').run.fetch(:files)
+      inventory = SiteInventory.new(Dir.pwd, 'endless-slice')
+      report = inventory.run.fetch(:files)
+      assert_nil report.fetch('paths.rb').fetch(:file_entry)
+      error = assert_raises(RuntimeError) { inventory.run(require_entries: true) }
+      assert_includes error.message, 'paths.rb'
       accepted, bypass, overwritten = report.fetch('paths.rb').fetch(:bodies)
       refute bypass.fetch(:entry)
       refute overwritten.fetch(:entry)

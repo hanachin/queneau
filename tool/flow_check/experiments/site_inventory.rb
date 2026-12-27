@@ -21,7 +21,7 @@ class SiteInventory
     parser.parse(['--lean', "--assume=#{assumptions}"])
   end
 
-  def run
+  def run(require_entries: false)
     files = {}
     policy = @options.policy
     Queneau::VerificationPool.open(1, lean: CHECKER, assume: @options.assume) do |pool|
@@ -30,6 +30,10 @@ class SiteInventory
       end
     end
     Dir.mktmpdir('site-inventory') { |dir| describe(dir, files) }
+    if require_entries
+      missing = files.reject { |_, row| row[:matched_by] == 'prism_iseq' || row[:file_entry] }
+      raise "incomplete entry analysis: #{missing.keys.join(', ')}" unless missing.empty?
+    end
     { before: @repo.tree(@base), after: @repo.tree(@tip), assume: @options.assume, files: files }
   end
 
@@ -78,7 +82,15 @@ class SiteInventory
 end
 
 if $PROGRAM_NAME == __FILE__
-  abort 'Usage: ruby site_inventory.rb REPOSITORY ASSUMPTIONS' unless ARGV.size == 2
+  require_entries = false
+  parser = OptionParser.new do |opts|
+    opts.banner = 'Usage: ruby site_inventory.rb [--require-entries] REPOSITORY ASSUMPTIONS'
+    opts.on('--require-entries', 'Require entry conditions for every file outside ISeq equality') do
+      require_entries = true
+    end
+  end
+  parser.parse!
+  abort parser.to_s unless ARGV.size == 2
   Queneau::Bytecode.check!(parsers: [:prism], flow: true)
-  puts JSON.generate(SiteInventory.new(*ARGV).run)
+  puts JSON.generate(SiteInventory.new(*ARGV).run(require_entries: require_entries))
 end

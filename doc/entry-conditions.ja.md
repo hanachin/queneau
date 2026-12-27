@@ -59,15 +59,37 @@
 
 再現には[実機との照合手順](whole-iseq.ja.md#前提を実際に検査した例)にある `mri/frames.rb` を使います。
 
+## 変更がない本体から例外ハンドラに入る場合
+
+`resolv.rb` の `get_label` は次の形です。コメントを省いています。
+
+```ruby
+def get_label
+  Label::Str.new(get_string)
+rescue ArgumentError => e
+  raise DecodeError.new(e.message)
+end
+```
+
+`raise DecodeError, e.message` に書き換えると、変わる命令列は `rescue` だけです。しかし、`get_label` の入口から実行すると例外処理中にその変更に到達し得ます。そこで[ファイルの検査](../tool/flow_check/BodyFile.lean)は、入力の IBF から両側の ISeq を読み、順にすべての本体を入口に選びます。例外ハンドラに必要な条件も親の一覧に含めます。途中で解析できない箇所があれば、ファイル全体の結果を返しません。
+
+`Context.Scheme.file` は、一覧と両側の本体の数が一致し、**どの本体を選んでも**、その行の条件と共通の実行環境の仮定から、対応する各入口以降の実行の一致を導きます。各行では通常の呼び出しを共通の外部処理とします。たとえば、ほかの行のメソッドを実際に呼んだとき、その引数が呼び先の条件を満たすことまでは示していません。
+
 ## 標準ライブラリでの検査
 
 [再測定](semantic-coverage.ja.md)の 12 ファイルで変わった **76 本、116 箇所すべて**について条件を列挙しました。内訳は例外生成 64、数値判定 19、文字列連結 14、返り値による分岐 7、別名 7、切り出し 5 です。複数の規則が同じ式を変えた場合も、規則の適用ごとに数えています。RuboCop の指摘件数や、採用した Unsafe 233 件とは数え方が異なります。
 
 `resolv.rb` の例では、本体 78 の PC 149 で読み出したクラスが PC 158 まで保たれ、その間の PC 151 で始まる連結には第 1 引数を使います。一つの式の内側と外側を独立に数え、どちらの条件も要求します。
 
+同じ 12 ファイルにある変更のない本体も含めると、**1,535 本、入口 1,656 組**でした。個別の条件が必要な本体は 77 本です。変更した 76 本に加え、上の `get_label`（本体 333）に `rescue`（本体 438）の `DecodeError` 生成の条件が必要です。ほかの本体も共通の実行環境の仮定は残ります。
+
 [再現手順](semantic-coverage.ja.md#再現手順)の `sites.json` の各本体の `entry` に結果があります。引数番号は 0 から始まります。親の検査とハンドラ自身の検査に同じ条件が現れる場合があるため、ファイル名、本体番号、修正前の命令位置の組で重複を除きます。
 
 ```sh
+jq '[.files[].file_entry | select(.)] |
+    {files: length, bodies: (map(.bodies) | add), entries: (map(.entries) | add),
+     with_conditions: (map(.with_conditions) | add)}' "$audit/sites.json"
+jq '.files["lib/resolv.rb"].file_entry.inherited' "$audit/sites.json"
 jq '.files["lib/resolv.rb"].bodies[] | select(.index == 78) | .entry' "$audit/sites.json"
 jq '[.files[].bodies[]? | select(.entry)] | length' "$audit/sites.json"
 jq '[.files | to_entries[] | .key as $path | .value.bodies[]? |

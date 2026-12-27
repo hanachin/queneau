@@ -1,5 +1,6 @@
 import BodyRoutes
 import BodyRequirements
+import BodyFile
 import YieldGuards
 import ReturnLaw
 import StringConversion
@@ -109,6 +110,8 @@ import Flow
 #print axioms Site.Exec.Stack.Hidden.expression
 #print axioms Site.Exec.Stack.Duplicate.established
 #print axioms Site.Exec.Stack.Context.all
+#print axioms Site.Exec.Stack.Context.Scheme.indexed
+#print axioms Site.Exec.Stack.Context.Scheme.file
 #print axioms Site.Exec.Stack.Local.binary
 #print axioms Site.Exec.Stack.Scope.within
 #print axioms Site.Exec.Stack.Scope.focus

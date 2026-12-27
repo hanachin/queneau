@@ -1,5 +1,6 @@
 import BodyCaptured
 import BodyRequirements
+import BodyFile
 import experiments.CompositionIBF
 import experiments.Observation
 import Lean.Data.Json
@@ -179,18 +180,41 @@ private def operand (a : Image) (i : Nat) : Ranges.Source → Json
         ("subject",toJson (producer a.pool (Exec.atIndex a i) r.call))]
     Json.mkObj [("slot",toJson n),("on_return_from",toJson witnesses)]
 
-private def required (a : Image) (i : Nat) :
-    Ranges.Demand ⊕ Aliases.Demand ⊕ ValueDemand → List (String × Json)
+private abbrev Demand := Ranges.Demand ⊕ Aliases.Demand ⊕ ValueDemand
+
+private def required (a : Image) (i : Nat) : Demand → List (String × Json)
   | .inl r => [("contract",.str "endless-slice"),("receiver_pc",toJson r.pc),
     ("receiver",operand a i r.receiver),("start",operand a i r.start)]
   | .inr other => aliasOrValue a i other
 
+private def claimsFor (a : Image) (items : List (Context.Claim Demand)) :=
+  items.map fun c => Json.mkObj
+    ([("body",toJson c.index),("pc",toJson c.pc)] ++ required a c.index c.demand)
+
 def summary (args : List String) (a : Image) (maps : Exec.Maps) (root : Nat) : Json := Id.run do
   let some items := Context.all.analyze args a maps root | return .null
-  let claims := items.map fun c => Json.mkObj
-    ([("body",toJson c.index),("pc",toJson c.pc)] ++ required a c.index c.demand)
+  let claims := claimsFor a items
   return Json.mkObj [("theorem",.str "Site.Exec.Stack.Context.Scheme.binary"),
     ("scope",toJson (Scope.scope a root)), ("claims",toJson claims)]
+
+-- The complete certificate includes unchanged owners of changed handlers.
+-- For compact output print these separately from the changed body reports.
+def file (args : List String) (a b : Image) (maps : Exec.Maps) : Json := Id.run do
+  let some rows := Context.all.inventory args a maps | return .null
+  let mut inherited := #[]
+  let mut starts := 0
+  for (claims,i) in rows.zipIdx do
+    let x := Exec.atIndex a i
+    let y := Exec.atIndex b i
+    let pcs := ((0,0) :: (Exec.entries x).zip (Exec.entries y)).eraseDups
+    starts := starts + pcs.length
+    if !claims.isEmpty && x = y then
+      inherited := inherited.push (Json.mkObj [("index",toJson i),("label",toJson (label a.pool x)),
+        ("scope",toJson (Scope.scope a i)),("entries",toJson pcs),
+        ("claims",toJson (claimsFor a claims))])
+  return Json.mkObj [("theorem",.str "Site.Exec.Stack.Context.Scheme.file"),
+    ("bodies",toJson rows.length),("entries",toJson starts),
+    ("with_conditions",toJson (rows.countP (!·.isEmpty))),("inherited",.arr inherited)]
 
 end ContractsReport
 
@@ -221,6 +245,7 @@ private def describe (m : Nat) (args : List String) (a b : Image) : Option Json 
       ("handlers",.bool (!x.frame.handlers.isEmpty)), ("optional",.bool (!x.frame.optional.isEmpty))]
   let single := (Composition.locate a b).bind (Composition.certifySite args a b)
   return Json.mkObj [("bodies",.arr bodies), ("composition",.bool single.isSome),
+    ("file_entry",ContractsReport.file args a b (Exec.plans m args a b)),
     ("conditional",.str "Site.Exec.Stack.binary"), ("sources",.str "Site.Exec.Stack.Local.binary"),
     ("observes",toJson ["outcome","locals","self","stack","world","poll-inputs",
                          "handler-entries","frame-unwind","routed-calls","divergence"])]
