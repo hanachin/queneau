@@ -1,4 +1,5 @@
 import BodyRoutes
+import BodyExceptions
 import YieldGuards
 import ReturnLaw
 import StringConversion
@@ -105,6 +106,14 @@ import Flow
 #print axioms Site.Exec.Stack.Arguments.shape
 #print axioms Site.Exec.Stack.Routes.calls
 #print axioms Site.Exec.Stack.Routes.binary
+#print axioms Site.Exec.Stack.Operands.delta
+#print axioms Site.Exec.Stack.Operands.preserved
+#print axioms Site.Exec.Stack.Exceptions.factory
+#print axioms Site.Exec.Stack.Exceptions.provenance
+#print axioms Site.Exec.Stack.Exceptions.established
+#print axioms Site.Exec.Stack.Exceptions.conditions
+#print axioms Site.Exec.Stack.Exceptions.whole
+#print axioms Site.Exec.Stack.Exceptions.binary
 #print axioms YieldLaw.gate_ready
 #print axioms YieldLaw.arm_join
 #print axioms YieldLaw.body_join

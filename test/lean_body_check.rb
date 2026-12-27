@@ -3,6 +3,7 @@
 require_relative 'test_helper'
 require_relative '../tool/flow_check/experiments/site_inventory'
 require_relative '../tool/flow_check/mri/frame_fixtures'
+require_relative '../tool/flow_check/mri/factory_fixtures'
 
 # Exercise the production branch, including IBF compilation from actual
 # RuboCop proposals. The MRI source is read and compiled, never executed.
@@ -60,6 +61,32 @@ class LeanBodyTest < RepoTest
       verify = ["--lean=#{SiteInventory::CHECKER}", '--verify=all', 'HEAD^..HEAD', '-j1']
       assert_equal 'verified', cli("--assume=#{laws.join(',')}", *verify).first.fetch(:event)
       assert_includes cli("--assume=#{laws.take(2).join(',')}", *verify, exit_code: 2), 'verification failed'
+    end
+  end
+
+  def test_lookup_survives_argument_evaluation
+    project({ 'factory.rb' => FactoryFixtures::BEFORE }) do
+      cop = 'Style/RaiseArgs'
+      batch = Queneau::Inspector.new([cop]).propose('factory.rb', FactoryFixtures::BEFORE, cop)
+      assert_equal 2, batch.pending
+      assert_equal FactoryFixtures::AFTER, batch.text
+      File.write('factory.rb', batch.text)
+      git('commit', '-qam', 'exception construction')
+      laws = 'exception-construction,exception:Problem'
+      rows = SiteInventory.new(Dir.pwd, laws).run.fetch(:files).fetch('factory.rb').fetch(:bodies)
+      assert_equal 1, rows.size
+      row = rows.first
+      assert_equal 'Site.Exec.Stack.Exceptions.binary', row.fetch(:exception_entry)
+      assert_equal 'check', row.fetch(:label)
+      sites = row.fetch(:on_each_visit)
+      assert_equal([1, 0], sites.map { |site| site.fetch(:exception_source).fetch(:argc) })
+      sites.each do |site|
+        source = site.fetch(:exception_source)
+        assert_equal 'Problem', source.fetch(:class)
+        refute source.fetch(:builtin)
+        assert_operator source.fetch(:lookup_pc), :<, site.fetch(:before).first
+      end
+      assert_raises(Queneau::Error) { SiteInventory.new(Dir.pwd, 'exception-construction').run }
     end
   end
 

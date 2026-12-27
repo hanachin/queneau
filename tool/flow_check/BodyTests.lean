@@ -1,4 +1,5 @@
 import BodyRoutes
+import BodyExceptions
 
 /-! Word-PC and execution controls. Mutate the target *after* the search.
     No malformed example is passed to MRI. -/
@@ -273,5 +274,28 @@ private def casesMatch : Bool := Id.run do
   return true
 
 #guard casesMatch
+
+-- Check the class lookup at PC 1, including the original argument
+-- computation. No temporary may consume the class or the raise receiver.
+private def classRead := word "opt_getconstant_path" 0
+private def makeArgs := #[plain "putself", classRead, load, send "to_s" 0]
+private def makeBody : Body := {missing with
+  frame := {missing.frame with paths := #[2,atoms.size]}
+  code := #[⟨plain "putself",0,none⟩,⟨classRead,1,none⟩,⟨load,3,none⟩,
+    ⟨send "to_s" 0,5,none⟩,⟨send "new" 1,8,none⟩,
+    ⟨send "raise" 1 20,11,none⟩,⟨plain "leave",14,none⟩]
+  size := 15}
+private def lookupClass (body : Body) (allow := fun _ : Label => true) :=
+  Stack.Exceptions.identify ["exception:n"] pool body allow 8 makeArgs 1
+
+#guard (lookupClass makeBody).any fun loc => loc.pc == 1 && loc.name == "n"
+#guard (lookupClass makeBody (fun l => l.opcode != "send")).isNone
+#guard (lookupClass {makeBody with frame := {makeBody.frame with optional := optional 3}}).isNone
+#guard (lookupClass {makeBody with code := makeBody.code.push ⟨plain "jump",15,some 5⟩}).isNone
+#guard (Stack.Exceptions.identify [] pool makeBody (fun _ => true) 8 makeArgs 1).isNone
+#guard Stack.Operands.height [send "to_s" 0,load] == some 1
+#guard (Stack.Operands.height [load, send "to_s" 0]).isNone
+#guard (Stack.Operands.height [plain "swap",load,load]).isNone
+#guard (Stack.Operands.height [plain "dup"]).isNone
 
 end BodyTests

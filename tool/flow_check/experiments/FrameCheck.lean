@@ -1,4 +1,5 @@
 import experiments.FrameLaw
+import experiments.FactoryVM
 import experiments.FrameVisits
 import experiments.Observation
 import Lean.Data.Json
@@ -120,20 +121,42 @@ def sample (a b : Image) (calls : Bool) : Option Json := do
               ("injection",.str injection), ("provided",.bool supplied), ("trace",toJson events)]
   return .arr cases
 
+def factories (a b : Image) : Option Json := do
+  let i ← method a "check"
+  guard (method b "check" == some i)
+  let maps := plans 64 FactoryVM.laws a b
+  guard (Stack.Exceptions.check FactoryVM.laws a maps i)
+  guard (!Stack.Exceptions.check ["exception-construction"] a maps i)
+  let mut rows := #[]
+  for (image,side) in [a,b].zipIdx do
+    guard (sym image.pool 0 == some "new" && sym image.pool 1 == some "raise")
+    for mode in ["none","lookup","message","construct"] do
+      for flag in [false,true] do
+        let trace ← FactoryVM.sample image i flag mode
+        rows := rows.push (Json.arr #[toJson side,.str mode,.bool flag,toJson trace])
+  return .arr rows
+
 end FrameCheck
 
 def main (argv : List String) : IO Unit := do
+  let factory := argv.head? == some "--factory"
+  let argv := if factory then argv.drop 1 else argv
   let entry := argv.head? == some "--entry"
   let argv := if entry then argv.drop 1 else argv
   let calls := argv.head? == some "--calls"
   let [x,y] := (if calls then argv.drop 1 else argv) | throw <| IO.userError "expected two IBF paths"
   let l ← Observation.input x
   let r ← Observation.input y
-  let .ok (some count) := Site.Exec.verify 128 FrameCheck.laws l r
+  let (mask,laws,n) := if factory then (64,FactoryVM.laws,1) else (128,FrameCheck.laws,if calls then 5 else 3)
+  let .ok (some count) := Site.Exec.verify mask laws l r
     | throw <| IO.userError "missing or unverified frame"
-  unless count == (if calls then 5 else 3) do throw <| IO.userError s!"unexpected count {count}"
+  unless count == n do throw <| IO.userError s!"unexpected count {count}"
   let .ok (some a) := Site.read l | throw <| IO.userError "left image"
   let .ok (some b) := Site.read r | throw <| IO.userError "right image"
+  if factory then
+    let some report := FrameCheck.factories a b | throw <| IO.userError "unsupported factory"
+    IO.println report.compress
+    return
   if entry then
     IO.println (Lean.toJson (FrameCheck.certify a b calls)).compress
     return

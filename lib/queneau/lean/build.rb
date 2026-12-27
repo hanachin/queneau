@@ -21,6 +21,7 @@ module Queneau
                   BodyFrames.lean BodySources.lean BodyLocals.lean BodyParameters.lean BodyReach.lean
                   BodyAssignments.lean BodyTruth.lean BodyInputs.lean BodyArithmetic.lean BodyScope.lean
                   BodyFormals.lean BodyFields.lean BodyCaptured.lean BodyArguments.lean BodyRoutes.lean
+                  BodyOperands.lean BodyFactory.lean BodyExceptionSources.lean BodyExceptions.lean
                   YieldLaw.lean YieldGuards.lean Wire.lean Main.lean] + CONTEXTS).freeze
 
       module_function

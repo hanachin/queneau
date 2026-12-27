@@ -2,6 +2,7 @@
 
 require_relative 'branches'
 require_relative 'frame_fixtures'
+require_relative 'factory_fixtures'
 
 # Match the original PCs and all input stacks separately against MRI.
 # The two versions need not have equal instruction counts.
@@ -91,6 +92,18 @@ module LiveFrames
     puts 'recursive entry verified, four untyped argument controls rejected'
   end
 
+  def self.factories(dir)
+    files, rows, controls = FactoryFixtures.run(dir)
+    out, err, status = Open3.capture3(DRIVER, '--factory', *files)
+    abort err unless status.success?
+    abort "exception trace mismatch\n#{rows.inspect}\n#{out}" unless rows.size == 16 && rows == JSON.parse(out)
+
+    expected = [%w[lookup message initialize(1) DifferentProblem], %w[lookup message RuntimeError]]
+    abort "unexpected class override #{controls.inspect}" unless controls == expected
+
+    puts '16 exception traces match MRI, overriding .exception changes both the log and the exception'
+  end
+
   def self.verify(ruby, dir, calls: false)
     expected = nil
     samples = FrameFixtures::CASES.size * (calls ? FrameFixtures::DEPTHS.size * 2 * INJECT.size : INJECT.size + 1)
@@ -108,6 +121,7 @@ end
 
 if $PROGRAM_NAME == __FILE__
   Dir.mktmpdir do |dir|
+    LiveFrames.factories(dir)
     LiveFrames.arguments(dir)
     LiveFrames.verify(ARGV.fetch(0), dir)
     LiveFrames.verify(ARGV.fetch(0), dir, calls: true)

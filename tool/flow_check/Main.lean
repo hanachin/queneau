@@ -1,4 +1,5 @@
 import BodyRoutes
+import BodyExceptions
 import Wire
 import StringConversion
 import ReturnLaw

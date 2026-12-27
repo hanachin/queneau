@@ -1,5 +1,9 @@
 import experiments.FrameVisits
 import experiments.FrameLaw
+import experiments.FactoryVM
+
+#print axioms FactoryVM.certified
+#print axioms FactoryVM.registry
 
 #print axioms FrameCheck.facts
 #print axioms FrameCheck.certified

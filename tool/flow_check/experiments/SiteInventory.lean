@@ -1,4 +1,5 @@
 import BodyCaptured
+import BodyExceptions
 import experiments.CompositionIBF
 import experiments.Observation
 import Lean.Data.Json
@@ -69,6 +70,13 @@ private def origin (a : Image) (i : Nat) (t : Exec.Point) : Json :=
       ("reversed",.bool true)] ++ info t.x (some k)
   | .site | .none => .null
 
+private def factory (args : List String) (a : Image) (i : Nat) (t : Exec.Point) : Json := Id.run do
+  let .law _ (.exception load n) _ _ := t.part | return .null
+  let some src := Exec.Stack.Exceptions.identify args a.pool (Exec.atIndex a i) (fun _ => true)
+      t.x load n | return .null
+  return Json.mkObj [("class",.str src.name),("builtin",.bool (builtin src.name)),
+    ("lookup_pc",toJson src.pc),("argc",toJson src.argc)]
+
 -- Report which supplied declarations are needed by this specific site,
 -- without attributing unrelated file-wide assumptions to it.
 private def obligation (args : List String) (a : Image) (i : Nat) (x y : Body) (t : Exec.Point) :
@@ -85,7 +93,8 @@ private def obligation (args : List String) (a : Image) (i : Nat) (x y : Body) (
       let required := args.filter fun arg => (Guard.proveGraphs (args.erase arg) p g h).isNone
       pure (u,v,kind,source,required)
   return Json.mkObj [("before",toJson [t.x,u]), ("after",toJson [t.y,v]),
-    ("numeric_source",origin a i t), ("rule",toJson mode), ("subject",toJson source), ("requires",toJson declared),
+    ("numeric_source",origin a i t), ("exception_source",factory args a i t),
+    ("rule",toJson mode), ("subject",toJson source), ("requires",toJson declared),
     ("active",toJson ((Exec.active x u).map Exec.Handler.kind)),
     ("resume",toJson (((Exec.active x u).zip (Exec.active y v)).map fun (l,r) => [l.cont,r.cont]))]
 
@@ -123,7 +132,9 @@ private def describe (m : Nat) (args : List String) (a b : Image) : Option Json 
     let nested := cert.hints.countP fun
       | .edit e => e.rule.old.any (·.opcode == "checked-value")
       | _ => false
+    let exceptions := rules.contains 64 && Exec.Stack.Exceptions.check args a (Exec.plans m args a b) i
     bodies := bodies.push <| Json.mkObj [
+      ("exception_entry",if exceptions then .str "Site.Exec.Stack.Exceptions.binary" else .null),
       ("index",toJson i), ("label",toJson (label a.pool x)), ("rules",toJson rules),
       ("nested",toJson nested), ("word_pairs",toJson plan.length),
       ("entries",toJson ((Exec.entries x).zip (Exec.entries y))),

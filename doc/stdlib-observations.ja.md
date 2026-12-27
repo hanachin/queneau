@@ -32,6 +32,28 @@ end
 
 この入力では先頭のゼロを検出して `raise` を呼びます。正常に戻るようにした場合は `prefixlen` が未代入のまま比較に進みます。`mask!` は内部メソッドです。[代入をたどる検査](whole-iseq.ja.md#数値の条件をどこまで入口に戻せるか)では、代入を通らずに合流できる経路で例外が起きることを別の条件として記録します。
 
+## 例外クラスの `exception` を上書きした場合
+
+`Style/RaiseArgs` は調べたバージョンでは `Safe: false` です。`-A` で提案される形を比べました。クラスの `exception` を別に定義すると、作る例外と初期化の副作用がともに変わり得ます。
+
+```ruby
+class Problem < StandardError
+  def initialize(*args)
+    puts 'initialize'
+    super
+  end
+
+  def self.exception(*)
+    RuntimeError.new('another exception')
+  end
+end
+
+raise Problem.new('bad') # initialize が出力され、Problem が発生
+raise Problem, 'bad'     # 別に実行すると、出力なしで RuntimeError が発生
+```
+
+前者は生成したインスタンスを `raise` に渡します。後者は `raise` がクラスに `exception` を送ります。[再現用のコード](../tool/flow_check/mri/factory_fixtures.rb)では、`Problem` に相当する定数とメッセージの取得までは両方で同じ順に記録されました。この例は [1 引数の `raise` が `to_str` を試す例](guard-laws.ja.md)とは別に、[例外生成に必要な前提](whole-iseq.ja.md#例外クラスの値はどこから来るか)を確認するものです。
+
 ## 一緒に適用する必要がある修正
 
 ### 分岐の末尾を共有する
