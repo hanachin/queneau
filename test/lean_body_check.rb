@@ -63,6 +63,47 @@ class LeanBodyTest < RepoTest
     end
   end
 
+  def test_track_assignments_and_truth_guards
+    code = <<~RUBY
+      def guarded(st)
+        n = st.blksize
+        return nil unless n
+        n == 0
+      end
+
+      def stored(d)
+        if (n = d[:seconds])
+          n < 0
+        end
+      end
+
+      def converted(d)
+        n = d.to_i
+        n > 0
+      end
+
+      def other(d, flag)
+        n = d.to_i
+        n > 0 if flag
+      end
+    RUBY
+    project({ 'numbers.rb' => code }) do
+      batch = Queneau::Inspector.new([COP]).propose('numbers.rb', code, COP)
+      assert_equal 4, batch.pending
+      File.write('numbers.rb', batch.text)
+      git('commit', '-qam', 'number sources')
+      files = SiteInventory.new(Dir.pwd, [NUMBER, 'number:n'].join(',')).run.fetch(:files)
+      bodies = files.fetch('numbers.rb').fetch(:bodies)
+      observed = bodies.to_h do |row|
+        src = row.fetch(:on_each_visit).fetch(0).fetch(:numeric_source)
+        assert_empty src.fetch(:must_raise)
+        [row.fetch(:label), [src.fetch(:via), src.fetch(:stores).map { |store| store.fetch(:subject) }]]
+      end
+      assert_equal({ 'guarded' => ['guarded', ['blksize']], 'stored' => ['guarded', ['[]']],
+                     'converted' => ['assigned', ['to_i']], 'other' => ['assigned', ['to_i']] }, observed)
+    end
+  end
+
   def test_branch_destination_handler_and_effect_changes_are_held
     edited = FrameFixtures::AFTER
     controls = [edited.sub('if n.positive?', 'unless n.positive?'),
@@ -99,6 +140,14 @@ class LeanBodyTest < RepoTest
         assert_equal(name == '@addr' ? 'instance' : 'local', source.fetch(:kind))
         assert_operator source.fetch(:pc), :<, visit.fetch(:before).first
         name == 'addr' ? assert_equal(0, source.fetch(:argument)) : assert_nil(source.fetch(:argument))
+      end
+      if name == 'prefixlen'
+        [first, second].each do |visit|
+          source = visit.fetch(:numeric_source)
+          assert_equal 'assigned', source.fetch(:via)
+          assert_equal(%w[mask to_i], source.fetch(:stores).map { |op| op.fetch(:subject) })
+          assert_equal [168, 188], source.fetch(:must_raise)
+        end
       end
       assert_equal [NUMBER, "number:#{name}"], first.fetch(:requires)
       assert_equal first.fetch(:requires), second.fetch(:requires)

@@ -81,7 +81,11 @@ import Flow
 #print axioms Site.Exec.Stack.Local.step_keeps
 #print axioms Site.Exec.Stack.Local.slot
 #print axioms Site.Exec.Stack.Origin.invariant
+#print axioms Site.Exec.Stack.Local.through
 #print axioms Site.Exec.Stack.Local.region_slot
+#print axioms Site.Exec.Stack.Local.assigned_slot
+#print axioms Site.Exec.Stack.Local.true_slot
+#print axioms Site.Exec.Stack.Local.from_assignment
 #print axioms Site.Exec.Stack.Local.path_slot
 #print axioms Site.Exec.Stack.Local.choice_slot
 #print axioms Site.Exec.Stack.Local.binary

@@ -8,6 +8,30 @@
 
 [一覧](after-laws.csv)の ID で選んだ 42 件のうち、41 件で記載の入力に対する出力、例外、状態のいずれかが変わりました。差が出そうな例を選び、通常の入力に加えて、型の制約を外した入力や内部 API も使っています。1 件は `nil` の対照例です。
 
+## raise が正常に戻る場合
+
+以下は上の 42 件と別に、[233 件の測定](semantic-coverage.ja.md)で使った修正前後の `lib/ipaddr.rb` を同じ環境で比べた例です。`Style/NumericPredicate` による `prefixlen < 0` から `prefixlen.negative?` への変更を含みます。`number:prefixlen` と宣言しても、すべての実行で実際に数値になるとは限りません。
+
+```ruby
+# ruby example.rb /path/to/lib/ipaddr.rb
+require File.expand_path(ARGV.fetch(0))
+ip = IPAddr.new("127.0.0.1")
+def ip.raise(*) = nil
+
+begin
+  ip.send(:mask!, "01")
+rescue NoMethodError => e
+  p [e.receiver, e.name]
+end
+```
+
+| 実行条件 | 修正前 | 修正後 |
+| --- | --- | --- |
+| 上のコード | `[nil, :<]` | `[nil, :negative?]` |
+| `def ip.raise(*) = nil` の行を除く | `IPAddr::InvalidPrefixError` | `IPAddr::InvalidPrefixError` |
+
+この入力では先頭のゼロを検出して `raise` を呼びます。正常に戻るようにした場合は `prefixlen` が未代入のまま比較に進みます。`mask!` は内部メソッドです。[代入をたどる検査](whole-iseq.ja.md#数値の条件をどこまで入口に戻せるか)では、代入を通らずに合流できる経路で例外が起きることを別の条件として記録します。
+
 ## 一緒に適用する必要がある修正
 
 ### 分岐の末尾を共有する

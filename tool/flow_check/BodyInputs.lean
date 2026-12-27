@@ -1,4 +1,4 @@
-import BodyReach
+import BodyTruth
 
 /-! Lift source and frame evidence back through the complete pair of binaries. -/
 namespace Site.Exec.Stack.Local
@@ -7,11 +7,16 @@ open Flow Flow.Machine Origin Source
 variable {H : Type} {a : Image} {host : Host H} {initial : Process H}
   {i n : Nat} {domain : Nat → Prop}
 
--- Without a proved private formal, retain an obligation at every read.
+-- Choose a certified source. When either argument or assignment
+-- analysis is inconclusive, retain the obligation at the read.
 def Input (a : Image) (host : Host H) (initial : Process H) (i n pc : Nat) (domain : Nat → Prop) :=
   match choice a i n pc (host.router.allow a.pool i) with
   | some arg => Supplied a host initial i n arg domain
-  | none => ∀ s, At a host initial i pc s → Slot domain s n
+  | none =>
+    match strategy a i n pc (host.router.allow a.pool i) with
+    | some exits => Private a host i n ∧ Stores a host initial i n pc exits
+        (Contract domain (guarded a i n pc (host.router.allow a.pool i)))
+    | none => ∀ s, At a host initial i pc s → Slot domain s n
 
 theorem read_slot {pc : Nat} (init : Started a initial)
     (given : Input a host initial i n pc domain) :
@@ -19,7 +24,9 @@ theorem read_slot {pc : Nat} (init : Started a initial)
   unfold Input at given
   split at given
   · exact fun _ seen => choice_slot (by assumption) init given seen
-  · exact given
+  · split at given
+    · exact fun _ seen => from_assignment init seen (by assumption) given.1 given.2
+    · exact given
 
 def Premise (args : List String) (a : Image) (host : Host H) (initial : Process H)
     (i pc : Nat) (part : Part) (domain : Nat → Prop) : Requirement → Prop

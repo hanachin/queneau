@@ -45,7 +45,9 @@ MRI 4.1.0preview2、RuboCop 1.93.0、Lean 4.24.0 で、`rubocop -a` 後の標準
 | --- | ---: | --- |
 | 必須の仮引数 | 4 | `IPAddr#set` の `addr` が 2 箇所、`open3.rb` と `pp.rb` のブロックの `i` が各 1 箇所 |
 | 一部の経路で値が保たれる必須の仮引数 | 2 | `time.rb` の `apply_offset` で `off` を 0 と比較する二つの向き |
-| その場で読むローカル変数 | 6 | 代入や分岐の合流がある |
+| 呼び出しから代入した値 | 2 | `shellwords.rb` の `begin` と `time.rb` の `to_i` |
+| 代入した値が真になる経路 | 2 | `fileutils.rb` の `blksize` と `time.rb` の `[]`。`nil` と `false` を返しても比較に届かない |
+| 複数の代入の合流 | 2 | `IPAddr#mask!` の `prefixlen`。途中の `raise` が例外を送出するという条件を明示する |
 | インスタンス変数 | 2 | `unspecified?` 内の二つの `@addr` の読み出し |
 | 呼び出しから正常に戻った時点 | 5 | `size`、`arity`、`priority`、`%` が 2 箇所。`arity` の結果は複製して変数に代入する |
 
@@ -55,11 +57,17 @@ MRI 4.1.0preview2、RuboCop 1.93.0、Lean 4.24.0 で、`rubocop -a` 後の標準
 
 `apply_offset` では `off` への代入が 13 箇所あります。それでも、最初の `off < 0` と `elsif 0 < off` のどちらも 7 番目の引数を読みます。最初の分岐の中で代入すると、ワード位置 248 から 483 へジャンプするため、250 の比較に入りません。[経路の検査](../tool/flow_check/BodyReach.lean)では、読み出しまで値が届き得る命令を逆にたどり、途中に未検査の入口や書き込みがないことを確認します。ループの探索が途中で止まっても、すべての流入をカバーしなければこの根拠を使いません。`via` は全体で未代入なら `formal`、経路で確認したものは `flow` です。
 
+[代入が届く場合](../tool/flow_check/BodyAssignments.lean)は、その代入で使う値を作った命令を記録します。`via` が `assigned` なら `stores` に列挙した命令が正常に終わるたびに、作った値が数値であることを要求します。例えば `fraction_digits = fraction_digits.to_i` の前にデフォルト値を設定する命令があっても、読み出しに届くのは `to_i` の結果だけです。
+
+`guarded` なら、[同じスロットの値が真になる経路](../tool/flow_check/BodyTruth.lean)でしか比較に入れません。例えば `if seconds = d[:seconds]` では、`[]` の返り値を複製し、片方を `seconds` に代入し、もう片方で分岐します。返り値が `nil` や `false` なら数値の条件を課しません。`true` など真になる数値以外の値は条件を満たしません。別の変数で分岐したときや、途中で代入できるときにはこの根拠は使えません。
+
+`mask!` で比較に入る 2 経路は、`mask` をそのまま代入する経路と、`mask.to_i` を代入する経路です。それぞれ実際に通る経路でのみ型を要求します。どちらの代入も通らずに進める経路には、ワード位置 168 と 188 での `raise` があります。`must_raise` に表示される各呼び出しが到達時に例外を送出することも証明の前提です。名前だけで例外送出を決めてはいません。[戻ってしまう実例](stdlib-observations.ja.md#raise-が正常に戻る場合)では結果に差があります。
+
 この結果は、**数値であるという前提を置く場所**を示しています。数値を受け取ること自体や `positive?` などが通常の数値演算として働くことは、一般の Ruby コードから証明していません。局所変数の保持には、[外部の処理と割り込みについての前提](../tool/flow_check/BodyLocals.lean)も要ります。例えば `Binding#local_variable_set` で対象が書き換えられる場合には使えません。CLI で必要な宣言は変わりません。
 
 ```sh
 jq '[.files[].bodies[]?.on_each_visit[] | select(.rule == "numeric-predicates")
-    | .numeric_source | if .argument != null then "argument" else .kind end]
+    | .numeric_source | if (.must_raise // []) != [] then "needs-raise" else (.via // .kind) end]
     | group_by(.) | map({kind: .[0], count: length})' "$audit/sites.json"
 ```
 

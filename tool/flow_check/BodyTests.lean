@@ -111,6 +111,70 @@ private def via (x : Body) (allow := fun _ : Label => true) :=
 #guard !Stack.Local.closed splitFlow (fun _ => true) 1 9 (Std.HashSet.ofList [9])
 #guard !Stack.Local.closed (splitFlow "jump" 0) (fun _ => true) 1 9 (Std.HashSet.ofList [0,2,9])
 
+-- s = read; return nil unless s; s ... . The false arm's leave
+-- cannot fall through, even if an interrupt raises from that leave.
+private def filtered : Body :=
+  {splitFlow with
+    code := #[⟨plain "putself",0,none⟩,⟨send "size" 0,1,none⟩,⟨word "setlocal_WC_0" 3,4,none⟩,
+      ⟨load,6,none⟩,⟨plain "branchif",8,some 12⟩,⟨plain "putnil",10,none⟩,
+      ⟨plain "leave",11,none⟩,⟨load,12,none⟩,⟨plain "leave",14,none⟩]
+    size := 15}
+
+private def rhs (x : Body) (pc := 12) (allow := fun _ : Label => true) :=
+  Stack.Local.assigned ⟨pool,#[x]⟩ 0 0 pc allow
+private def truth (x : Body) (pc := 12) := Stack.Local.guarded ⟨pool,#[x]⟩ 0 0 pc (fun _ => true)
+private def replace (idx : Nat) (op : Op) := {filtered with code := filtered.code.setIfInBounds idx op}
+
+#guard rhs filtered && truth filtered
+#guard Stack.Local.assignment filtered (fun _ => true) 0 ⟨word "setlocal_WC_0" 3,4,none⟩ == some (1,send "size" 0)
+#guard !rhs filtered 12 (· != send "size" 0)
+#guard !rhs {filtered with frame := {filtered.frame with optional := optional 4}}
+#guard !rhs (replace 0 ⟨plain "jump",0,some 4⟩)
+#guard !truth (replace 3 ⟨flag,6,none⟩)
+#guard !truth (replace 4 ⟨plain "branchnil",8,some 12⟩)
+#guard !truth (replace 4 ⟨plain "branchunless",8,some 12⟩)
+#guard !truth (replace 6 ⟨plain "pop",11,none⟩)
+#guard !truth {filtered with frame := {filtered.frame with handlers := #[0,7,0,8,12,0]}}
+#guard !truth {filtered with frame := {filtered.frame with optional := optional 8}}
+#guard !truth {filtered with
+  code := filtered.code.extract 0 7 ++ #[⟨plain "putnil",12,none⟩,⟨word "setlocal_WC_0" 3,13,none⟩,
+    ⟨load,15,none⟩,⟨plain "leave",17,none⟩]
+  size := 18} 15
+
+-- If raise can return, one branch bypasses the only store. Search
+-- can propose a cut only with an explicit exception obligation there.
+private def throwing (call := send "raise" 0 20) : Body :=
+  {splitFlow with
+    code := #[⟨flag,0,none⟩,⟨plain "branchif",2,some 9⟩,⟨zero,4,none⟩,
+      ⟨word "setlocal_WC_0" 3,5,none⟩,⟨plain "jump",7,some 14⟩,⟨plain "putself",9,none⟩,
+      ⟨call,10,none⟩,⟨plain "pop",13,none⟩,⟨load,14,none⟩,⟨plain "leave",16,none⟩]
+    size := 17}
+
+#guard !rhs throwing 14
+#guard Stack.Local.assigned ⟨pool,#[throwing]⟩ 0 0 14 (fun _ => true) Stack.Local.raiseHint
+#guard (Stack.Local.ending throwing 0 14 Stack.Local.raiseHint).map Op.pc == [10]
+#guard (Stack.Local.strategy ⟨pool,#[throwing (send "new" 0 20)]⟩ 0 0 14 (fun _ => true)).isNone
+#guard (Stack.Local.strategy ⟨pool,#[{throwing with
+  frame := {throwing.frame with handlers := #[1,3,9,13,14,0]}}]⟩ 0 0 14 (fun _ => true)).isNone
+
+-- if s = read; s ... . The branch consumes the other copy.
+private def duplicated : Body :=
+  {filtered with
+    code := #[⟨plain "putself",0,none⟩,⟨send "size" 0,1,none⟩,⟨plain "dup",4,none⟩,
+      ⟨word "setlocal_WC_0" 3,5,none⟩,⟨plain "branchunless",7,some 12⟩,⟨load,9,none⟩,
+      ⟨plain "leave",11,none⟩,⟨plain "putnil",12,none⟩,⟨plain "leave",13,none⟩]
+    size := 14}
+
+#guard rhs duplicated 9 && truth duplicated 9
+#guard rhs duplicated 12 && !truth duplicated 12
+#guard !truth {duplicated with code := duplicated.code.setIfInBounds 2 ⟨zero,4,none⟩} 9
+#guard !truth {duplicated with code := duplicated.code.setIfInBounds 4 ⟨plain "branchunless",7,some 9⟩} 9
+example : ¬Stack.Local.Contract (fun _ => False) false .nil := by simp [Stack.Local.Contract,Stack.Source.IsNumber]
+example : Stack.Local.Contract (fun _ => False) true .nil := by
+  simp [Stack.Local.Contract,Stack.Local.TrueValue,Value.truth]
+example : ¬Stack.Local.Contract (fun _ => False) true (.bool true) := by
+  simp [Stack.Local.Contract,Stack.Local.TrueValue,Value.truth,Stack.Source.IsNumber]
+
 -- A real primitive model with a visible counter and a possible exception
 -- at any poll. The rescue body can request a retry at the updated PC.
 private def number (l : Label) (stack : List Value) : Option (List Value) := do

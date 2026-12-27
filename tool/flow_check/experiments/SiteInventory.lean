@@ -28,17 +28,33 @@ private def name : Rule → String
   | .aliasRead .hashKey _ => "hash-key-alias"
   | .slice .. => "endless-slice"
 
+open Exec.Stack.Local in
+private def details (a : Image) (i pc : Nat) (slot : Option Nat) : List (String × Json) :=
+  let b := Exec.atIndex a i
+  let allow := fun _ : Flow.Label => true
+  let basic := fun (via : Option String) (arg : Option Nat) =>
+    [("argument",toJson arg), ("via",toJson via)]
+  match slot with
+  | none => basic none none
+  | some n =>
+    match choice a i n pc allow with
+    | some k => basic (some (if (parameter a i n).isSome then "formal" else "flow")) (some k)
+    | none =>
+      match strategy a i n pc allow with
+      | none => basic (some "read") none
+      | some exits =>
+        let stops := (ending b n pc exits).map Op.pc
+        let stores := (writes b n (reach b n pc exits)).filterMap fun op => do
+          let (x,l) ← assignment b allow n op
+          return Json.mkObj [("write_pc",toJson op.pc),("producer_pc",toJson x),
+            ("instruction",.str l.opcode),("subject",toJson (producer a.pool b l))]
+        let via := if guarded a i n pc allow then "guarded" else "assigned"
+        basic (some via) none ++ [("stores",.arr stores.toArray),("must_raise",toJson stops)]
+
 -- With no sends routed into other ISeqs, identify the original input
 -- required by this comparison. The theorem is conditional on its type.
 private def origin (a : Image) (i : Nat) (t : Exec.Point) : Json :=
-  let info := fun (pc : Nat) (n : Option Nat) =>
-    let arg := n.bind fun k => Exec.Stack.Local.choice a i k pc (fun _ => true)
-    let via := match n,arg with
-      | none,_ => none
-      | some _,none => some "read"
-      | some k,some _ =>
-        some (if (Exec.Stack.Local.parameter a i k).isSome then "formal" else "flow")
-    [("argument",toJson arg), ("via",toJson via)]
+  let info := details a i
   match Exec.Stack.Source.infer (Exec.atIndex a i) (fun _ => true) t.x t.part with
   | .number pc l _ =>
     let (kind,n) := match l with
