@@ -117,12 +117,12 @@ def result (q : Reads.Change) (v : Value) : Bool :=
 
 def reads : Screen Context.reads where
   accepts
-    | .again _ | .boolean _ | .operation _ => true
+    | .again _ | .decision _ | .operation _ => true
     | .variable q _ src => variableInput (result q) src
   necessary := by
     intro H args a host s x i r h
     cases r with
-    | again | boolean | operation => rfl
+    | again | decision | operation => rfl
     | «variable» q n src =>
       apply variable_ok _ h.2
       intro v data

@@ -1,5 +1,5 @@
 import BodySegments
-import BodyAnswers
+import DecisionModel
 
 /-! Untrusted search hints for the whole-body proof. Keep every shared
     load in the instruction stream, especially the argument of a changed
@@ -31,7 +31,7 @@ inductive Part where
   -- A repeated value on one arm of a conditional. Record both
   -- test PCs, the end of the replay, and the two interval ends.
   | pick (q : Answer.Rebuild) (i j k u v : Nat)
-  | cast (c : Answer.Cast) (u v : Nat)
+  | decision (d : Decision.Cut) (i j : Nat)
 
 structure Point where
   x : Nat

@@ -8,7 +8,7 @@ open Flow
 
 def child : Part → Option Nat
   | .pick (.literal src _) .. => src.block
-  | .cast c .. => c.rule.block
+  | .decision d .. => d.gate.block
   | .skip c .. => ReturnLaw.literalBlock c.call
   | .identity c .. => ReturnLaw.literalBlock c.load
   | .observed c .. =>

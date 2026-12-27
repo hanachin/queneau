@@ -1423,7 +1423,7 @@ private def merged := choose joined short allArgs
 #guard !accepts joined short merged allArgs [4]
 #guard !accepts joined short merged decls [4,8]
 #guard !accepts (replace joined 4 ⟨plain "jump",8,some 4⟩) short merged allArgs [4,8]
-#guard Elision.due joined true merged [4,8] == [8,4]
+#guard Elision.due joined true merged [4,8] == [4,8]
 private def negative := castBody no yes
 private def invert := [Elision.name,"boolean-negation"]
 private def opposite := choose negative inverse invert
@@ -1431,6 +1431,43 @@ private def opposite := choose negative inverse invert
 #guard !accepts negative inverse opposite decls
 #guard !accepts old inverse opposite invert
 #guard !accepts negative (replace inverse 2 ⟨Predicate.Unary.nilTest.call,4,none⟩) opposite invert
+
+-- An && chain shares the last load of false on the original
+-- side. Every certificate is checked again after a mutation, even
+-- when the producer and the rest of the file are unchanged.
+private def chain : Body := {old with code := start ++ #[
+  ⟨plain "branchunless",4,some 15⟩,⟨plain "putself",6,none⟩,⟨invoke 28 0 0,7,none⟩,
+  ⟨plain "branchunless",10,some 15⟩,⟨yes,12,none⟩,⟨plain "leave",14,none⟩,
+  ⟨no,15,none⟩,⟨plain "leave",17,none⟩],size := 18}
+private def andThen : Body := {old with code := start ++ #[
+  ⟨plain "dup",4,none⟩,⟨plain "branchunless",5,some 12⟩,⟨plain "pop",7,none⟩,
+  ⟨plain "putself",8,none⟩,⟨invoke 28 0 0,9,none⟩,⟨plain "leave",12,none⟩],size := 13}
+private def paths := choose chain andThen
+private def checkPaths (w := paths) (a := chain) (b := andThen) :=
+  Elision.check (policy) a b w (Elision.marks a true w) (Elision.marks b false w)
+private def mutate (f : Decision.Cut → Decision.Cut) := paths.map fun t =>
+  match t.part with
+  | .decision d i j => {t with part := .decision (f d) i j}
+  | _ => t
+private def alter (f : Decision.Path → Decision.Path) :=
+  mutate fun d => {d with paths := d.paths.map f}
+
+#guard checkPaths paths
+#guard !checkPaths (mutate fun d => {d with paths := d.paths.tail})
+#guard !checkPaths (mutate fun d => {d with paths := d.paths.reverse})
+#guard !checkPaths (mutate fun d => {d with gate := .any})
+#guard !checkPaths (alter fun p => {p with input := .bool true})
+#guard !checkPaths (alter fun p => {p with left := p.left.tail})
+#guard !checkPaths (alter fun p => {p with left := p.left.dropLast})
+#guard !checkPaths (alter fun p => {p with right := p.right.tail})
+#guard !checkPaths (alter fun p => {p with right := p.right.dropLast})
+#guard !checkPaths (alter fun p => {p with right := ⟨4,.pop⟩ :: p.right})
+#guard !checkPaths paths (replace chain 2 ⟨plain "branchunless",4,some 12⟩)
+#guard !checkPaths paths (replace chain 8 ⟨yes,15,none⟩)
+#guard !checkPaths paths chain (replace andThen 3 ⟨plain "branchif",5,some 12⟩)
+#guard !checkPaths paths chain (replace andThen 3 ⟨plain "branchunless",5,some 8⟩)
+#guard !checkPaths paths chain (replace andThen 4 ⟨plain "dup",7,none⟩)
+#guard !Elision.check (policy) chain andThen paths (Elision.marks chain true paths) []
 
 end AnswerTests
 

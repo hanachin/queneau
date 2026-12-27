@@ -25,6 +25,40 @@ class LeanLawsTest < RepoTest
     end
   end
 
+  def test_short_circuits_need_contracts_only_for_values_that_escape
+    poll = 'unobserved-branch-polls'
+    inverse = [['x && ready? ? false : true', '!(x && ready?)'],
+               ['x || ready? ? false : true', '!(x || ready?)']]
+    check_pairs('combined', inverse, [poll, 'boolean-negation'])
+    held(inverse, [poll, 'boolean:ready?'])
+    first = [['x && ready? || done? ? true : false', 'x && ready? || done?']]
+    check_pairs('combined', first, [poll, 'boolean:ready?', 'boolean:done?'])
+    held(first, [poll, 'boolean:done?'])
+    pairs = [['(x || value) && done? ? true : false', '(x || value) && done?'],
+             ['value && done? ? true : false', 'value && done?']]
+    check_pairs('combined', pairs, [poll, 'non-nil:value', 'boolean:done?'])
+    held(pairs, [poll, 'non-false:value', 'boolean:done?'])
+    held(pairs, [poll, 'non-nil:value', 'non-nil:done?'])
+  end
+
+  def test_short_circuits_with_shared_joins_and_multiple_results
+    laws = %w[unobserved-branch-polls boolean-negation boolean:ready? boolean:done? non-nil:value]
+    check_pairs('combined', [['ready? && value && done? ? true : false', 'ready? && value && done?'],
+                             ['ready? || (value && done?) ? true : false', 'ready? || (value && done?)']], laws)
+    pairs = [['value = ready? || done? ? true : false', 'value = ready? || done?'],
+             ['[x && ready? ? false : true, n || path ? false : true]', '[!(x && ready?), !(n || path)]']]
+    check_pairs('combined', pairs, [*laws, 'unobserved-forward-jumps'])
+    held(pairs, laws)
+    held([['ready? && done? ? true : false', 'done? && ready?'],
+          ['ready? || done? ? true : false', 'ready? && done?'],
+          ['x || ready? ? true : false', 'x || ready?'],
+          ['ready? || value ? true : false', 'ready? || value'],
+          ['ready? || (value && done?) ? true : false', '(ready? || value) && done?'],
+          ['x && ready? ? false : true', '!x && ready?'],
+          ['x && ready? ? false : true', '!(x && done?)'],
+          ['value = ready? || done? ? true : false', 'value = ready? || other?']], [*laws, 'unobserved-forward-jumps'])
+  end
+
   def test_boolean_return_and_negation_are_different_contracts
     poll = 'unobserved-branch-polls'
     inverse = [['x ? false : true', '!x'], ['result ? false : true', '!result']]

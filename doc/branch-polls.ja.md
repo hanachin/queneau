@@ -105,9 +105,31 @@ queneau --diff --assume='boolean:ready?,unobserved-branch-polls'
 
 `-a` で `zero?` が `:yes` を返すときの[実行例](safe-autocorrection.ja.md#条件式の戻り値)があります。`boolean:zero?` はこの例では成り立ちません。仮定は実行時の契約で、Queneau はそのメソッドの全実装を検査しません。
 
-[Lean の検査](../tool/flow_check/BranchCast.lean)は、条件の評価、分岐する向き、両側のリテラルの値、合流先、例外処理表を調べます。値を判定する `branchunless` が消える場合は `unobserved-branch-polls` が必要です。`value = ready? ? true : false` のように、真の側から合流先への `jump` も消える場合は `unobserved-forward-jumps` も必要です。メソッド末尾で両側がそのまま `leave` に進む場合は後者を要求しません。
+[Lean の検査](../tool/flow_check/DecisionSite.lean)は、条件の評価、分岐する向き、両側のリテラルの値、合流先、例外処理表を調べます。値を判定する `branchunless` が消える場合は `unobserved-branch-polls` が必要です。`value = ready? ? true : false` のように、真の側から合流先への `jump` も消える場合は `unobserved-forward-jumps` も必要です。メソッド末尾で両側がそのまま `leave` に進む場合は後者を要求しません。
 
 [計測用の MRI での確認](../tool/flow_check/mri/boolean_results.rb)は 5 形式、10 入力、引数の省略と明示、変更前後、注入なしと 1〜5 回目の割り込み、特殊化の有無の計 **2,400 回**です。呼び出しが例外を起こす場合、`retry`、2 箇所の変更、戻り値の前提が成立しない場合も含め、結果と処理順序、確認時のスタックを予想と照合しました。真の値を代入する例で 2 回目の確認に割り込ませると、どちらも `:interrupt` を返しましたが、修正前は `before, miss, ensure, caller`、修正後は `before, miss, after, ensure, caller` の順でした。5 ファイルを一つのコミットにして `--verify=all` で確認し、必要な 4 個の前提を一つずつ外すと保留になることも確かめました。
+
+## 複数の条件を短絡評価する場合
+
+`foo? && bar && baz? ? true : false` を `foo? && bar && baz?` に変えると、`bar` まで来た時の結果は次のようになります。
+
+| `bar` の戻り値 | 修正前 | 修正後 |
+| --- | --- | --- |
+| `nil` | `false` | `nil` |
+| `false` | `false` | `false` |
+| `true`、`0` など真の値 | `baz?` を呼んで真偽値にする | `baz?` を呼んでその値を返す |
+
+`bar` には `non-nil:bar` で足ります。`baz?` には `boolean:baz?` を使います。最後に `0` が返ると、修正前の `true` と異なるためです。`foo?` はこの例では `non-nil:foo?` でも `boolean:foo?` でも確認できます。
+
+一方、`foo? && bar? ? false : true` を `!(foo? && bar?)` に変えるときは、`!` が Ruby 標準の否定であればどちらも真偽値を返します。この場合に使う `boolean-negation` は `foo?` や `bar?` の戻り値を制限しません。
+
+[探索処理](../tool/flow_check/DecisionSearch.lean)は、普通の呼び出しと次の呼び出しの間にある命令をたどり、同じ値が残る候補を探します。[Lean の検査](../tool/flow_check/DecisionSite.lean)は、`nil`、`false`、`true`、それ以外の真の値のうち前提が許す全ての行を要求します。最後の行では最初に受け取った値をそのまま保持します。たとえば `0` と `true` を同一視しません。各行の命令と飛び先を実際の ISeq に照らし、続きの対応先とそこに渡すスタックを確認します。途中の呼び出しが例外になれば、戻り値の前提を使わずに例外処理へ進みます。
+
+この検査で取り出した条件分岐には、修正の両側で `unobserved-branch-polls` が必要です。途中で合流するため取り出した分岐には、両側に残るものもあります。実行された割り込み確認が状態を変えず、割り込みを届けず、回数を観測しないと仮定します。代入先に向かう前方ジャンプを取り除くときは `unobserved-forward-jumps` も必要です。比較の対象に残したほかの分岐や呼び出しでは例外や割り込みが発生しても構いません。
+
+[計測用の MRI](../tool/flow_check/mri/boolean_paths.rb)で 8 形式、82 入力、引数の省略と明示、変更前後、注入なしと 1〜6 回目の割り込み、特殊化の有無の計 **36,736 回**を照合しました。入力には 4 種類の値の 64 通りの組み合わせ、途中の例外、`retry` を含めました。上の表で `bar` が `nil` の場合には、実際に両側で `baz?` を呼ばず、修正前は `false`、修正後は `nil` を返しました。`foo? && bar?` の両方が `true` で代入する例では、3 回目の確認に割り込ませると修正前は `:interrupt`、修正後は確認が 2 回で終わり `true` でした。
+
+8 ファイルの修正を `--commit=all` にまとめて `--verify=all` で確認し、使用した 7 個の前提を一つずつ除くといずれも保留になりました。
 
 ## RuboCop 1.93.0 の spec での測定
 
@@ -123,7 +145,7 @@ queneau --diff --assume='boolean:ready?,unobserved-branch-polls'
 
 `nil-comparison`、`boolean:zero?`、`boolean:empty?`、`boolean:foo?/1` も指定すると `Style/RedundantCondition` は **39 / 66 組**になりました。内訳はそれぞれ 3、5、1、2 組の増分です。
 
-`Style/IfWithBooleanLiteralBranches` の `-A` の 62 組では、`unobserved-branch-polls` に `boolean-negation` を加えると 26 組、比較演算子などの `boolean` 宣言も加えると **52 組**を確認できました。残る 10 組は `&&` または `||` を含む条件式です。`-a` では候補がありませんでした。
+`Style/IfWithBooleanLiteralBranches` の `-A` の 62 組では、`unobserved-branch-polls` に `boolean-negation` を加えると 28 組、[比較演算子などの `boolean` 宣言](../tool/cop_audit/boolean-assumptions.txt)も加えると 58 組、さらに `non-nil:bar` を加えると **62 組**を確認できました。`&&` または `||` を含む 10 組が含まれます。`-a` では候補がありませんでした。
 
 これらは候補の種類を調べるために仮定を置いた測定です。標準ライブラリの 347 件とは母集団が異なります。
 
@@ -133,6 +155,7 @@ queneau --diff --assume='boolean:ready?,unobserved-branch-polls'
 ruby tool/flow_check/mri/branch_polls.rb "$MRI/miniruby"
 ruby tool/flow_check/mri/branch_choices.rb "$MRI/miniruby"
 ruby tool/flow_check/mri/boolean_results.rb "$MRI/miniruby"
+ruby tool/flow_check/mri/boolean_paths.rb "$MRI/miniruby"
 root=$PWD
 out=$(cd "$out" && pwd)
 tools="$root/tool/cop_audit"
@@ -157,7 +180,7 @@ mkdir -p "$out/branch"
   done
   jq -c 'select(.cop == "Style/IfWithBooleanLiteralBranches")' "${rows[@]}" > boolean.jsonl
   bits=$(paste -sd, "$tools/boolean-assumptions.txt")
-  for flags in "$poll,boolean-negation" "$poll,boolean-negation,$bits"; do
+  for flags in "$poll,boolean-negation" "$poll,boolean-negation,$bits" "$poll,boolean-negation,$bits,non-nil:bar"; do
     BUNDLE_GEMFILE="$root/Gemfile" bundle exec ruby "$tools/entry_report.rb" \
       "$flags" example.rb boolean.jsonl | jq .summary
   done

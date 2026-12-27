@@ -20,6 +20,7 @@ require_relative '../tool/flow_check/mri/forward_jumps'
 require_relative '../tool/flow_check/mri/branch_polls'
 require_relative '../tool/flow_check/mri/branch_choices'
 require_relative '../tool/flow_check/mri/boolean_results'
+require_relative '../tool/flow_check/mri/boolean_paths'
 require_relative '../tool/flow_check/mri/optional_inputs'
 require_relative '../tool/flow_check/mri/value_paths'
 require_relative '../tool/flow_check/mri/dispatch_values'
@@ -955,6 +956,29 @@ class LeanBodyTest < RepoTest
     end
   end
 
+  def test_short_circuit_paths_in_protected_bodies_and_optional_entries
+    laws = BooleanPaths::LAWS
+    files = BooleanPaths::FORMS.keys.to_h { |kind| ["#{kind}.rb", BooleanPaths.definition(kind, 0)] }
+    config = "#{CONFIG}Style/IfWithBooleanLiteralBranches:\n  Enabled: true\n"
+    project(files, config: config) do
+      flags = ['-j2', "--lean=#{SiteInventory::CHECKER}"]
+      fix = [*flags, '--only=Style/IfWithBooleanLiteralBranches']
+      assert_empty cli(*fix, '--diff')
+      cli(*fix, "--assume=#{laws.join(',')}", '--commit=all')
+      BooleanPaths::FORMS.each_key do |kind|
+        assert_equal BooleanPaths.definition(kind, 1), File.read("#{kind}.rb"), kind.to_s
+      end
+      verify = [*flags, '--verify=all', 'HEAD^..HEAD']
+      assert_equal 'verified', cli(*verify, "--assume=#{laws.join(',')}").first.fetch(:event)
+      laws.each do |law|
+        assert_includes cli(*verify, "--assume=#{(laws - [law]).join(',')}", exit_code: 2), 'verification failed'
+      end
+      checked = SiteInventory.new(Dir.pwd, laws.join(',')).run(require_entries: true).fetch(:files)
+      assert_equal files.keys.sort, checked.keys.sort
+      checked.each { |name, file| check_conditional_paths(name, file) }
+    end
+  end
+
   def test_boolean_materialization_checks_both_return_paths_and_their_interrupts
     laws = BooleanResults::LAWS
     files = BooleanResults::FORMS.keys.to_h { |kind| ["#{kind}.rb", BooleanResults.definition(kind, 0)] }
@@ -1629,6 +1653,28 @@ class LeanBodyTest < RepoTest
 
   private
 
+  def check_conditional_paths(name, file)
+    assert_equal 'Site.Exec.Elision.file', file.dig(:file_entry, :theorem)
+    body = file.fetch(:bodies).find { |b| b.fetch(:label) == 'probe' }
+    assert_equal 2, body.fetch(:entries).size
+    assert body.fetch(:handlers)
+    claims = body.dig(:entry, :claims)
+    three = %w[and_group.rb or_group.rb all_three.rb last_or.rb].include?(name)
+    assert_equal three ? 3 : 2, claims.size
+    claims.each do |claim|
+      assert_equal 'conditional-paths', claim.fetch(:contract)
+      expected = case claim.fetch(:requires)
+                 when [], ['boolean-negation'] then ['nil', 'false', 'true', 'other truthy value']
+                 when ['non-nil:bar'] then ['false', 'true', 'other truthy value']
+                 else %w[false true]
+                 end
+      rows = claim.fetch(:cases)
+      assert_equal(expected, rows.map { |row| row.fetch(:input) })
+      assert(rows.all? { |row| row.fetch(:before).any? })
+    end
+    assert_equal %w[after before], body.fetch(:on_each_visit).filter_map { |p| p[:side] if p[:omitted] }.uniq.sort
+  end
+
   def check_boolean_masks(name, file)
     assert_equal 'Site.Exec.Elision.file', file.dig(:file_entry, :theorem)
     body = file.fetch(:bodies).find { |b| b.fetch(:label) == 'probe' }
@@ -1637,7 +1683,8 @@ class LeanBodyTest < RepoTest
     claims = body.dig(:entry, :claims)
     count = name == 'twice.rb' ? 2 : 1
     assert_equal count, claims.size
-    assert_equal ['exact-boolean'], claims.map { |claim| claim.fetch(:contract) }.uniq
+    contract = name == 'keep.rb' ? 'exact-boolean' : 'conditional-paths'
+    assert_equal [contract], claims.map { |claim| claim.fetch(:contract) }.uniq
     checked = claims.flat_map { |claim| claim.fetch(:requires) }
     expected = case name
                when 'inverse.rb' then %w[boolean-negation]

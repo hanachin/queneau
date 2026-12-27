@@ -64,25 +64,6 @@ theorem Rebuild.nonempty (r : Rebuild) : r.first ≠ [] := by
   | read => simp [first]
   | literal src _ => exact src.nonempty
 
--- Materializing a boolean on both arms. A negative comparison
--- consumes the value at the current PC and applies ordinary !.
--- A positive one also needs the common origin of an exact boolean.
-structure Cast where
-  source : Option Source
-  positive : Label
-  negative : Label
-  test : Nat
-  otherwise : Nat
-  join : Bool
-  deriving DecidableEq
-
-def Cast.rule (c : Cast) := c.source.getD (.operator .negate)
-def Cast.invert (c : Cast) := c.source.isNone
-def Cast.code (c : Cast) := (c.source.map Source.code).getD []
-def Cast.replacement (c : Cast) := c.rule.code
-def Cast.afterTrue (c : Cast) := c.test+4
-def Cast.afterFalse (c : Cast) := c.otherwise+2
-
 variable {H : Type} {p : Pool} {vm : Runtime H} {src : Source} {s t : State H} {log hist : History}
 
 def Returns (p : Pool) (vm : Runtime H) : Source → Prop

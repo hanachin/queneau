@@ -336,21 +336,21 @@ def predicates : Scheme Predicate.Change where
 
 inductive ReadInput where
   | again (q : Answer.Rebuild)
-  | boolean (src : Answer.Source)
+  | decision (d : Decision.Cut)
   | operation (q : Reads.Change)
   | variable (q : Reads.Change) (slot : Nat) (source : Binding.Variable)
 
 def reads : Scheme ReadInput where
   inspect _ a root i pc
     | .pick q .. => some (.again q)
-    | .cast c .. => some (.boolean c.rule)
+    | .decision d .. => some (.decision d)
     | .read c .. => match Replay.contextSlot c with
       | none => some (.operation c)
       | some n => (Binding.variableAt a root i n pc).map (ReadInput.variable c n)
     | _ => none
   requires args a host s x i
     | .again q => q.Premise args a.pool (atIndex a i) (host.vm i)
-    | .boolean src => Answer.Returns a.pool (host.vm i) src
+    | .decision d => d.requires a.pool (host.vm i)
     | .operation q => Replay.Rules a.pool (host.vm i) q
     | .variable q n f => Replay.Rules a.pool (host.vm i) q ∧
       f.Holds a host s x i n (Replay.Accept (Replay.contextPost q))

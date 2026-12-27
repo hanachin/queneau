@@ -66,8 +66,8 @@ def Handled (d : Policy) (a b : Body) (ma mb da db : List Nat) (r : Links) (t : 
   (∃ q u v, t.part = .skip q u v ∧ checkCall d.args d.pool a b ma mb da db r t.x t.y u v q) ∨
   (∃ q i j k u v, t.part = .pick q i j k u v ∧ localOnly visible t.part ∧
      Choice.check d.args d.pool a b ma mb da db r t.x t.y i j k u v q) ∨
-  (∃ c u v, t.part = .cast c u v ∧ localOnly visible t.part ∧
-     Materialize.check d.args d.pool a b ma da r t.x t.y u v c)
+  (∃ c i j, t.part = .decision c i j ∧ localOnly visible t.part ∧
+     Decision.check d.args d.pool a b ma mb da db r t.x t.y i j c)
 
 theorem Checked.point {x y : Nat} (c : Checked d a b w ma mb) (h : links w x y) :
     ∃ t ∈ w, t.x = x ∧ t.y = y ∧

@@ -48,7 +48,7 @@ def Need (args : List String) (p : Pool) (vm : Runtime H) (s : State H) (log : H
     Part → Prop
   | .law _ full _ _ => Local p vm s log full
   | .pick q .. => q.Same p vm s log
-  | .cast c .. => Answer.Returns p vm c.rule
+  | .decision d .. => d.requires p vm
   | .read c .. => Replay.Ready p vm c s
   | .identity c _ _ => SameValue.Ready args p vm s c
   | .skip c _ _ => Skip.need p vm c
@@ -74,7 +74,7 @@ def sharedPrefix : Rule → Nat
 def checkUsing (left right : Nat → Option Op) (m : Nat) (args : List String) (p : Pool) (a b : Body) (r : Links)
     (t : Point) : Bool :=
   match t.part with
-  | .pick .. | .cast .. => false -- depends on explicitly projected observations
+  | .pick .. | .decision .. => false -- depends on explicitly projected observations
   | .terminal e => Terminal.check a b r t.x t.y e
   | .endPC => t.x == a.size && t.y == b.size && (left t.x).isNone && (right t.y).isNone
   | .same =>
@@ -102,7 +102,7 @@ def Permitted (m : Nat) (args : List String) (p : Pool) (a : Body) (t : Point) :
   match t.part with
   | .law first full u _ => full.mode ∈ modes m args ∧ authorized args p a full ∧
       straight a (active a u) t.x first (setup full).toList
-  | .pick .. | .cast .. => False
+  | .pick .. | .decision .. => False
   | .read c .. => c.permitted m args p a
   | .identity c _ _ => c.permitted m args p
   | .skip c _ _ => c.permitted m args p
@@ -138,7 +138,7 @@ def localOnly (allow : Label → Bool) : Part → Bool
   | .law _ full _ _ => (core full).old.toList.all allow && (core full).new.toList.all allow
   | .terminal e => allow (plain "leave" e)
   | .pick q .. => q.first.all allow && q.again.all allow
-  | .cast c .. => c.replacement.all allow && allow c.positive && allow c.negative
+  | .decision d .. => d.labelsOK allow
   | .read c .. => Replay.permits allow c
   | .identity c _ _ => SameValue.permit allow c
   | .skip c _ _ => Skip.permits allow c
@@ -146,8 +146,14 @@ def localOnly (allow : Label → Bool) : Part → Bool
   | .guard _ g h _ _ => Region.permitted allow g && Region.permitted allow h
   | _ => true
 
+private theorem always (d : Decision.Cut) : d.labelsOK (fun _ => true) := by
+  simp only [Decision.Cut.labelsOK,Bool.and_eq_true,List.all_eq_true]
+  refine ⟨fun _ _ => trivial,?_⟩
+  intro c _
+  cases c.action <;> rfl
+
 theorem unrestricted (part : Part) : localOnly (fun _ => true) part := by
-  cases part <;> simp [localOnly,Region.permitted,Replay.permits,Replay.Chain.permits,
+  cases part <;> simp [localOnly,always,Region.permitted,Replay.permits,Replay.Chain.permits,
     Skip.permits,Skip.letsThrough,
     SameValue.permit,Pred.permits,Pred.localOps]
 

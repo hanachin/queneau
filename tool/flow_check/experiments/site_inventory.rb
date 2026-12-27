@@ -11,6 +11,7 @@ class SiteInventory
   # A single predicate site can require either or both operations,
   # plus a postcondition on the preceding send.
   KINDS = Queneau::Lean::Checker::KINDS.merge(
+    0 => 'conditional-paths', # all input values, with branch polls reported separately
     (32_768 | 65_536) => 'combined', (32 | 32_768) => 'combined',
     (32 | 65_536) => 'combined', (32 | 32_768 | 65_536) => 'combined'
   ).freeze

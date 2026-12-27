@@ -169,7 +169,14 @@ import Flow
 #print axioms Site.Exec.Elision.Choice.sound
 #print axioms Site.Exec.Answer.exact
 #print axioms Site.Exec.Answer.Rebuild.sound
-#print axioms Site.Exec.Elision.Materialize.sound
+#print axioms Site.Exec.Decision.restore
+#print axioms Site.Exec.Decision.truth
+#print axioms Site.Exec.Decision.input
+#print axioms Site.Exec.Decision.perform
+#print axioms Site.Exec.Decision.follow_sound
+#print axioms Site.Exec.Decision.underflow
+#print axioms Site.Exec.Decision.empty_head
+#print axioms Site.Exec.Decision.sound
 #print axioms Site.Exec.Elision.taken
 #print axioms Site.Exec.Elision.runArm
 #print axioms Site.Exec.Elision.call

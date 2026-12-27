@@ -60,7 +60,7 @@ theorem conditions {d : Nat → Access H} {base : Host H} {initial : Process H}
   cases part with
   | same | endPC => exact ⟨trivial,rfl⟩
   | terminal e => exact ⟨trivial,allow (plain "leave" e) rfl⟩
-  | guard | identity | observed | skip | read | pick | cast => contradiction
+  | guard | identity | observed | skip | read | pick | decision => contradiction
   | law _ rule _ _ =>
     cases rule with
     | aliasRead target back =>

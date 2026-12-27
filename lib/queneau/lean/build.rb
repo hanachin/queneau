@@ -29,7 +29,8 @@ module Queneau
                   SiteLiteral.lean
                   SiteArrayText.lean SitePieces.lean SitePieceMeaning.lean SiteLaws.lean SiteMeaning.lean
                   BodySimulation.lean BodySegments.lean BodyJoin.lean BodyPredicate.lean
-                  BodyAnswers.lean BodyBranches.lean
+                  BodyAnswers.lean
+                  DecisionModel.lean BodyBranches.lean
                   BodyFallthrough.lean BodyIdentity.lean
                   BodyIdentityVM.lean
                   BodyIdentityRuntime.lean
@@ -49,7 +50,8 @@ module Queneau
                   TraceAgreement.lean
                   BranchPaths.lean BranchReturn.lean
                   BranchFork.lean BranchChoice.lean
-                  BranchCast.lean BranchPlans.lean BranchRows.lean
+                  DecisionStep.lean DecisionWalk.lean DecisionSite.lean DecisionSearch.lean
+                  BranchPlans.lean BranchRows.lean
                   BranchSimulation.lean BranchDecision.lean BranchEntry.lean
                   JumpSimulation.lean JumpDecision.lean JumpEntry.lean
                   BodyOrigins.lean

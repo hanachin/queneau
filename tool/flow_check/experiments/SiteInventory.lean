@@ -139,8 +139,8 @@ private def obligation (args : List String) (a : Image) (i : Nat) (x y : Body) (
         | .read r => (r.names p x).bind List.getLast?
         | .literal src _ => some src.condition
       pure (u,v,q.mode,subject,needed.eraseDups)
-    | .cast c u v =>
-      pure (u,v,c.rule.mode,some c.rule.condition,[c.rule.condition])
+    | .decision d i j =>
+      pure (i,j,d.mode,some "conditional-paths",d.required)
     | .read c _ _ u v => do
       let declaration ← c.contract p x
       let needed := if c.pureOK args p x then declaration.required c.post args
@@ -382,7 +382,13 @@ private def earlier (args : List String) (a : Image) (i : Nat) : PreviousDemand 
      ("postcondition",toJson (skipClause c)),
      ("left",toJson (c.left.map Predicate.Jump.name)),("right",toJson (c.right.map Predicate.Jump.name))]
   | .inr (.inr other) => previous a i other
-  | .inr (.inl (.boolean src)) | .inr (.inl (.again (.literal src _))) =>
+  | .inr (.inl (.decision d)) =>
+    [("contract",.str "conditional-paths"),("requires",toJson d.required),
+     ("cases",toJson (d.paths.map fun path => Json.mkObj [
+       ("input",.str (match path.input with
+         | .nil => "nil" | .bool b => toString b | .other => "other truthy value")),
+       ("before",toJson (path.left.map (·.pc))),("after",toJson (path.right.map (·.pc)))]))]
+  | .inr (.inl (.again (.literal src _))) =>
     [("contract",.str "exact-boolean"),("requires",toJson [src.condition]),
      ("postcondition",.str "true or false on normal return")]
   | .inr (.inl (.again (.read q))) =>
@@ -535,11 +541,13 @@ end ContractsReport
 private def omittedPoll (b : Body) (left : Bool) (plan : Exec.Plan) (pc : Nat) : Option (Nat × Json) := do
   let op ← Exec.fetch b pc
   let (rule,law,dst,origins) ← if Exec.Elision.isTest b pc then do
-    let starts := plan.filter (fun t => Exec.Elision.marker b left t == some pc)
+    let starts := plan.filter (fun t => Exec.Elision.marker b left t == some pc ||
+      (Exec.Elision.pathPolls left t).contains pc)
     guard (!starts.isEmpty)
     pure (Exec.Elision.mode,Exec.Elision.name,← op.dest,starts.map (·.x))
   else do
-    let starts := plan.filter (fun t => if left then Exec.Elision.extra t == some pc else t.y == pc)
+    let starts := plan.filter (fun t => if left then
+      (Exec.Elision.pathPolls left t).contains pc else t.y == pc)
     guard (!starts.isEmpty)
     pure (Exec.Jumps.mode,Exec.Jumps.name,← Exec.Jumps.forward b pc op,starts.map (·.x))
   let side := if left then "before" else "after"

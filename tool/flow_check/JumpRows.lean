@@ -96,11 +96,19 @@ theorem Checked.point (c : Checked d a b w extra) (here : links w i j) :
   right
   exact row_ok ok
 
+private theorem filterBoth (allow keep : Label → Bool) (d : Decision.Cut) :
+    d.labelsOK (fun l => allow l && keep l) ↔ d.labelsOK allow ∧ d.labelsOK keep := by
+  have ok (c : Decision.Cell) : c.action.localOnly (fun l => allow l && keep l) =
+      (c.action.localOnly allow && c.action.localOnly keep) := by
+    cases c.action <;> rfl
+  simp only [Decision.Cut.labelsOK,Bool.and_eq_true,List.all_eq_true,ok]
+  grind
+
 theorem both {allow keep : Label → Bool} {part : Part}
     (left : localOnly allow part) (right : localOnly keep part) :
     localOnly (fun l => allow l && keep l) part := by
   cases part <;>
-    simp only [localOnly,Region.permitted,Replay.permits,Replay.Chain.permits,Skip.permits,
+    simp only [localOnly,filterBoth,Region.permitted,Replay.permits,Replay.Chain.permits,Skip.permits,
       Skip.letsThrough,SameValue.permit,Pred.permits,Pred.localOps,List.all_eq_true,
       Bool.and_eq_true] at left right ⊢
   all_goals grind
