@@ -10,13 +10,16 @@ module Queneau
                 'numeric-predicates' => 128, 'string-concatenation' => 256, 'program-name-alias' => 512,
                 'hash-key-alias' => 1024, 'endless-slice' => 2048, 'sync-yield' => SYNC_YIELD,
                 'boolean-negation' => 32_768, 'nil-comparison' => 65_536,
-                'method-alias' => 131_072, 'repeated-read' => 262_144, 'identity' => 2_097_152 }.freeze
+                'method-alias' => 131_072, 'repeated-read' => 262_144, 'identity' => 2_097_152,
+                'global-alias' => 4_194_304 }.freeze
       REQUIRES = { 'exception' => 'exception-construction', 'number' => 'numeric-predicates',
                    'utf8' => 'string-concatenation', 'string' => 'string-concatenation' }.freeze
       METHOD = /[a-zA-Z_]\w*[!?]?/
       TYPE = /(?!(?:NilClass|TrueClass|FalseClass)\b)[A-Z]\w*/
       IDENTITY = /\Aidentity:#{TYPE}:#{METHOD}\z/
       RESULT = /\Areturns:(#{METHOD}):(#{TYPE})\z/
+      GLOBAL = %r{\$(?:[a-zA-Z_]\w*|-[a-zA-Z0-9_]|[0!@;,/.><$?~*:&`'+"=\\])}
+      GLOBAL_ALIAS = /\Aglobal-alias:(#{GLOBAL}):(#{GLOBAL})\z/
       ALIAS = /\Amethod-alias:(?:Integer|Float|String|Array):(#{METHOD}):(#{METHOD})\z/
       EXTERNAL = /(?:@{1,2}[a-zA-Z_]\w*|\$[a-zA-Z_]\w*|const:(?:::)?[A-Z]\w*(?:::[A-Z]\w*)*)/
       READ = /\A(?:unobserved-repeat:#{METHOD}|pure:(?:#{EXTERNAL}|#{METHOD})|
@@ -33,6 +36,7 @@ module Queneau
               'yield-non-false:method:param or yield-truthy:method:param: on every entry, including retry and redo',
               'numeric-predicates: ordinary numeric comparisons (extend with number:NAME)',
               'string-concatenation: ordinary concatenation (extend with utf8:NAME or string:NAME)',
+              'global-alias:$NAME:$OTHER: both names select the same global at every read',
               'program-name-alias: $0 and $PROGRAM_NAME read the same global',
               'hash-key-alias: has_key? and key? call the same Hash implementation',
               'endless-slice: ordinary Array or String slicing from an integer index',
@@ -54,15 +58,18 @@ module Queneau
       def named?(value)
         ENTRY.match?(value) || PARAMETER.match?(value) || READ.match?(value) ||
           IDENTITY.match?(value) || RESULT.match?(value) ||
-          ALIAS.match(value) { |match| match[1] != match[2] }
+          (ALIAS.match(value) || GLOBAL_ALIAS.match(value))&.then { |match| match[1] != match[2] }
       end
 
       def parse(list)
-        values = list.split(',', -1).map(&:strip)
+        # In a global name, $, is a single Ruby token. The following
+        # comma still separates declarations, including after $$.
+        values = list.split(/(?<!:\$),/, -1).map(&:strip)
         raise Error, 'empty entry in --assume' if values.empty? || values.include?('')
 
         values.each do |value|
-          next if MODES.key?(value) && !%w[returns sync-yield method-alias repeated-read identity].include?(value)
+          next if MODES.key?(value) && !%w[returns sync-yield method-alias repeated-read identity
+                                           global-alias].include?(value)
           next if named?(value)
 
           raise Error, "unknown --assume entry: #{value}"

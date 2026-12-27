@@ -343,6 +343,26 @@ class LeanLawsTest < RepoTest
     ]
   end
 
+  def test_declared_global_reads_dispatch_through_only_the_connected_names
+    names = %w[global-alias:$~:$LAST_MATCH_INFO global-alias:$!:$ERROR_INFO global-alias:$>:$DEFAULT_OUTPUT]
+    reads = [['$~', '$LAST_MATCH_INFO'], ['$!', '$ERROR_INFO'], ['$>.write(x)', '$DEFAULT_OUTPUT.write(x)'],
+             ['[$~, $!, $>]', '[$LAST_MATCH_INFO, $ERROR_INFO, $DEFAULT_OUTPUT]']]
+    check_pairs('global_alias', reads + reads.map(&:reverse), names)
+    held([['$0', '$PROGRAM_NAME'], ['$~', '$ERROR_INFO'], ['$! = x', '$ERROR_INFO = x'],
+          ['$~', 'require "English"; $LAST_MATCH_INFO'], ['defined?($~)', 'defined?($LAST_MATCH_INFO)'],
+          ['[$~, :$~]', '[$LAST_MATCH_INFO, :$LAST_MATCH_INFO]'], ['$>.write(x)', '$DEFAULT_OUTPUT.write(n)'],
+          ['if x; $!; end', 'unless x; $ERROR_INFO; end']], names)
+    held([['$&', '$MATCH']], ['global-alias:$&:$MATCH'])
+    check_pairs('global_alias', [['$,', '$OFS']], ['global-alias:$,:$OFS'])
+    check_pairs('global_alias', [['$:', '$LOAD_PATH']], ['global-alias:$::$LOAD_PATH'])
+    check_pairs('global_alias', [['$LOAD_PATH', '$:']], ['global-alias:$LOAD_PATH:$:'])
+    check_pairs('global_alias', [['$a', '$c']], %w[global-alias:$a:$b global-alias:$c:$b])
+    check_pairs('global_alias', [['$a', '$c']], %w[global-alias:$a:$b global-alias:$b:$c global-alias:$c:$a])
+    held([['$a', '$c']], %w[global-alias:$a:$b global-alias:$c:$d])
+    check_pairs('global_alias', [['$0', '$app']], %w[program-name-alias global-alias:$PROGRAM_NAME:$app])
+    check_pairs('combined', [['$!; n > 0', '$ERROR_INFO; n.positive?']], names + %w[number:n numeric-predicates])
+  end
+
   def test_program_name_read_only
     check_pairs('program_name_alias', [
                   ['$0', '$PROGRAM_NAME'], ['File.basename($PROGRAM_NAME)', 'File.basename($0)'],

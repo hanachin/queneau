@@ -36,13 +36,33 @@ class LeanTest < RepoTest
       assert_includes cli(assume, flag, exit_code: 2), '--assume'
       assert_includes cli(flag, assume, exit_code: 2), '--assume'
     end
-    controlled('puts index.to_s + ":string-conversion:1"') do |program|
+    controlled('puts index.to_s + ":conversion-guards:1"') do |program|
+      project({ 'a.rb' => SOURCE }) do
+        assert_includes cli(assume, "--lean=#{program}", *COP, '-j1', exit_code: 2), 'conversion-guards controls'
+      end
+    end
+    # Pass the whole-body probes so the fallback's own negative control runs.
+    reply = <<~CODE
+      if flag == #{Queneau::Lean::Checker::CONVERSION_GUARDS}
+        puts index.to_s + (index == 4 ? ":conversion-guards:1" : ":no")
+      else
+        puts index.to_s + ":string-conversion:1"
+      end
+    CODE
+    controlled(reply) do |program|
       project({ 'a.rb' => SOURCE }) do
         assert_includes cli("--lean=#{program}", *COP, '-j1', exit_code: 2), 'unexpected Lean checker'
         assert_includes cli(assume, "--lean=#{program}", *COP, '-j1', exit_code: 2), 'string-conversion controls'
         assert_empty git('status', '--porcelain')
       end
     end
+  end
+
+  def test_punctuation_in_global_names_survives_the_list_separator
+    values = ['global-alias:$,:$OFS', 'global-alias:$OFS:$,', 'global-alias:$PID:$$', 'global-alias:$::$LOAD_PATH']
+    assert_equal values, Queneau::Lean::Assumptions.parse(values.join(','))
+    assert_equal(values, values.flat_map { |name| Queneau::Lean::Assumptions.parse(name) })
+    assert_equal [4_194_304], Queneau::Lean::Assumptions.modes(values)
   end
 
   def test_assumption_syntax_and_dependencies
@@ -58,6 +78,8 @@ class LeanTest < RepoTest
        returns:to_s returns:to_s:foo returns:to_s:FalseClass returns:to_i:Integer,returns:to_i:Float
        identity:Integer:itself,returns:itself:String returns:itself:String,identity:Integer:itself
        returns:@foo:String identity:TrueClass:itself identity:Foo:some$thing
+       global-alias global-alias:$FOO global-alias:FOO:$BAR global-alias:$!:$! global-alias:$@:$
+       global-alias:$A:$B:x global-alias:$~:FOO global-alias:$x[]:$y global-alias:$foo:$bar:baz
        method-alias method-alias:Integer method-alias:Integer:day method-alias:Integer:day:
        method-alias:Integer:day:day method-alias:Numeric:day:days method-alias:Integer:day:days:extra
        method-alias:Array:push:<< method-alias:Integer:day:$name
@@ -154,7 +176,7 @@ class LeanTest < RepoTest
         names = RubyVM::INSTRUCTION_NAMES.take_while { |op| !op.start_with?('trace_') }
         puts 'ibf-v1 ' + names.join(' ')
         $stdin.binmode.each_line.with_index(1) do |line, index|
-          id, _, left, _, right, = line.split.map(&:to_i)
+          id, flag, left, _, right, = line.split.map(&:to_i)
           abort unless id == index && $stdin.read(left).start_with?("YARB") && $stdin.read(right).start_with?("YARB")
           #{reply}
         end

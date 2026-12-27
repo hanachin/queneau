@@ -1,4 +1,4 @@
-import SiteIdentity
+import SiteGlobals
 
 /-! Certificates for contiguous, single-entry replacements. Search uses
     the first differing label as a hint. Validation checks both full
@@ -63,7 +63,7 @@ def Test.pred : Test → String
   | .zero => "zero?" | .negative => "negative?" | .positive => "positive?"
 
 inductive Alias where
-  | programName (event : Nat)
+  | globalRead (q : Globals.Read)
   | hashKey
   | method (call : Methods.Call)
 
@@ -72,7 +72,7 @@ def Alias.inputs : Alias → Array Label
   | _ => #[]
 
 def Alias.label (second : Bool) : Alias → Label
-  | .programName e => word "getglobal" (atomId (symbol (if second then "$PROGRAM_NAME" else "$0"))) e
+  | .globalRead q => q.label second
   | .hashKey => send (if second then "key?" else "has_key?") 1
   | .method q => q.send second
 
@@ -131,13 +131,14 @@ def Rule.mode : Rule → Nat
   | .exception .. => 64
   | .number .. | .reversed .. => 128
   | .leading .. | .trailing .. => 256
-  | .aliasRead (.programName _) _ => 512
+  | .aliasRead (.globalRead q) _ => q.mode
   | .aliasRead .hashKey _ => 1024
   | .aliasRead (.method _) _ => 131072
   | .slice .. => 2048
 
 def authorized (args : List String) (p : Pool) (f : Body) : Rule → Bool
   | .aliasRead (.method call) _ => call.valid args p
+  | .aliasRead (.globalRead q) _ => q.valid args p
   | .aliasRead .. => true
   | .slice (.dynamic l) => (producer p f l).isSome
   | .slice (.literal i _) => p[i]?.any fun v =>
@@ -177,9 +178,10 @@ def fits (b : Body) (i : Nat) (xs : Array Label) : Bool :=
 def modes (mode : Nat) (args : List String) : List Nat :=
   if mode != 4096 then [mode] else
     let aliases := if args.any (fun s => (Methods.parse s).isSome) then [131072] else []
+    let globals := if Globals.enabled args then [Globals.mode] else []
     aliases ++ ([("exception-construction",64), ("numeric-predicates",128), ("string-concatenation",256),
      ("program-name-alias",512), ("hash-key-alias",1024), ("endless-slice",2048)].filterMap
-      fun (name,flag) => if args.contains name then some flag else none)
+      fun (name,flag) => if args.contains name then some flag else none) ++ globals
 
 -- Outside the window all instructions and addresses must agree. No
 -- handler, dispatch table or jump may enter the middle of either side.
@@ -228,11 +230,13 @@ def searchOne (mode : Nat) (args : List String) (p : Pool) (a b : Body)
     let (start,call) ← Methods.suggest p a b j
     let e := Edit.mk start (.aliasRead (.method call) false)
     if atSite e then return e
-  | 512 | 1024 =>
-    let op ← xs[j]?
-    let target := if mode == 512 then Alias.programName op.event else Alias.hashKey
+  | 512 | 4194304 =>
+    let q ← Globals.suggest a b j (mode == 512)
+    let e := Edit.mk j (.aliasRead (.globalRead q) false)
+    if atSite e then return e
+  | 1024 =>
     for back in [false,true] do
-      let e := Edit.mk j (.aliasRead target back)
+      let e := Edit.mk j (.aliasRead .hashKey back)
       if atSite e then return e
   | 2048 =>
     let op ← xs[j]?
@@ -459,11 +463,11 @@ theorem evidence {m args a b} (ok : check m args a b) : Evidence m args a b := b
 def read (x : IBF.Input) : Except String (Option Image) := do return image (← IBF.decode x)
 
 def readFor (args : List String) (x : IBF.Input) : Except String (Option Image) := do
-  return (image (← IBF.decode x) (Identity.extra args)).bind (Caches.project args)
+  return (image (← IBF.decode x) (Globals.extra args)).bind (Caches.project args)
 
 theorem readFor_recover {args : List String} {x : IBF.Input} {v : Image}
     (ok : readFor args x = .ok (some v)) :
-    ∃ raw, IBF.decode x = .ok raw ∧ image raw (Identity.extra args) = some (Caches.recover args v) := by
+    ∃ raw, IBF.decode x = .ok raw ∧ image raw (Globals.extra args) = some (Caches.recover args v) := by
   cases h : IBF.decode x <;> simp [readFor,h,bind,Except.bind,pure,Except.pure] at ok
   rename_i raw
   refine ⟨raw,rfl,?_⟩

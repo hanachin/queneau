@@ -616,4 +616,30 @@ private def projectedFields : List (Claim NumberInput) :=
 #guard Dependencies.numbers.inputs (formalInputs ++ projectedFields) == [1]
 #guard !Dependencies.numbers.contextual formalInputs
 
+-- The alias key is for validating a specific getglobal. A symbol
+-- used in any other position must retain its original index.
+private def globalArgs := ["global-alias:$!:$err","global-alias:$ERROR_INFO:$err"]
+private def symbolTable := atoms ++ Globals.extra globalArgs
+private def errorRead : Globals.Read := ⟨atoms.size,atoms.size+2,0,false⟩
+#guard errorRead.valid globalArgs symbolTable
+#guard !errorRead.valid (globalArgs.drop 1) symbolTable
+#guard !({errorRead with shorthand := true} : Globals.Read).valid globalArgs symbolTable
+#guard !({errorRead with second := errorRead.first} : Globals.Read).valid globalArgs symbolTable
+#guard !(Globals.Read.mk 0 1 0 false).valid globalArgs symbolTable
+#guard Globals.parse "global-alias:$::$LOAD_PATH" == some (symbol "$:",symbol "$LOAD_PATH")
+#guard Globals.parse "global-alias:$,:$OFS" == some (symbol "$,",symbol "$OFS")
+#guard Globals.parse "program-name-alias" == some Globals.program
+
+private def readImage (l : Label) : Body :=
+  {formal with frame := {frame 0 0 0 with optional := .empty, handlers := #[], locals := #[]}
+               code := #[⟨l,0,none⟩,⟨plain "leave",2,none⟩]
+               size := 3}
+private def globalPair (l : Label) :=
+  (Site.pair Globals.mode globalArgs symbolTable (readImage (errorRead.label false)) (readImage l)).isSome
+#guard globalPair (errorRead.label true)
+#guard !globalPair {errorRead.label true with event := 1}
+#guard !globalPair {errorRead.label true with opcode := "setglobal"}
+#guard !globalPair {errorRead.label true with opcode := "putobject"}
+#guard !globalPair (word "getglobal" (atomId (symbol "$0")))
+
 end BodyTests

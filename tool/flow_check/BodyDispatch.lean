@@ -167,7 +167,8 @@ theorem conditions {a b : Image} {maps : Maps} {initial : Process H}
     cases rule with
     | aliasRead target back =>
       cases target with
-      | hashKey | programName => simp [Rule.mode] at mode
+      | hashKey => simp [Rule.mode] at mode
+      | globalRead => simp [Rule.mode,Globals.Read.mode,Globals.mode] at mode; split at mode <;> contradiction
       | method q =>
         obtain ⟨law⟩ := protocol args a.pool (d i)
         exact Method.applicable law (q := q) valid.2.1 s log

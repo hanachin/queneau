@@ -188,7 +188,7 @@ def ranges : Dependencies Ranges.scheme where
 
 def aliases : Dependencies Aliases.scheme where
   slots
-    | .globals | .method _ => []
+    | .globals _ | .method _ => []
     | .keys r => variableSlots r.slot r.source
   transfer := by
     intro H args a host s t i d same h

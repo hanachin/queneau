@@ -5,6 +5,7 @@ import BodyStandard
 import BodyDispatch
 import BodyReadRuntime
 import BodyIdentityRuntime
+import BodyGlobals
 import BodyProjection
 import BodySelected
 import YieldGuards
@@ -107,6 +108,9 @@ import Flow
 #print axioms Site.Exec.Stack.Fallback.true_at_merge
 #print axioms Site.Exec.Stack.Fallback.resolved
 #print axioms Site.Exec.Stack.Binding.variable_value
+#print axioms Site.Globals.path
+#print axioms Site.Exec.Stack.Shared.protocol
+#print axioms Site.Exec.Stack.Shared.binary
 #print axioms Site.Exec.Stack.Aliases.global
 #print axioms Site.Exec.Stack.Aliases.keys
 #print axioms Site.NamePairs.forced

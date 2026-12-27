@@ -18,9 +18,9 @@ private theorem noRule (ok : only m args) (r : Rule) : r.mode ∉ modes m args :
   simp only [only,Bool.and_eq_true,Bool.or_eq_true,beq_iff_eq,List.isEmpty_iff] at ok
   rcases ok.1.1 with (rfl | rfl) | ⟨_,empty⟩
   · cases r <;> simp [modes,Rule.mode]
-    split <;> decide
+    split <;> simp [Globals.Read.mode,Globals.mode] <;> split <;> decide
   · cases r <;> simp [modes,Rule.mode]
-    split <;> decide
+    split <;> simp [Globals.Read.mode,Globals.mode] <;> split <;> decide
   · simp [empty]
 
 private theorem noGuard (ok : only m args) {g h : Graph} {k : Nat} :

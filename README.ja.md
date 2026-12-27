@@ -280,6 +280,7 @@ queneau --assume=string-concatenation,utf8:path --diff
 | `numeric-predicates` | `size` などの結果を通常の数値として比較できる | `xs.size > 0` → `xs.size.positive?` |
 | `string-concatenation,utf8:path` | `path` は UTF-8 の文字列で、連結と補間で値や副作用が変わらない | `path + "/"` → `"#{path}/"` |
 | `program-name-alias` | `$0` と `$PROGRAM_NAME` は同じ変数を読み出す | `File.basename($0)` → `File.basename($PROGRAM_NAME)` |
+| [`global-alias:$!:$ERROR_INFO`](doc/global-aliases.ja.md) | 読むたびに既に同じ保存先を参照する。`require 'English'` の追加は対象外 | `warn($!)` → `warn($ERROR_INFO)` |
 | `hash-key-alias` | `has_key?` と `key?` は同じ Hash の実装を呼び、名前の違いは観測されない | `h.has_key?(k)` → `h.key?(k)` |
 | [`method-alias:Integer:day:days`](doc/extensions.ja.md#メソッドの別名を指定する) | 整数リテラルでは両方の名前が同じ実装を呼び、呼び出した名前で動作が変わらない | `1.days.ago` → `1.day.ago` |
 | [`identity:Integer:to_i`](doc/identity.ja.md) | 受け手がちょうど `Integer` なら `to_i` は副作用、例外、割り込み確認なしで自身を返す | `42.to_i` → `42` |

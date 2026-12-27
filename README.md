@@ -280,6 +280,7 @@ queneau --assume=string-concatenation,utf8:path --diff
 | `numeric-predicates` | Results of calls such as `size` follow ordinary numeric comparison rules | `xs.size > 0` → `xs.size.positive?` |
 | `string-concatenation,utf8:path` | `path` is a UTF-8 string and interpolation preserves the result and effects of concatenation | `path + "/"` → `"#{path}/"` |
 | `program-name-alias` | `$0` and `$PROGRAM_NAME` read the same global variable | `File.basename($0)` → `File.basename($PROGRAM_NAME)` |
+| [`global-alias:$!:$ERROR_INFO`](doc/global-aliases.ja.md) | Both names already read the same global at every access. This does not permit adding `require 'English'` | `warn($!)` → `warn($ERROR_INFO)` |
 | `hash-key-alias` | `has_key?` and `key?` call the same Hash implementation and the method name is unobserved | `h.has_key?(k)` → `h.key?(k)` |
 | [`method-alias:Integer:day:days`](doc/extensions.md#declaring-method-aliases) | On an integer literal, both names select the same method and the called name has no effect | `1.days.ago` → `1.day.ago` |
 | [`identity:Integer:to_i`](doc/identity.ja.md) | On an exact `Integer`, `to_i` returns its receiver with no effects, exceptions or interrupt checks | `42.to_i` → `42` |

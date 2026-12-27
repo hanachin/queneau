@@ -70,7 +70,7 @@ def usesConversion : Part → Bool
   | t => guarded t
 
 def globalRead : Part → Bool
-  | .law _ (.aliasRead (.programName _) _) _ _ => true
+  | .law _ (.aliasRead (.globalRead _) _) _ _ => true
   | _ => false
 
 def methodCall : Part → Bool
@@ -93,7 +93,7 @@ structure Protocol (args : List String) (p : Pool) (a : Body) (vm : Runtime H)
     Nonempty (SameValue.Protocol args p vm)
   operators : Pred.Operators args p vm
   returns : Pred.Returns args p vm
-  globals : w.any (fun q => globalRead q.part) → Nonempty (Aliases.Globals p vm)
+  globals : w.any (fun q => globalRead q.part) → Nonempty (Aliases.Globals args p vm)
   methods : w.any (fun q => methodCall q.part) → Nonempty (Method.Protocol args p vm)
   allocations : w.any (fun q => guarded q.part) → Facts.Allocations p vm
   conversion : w.any (fun q => usesConversion q.part) → "string-conversion" ∈ args →
@@ -154,9 +154,9 @@ theorem point (pair : Pair m args p a b plan) (rules : Protocol args p a vm allo
     | method q =>
       obtain ⟨d⟩ := rules.methods (List.any_eq_true.mpr ⟨_,mem,rfl⟩)
       exact Method.applicable d (q := q) permission.2.1 s log
-    | programName e =>
+    | globalRead q =>
       obtain ⟨g⟩ := rules.globals (List.any_eq_true.mpr ⟨_,mem,rfl⟩)
-      exact Aliases.global g s e log
+      exact Aliases.global g (q := q) permission.2.1 s log
 
 def covers (args : List String) (a : Image) (maps : Maps) :=
   (List.range a.bodies.size).all fun i => (maps i).all fun t => supports args a.pool t.part

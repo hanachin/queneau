@@ -311,6 +311,72 @@ class LeanBodyTest < RepoTest
     end
   end
 
+  def test_declared_global_aliases_survive_commit_and_verify_across_handlers
+    source = <<~RUBY
+      require 'English'
+      def example
+        $>.write($~.to_s)
+      rescue ArgumentError
+        $!
+      ensure
+        record($!)
+      end
+    RUBY
+    laws = %w[global-alias:$~:$LAST_MATCH_INFO global-alias:$!:$ERROR_INFO global-alias:$>:$DEFAULT_OUTPUT]
+    project({ 'example.rb' => source }) do
+      checks = ['-j1', "--lean=#{SiteInventory::CHECKER}"]
+      assume = "--assume=#{laws.join(',')}"
+      only = '--only=Style/SpecialGlobalVars'
+      assert_empty cli('--diff', *checks, only)
+      cli('--commit=all', *checks, only, assume)
+      expected = source.gsub('$!', '$ERROR_INFO').sub('$~', '$LAST_MATCH_INFO').sub('$>', '$DEFAULT_OUTPUT')
+      assert_equal expected, File.read('example.rb')
+      verify = [*checks, '--verify=all', 'HEAD^..HEAD']
+      assert_equal 'verified', cli(*verify, assume).first.fetch(:event)
+      laws.each do |law|
+        assert_includes cli(*verify, "--assume=#{(laws - [law]).join(',')}", exit_code: 2), 'verification failed'
+      end
+      row = SiteInventory.new(Dir.pwd, laws.join(',')).run(require_entries: true).dig(:files, 'example.rb')
+      assert_equal 'Site.Exec.Stack.Shared.binary', row.fetch(:shared)
+      claims = row.fetch(:bodies).flat_map { |b| b.dig(:entry, :claims) }
+      names = claims.map { |claim| claim.fetch(:names) }.uniq
+      assert_equal laws.map { |v| v.split(':').drop(1) }.sort, names.sort
+      assert_empty row.dig(:file_entry, :input_dependent)
+    end
+  end
+
+  def test_program_name_in_a_mixed_file_does_not_require_an_unrelated_global
+    laws = %w[global-alias:$a:$b program-name-alias numeric-predicates number:n]
+    original = 'def f(n) = [$0, $a, n > 0]'
+    project({ 'example.rb' => original }) do
+      File.write('example.rb', 'def f(n) = [$PROGRAM_NAME, $b, n.positive?]')
+      git('commit', '-qam', 'two reads and a numeric comparison')
+      result = SiteInventory.new(Dir.pwd, laws.join(',')).run(require_entries: true)
+      calls = result.dig(:files, 'example.rb', :bodies, 0, :on_each_visit)
+      assert_equal ['program-name-alias'], calls.first.fetch(:requires)
+      assert_equal ['global-alias:$a:$b'], calls.fetch(1).fetch(:requires)
+    end
+  end
+
+  def test_global_path_has_a_sufficient_witness_and_cannot_change_a_symbol
+    laws = %w[global-alias:$a:$b global-alias:$b:$c global-alias:$a:$c]
+    original = 'def f = [$a, :$a]'
+    project({ 'example.rb' => original }) do
+      File.write('example.rb', original.sub('$a', '$c'))
+      git('commit', '-qam', 'read through an alias')
+      record = SiteInventory.new(Dir.pwd, laws.join(',')).run(require_entries: true)
+      needs = record.dig(:files, 'example.rb', :bodies, 0, :on_each_visit, 0, :requires)
+      assert_equal laws.take(2), needs
+      checks = ['-j1', "--lean=#{SiteInventory::CHECKER}", '--verify=all']
+      verify = cli(*checks, 'HEAD^..HEAD', "--assume=#{needs.join(',')}")
+      assert_equal 'verified', verify.first.fetch(:event)
+      File.write('example.rb', original.gsub('$a', '$c'))
+      git('commit', '-qam', 'also replace the symbol')
+      failed = cli(*checks, 'HEAD~2..HEAD', "--assume=#{laws.join(',')}", exit_code: 2)
+      assert_includes failed, 'verification failed'
+    end
+  end
+
   def test_trace_unpacking_to_the_actual_read_after_an_optional_shift
     before = <<~RUBY
       def check(args, shift)

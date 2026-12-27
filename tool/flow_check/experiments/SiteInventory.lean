@@ -5,6 +5,7 @@ import BodyStandard
 import BodyDispatch
 import BodyReadRuntime
 import BodyIdentityRuntime
+import BodyGlobals
 import BodyProjection
 import BodySelected
 import experiments.CompositionIBF
@@ -32,7 +33,7 @@ private def name : Rule → String
   | .exception .. => "exception-construction"
   | .number .. | .reversed .. => "numeric-predicates"
   | .leading .. | .trailing .. => "string-concatenation"
-  | .aliasRead (.programName _) _ => "program-name-alias"
+  | .aliasRead (.globalRead q) _ => if q.shorthand then "program-name-alias" else "global-alias"
   | .aliasRead .hashKey _ => "hash-key-alias"
   | .aliasRead (.method _) _ => "method-alias"
   | .slice .. => "endless-slice"
@@ -114,6 +115,7 @@ private def obligation (args : List String) (a : Image) (i : Nat) (x y : Body) (
     | .same | .endPC | .terminal _ => none
     | .law _ rule u v =>
       let contracts := match rule with
+        | .aliasRead (.globalRead q) _ => witness args (q.valid · p)
         | .aliasRead (.method q) _ => witness args (q.valid · p)
         | _ => name rule :: args.filter fun arg => !authorized (args.erase arg) p x rule
       pure (u,v,rule.mode,subject p x rule,contracts)
@@ -239,7 +241,8 @@ private def fromValue (a : Image) (i : Nat) :
     [("contract",.str "returns"),("result",.str result),("input",provider a i (.operation c.label))]
 
 private def aliasOrValue (a : Image) (i : Nat) : Aliases.Demand ⊕ ValueDemand → List (String × Json)
-  | .inl .globals => [("contract",.str "program-name-alias")]
+  | .inl (.globals q) => [("contract",.str (if q.shorthand then "program-name-alias" else "global-alias")),
+    ("names",toJson [sym a.pool q.first,sym a.pool q.second])]
   | .inl (.method q) => [("contract",.str "method-alias"),("class",.str q.kind.name),
     ("names",toJson [sym a.pool q.first,sym a.pool q.second]),("argc",toJson q.argc),("guarded",.bool q.guarded)]
   | .inl (.keys q) => [("contract",.str "hash-key-alias"),
@@ -397,9 +400,11 @@ private def describe (m : Nat) (args : List String) (a b : Image) : Option Json 
   let single := (Composition.locate a b).bind (Composition.certifySite args a b)
   let uniform := Exec.Stack.Uniform.covers args a (Exec.plans m args a b)
   let ordinary := Exec.Stack.Standard.only m args
+  let shared := Exec.Stack.Shared.covers a (Exec.plans m args a b)
   let typed := Exec.Stack.Typed.covers args a (Exec.plans m args a b)
   let getters := Exec.Stack.Getters.covers args a (Exec.plans m args a b)
   return Json.mkObj [("ordinary",if ordinary then .str "Site.Exec.Stack.Standard.binary" else .null),
+    ("shared",if shared then .str "Site.Exec.Stack.Shared.binary" else .null),
     ("typed",if typed then .str "Site.Exec.Stack.Typed.binary" else .null),
     ("getters",if getters then .str "Site.Exec.Stack.Getters.binary" else .null),
     ("dispatch",if m == 131072 then .str "Site.Exec.Stack.Dispatch.binary" else .null),

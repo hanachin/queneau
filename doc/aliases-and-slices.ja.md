@@ -16,7 +16,7 @@ queneau --assume=program-name-alias,hash-key-alias,endless-slice --diff
 | `hash-key-alias` | `h.has_key?(k)` と `h.key?(k)` を交換 | 同じ Hash の実装に解決され、呼び出し名で結果や副作用が変わらない | 3 |
 | `endless-slice` | `a[i..-1]` → `a[i..]` | 通常の Array または String に整数の開始位置を使う。範囲の生成に副作用がなく、`[]` は切り出す位置と長さだけを見る | 5 |
 
-グローバル変数への代入や `require "English"` の追加は対象外です。`Style/SpecialGlobalVars` 22 件のうち残る 18 件は、`English` が定義する別名を使う 12 件と読み込みも追加する 6 件です。Hash の検査は通常の 1 引数の呼び出しに限り、ブロック、キーワード引数、引数の展開は扱いません。切り出しでは `a[i...-1]` や `a[0..-1]` から `a` への変更は保留します。
+[ほかのグローバル変数の別名を指定する場合](global-aliases.ja.md)は、読み出しだけを変更する 12 件も追加で検査できます。グローバル変数への代入や `require "English"` の追加は対象外です。この表の `program-name-alias` だけを選ぶと、`Style/SpecialGlobalVars` 22 件のうち残る 18 件は、`English` が定義する別名を使う 12 件と読み込みも追加する 6 件です。Hash の検査は通常の 1 引数の呼び出しに限り、ブロック、キーワード引数、引数の展開は扱いません。切り出しでは `a[i...-1]` や `a[0..-1]` から `a` への変更は保留します。
 
 ## Lean で確認すること
 

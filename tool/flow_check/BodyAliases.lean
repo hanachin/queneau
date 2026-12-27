@@ -15,20 +15,26 @@ def finish (log : History) (r : Reply H) : Batch H :=
   | .take _ s => .live s log
   | .stop e => .stop e log
 
-structure Globals (p : Pool) (vm : Runtime H) where
-  address : H → Nat → Nat
+-- Dynamic resolution can depend on receiver, execution context and
+-- world. Only declared pairs have to share an address at each read.
+structure Globals (args : List String) (p : Pool) (vm : Runtime H) where
+  address : State H → IBF.Literal → Nat
   read : Nat → State H → Reply H
-  shared : ∀ h, address h (atomId (symbol "$0")) = address h (atomId (symbol "$PROGRAM_NAME"))
-  access : ∀ id e s, vm.primitive p (word "getglobal" id e) s = read (address s.world id) s
+  shared : ∀ s, NamePairs.Respects (Site.Globals.pairs args) (address s)
+  access : ∀ id name e s, p[id]? = some name →
+    vm.primitive p (word "getglobal" id e) s = read (address s name) s
 
-theorem global (g : Globals p vm) (s : State H) (e : Nat) (log : History) :
-    Nonempty (AliasProtocol (scalar p vm) (.programName e) (.live s log)) := by
-  let index := fun b : Bool => atomId (symbol (if b then "$PROGRAM_NAME" else "$0"))
-  refine ⟨⟨fun b => g.address s.world (index b),fun loc _ => finish log (g.read loc s),
-    g.shared s.world,?_⟩⟩
+theorem global {args : List String} {q : Site.Globals.Read}
+    (g : Globals args p vm) (ok : q.valid args p) (s : State H) (log : History) :
+    Nonempty (AliasProtocol (scalar p vm) (.globalRead q) (.live s log)) := by
+  obtain ⟨x,y,left,right,_,path⟩ := Site.Globals.path ok
+  have eq := NamePairs.forced (g.shared s) (NamePairs.exact_iff.mpr path)
+  refine ⟨⟨fun b => g.address s (if b then y else x),fun loc _ => finish log (g.read loc s),eq,?_⟩⟩
   intro b
-  change finish log (vm.primitive p (word "getglobal" (index b) e) s) = _
-  rw [g.access]
+  change finish log (vm.primitive p (word "getglobal" (q.index b) q.event) s) = _
+  cases b
+  · exact congrArg (finish log) (g.access q.first x q.event s left)
+  · exact congrArg (finish log) (g.access q.second y q.event s right)
 
 def id (b : Bool) := atomId (symbol (if b then "key?" else "has_key?"))
 
@@ -98,27 +104,30 @@ theorem keys {q : Receiver} (ok : find a root i pc = some q)
   · contradiction
 
 inductive Demand where
-  | globals
+  | globals (q : Site.Globals.Read)
   | keys (q : Receiver)
   | method (q : Methods.Call)
   deriving DecidableEq
 
 def scheme : Context.Scheme Demand where
   inspect args a root i pc
-    | .law _ (.aliasRead (.programName _) _) _ _ => some .globals
+    | .law _ (.aliasRead (.globalRead q) _) _ _ => if q.valid args a.pool then some (.globals q) else none
     | .law _ (.aliasRead .hashKey _) _ _ => (find a root i pc).map Demand.keys
     | .law _ (.aliasRead (.method q) _) _ _ => if q.valid args a.pool then some (.method q) else none
     | _ => none
   requires args a host s i
-    | .globals => Nonempty (Globals a.pool (host.vm i))
+    | .globals _ => Nonempty (Globals args a.pool (host.vm i))
     | .method _ => Nonempty (Method.Protocol args a.pool (host.vm i))
     | .keys q => ∃ d : Dictionaries a.pool (host.vm i), q.source.Holds a host s i q.slot d.eligible
   sound := by
     intro H args a root i pc part r host s t x ok init seen calls req log
     split at ok
-    · cases ok
-      obtain ⟨g⟩ := req
-      exact global g t _ log
+    · split at ok
+      · rename_i valid
+        cases ok
+        obtain ⟨g⟩ := req
+        exact global g valid t log
+      · contradiction
     · obtain ⟨q,found,rfl⟩ := Option.map_eq_some_iff.mp ok
       obtain ⟨d,typed⟩ := req
       exact keys found init seen calls d typed log
