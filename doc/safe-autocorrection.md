@@ -2,7 +2,7 @@
 
 [日本語](safe-autocorrection.ja.md) · [Queneau](../README.md)
 
-This record covers **59 examples across 35 RuboCop core cops**. With default settings, Queneau held back 47 edits, accepted 11 and skipped one file. See also [the RSpec and Rails results](extensions.md).
+This record covers **62 examples across 35 RuboCop core cops**. With default settings, Queneau held back 50 edits, accepted 11 and skipped one file. See also [the RSpec and Rails results](extensions.md).
 
 We ran `rubocop -a` on **34 examples across 23 cops** on **24 December 2026**. RuboCop reported each correction as safe. In one example, a method modified an array before forwarding its arguments. The next method received `[1]` before the correction and `[1, 2]` afterwards.
 
@@ -26,6 +26,7 @@ These are selected examples, including deliberately unusual uses of Ruby. They d
 | [Method lookup](#refinements-and-to_s) and [frozen strings](#interpolation-and-frozen-strings) | 2 |
 | [Array and hash interpolation](#arrays-of-symbols-and-hashes-in-interpolation) | 3 |
 | [Sharing a Proc](#sharing-a-proc) | 2 |
+| [Test and read order](#when-the-test-changes-what-an-assignment-reads) | 3 |
 
 ## How we reproduced the results
 
@@ -265,6 +266,46 @@ Both `rubocop -a --only Lint/LiteralInInterpolation` and `-A` produced the same 
 | `#{{"a" => "b"}}` | `{"a" => "b"}` | `{"a"=>"b"}` |
 
 The first array contains symbols. In the second example this Ruby version prints a symbol key followed by a colon. The replacement text uses a leading colon and `=>`. With a string key, the two spaces surrounding `=>` disappeared. All three results still interpolate `a` and produce mutable strings. Queneau held back all three edits with its defaults.
+
+## When the test changes what an assignment reads
+
+On December 27, 2026, with the versions above, `--only Style/ConditionalAssignment` produced the same edits with `-a` and `-A` for the three inputs below. Both JSON reports had `corrected: true` and `correction.safe: true` for each input. Queneau held all three by default.
+
+```ruby
+def ready?
+  @count = 10
+  true
+end
+
+@count = 1
+if ready?
+  @count += 1
+else
+  @count += 2
+end
+p @count
+```
+
+This printed `11`. In the corrected form, `@count += if ready? … end` reads `@count` before calling `ready?`. The addition uses `1` and the program prints `2`. Reading an instance variable has no side effect in this example. Its value changes during the test.
+
+```ruby
+def ready?
+  puts :checked
+  true
+end
+
+value = 1
+if ready?
+  value ||= 2
+else
+  value ||= 3
+end
+p value
+```
+
+This printed `checked` and `1`. The corrected form, `value ||= if ready? … end`, printed only `1`. In the third input we set `value = nil` and used `&&=` in both arms. It printed `checked` and `nil` before correction and only `nil` afterwards. In both cases the short circuit skips the test, even though the test never changes `value`.
+
+With `unobserved-branch-polls,unobserved-forward-jumps,closed-captures`, adding `pure:@count` still held the first input. Adding `stable-read:@count` instead accepted it. This input violates that assumption. Adding `stable-read:local:value` held both short-circuit examples.
 
 ## Sharing a Proc
 

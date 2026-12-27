@@ -26,6 +26,7 @@ require_relative '../tool/flow_check/mri/nil_choices'
 require_relative '../tool/flow_check/mri/nil_dispatch'
 require_relative '../tool/flow_check/mri/guarded_dispatch'
 require_relative '../tool/flow_check/mri/nil_predicates'
+require_relative '../tool/flow_check/mri/suspended_reads'
 require_relative '../tool/flow_check/mri/shared_tail'
 require_relative '../tool/flow_check/mri/optional_inputs'
 require_relative '../tool/flow_check/mri/value_paths'
@@ -1038,6 +1039,54 @@ class LeanBodyTest < RepoTest
       entries = SiteInventory.new(Dir.pwd, laws.join(',')).run(require_entries: true).fetch(:files)
       assert_equal files.keys.sort, entries.keys.sort
       entries.each { |name, file| check_guarded_dispatch(name, file) }
+    end
+  end
+
+  def test_stable_reads_preserve_each_exit_through_rescue_and_retry
+    files = SuspendedReads::FORMS.to_h { |kind, _| ["#{kind}.rb", SuspendedReads.definition(kind, 0)] }
+    project(files) do
+      verify = ['-j2', "--lean=#{SiteInventory::CHECKER}", '--verify=all', 'HEAD^..HEAD']
+      laws = SuspendedReads::LAWS
+      SuspendedReads::FORMS.each_key { |kind| File.write("#{kind}.rb", SuspendedReads.definition(kind, 1)) }
+      git('commit', '-qam', 'move the stable operand before the condition')
+      assert_equal 'verified', cli(*verify, "--assume=#{laws.join(',')}").first.fetch(:event)
+      laws.reject { |law| law == 'unobserved-branch-polls' }.each do |omit|
+        assert_includes cli(*verify, "--assume=#{(laws - [omit]).join(',')}", exit_code: 2), 'verification failed'
+      end
+      results = SiteInventory.new(Dir.pwd, laws.join(',')).run(require_entries: true).fetch(:files)
+      assert_equal files.keys.sort, results.keys.sort
+      results.each do |path, file|
+        body = file.fetch(:bodies).find { |part| part.fetch(:label) == 'probe' }
+        assert body.fetch(:handlers)
+        claim = body.dig(:entry, :claims).find { |row| row[:contract] == 'stable-read' }
+        assert_equal 'after', claim.fetch(:early)
+        name = path == 'local.rb' ? 'local:base' : SuspendedReads::FORMS.fetch(File.basename(path, '.rb').to_sym)
+        assert_equal ['unobserved-branch-polls', "stable-read:#{name}"], claim.fetch(:requires)
+        branches = path == 'chain.rb' ? 2 : 1
+        assert_equal branches, claim.fetch(:tests).size
+        assert_equal branches + 1, claim.fetch(:exits).size
+      end
+    end
+  end
+
+  def test_commit_and_verify_conditional_assignments_with_and_without_a_local_producer
+    files = { 'slot.rb' => "if foo\n  bar += 1\nelse\n  bar += 2\nend\n",
+              'field.rb' => "@sum = 1\nif ready?\n  @sum += 1\nelse\n  @sum += 2\nend\n" }
+    project(files) do
+      common = ['-j2', "--lean=#{SiteInventory::CHECKER}"]
+      laws = %w[unobserved-branch-polls unobserved-forward-jumps closed-captures
+                stable-read:local:bar stable-read:@sum]
+      opts = [*common, "--assume=#{laws.join(',')}"]
+      assert_equal 1, cli(*opts, '--commit=all', '--only', 'Style/ConditionalAssignment').last.fetch(:commits)
+      assert_includes File.read('slot.rb'), 'bar += if foo'
+      assert_includes File.read('field.rb'), '@sum += if ready?'
+      assert_equal 'verified', cli(*opts, '--verify=all', 'HEAD^..HEAD').first.fetch(:event)
+      inventory = SiteInventory.new(Dir.pwd, laws.join(',')).run(require_entries: true)
+      claim = inventory.dig(:files, 'slot.rb', :bodies, 0, :entry, :claims, 0)
+      assert_equal 'present', claim.dig(:input, :property)
+      assert_equal [0], claim.fetch(:entry_slots)
+      assert_includes cli(*common, "--assume=#{laws.take(3).join(',')}", '--verify=all', 'HEAD^..HEAD',
+                          exit_code: 2), 'verification failed'
     end
   end
 

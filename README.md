@@ -40,7 +40,7 @@ Queneau moves to the next cop when the current one can make no further changes. 
 - Queneau allows differences that are usually incidental to formatting. For example, removing a blank line can change the value of `__LINE__`.
 - Queneau checks details that are likely to affect behavior. For example, it holds back an edit that removes `# frozen_string_literal: true`, which freezes string literals.
 
-[59 examples from RuboCop 1.93.0](doc/safe-autocorrection.md) show how `rubocop -a` affected return values, exceptions and tool output, including changes Queneau accepted. The [RSpec and Rails results](doc/extensions.md) cover both `-a` and `-A` for the two plugins.
+[62 examples from RuboCop 1.93.0](doc/safe-autocorrection.md) show how `rubocop -a` affected return values, exceptions and tool output, including changes Queneau accepted. The [RSpec and Rails results](doc/extensions.md) cover both `-a` and `-A` for the two plugins.
 
 </details>
 
@@ -302,6 +302,7 @@ queneau --assume=string-concatenation,utf8:path --diff
 | [`nil-result:respond_to?/sym/work:false,unobserved-branch-polls`](doc/branch-polls.ja.md#nil-への呼び出しが増える場合) | `nil.respond_to?(:work)` returns `false` with no observable effects. The omitted branch poll has no effect | `if x&.respond_to?(:work)` → `if x.respond_to?(:work)` |
 | [`boolean:ready?,unobserved-branch-polls`](doc/branch-polls.ja.md#条件式から真偽値を取り出す場合) | `ready?` returns exactly `true` or `false` on success. The omitted branch poll has no effect and its count is unobserved | `ready? ? true : false` → `ready?` |
 | [`truthy:to_s,unobserved-branch-polls`](doc/branch-polls.ja.md) | `to_s` returns a truthy value on success. The omitted branch poll delivers no interrupt, leaves state unchanged and its count is unobserved | `x.to_s or fallback` → `x.to_s` |
+| [`stable-read:@sum,unobserved-branch-polls,unobserved-forward-jumps`](doc/stable-reads.ja.md) | Reading `@sum` is silent, cannot raise and gives the same object across the test. | `if ready?` followed by `@sum +=` in each arm → `@sum += if ready? … end` |
 | [`closed-captures,unobserved-forward-jumps`](doc/forward-jumps.ja.md#ローカル変数に代入する場合) | Only captures in the compiled file can expose reassignment when sharing a Proc. Extra forward jump checks are silent | `if c then x = 1 else x = 2 end` → `x = if c then 1 else 2 end` |
 | [`unobserved-forward-jumps`](doc/forward-jumps.ja.md) | Unmatched interrupt checks at forward jumps neither deliver interrupts nor change state, and their count is unobserved | `if c then $x = 1 else $x = 2 end` → `$x = if c then 1 else 2 end` |
 | [`unobserved-repeat:fetch,non-false:fetch`](doc/repeated-reads.ja.md#最初の読み取りで状態が変わる場合) | The first call may change state. After a truthy result the repeat returns the same object with no observable effects or internal interrupt checks | `fetch && fetch.succ` → `fetch&.succ` |

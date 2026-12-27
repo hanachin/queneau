@@ -26,6 +26,38 @@ class LeanLawsTest < RepoTest
     end
   end
 
+  def test_stable_reads_are_checked_on_every_arm_and_in_both_directions
+    choices = ['if flag; %s1; else; %s3; end', 'if flag; %s1; elsif other; %s2; else; %s3; end',
+               'case choose; when 1; %s1; else; %s3; end']
+    %w[amount @amount @@amount $amount n].each do |name|
+      pairs = choices.map { |code| [code.gsub('%s', "#{name} + "), "#{name} + (#{code.gsub('%s', '')})"] }
+      polls = %w[unobserved-branch-polls unobserved-forward-jumps]
+      key = name == 'n' ? 'local:n' : name
+      laws = [*polls, "stable-read:#{key}"]
+      check_pairs('combined', pairs + pairs.map(&:reverse), laws)
+      held pairs, [*polls, 'stable-read:other']
+      held pairs, polls + ["pure:#{name}"] unless name == 'n'
+      held pairs, laws - ['unobserved-forward-jumps']
+      held pairs.map { |a, b| [a, b.sub('3', '4')] }, laws
+      held pairs.map { |a, b| [a, b.sub('flag', 'other').sub('choose', 'other')] }, laws
+    end
+  end
+
+  def test_suspended_operand_does_not_authorize_a_changed_assignment_or_a_skipped_test
+    both = %w[unobserved-branch-polls unobserved-forward-jumps closed-captures]
+    pairs = [['if ready; n += 1; else; n += 2; end', 'n += if ready; 1; else; 2; end']]
+    laws = [*both, 'stable-read:local:n']
+    check_pairs('combined', pairs, laws)
+    held pairs, [*both, 'stable-read:n']
+    check_pairs('combined', pairs, laws - ['closed-captures'])
+    local = pairs.map { |pair| pair.map { |code| code.gsub(/\bn\b/, 'bar') } }
+    check_pairs('combined', local, [*both, 'stable-read:local:bar'])
+    held local, [*(both - ['closed-captures']), 'stable-read:local:bar']
+    held pairs.map { |a, b| [a.sub('else; n', 'else; x'), b] }, [*laws, 'stable-read:local:x']
+    held pairs.map { |a, b| [a.sub('ready', '(n = change)'), b.sub('ready', '(n = change)')] }, laws
+    %w[||= &&=].each { |op| held pairs.map { |pair| pair.map { |s| s.gsub('+=', op) } }, laws }
+  end
+
   def test_closed_captures_require_exact_stores_and_no_reader_of_the_changed_slot
     laws = LocalStates::FORWARD
     pairs = lambda do |kind|

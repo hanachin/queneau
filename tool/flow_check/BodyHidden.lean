@@ -9,7 +9,6 @@ open Flow Flow.Machine Operands
 
 variable {H : Type} {p : Pool} {vm : Runtime H} {l : Label}
 
-def save (s : State H) (xs : List Value) := {s with stack := s.stack ++ xs}
 def extend (xs : List Value) : Batch H → Batch H
   | .live s log => .live (save s xs) log
   | .stop r log => .stop r log
@@ -17,13 +16,6 @@ def extend (xs : List Value) : Batch H → Batch H
 def Alone (p : Pool) (vm : Runtime H) (l : Label) :=
   ∀ n m, Operands.effect l = some (n,m) → ∀ s log xs, n ≤ s.stack.length →
     scalar p vm l (.live (save s xs) log) = extend xs (scalar p vm l (.live s log))
-
-def external (p : Pool) (vm : Runtime H) (l : Label) :=
-  ∀ s, Flow.Machine.advance p vm l s = (false,applyEffect (vm.primitive p l s))
-
-def Independent (p : Pool) (vm : Runtime H) (l : Label) :=
-  external p vm l → ∀ n m, Operands.effect l = some (n,m) → ∀ s xs, n ≤ s.stack.length →
-    vm.primitive p l (save s xs) = (vm.primitive p l s).map (save · xs)
 
 theorem primitive (op : external p vm l) (independent : Independent p vm l) :
     Alone p vm l := by

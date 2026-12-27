@@ -1752,4 +1752,44 @@ private def mutateRows (f : List Decision.Path → List Decision.Path) := predic
 
 end AnswerTests
 
+namespace HoistTests
+
+private def info := {frame 0 0 0 with handlers := #[],optional := .empty}
+private def old : Body := ⟨#[],info,#[
+  ⟨flag,0,none⟩,⟨plain "branchunless",2,some 11⟩,⟨load,4,none⟩,⟨zero,6,none⟩,
+  ⟨send "+" 1,7,none⟩,⟨plain "leave",10,none⟩,⟨load,11,none⟩,
+  ⟨plain "putobject_INT2FIX_1_",13,none⟩,⟨send "+" 1,14,none⟩,⟨plain "leave",17,none⟩],18⟩
+private def moved : Body := ⟨#[],info,#[
+  ⟨load,0,none⟩,⟨flag,2,none⟩,⟨plain "branchunless",4,some 9⟩,⟨zero,6,none⟩,
+  ⟨plain "jump",7,some 10⟩,⟨plain "putobject_INT2FIX_1_",9,none⟩,
+  ⟨send "+" 1,10,none⟩,⟨plain "leave",13,none⟩],14⟩
+private def decls := [Elision.name,Jumps.name,"stable-read:local:n"]
+private def policy (args := decls) : Jumps.Policy := ⟨4096,args,pool⟩
+private def found := (Elision.discover (policy decls) old moved).getD []
+private def accepts (x := old) (y := moved) (w := found) (args := decls) (left := [2]) (right := [4,7]) :=
+  Elision.check (policy args) x y w left right
+
+-- Recheck the hoisted operand on both exits, the temporary frame
+-- bound, the new poll locations and the branch direction.
+#guard accepts old
+#guard !(Hoist.height (word "topn" 1) 1).isSome
+#guard Hoist.height (word "topn" 1) 2 == some 3
+#guard !(Hoist.height (plain "pop") 0).isSome
+#guard !(Hoist.height (word "setlocal_WC_0" 3) 1).isSome
+#guard !accepts old moved found [Elision.name,Jumps.name,"stable-read:local:condition"]
+#guard !accepts old moved found [Elision.name,"stable-read:local:n"]
+#guard !accepts old moved found decls [] [4,7]
+#guard !accepts old moved found decls [2] [4]
+#guard !accepts old moved found decls [2,4] [4,7]
+#guard !accepts {old with code := old.code.setIfInBounds 6 ⟨flag,11,none⟩}
+#guard !accepts {old with code := old.code.setIfInBounds 2 ⟨flag,4,none⟩}
+#guard !accepts old {moved with code := moved.code.setIfInBounds 2 ⟨plain "branchif",4,some 9⟩}
+#guard !accepts old {moved with code := moved.code.setIfInBounds 2 ⟨plain "branchunless",4,some 10⟩}
+#guard !accepts old {moved with code := moved.code.setIfInBounds 1 ⟨load,2,none⟩}
+#guard !accepts old {moved with code := moved.code.setIfInBounds 6 ⟨send "-" 1,10,none⟩}
+#guard !accepts old {moved with frame := {info with locals := info.locals.reverse}}
+#guard !accepts old {moved with frame := {info with optional := optional 2}}
+
+end HoistTests
+
 end BodyTests

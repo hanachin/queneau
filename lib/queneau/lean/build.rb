@@ -50,6 +50,8 @@ module Queneau
                   BranchPaths.lean BranchReturn.lean
                   BranchFork.lean BranchChoice.lean
                   DecisionStep.lean DecisionWalk.lean
+                  OperandContracts.lean HoistModel.lean HoistContract.lean HoistCheck.lean
+                  HoistStep.lean HoistPaths.lean HoistProof.lean HoistSearch.lean
                   DecisionJoint.lean DecisionLanding.lean DecisionSite.lean
                   DecisionContracts.lean DecisionSearch.lean
                   BranchPlans.lean BranchRows.lean
@@ -69,7 +71,7 @@ module Queneau
                   BodyContext.lean BodyFile.lean
                   BodyPacked.lean BodyProviders.lean BodyRelay.lean
                   BodyPathValues.lean BodyLineage.lean BodyBindings.lean
-                  BodyRequirements.lean BodyRanges.lean
+                  FrameShape.lean BodyRequirements.lean BodyRanges.lean
                   BodyConsumers.lean BodyPrepared.lean
                   BodyDelivery.lean BodyRangeInputs.lean BodyFallback.lean BodyMethods.lean BodyAliases.lean
                   BodyProtocols.lean BodyReadRuntime.lean

@@ -25,6 +25,8 @@ module Queneau
               '  their extra interrupt checks may be omitted from the observed history',
               'nil-result:method:false or nil-result:method/sym/name:false: on nil, a silent call returns false',
               '  use true or nil for other exact results. Requires unobserved-branch-polls.',
+              'stable-read:NAME: a silent, total read gives the same object across the condition',
+              '  use a getter, local:name, @name, @@name, $name or const:NAME. Requires unobserved-branch-polls.',
               'closed-captures: only captures in this file can expose local reassignment to Proc sharing',
               '  requires unobserved-forward-jumps or unobserved-branch-polls',
               'array-index: ordinary Array indexing with stable length and unobservable offset calculations',

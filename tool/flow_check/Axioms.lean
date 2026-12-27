@@ -191,6 +191,11 @@ import Flow
 #print axioms Site.Exec.Decision.follow_sound
 #print axioms Site.Exec.Decision.underflow
 #print axioms Site.Exec.Decision.empty_head
+#print axioms Site.Exec.Stack.FrameShape.available
+#print axioms Site.Exec.Hoist.Source.Has.read
+#print axioms Site.Exec.Hoist.framed
+#print axioms Site.Exec.Hoist.choose
+#print axioms Site.Exec.Hoist.sound
 #print axioms Site.Exec.Decision.sound
 #print axioms Site.Exec.Elision.taken
 #print axioms Site.Exec.Elision.runArm

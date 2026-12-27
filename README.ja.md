@@ -40,7 +40,7 @@ RuboCop が一つの式を何回かに分けて直すことがあります。ま
 - 通常の整形で変わる位置情報は比較しません。たとえば、空行の削除で `__LINE__` の値が変わっても修正を採用できます。
 - コードの振る舞いに影響しやすい情報は比較します。たとえば、文字列リテラルを凍結する `# frozen_string_literal: true` が消える修正は保留します。
 
-[RuboCop 1.93.0 で検証した 59 例](doc/safe-autocorrection.ja.md)では、`rubocop -a` の前後で戻り値や例外、ツールの出力が変わった例を、Queneau が採用したものも含めて紹介しています。[RSpec と Rails の検証記録](doc/extensions.ja.md)では、両拡張の `-a` と `-A` の結果を比較しています。
+[RuboCop 1.93.0 で検証した 62 例](doc/safe-autocorrection.ja.md)では、`rubocop -a` の前後で戻り値や例外、ツールの出力が変わった例を、Queneau が採用したものも含めて紹介しています。[RSpec と Rails の検証記録](doc/extensions.ja.md)では、両拡張の `-a` と `-A` の結果を比較しています。
 
 </details>
 
@@ -302,6 +302,7 @@ queneau --assume=string-concatenation,utf8:path --diff
 | [`nil-result:respond_to?/sym/work:false,unobserved-branch-polls`](doc/branch-polls.ja.md#nil-への呼び出しが増える場合) | `nil.respond_to?(:work)` が観測できる作用を起こさず `false` を返し、省かれる分岐の割り込み確認も作用しない | `if x&.respond_to?(:work)` → `if x.respond_to?(:work)` |
 | [`boolean:ready?,unobserved-branch-polls`](doc/branch-polls.ja.md#条件式から真偽値を取り出す場合) | `ready?` が正常に返す値は `true` か `false`。消える分岐の割り込み確認は状態を変えず、回数を観測しない | `ready? ? true : false` → `ready?` |
 | [`truthy:to_s,unobserved-branch-polls`](doc/branch-polls.ja.md) | `to_s` が正常に返す値は真で、消える分岐の割り込み確認は状態を変えず、回数を観測しない | `x.to_s or fallback` → `x.to_s` |
+| [`stable-read:@sum,unobserved-branch-polls,unobserved-forward-jumps`](doc/stable-reads.ja.md) | `@sum` の読み取りは副作用も例外もなく、条件式の前後で同じ値を返す。 | `if ready?` の各分岐で `@sum +=` → `@sum += if ready? … end` |
 | [`closed-captures,unobserved-forward-jumps`](doc/forward-jumps.ja.md#ローカル変数に代入する場合) | Proc の共有時に再代入情報を参照できるのはファイル内で捕捉された変数だけ。片側の前方ジャンプで割り込みが届かず、回数を観測しない | `if c then x = 1 else x = 2 end` → `x = if c then 1 else 2 end` |
 | [`unobserved-forward-jumps`](doc/forward-jumps.ja.md) | 片側にだけある前方ジャンプの割り込み確認は状態を変えず、確認回数を観測しない | `if c then $x = 1 else $x = 2 end` → `$x = if c then 1 else 2 end` |
 | [`unobserved-repeat:fetch,non-false:fetch`](doc/repeated-reads.ja.md#最初の読み取りで状態が変わる場合) | 初回に状態が変わっても、真と扱われる値が返れば 2 回目も同じ値を返し、追加の作用や内部の割り込み確認を観測しない | `fetch && fetch.succ` → `fetch&.succ` |

@@ -130,6 +130,19 @@ class LeanTest < RepoTest
     end
   end
 
+  def test_stable_reads_require_branch_polls_and_a_named_zero_argument_read
+    poll = 'unobserved-branch-polls'
+    %w[stable-read:query stable-read:local:x stable-read:@x stable-read:@@x
+       stable-read:$x stable-read:const:Foo::Bar].each do |law|
+      assert_includes cli("--assume=#{law}", exit_code: 2), poll
+      assert_equal [Queneau::Lean::Assumptions::BRANCH_POLLS], Queneau::Lean::Assumptions.modes([law, poll])
+    end
+    %w[stable-read stable-read: stable-read:query/1 stable-read:local: stable-read:local:@x
+       stable-read:self stable-read:const:bad].each do |law|
+      assert_includes cli("--assume=#{poll},#{law}", exit_code: 2), '--assume'
+    end
+  end
+
   def test_nil_calls_name_an_exact_result_and_a_single_optional_symbol
     poll = 'unobserved-branch-polls'
     %w[nil-result:query:nil nil-result:query:true nil-result:query:false nil-result:query/sym/item?:false].each do |law|

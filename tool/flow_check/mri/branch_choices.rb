@@ -243,10 +243,10 @@ class BranchChoices
     end
   end
 
-  def self.check(rows, inject)
+  def self.check(rows, inject, **)
     self::FORMS.keys.product([0, 1, 2, 3], self::INPUTS).each do |key|
       form, side, input = key
-      expected = self::Expected.new(form, side % 2, input, inject).result
+      expected = self::Expected.new(form, side % 2, input, inject, **).result
       actual = rows.fetch(key)
       next if actual == expected
 

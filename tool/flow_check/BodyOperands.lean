@@ -1,4 +1,5 @@
 import BodyOrigins
+import OperandContracts
 
 /-! Prove that a computed operand does not consume its surroundings.
     Read actual previous steps, including the old instructions of
@@ -8,16 +9,6 @@ namespace Site.Exec.Stack.Operands
 open Flow Flow.Machine Origin
 
 variable {H : Type}
-
-def Delta (take give : Nat) (s t : State H) :=
-  t.self = s.self ∧ take ≤ s.stack.length ∧
-    ∃ vs, vs.length = give ∧ t.stack = vs ++ s.stack.drop take
-
--- Only the unmodelled primitive is constrained. Core loads and dup
--- below are proved directly from their word-machine implementation.
-def Primitives (p : Pool) (vm : Runtime H) :=
-  ∀ l take give, effect l = some (take,give) → ∀ s t,
-    vm.primitive p l s = .ok t → Delta take give s t
 
 variable {p : Pool} {vm : Runtime H} {l : Label} {k take give : Nat} {s t : State H}
 

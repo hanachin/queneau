@@ -1,4 +1,5 @@
 import BranchRows
+import HoistProof
 
 /-! Each frame uses one of three proven step relations. Conditions may
     depend on the actual state at a visit. Projecting earlier marks only
@@ -202,7 +203,7 @@ theorem simulation (h : Matched m args a b maps ma mb)
     (Bool.and_eq_true_iff.mp (cut.facts.2.2.1 pc mem)).1
   rcases valid with ⟨off,off',protectedSteps,checked | other⟩ | ⟨c,u,v,part,code⟩ |
     ⟨q,p,p',endRead,u,v,part,safe,code⟩ |
-    ⟨d,u,v,part,safe,code⟩ | aligned
+    ⟨d,u,v,part,safe,code⟩ | ⟨q,part,safe,code⟩ | aligned
   · by_cases keep : localOnly (kept (atIndex a i) (atIndex b i) (ma i) (mb i)) t.part
     case neg =>
       have unchanged := protectedSteps.resolve_left keep
@@ -248,6 +249,9 @@ theorem simulation (h : Matched m args a b maps ma mb)
       pre (both pass safe)
   · rw [part] at pre pass safe
     exact Decision.sound h.connections ⟨ca,qa.tests,qa.forward⟩ ⟨cb,qb.tests,qb.forward⟩
+      rest before after code ha hb pre (both pass safe)
+  · rw [part] at pre pass safe
+    exact Hoist.sound h.connections ⟨ca,qa.tests,qa.forward⟩ ⟨cb,qb.tests,qb.forward⟩
       rest before after code ha hb pre (both pass safe)
   · exact Decision.Joint.shared (ca i) (cb i) rest aligned
 

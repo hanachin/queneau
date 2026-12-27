@@ -1,5 +1,6 @@
 import BodySegments
 import DecisionModel
+import HoistModel
 
 /-! Untrusted search hints for the whole-body proof. Keep every shared
     load in the instruction stream, especially the argument of a changed
@@ -32,6 +33,7 @@ inductive Part where
   -- test PCs, the end of the replay, and the two interval ends.
   | pick (q : Answer.Rebuild) (i j k u v : Nat)
   | decision (d : Decision.Cut) (i j : Nat)
+  | hoist (q : Hoist.Cut)
 
 structure Point where
   x : Nat

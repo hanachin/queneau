@@ -3,10 +3,14 @@
 # Shared driver for the fixed read and cache fixtures. Capture every
 # branch poll in evaluation order before reading the final outcome.
 module BranchSamples
-  def self.check_modes(ruby, fixture, injections: [0, 1], **)
+  def self.check_modes(ruby, fixture, **)
+    check_each_mode(ruby, fixture, **) { |rows, inject, _| yield rows, inject }
+  end
+
+  def self.check_each_mode(ruby, fixture, injections: [0, 1], **)
     injections.product([false, true]).sum do |inject, specialized|
       rows = collect(ruby, fixture, inject, specialized: specialized, **)
-      yield rows, inject
+      yield rows, inject, specialized
       rows.size
     end
   end

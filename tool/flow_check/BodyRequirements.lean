@@ -1,4 +1,5 @@
 import BodyRangeInputs
+import FrameShape
 import BodyDelivery
 import BodyExceptions
 import BodyTrailing
@@ -343,6 +344,9 @@ inductive ReadInput where
   | again (q : Answer.Rebuild)
   | decision (d : Decision.Cut)
   | decisionSlot (d : Decision.Cut) (q : Reads.Change) (slot : Nat) (source : Binding.Variable)
+  | hoist (cut : Hoist.Cut)
+  | hoistSlot (cut : Hoist.Cut) (slot : Nat) (source : Binding.Variable)
+  | hoistFrame (cut : Hoist.Cut) (slot : Nat)
   | operation (q : Reads.Change)
   | variable (q : Reads.Change) (slot : Nat) (source : Binding.Variable)
 
@@ -352,6 +356,11 @@ def reads : Scheme ReadInput where
     | .decision d .. => match d.readSlot with
       | none => some (.decision d)
       | some (q,n) => (Binding.variableAt a root i n pc).map (ReadInput.decisionSlot d q n)
+    | .hoist cut => match cut.read.key with
+      | .slot n => match Binding.variableAt a root i n pc with
+        | some f => some (.hoistSlot cut n f)
+        | none => if FrameShape.admits a root i pc then some (.hoistFrame cut n) else none
+      | _ => some (.hoist cut)
     | .read c .. => match Replay.contextSlot c with
       | none => some (.operation c)
       | some n => (Binding.variableAt a root i n pc).map (ReadInput.variable c n)
@@ -361,6 +370,10 @@ def reads : Scheme ReadInput where
     | .decision d => d.rules a.pool (host.vm i)
     | .decisionSlot d q n f => d.rules a.pool (host.vm i) ∧
       f.Holds a host s x i n (Replay.Accept (Replay.contextPost q))
+    | .hoist cut => cut.Rules a.pool (host.vm i) ∧ cut.read.key.Initial a.pool (host.vm i)
+    | .hoistFrame cut n => cut.Rules a.pool (host.vm i) ∧
+      Local.Effects a host i n FrameShape.present ∧ s.locals[n]?.isSome
+    | .hoistSlot cut n f => cut.Rules a.pool (host.vm i) ∧ f.Holds a host s x i n (fun _ => True)
     | .operation q => Replay.Rules a.pool (host.vm i) q
     | .variable q n f => Replay.Rules a.pool (host.vm i) q ∧
       f.Holds a host s x i n (Replay.Accept (Replay.contextPost q))
@@ -388,6 +401,28 @@ def reads : Scheme ReadInput where
         rw [read] at eq
         cases eq
         exact holds
+    · split at ok
+      · rename_i n found
+        split at ok
+        · rename_i f known
+          cases ok
+          obtain ⟨rules,input⟩ := req
+          obtain ⟨v,read,_⟩ := Binding.variable_value known init seen calls input
+          refine ⟨rules,v,?_⟩
+          rw [found]
+          exact read
+        · split at ok
+          · rename_i admitted
+            cases ok
+            obtain ⟨rules,shape,exists_⟩ := req
+            obtain ⟨v,read⟩ := FrameShape.available admitted init seen calls shape exists_
+            refine ⟨rules,v,?_⟩
+            rw [found]
+            exact read
+          · contradiction
+      · rename_i absent
+        cases ok
+        exact ⟨req.1,req.2 t (fun n eq => (absent n eq).elim)⟩
     · split at ok
       · rename_i absent
         cases ok

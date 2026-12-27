@@ -1,4 +1,4 @@
-import DecisionSearch
+import HoistSearch
 
 /-! Propose and recheck intervals in the actual bodies. Each retained
     instruction and external entry must still have a linked partner.
@@ -8,7 +8,7 @@ namespace Site.Exec.Elision
 open Flow Jumps
 
 def fork : Part → Bool
-  | .pick .. | .decision .. => true
+  | .pick .. | .decision .. | .hoist .. => true
   | .skip c .. => takenShape c
   | _ => false
 
@@ -32,11 +32,13 @@ def aligned (left : Bool) (t : Point) : Option Nat := do
 
 def pathMarks (left : Bool) (t : Point) : List Nat :=
   match t.part with
+  | .hoist q => q.tree.polls left
   | .decision d .. => d.polls left
   | _ => []
 
 def pathPolls (left : Bool) (t : Point) : List Nat :=
   match t.part with
+  | .hoist q => q.tree.polls left
   | .decision d .. => d.takenPolls left
   | _ => []
 
@@ -128,6 +130,8 @@ def row (d : Policy) (a b : Body) (ma mb da db : List Nat) (r : Links) (t : Poin
         Choice.check d.args d.pool a b ma mb da db r t.x t.y i j k u v q
     | .decision c i j => localOnly visible t.part &&
         Decision.check d.args d.pool a b ma mb da db r t.x t.y i j c
+    | .hoist q => localOnly visible t.part &&
+        Hoist.check d.args d.pool a b ma mb da db r t.x t.y q
     | _ => false
   else ordinary d a b ma mb r t ||
     ((match t.part with | .same => true | _ => false) && Decision.Joint.parallel a b ma mb r t.x t.y) ||
@@ -268,7 +272,7 @@ def discover (d : Policy) (a b : Body) : Option Plan := do
     if let some arm := constantArm d a b x ix y iy then return arm
     if let some choice := offer x ix y iy then return choice
     if let some (t,u,v) := replace d a b x y then return (t,[(u,v)])
-    Decision.offer d a b x ix y iy
+    (Decision.offer d a b x ix y iy).orElse fun _ => Hoist.offer d a b x ix y iy
   guard chart.extra.isEmpty
   return chart.plan
 

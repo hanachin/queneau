@@ -2,7 +2,7 @@
 
 [English](safe-autocorrection.md) · [Queneau](../README.ja.md)
 
-RuboCop 本体の **35 Cop、59 例**を記録しています。Queneau の既定設定では 47 例を保留し、11 例を採用、1 例をスキップしました。拡張の結果は [RSpec と Rails の検証記録](extensions.ja.md)にまとめました。
+RuboCop 本体の **35 Cop、62 例**を記録しています。Queneau の既定設定では 50 例を保留し、11 例を採用、1 例をスキップしました。拡張の結果は [RSpec と Rails の検証記録](extensions.ja.md)にまとめました。
 
 **2026 年 12 月 24 日**に、RuboCop が安全な自動修正と判定した **23 種類の Cop の 34 例**で、`rubocop -a` の実行前後を比較しました。たとえば、メソッド内で配列を変更してから引数を転送する例では、転送先が受け取った値が `[1]` から `[1, 2]` に変わりました。
 
@@ -26,6 +26,7 @@ RuboCop 本体の **35 Cop、59 例**を記録しています。Queneau の既�
 | [メソッド探索](#refinements-と-to_s)と[文字列の凍結](#文字列補間と凍結状態) | 2 |
 | [シンボルの配列とハッシュの補間](#シンボルの配列とハッシュを補間する場合) | 3 |
 | [Proc の共有](#proc-を共有する場合) | 2 |
+| [条件式と読み取りの順序](#条件式の評価と代入先の読み取りの順序) | 3 |
 
 ## 検証方法
 
@@ -265,6 +266,46 @@ puts label("A")
 | `#{{"a" => "b"}}` | `{"a" => "b"}` | `{"a"=>"b"}` |
 
 1 例目の配列の要素はシンボルです。2 例目では、この版の Ruby はシンボルのキーの後ろにコロンを付け、置き換えた文字列は先頭のコロンと `=>` を使っています。3 例目のように文字列をキーにすると、`=>` 前後の空白がなくなりました。3 例とも `a` の補間は残り、修正前後とも可変文字列になります。Queneau は既定の設定で 3 例とも保留しました。
+
+## 条件式の評価と代入先の読み取りの順序
+
+2026 年 12 月 27 日に、冒頭の環境で `--only Style/ConditionalAssignment` を指定しました。次の 3 例に対して `-a` と `-A` は同じ修正を行い、いずれの JSON にも `corrected: true`、`correction.safe: true` と記録されました。Queneau は既定の設定で 3 例とも保留しました。
+
+```ruby
+def ready?
+  @count = 10
+  true
+end
+
+@count = 1
+if ready?
+  @count += 1
+else
+  @count += 2
+end
+p @count
+```
+
+出力は `11` です。修正後の `@count += if ready? … end` では、`ready?` を呼ぶ前に `@count` を読みます。加算に使う値は `1` で、出力は `2` でした。インスタンス変数を読むこと自体に副作用はなく、条件式の評価中に値が変わっています。
+
+```ruby
+def ready?
+  puts :checked
+  true
+end
+
+value = 1
+if ready?
+  value ||= 2
+else
+  value ||= 3
+end
+p value
+```
+
+`checked` と `1` が出力されました。修正後の `value ||= if ready? … end` では `1` だけが出力されました。3 例目は初期値を `value = nil` とし、両方の分岐で `&&=` を使いました。出力は `checked` と `nil` から `nil` だけに変わりました。どちらも条件式は `value` を変更しません。修正後は短絡評価で条件式の呼び出しを省くことがあります。
+
+`unobserved-branch-polls,unobserved-forward-jumps,closed-captures` と `pure:@count` を指定すると 1 例目は保留されました。`pure:@count` を `stable-read:@count` に替えると採用されました。この例はその前提を満たしていません。2、3 例目は `stable-read:local:value` を指定しても保留されました。
 
 ## Proc を共有する場合
 

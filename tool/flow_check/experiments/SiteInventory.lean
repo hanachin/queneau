@@ -142,6 +142,10 @@ private def obligation (args : List String) (a : Image) (i : Nat) (x y : Body) (
         | .read r => (r.names p x).bind List.getLast?
         | .literal src _ => some src.condition
       pure (u,v,q.mode,subject,needed.eraseDups)
+    | .hoist c => do
+      let name ← c.read.key.name p x
+      let needed ← c.read.key.required p x
+      pure (c.tree.x,c.tree.y,0,some name,Exec.Elision.name :: needed)
     | .decision d i j =>
       pure (i,j,d.mode,some "conditional-paths",decisionTerms d)
     | .read c _ _ u v => do
@@ -405,12 +409,25 @@ private def conditionalClaim (d : Exec.Decision.Cut) (source : Json) : List (Str
              ("test",toJson z.kind.name),("theorem",.str "Site.Exec.Decision.Joint.take")]),
        ("before",toJson (path.left.map (·.pc))),("after",toJson (path.right.map (·.pc)))]))]
 
+private def hoistClaim (a : Image) (i : Nat) (q : Exec.Hoist.Cut) (source : Json) :=
+  let name := q.read.key.name a.pool (Exec.atIndex a i)
+  let needs := (q.read.key.required a.pool (Exec.atIndex a i)).getD []
+  [("contract",.str "stable-read"), ("input",source), ("read",toJson name),
+    ("requires",toJson (Exec.Elision.name :: needs)),
+    ("early",.str (if q.read.earlyLeft then "before" else "after")),
+    ("tests",toJson ((q.tree.polls true).zip (q.tree.polls false))),
+    ("exits",toJson (q.tree.exits q.read)), ("theorem",.str "Site.Exec.Hoist.sound")]
+
 private def earlier (args : List String) (a : Image) (i : Nat) : PreviousDemand → List (String × Json)
   | .inl c =>
     [("contract",.str "return-guards"),
      ("postcondition",toJson (skipClause c)),
      ("left",toJson (c.left.map Predicate.Jump.name)),("right",toJson (c.right.map Predicate.Jump.name))]
   | .inr (.inr other) => previous a i other
+  | .inr (.inl (.hoist c)) => hoistClaim a i c Json.null
+  | .inr (.inl (.hoistFrame c n)) => hoistClaim a i c <| Json.mkObj [
+      ("slot",toJson n),("property",.str "present"),("theorem",.str "Site.Exec.Stack.FrameShape.available")]
+  | .inr (.inl (.hoistSlot c n f)) => hoistClaim a i c (variableInput a i n f)
   | .inr (.inl (.decision d)) => conditionalClaim d Json.null
   | .inr (.inl (.decisionSlot d _ n f)) => conditionalClaim d (variableInput a i n f)
   | .inr (.inl (.again (.literal src _))) =>

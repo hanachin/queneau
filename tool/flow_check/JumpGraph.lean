@@ -60,6 +60,7 @@ def families : Part → Nat
   | .skip c .. => c.used
   | .pick q .. => q.mode
   | .decision d .. => d.mode
+  | .hoist .. => Reads.mode
   | .identity .. => Identity.mode
   | .observed c .. => c.used
   | _ => 0
@@ -70,10 +71,11 @@ def Chart.used (g : Chart) : Nat :=
 def slack : Part → Nat
   | .law _ full .. => full.slack
   | .read c .. => c.slack
-  | .guard .. | .identity .. | .skip .. | .observed .. | .pick .. | .decision .. => 1
+  | .guard .. | .identity .. | .skip .. | .observed .. | .pick .. | .decision .. | .hoist .. => 1
   | _ => 0
 
 def stopsAt : Part → Option (Nat × Nat)
+  | .hoist q => some (q.tree.x,q.tree.y)
   | .pick _ _ _ _ u v | .decision _ u v => some (u,v)
   | .law _ _ u v | .read _ _ _ u v | .identity _ u v | .guard _ _ _ u v | .skip _ u v => some (u,v)
   | .observed q i j =>
@@ -84,6 +86,7 @@ def stopsAt : Part → Option (Nat × Nat)
 def covers (after : Bool) (pc : Nat) (t : Point) :=
   let start := if after then t.y else t.x
   let second := match t.part with
+    | .hoist q => q.tree.covers q.read (!after) pc
     | .decision d .. =>
       (d.cells (!after)).any (·.pc == pc) || d.paths.any fun path =>
         path.again.any fun (left,k) =>

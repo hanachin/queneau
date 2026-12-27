@@ -21,6 +21,7 @@ module Queneau
                 'array-index' => 16_777_216, 'literal-interpolation' => 33_554_432,
                 'unobserved-forward-jumps' => 67_108_864, 'unobserved-branch-polls' => BRANCH_POLLS }.freeze
       REQUIRES = { 'exception' => 'exception-construction', 'number' => 'numeric-predicates',
+                   'stable-read' => 'unobserved-branch-polls',
                    'utf8' => 'string-concatenation', 'string' => 'string-concatenation' }.freeze
       METHOD = /[a-zA-Z_]\w*[!?]?/
       NIL_RESULT = %r{\Anil-result:(#{METHOD})(?:/sym/(#{METHOD}))?:(true|false|nil)\z}
@@ -41,6 +42,7 @@ module Queneau
               (?:non-false|non-nil|truthy):(?:local:[a-z_]\w*|#{EXTERNAL}))\z/x
       PARAMETER = /\A(?:yield-non-false|yield-truthy):(#{METHOD}):[a-z_]\w*\z/
       ENTRY = /\A(?:(?:non-false|non-nil|truthy|boolean):#{CALL}|
+                stable-read:(?:local:[a-z_]\w*|#{EXTERNAL}|(?!self\z)#{METHOD})|
                 sync-yield:#{METHOD}|
                 exception:#{OWNER}|
                 (?:number|string|utf8|integer-order):(?:@?#{METHOD}|\[\]|%))\z/x
