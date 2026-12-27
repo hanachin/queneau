@@ -11,6 +11,7 @@ class VerifierTest < Minitest::Test
 
   def test_interpolation_can_change_symbol_or_key_rendering_even_with_a_dynamic_part
     pairs = [
+      ["\"this is \#{a} with \#{{\"a\" => \"b\"}} now\"", %q("this is #{a} with {\"a\"=>\"b\"} now")],
       ["\"this is \#{a} with \#{%i[s1 s2]} now\"", %q("this is #{a} with [\"s1\", \"s2\"] now")],
       ["\"this is \#{a} with \#{{foo: 1}} now\"", "\"this is \#{a} with {:foo=>1} now\""]
     ]

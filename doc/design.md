@@ -20,7 +20,7 @@ The design treats **what to observe** and **which programs to consider** as sepa
 
 | Question | Observation | Design consequence |
 | --- | --- | --- |
-| Can we accept everything from `-a`? | [47 examples](safe-autocorrection.md) changed values, exceptions, instrumentation or other observable results. Queneau accepted 11. | Check Safe and Unsafe edits alike. Record differences among accepted edits too. |
+| Can we accept everything from `-a`? | [48 examples](safe-autocorrection.md) changed values, exceptions, instrumentation or other observable results. Queneau accepted 11. | Check Safe and Unsafe edits alike. Record differences among accepted edits too. |
 | How much of `-A` remains available after `-a`? | In [32 eligible standard library files](validation.md), 118 of 347 offenses passed. `Style/AndOr` and `Lint/AssignmentInCondition` accounted for 110. | Two frequent cops dominate the total. Including three unsupported files gives 118 of 481. |
 | What does control flow add? | [Starting with the original library](control-flow.md#標準ライブラリの収束と再検証), the final pass held 860 offenses, down from 924. All 64 were Safe. After `-a` the uptake stayed at 118. | Running `-a` first hides this gain and any changes in behavior introduced by `-a`. |
 | Do the checks work for extensions? | [Replaying each cop with a fixed configuration](extensions.md) gave 79/401 for RSpec and 0/652 for Rails with `-a`. Among inputs changed only by `-A`, 0/74 and 0/929 passed. | The RSpec matches were formatting changes. Adding `flow` had no effect. Dispatch and side effects need separate checks. |

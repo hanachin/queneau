@@ -2,7 +2,7 @@
 
 [日本語](safe-autocorrection.ja.md) · [Queneau](../README.md)
 
-This record covers **47 examples across 31 RuboCop core cops**. We collected the first 34 examples, [six additional examples](#six-additional-examples), two cases involving [interpolation](#interpolation-and-frozen-strings) and [method lookup](#refinements-and-to_s), [three examples of overridden predicates](#overriding-predicates-and-negation), and [two examples of array and hash interpolation](#arrays-of-symbols-and-hashes-in-interpolation). With default settings, Queneau held back 35 edits, accepted 11 and skipped one file. See also [the RSpec and Rails results](extensions.md).
+This record covers **48 examples across 31 RuboCop core cops**. We collected the first 34 examples, [six additional examples](#six-additional-examples), two cases involving [interpolation](#interpolation-and-frozen-strings) and [method lookup](#refinements-and-to_s), [three examples of overridden predicates](#overriding-predicates-and-negation), and [three examples of array and hash interpolation](#arrays-of-symbols-and-hashes-in-interpolation). With default settings, Queneau held back 36 edits, accepted 11 and skipped one file. See also [the RSpec and Rails results](extensions.md).
 
 We ran `rubocop -a` on **34 examples across 23 cops** on **24 December 2026**. RuboCop reported each correction as safe. In one example, a method modified an array before forwarding its arguments. The next method received `[1]` before the correction and `[1, 2]` afterwards.
 
@@ -112,7 +112,7 @@ Both `-a` and `-A` changed line 2 to `s = "1"` and reported `correction.safe: tr
 
 ## Arrays of symbols and hashes in interpolation
 
-On 27 December 2026 we ran these two examples separately on MRI 4.1.0preview2 (`30054fe83a`) with RuboCop 1.93.0. For the second example we replaced `#{%i[s1 s2]}` with `#{{foo: 1}}`.
+On 27 December 2026 we ran three examples separately on MRI 4.1.0preview2 (`30054fe83a`) with RuboCop 1.93.0. For the next two examples we replaced `#{%i[s1 s2]}` with each of the hash interpolations in the table.
 
 ```ruby
 def label(a)
@@ -121,14 +121,15 @@ end
 puts label("A")
 ```
 
-Both `rubocop -a --only Lint/LiteralInInterpolation` and `-A` produced the same edits. The JSON report marked both `correction.safe` values as `true`. The table shows the part printed between `with` and `now`.
+Both `rubocop -a --only Lint/LiteralInInterpolation` and `-A` produced the same edits. The JSON report reported `correction.safe` as `true` in all three cases. The table shows the part printed between `with` and `now`.
 
 | Interpolation | Before | After |
 | --- | --- | --- |
 | `#{%i[s1 s2]}` | `[:s1, :s2]` | `["s1", "s2"]` |
 | `#{{foo: 1}}` | `{foo: 1}` | `{:foo=>1}` |
+| `#{{"a" => "b"}}` | `{"a" => "b"}` | `{"a"=>"b"}` |
 
-The first array contains symbols. In the second example this Ruby version prints a symbol key followed by a colon. The replacement text uses a leading colon and `=>`. Both results still interpolate `a` and produce mutable strings. Queneau held back both edits with its defaults.
+The first array contains symbols. In the second example this Ruby version prints a symbol key followed by a colon. The replacement text uses a leading colon and `=>`. With a string key, the two spaces surrounding `=>` disappeared. All three results still interpolate `a` and produce mutable strings. Queneau held back all three edits with its defaults.
 
 ## Six additional examples
 
