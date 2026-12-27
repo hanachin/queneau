@@ -450,7 +450,17 @@ theorem evidence {m args a b} (ok : check m args a b) : Evidence m args a b := b
 def read (x : IBF.Input) : Except String (Option Image) := do return image (← IBF.decode x)
 
 def readFor (args : List String) (x : IBF.Input) : Except String (Option Image) := do
-  return image (← IBF.decode x) (Methods.extra args)
+  return (image (← IBF.decode x) (Methods.extra args)).bind (Caches.project args)
+
+theorem readFor_recover {args : List String} {x : IBF.Input} {v : Image}
+    (ok : readFor args x = .ok (some v)) :
+    ∃ raw, IBF.decode x = .ok raw ∧ image raw (Methods.extra args) = some (Caches.recover args v) := by
+  cases h : IBF.decode x <;> simp [readFor,h,bind,Except.bind,pure,Except.pure] at ok
+  rename_i raw
+  refine ⟨raw,rfl,?_⟩
+  obtain ⟨a,source,check⟩ := Option.bind_eq_some_iff.mp ok
+  rw [Caches.lossless check]
+  exact source
 
 def verify (mode : Nat) (args : List String) (left right : IBF.Input) : Except String (Option Nat) := do
   let some a ← readFor args left | return none

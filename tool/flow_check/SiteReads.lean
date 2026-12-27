@@ -1,4 +1,5 @@
 import SiteFallthrough
+import SiteCaches
 
 /-! Common reads on both sides of a short circuit. The second read
     is removed only when it can be replayed without observable effects.
@@ -48,12 +49,6 @@ def Input.cache : Input → Option Nat
   | .external _ ⟨"getinstancevariable",_,[_,.word i]⟩ => some i
   | _ => none
 
-private def usesCache (n : Nat) (op : Op) :=
-  match op.label with
-  | ⟨"getinstancevariable",_,[_,.word i]⟩ | ⟨"setinstancevariable",_,[_,.word i]⟩
-  | ⟨"definedivar",_,[_,.word i,_]⟩ => i == n
-  | _ => false
-
 def fieldName (p : Pool) (b : Body) (l : Label) : Option String := do
   match l with
   | ⟨"getinstancevariable",_,[.word i,.word _]⟩ | ⟨"getclassvariable",_,[.word i,.word _]⟩
@@ -61,13 +56,15 @@ def fieldName (p : Pool) (b : Body) (l : Label) : Option String := do
   | ⟨"opt_getconstant_path",_,_⟩ => return "const:" ++ (← pathName p b l)
   | _ => none
 
--- Only drop the final ivar cache. Its single instruction must be the
--- eliminated read. All other cache indices retain their original values.
+-- For positional slots the removed instruction owns one slot.
+-- For a shared, sparse or reordered table keep the stricter check:
+-- only the final cache with a single use can be removed.
 private def sameStorage (b : Body) (first again : Label) :=
   match first,again with
   | ⟨"getinstancevariable",_,[.word i,.word a]⟩,⟨"getinstancevariable",_,[.word j,.word c]⟩ =>
-    i == j && a < c && b.frame.metadata[16]? == some (c+1) &&
-      (b.code.filter (usesCache c)).size == 1
+    i == j && ((a == Caches.token && c == Caches.token && (b.frame.metadata[16]?).any (· ≥ 2)) ||
+      (a < c && b.frame.metadata[16]? == some (c+1) &&
+        (b.code.filter fun (op : Op) => Caches.slot op.label == some c).size == 1))
   | _,_ => first.opcode != "getinstancevariable" && first.opcode == again.opcode &&
     decide (first.operands = again.operands)
 
@@ -175,7 +172,9 @@ def Edit.left (e : Edit) (a : Body) : Option Body := do
   let b ← collapse a e.start (e.start+q.old.length) mark
   match q.base.cache with
   | none => return b
-  | some n => return {b with frame := {b.frame with metadata := b.frame.metadata.setIfInBounds 16 n}}
+  | some _ =>
+    let some (n+1) := b.frame.metadata[16]? | none
+    return {b with frame := {b.frame with metadata := b.frame.metadata.setIfInBounds 16 n}}
 
 def Edit.right (e : Edit) (b : Body) :=
   collapse b e.start (e.start+e.change.new.length) (if e.change.strong then .fallthrough else .conditional)

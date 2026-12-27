@@ -524,4 +524,25 @@ private def oldField : Body := { (twice) with
 #guard (Reads.externalName ivars {oldField with
   code := oldField.code.push ⟨⟨"definedivar",0,[.word 0,.word 1,.word 0]⟩,6,none⟩} cacheA cacheB).isNone
 
+-- Changing an earlier index must not drop, reorder, or retarget a
+-- later write or a defined? probe. Non-dense tables stay untouched.
+private def cacheUsers : Body := {oldField with
+  frame := {oldField.frame with metadata := oldField.frame.metadata.setIfInBounds 16 4}
+  code := oldField.code ++ #[
+    ⟨⟨"setinstancevariable",2,[.word 1,.word 2]⟩,6,none⟩,
+    ⟨⟨"definedivar",8,[.word 1,.word 3,.word 9]⟩,9,none⟩]}
+
+private def packed := Caches.pack cacheUsers
+#guard decide (Caches.restore packed = cacheUsers)
+#guard (packed.code.map (Caches.slot ·.label)).all (· == some Caches.token)
+#guard decide (packed.code[3]? = some ⟨⟨"definedivar",8,[.word 1,.word Caches.token,.word 9]⟩,9,none⟩)
+#guard let shared := {cacheUsers with code := cacheUsers.code.setIfInBounds 1 ⟨cacheA,3,none⟩}
+       decide (Caches.pack shared = shared)
+#guard let sparse := {oldField with frame := cacheUsers.frame}
+       decide (Caches.pack sparse = sparse)
+#guard !(Caches.project ["pure:@field"] ⟨ivars,#[packed]⟩).isSome
+#guard !Caches.enabled ["pure:@@foo","truthy:@foo"]
+#guard Caches.enabled ["pure:@foo"]
+#guard (Caches.project ["pure:@field"] ⟨ivars,#[cacheUsers]⟩).isSome
+
 end BodyTests

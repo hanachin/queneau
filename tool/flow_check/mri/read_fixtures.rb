@@ -10,7 +10,9 @@ module ReadFixtures
     local: ['x && x.touch', 'x&.touch'],
     extra: ['x && x.touch && :last', 'x&.touch && :last'],
     discarded: ['x && x.touch; :last', 'x&.touch; :last'],
-    conditional: ['if x; x.touch; end', 'x&.touch']
+    conditional: ['if x; x.touch; end', 'x&.touch'],
+    slots: ['@x = x; @written = @x && @x.touch; [defined?(@x), @written].last',
+            '@x = x; @written = @x&.touch; [defined?(@x), @written].last']
   }.freeze
 
   def self.source(name, expression)
@@ -81,6 +83,7 @@ module ReadFixtures
   def self.samples(key)
     case key
     when :stable then EXAMPLES.keys
+    when :slots then %i[nil ordinary downstream]
     when :chain then %i[nil ordinary bad_nil one_false one_error error downstream]
     else %i[nil ordinary]
     end

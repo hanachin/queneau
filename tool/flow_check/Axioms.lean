@@ -165,6 +165,9 @@ import Flow
 #print axioms Site.Exec.Stack.Arithmetic.sign
 #print axioms Site.Exec.Stack.Arithmetic.standard
 #print axioms Site.Exec.Stack.Formals.conditions
+#print axioms Site.Caches.lossless
+#print axioms Site.Caches.unique
+#print axioms Site.readFor_recover
 #print axioms Site.Exec.Stack.Formals.binary
 #print axioms Site.Exec.Stack.Frames.invariant
 #print axioms Site.Exec.Stack.Fields.stable

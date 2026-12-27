@@ -83,6 +83,23 @@ class LeanLawsTest < RepoTest
     check_pairs('repeated_read', [['x.foo && x.foo.bar', 'x.foo&.bar']], %w[pure:foo non-false:foo])
   end
 
+  def test_shifted_ivar_caches_keep_writes_probes_and_independent_reads
+    args = %w[pure:@x truthy:@x pure:@y non-false:@y]
+    pair = ['@x && @x.run; @y && @y.fetch', '@x&.run; @y&.fetch']
+    prefix = '@x.run if @x; '
+    replacement = '@x&.run; '
+    suffix = '@z = 1; [defined?(@w), @z]'
+    check_pairs('repeated_read', [pair, [prefix + suffix, replacement + suffix]], args)
+    args.each { |arg| held [pair], args - [arg] }
+    held [
+      [prefix + suffix, replacement + suffix.sub('@w', '@z')],
+      [prefix + suffix, replacement + suffix.sub('@z =', '@w =')],
+      [prefix + suffix, replacement + suffix.sub(', @z', ', @w')],
+      [prefix + suffix, replacement + suffix.sub(' = 1', ' = 2')],
+      [pair.first, '@x&.run; @x&.fetch']
+    ], args
+  end
+
   def test_return_guards_keep_the_original_call_and_require_the_last_return
     calls = [['x.one&.run; x.one&.run', 'x.one.run; x.one.run']]
     check_pairs('return_guards', calls + calls.map(&:reverse), %w[non-nil:one])

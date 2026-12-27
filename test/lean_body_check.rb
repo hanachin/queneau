@@ -389,6 +389,32 @@ class LeanBodyTest < RepoTest
     end
   end
 
+  def test_two_ivar_changes_can_shift_caches_of_other_instructions
+    before = <<~RUBY
+      def call
+        @first.run if @first
+        @second.run if @second
+        @written = 1
+        [defined?(@other), @written]
+      end
+    RUBY
+    after = before.sub('@first.run if @first', '@first&.run').sub('@second.run if @second', '@second&.run')
+    laws = %w[pure:@first truthy:@first pure:@second truthy:@second]
+    project({ 'vars.rb' => before }) do
+      flags = ['-j1', "--lean=#{SiteInventory::CHECKER}", "--assume=#{laws.join(',')}"]
+      cli('--commit=all', *flags, '--only=Style/SafeNavigation')
+      assert_equal after, File.read('vars.rb')
+      assert_equal 'verified', cli('--verify=all', *flags, 'HEAD^..HEAD').first.fetch(:event)
+      row = SiteInventory.new(Dir.pwd, laws.join(',')).run(require_entries: true).dig(:files, 'vars.rb')
+      assert_equal 'Site.Exec.Stack.Getters.binary', row.fetch(:getters)
+      changes = row.fetch(:bodies).flat_map { |b| b.fetch(:on_each_visit) }
+      assert_equal(%w[@first @second], changes.map { |c| c.fetch(:subject) })
+      File.write('vars.rb', after.sub('defined?(@other)', 'defined?(@written)'))
+      git('commit', '-qam', 'change the tested field')
+      assert_includes cli('--verify=all', *flags, 'HEAD~2..HEAD', exit_code: 2), 'verification failed'
+    end
+  end
+
   def test_inspect_an_unobserved_repeat_with_a_concrete_cache_body
     before = <<~RUBY
       def fetch
