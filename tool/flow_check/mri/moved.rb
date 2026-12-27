@@ -61,8 +61,9 @@ class MovedOperand
   end
 
   def self.run
+    options = ENV['QUENEAU_TEST_SPECIALIZED'] ? {} : { specialized_instruction: false }
     PAIR.each_with_index do |expr, side|
-      RubyVM::InstructionSequence.compile_prism(definition(expr), PATH, PATH, 1, specialized_instruction: false).eval
+      RubyVM::InstructionSequence.compile_prism(definition(expr), PATH, PATH, 1, **options).eval
       INPUTS.each do |input|
         warn "S moved #{side} #{input}"
         warn "R #{new.sample(input)}"
@@ -84,8 +85,7 @@ class MovedOperand
     [%w[f], [inject.zero? ? 'rejected' : 'interrupt', result]]
   end
 
-  def self.check(ruby, inject)
-    rows = BranchSamples.collect(ruby, __FILE__, inject)
+  def self.check(rows, inject)
     abort 'missing moved operand samples' unless rows.size == PAIR.size * INPUTS.size
 
     INPUTS.product([0, 1]).each do |input, side|
@@ -93,7 +93,6 @@ class MovedOperand
       want = expected(side, input, inject)
       abort "operand #{[input, side, inject, want, actual].inspect}" unless actual == want
     end
-    rows.size
   end
 end
 
@@ -102,6 +101,6 @@ if $PROGRAM_NAME == __FILE__ && ARGV == ['--samples']
 elsif $PROGRAM_NAME == __FILE__
   require 'open3'
   require_relative 'branch_samples'
-  count = [0, 1].sum { |inject| MovedOperand.check(ARGV.fetch(0), inject) }
+  count = BranchSamples.check_modes(ARGV.fetch(0), __FILE__, &MovedOperand.method(:check))
   puts "#{count} operand evaluations checked, including effects, exceptions, interrupts and rebinding"
 end

@@ -245,13 +245,17 @@ def trailing : Dependencies Context.trailing where
         exact ⟨extra.1,keepBinding (fun n m => same n (List.mem_append_right _ m)) extra.2⟩
 
 def integers : Dependencies Context.integers where
-  slots d := input d.value
+  slots claims := claims.flatMap fun d => input d.value
   transfer := by
-    intro H args a host s t i d same h
-    obtain ⟨size,ops,stack,typed⟩ := h
-    refine ⟨size,ops,stack,?_⟩
+    intro H args a host s t i ds same h
+    obtain ⟨size,ops,inputs⟩ := h
+    refine ⟨size,ops,fun d mem => ?_⟩
+    obtain ⟨stack,typed⟩ := inputs d mem
+    have agree : Same (input d.value) s t :=
+      fun n m => same n (List.mem_flatMap.mpr ⟨d,mem,m⟩)
+    refine ⟨stack,?_⟩
     cases v : d.value <;> rw [v] at typed
-    · exact keepBinding (by rw [v] at same; exact same) typed
+    · exact keepBinding (by rw [v] at agree; exact agree) typed
     · exact typed
 
 def all : Dependencies Context.all :=

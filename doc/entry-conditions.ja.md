@@ -198,7 +198,7 @@ def probe(r)
 end
 ```
 
-`probe('end')` は `TypeError` を送出します。式を `"#{operand(binding)}_#{r}"` に変えると `"abc_false"` を返します。呼び出したときに `r` が文字列だったことだけでは不十分です。[計測用 MRI](../tool/flow_check/mri/moved.rb) では途中での例外、後続の例外、`+` が記録を追加する場合、分岐で割り込みを発生させる場合を含め、変更前後で計 24 回実行しました。
+`probe('end')` は `TypeError` を送出します。式を `"#{operand(binding)}_#{r}"` に変えると `"abc_false"` を返します。呼び出したときに `r` が文字列だったことだけでは不十分です。[計測用 MRI](../tool/flow_check/mri/moved.rb) では途中での例外、後続の例外、`+` が記録を追加する場合、分岐で割り込みを発生させる場合を含め、MRI の既定のコンパイル設定と `specialized_instruction: false` で変更前後を各 24 回実行しました。
 
 ### 標準ライブラリでの組み合わせ
 

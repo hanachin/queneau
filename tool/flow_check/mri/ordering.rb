@@ -71,9 +71,10 @@ class OrderedOperand
   end
 
   def self.run
+    options = ENV['QUENEAU_TEST_SPECIALIZED'] ? {} : { specialized_instruction: false }
     OPERATORS.each_key do |key|
       expressions(key).each_with_index do |expr, side|
-        RubyVM::InstructionSequence.compile_prism(definition(expr), PATH, PATH, 1, specialized_instruction: false).eval
+        RubyVM::InstructionSequence.compile_prism(definition(expr), PATH, PATH, 1, **options).eval
         inputs(key).each do |input|
           warn "S #{key} #{side} #{input}"
           warn "R #{new.sample(input)}"
@@ -95,8 +96,7 @@ class OrderedOperand
     [polls, [input == :downstream ? 'failed' : hit, "operand,#{hit},ensure"]]
   end
 
-  def self.check(ruby, inject)
-    rows = BranchSamples.collect(ruby, __FILE__, inject)
+  def self.check(rows, inject)
     OPERATORS.each_key do |key|
       inputs(key).product([0, 1]).each do |input, side|
         actual = rows.fetch([key, side, input])
@@ -104,7 +104,6 @@ class OrderedOperand
         abort "integer comparison #{[key, input, side, inject, want, actual].inspect}" unless actual == want
       end
     end
-    rows.size
   end
 end
 
@@ -113,6 +112,6 @@ if $PROGRAM_NAME == __FILE__ && ARGV == ['--samples']
 elsif $PROGRAM_NAME == __FILE__
   require 'open3'
   require_relative 'branch_samples'
-  count = [0, 1].sum { |inject| OrderedOperand.check(ARGV.fetch(0), inject) }
+  count = BranchSamples.check_modes(ARGV.fetch(0), __FILE__, &OrderedOperand.method(:check))
   puts "#{count} integer comparisons checked, including branch checkpoints, exceptions and a different receiver"
 end

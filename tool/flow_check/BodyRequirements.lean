@@ -153,35 +153,83 @@ def trailing : Scheme Suffix where
 structure IntegerInput where
   value : Input
   change : Exchange.Change
+  earlier : Array Label
   deriving DecidableEq
 
-def integers : Scheme IntegerInput where
+def integerSource (a : Image) (root i pc : Nat) (w : Substitution Exchange.Change) :
+    Option (List IntegerInput) := do
+  let src ← Integers.inspect a.pool w.change
+  let safe : Bool := match src with
+    | .slot n => w.front.toList.all (Local.unwritten n)
+    | .operation _ => true
+  guard safe
+  return [⟨← producerInput a root i pc src,w.change,w.front⟩]
+
+def IntegerInput.Holds {H : Type} (a : Image) (host : Host H) (s : State H) (i : Nat)
+    (r : IntegerInput) :=
+  Moved.Allowed a.pool (host.vm i) r.change.expression ∧
+    r.value.Holds a host s i Integers.integer
+
+-- Each inner expression sees the state left by the unchanged prefix
+-- of *its own* substitution. A prefix that stopped needs no operand.
+private theorem integerStep {a : Image} {host : Host H} {s t : State H}
+    {root i pc x : Nat} {w : Substitution Exchange.Change} {inputs : List IntegerInput}
+    (cert : integerSource a root i pc w = some inputs)
+    (init : Started a (start root x s)) (seen : At a host (start root x s) i pc t)
+    (calls : Scope.Opaque a host) (size : Operands.Primitives a.pool (host.vm i))
+    (ops : Integers.comparisons a.pool (host.vm i))
+    (req : ∀ r ∈ inputs, r.Holds a host s i) (log : History) :
+    ExchangeReady (scalar a.pool (host.vm i)) w.change
+      (Site.run (scalar a.pool (host.vm i)) w.front (.live t log)) := by
+  cases out : Site.run (scalar a.pool (host.vm i)) w.front (.live t log) with
+  | stop e h =>
+    have done (xs : Array Label) : Site.run (scalar a.pool (host.vm i)) xs (.stop e h) = .stop e h := by
+      unfold Site.run
+      rw [← Array.foldl_toList]
+      exact stopped _ _ _ _ _
+    exact .stop (.stop e h) (done _) (done _) (fun _ => rfl)
+  | live u h =>
+    have prefixDone : Operands.Evaluation a.pool (host.vm i) t w.front.toList.reverse u := by
+      apply Operands.evaluated (log := log) (hist := h)
+      rw [List.reverse_reverse]
+      simpa [Site.run,along] using out
+    simp [integerSource,guard,Option.bind_eq_some_iff] at cert
+    obtain ⟨src,valid,safe,v,supplied,rfl⟩ := cert
+    obtain ⟨stack,typed⟩ := req _ List.mem_cons_self
+    apply Integers.established size ops stack valid _ h
+    cases src with
+    | slot n =>
+      obtain ⟨r,found,rfl⟩ := Option.map_eq_some_iff.mp supplied
+      have privacy : Local.Private a host i n := by cases r <;> exact typed.1
+      obtain ⟨z,get,ok⟩ := Binding.resolved found init seen calls typed
+      have safe' : w.front.toList.all (Local.unwritten n) := by simpa using safe
+      have keep := Moved.kept privacy
+        (fun l mem => List.all_eq_true.mp safe' l (List.mem_reverse.mp mem)) prefixDone
+      exact ⟨z,keep.trans get,ok⟩
+    | operation l =>
+      cases supplied
+      intro s k t step v rest top
+      obtain ⟨u,us,eq,h⟩ := typed s k t step
+      rw [top] at eq
+      exact (List.cons.inj eq).1.symm ▸ h
+
+def integers : Scheme (List IntegerInput) where
   inspect _ a root i pc
-    | .law _ (.exchange c) _ _ => do
-      let src ← Integers.inspect a.pool c
-      return ⟨← producerInput a root i pc src,c⟩
+    | .law _ (.exchange g) _ _ => do
+      guard (Series.links Exchange.Change.emit g.before g.after g.changes)
+      collect (integerSource a root i pc) g.changes
     | _ => none
-  requires _ a host s i r :=
+  requires _ a host s i inputs :=
     Operands.Primitives a.pool (host.vm i) ∧ Integers.comparisons a.pool (host.vm i) ∧
-      Moved.Allowed a.pool (host.vm i) r.change.expression ∧
-      r.value.Holds a host s i Integers.integer
+      ∀ r ∈ inputs, r.Holds a host s i
   sound := by
     intro H args a root i pc part r host s t x ok init seen calls req log
     split at ok
-    · simp [Option.bind_eq_some_iff] at ok
-      obtain ⟨src,valid,v,supplied,rfl⟩ := ok
-      obtain ⟨size,ops,privateStack,typed⟩ := req
-      apply Integers.established size ops privateStack valid _ log
-      cases src with
-      | slot n =>
-        obtain ⟨r,found,rfl⟩ := Option.map_eq_some_iff.mp supplied
-        exact Binding.resolved found init seen calls typed
-      | operation l =>
-        cases supplied
-        intro s k t step v rest top
-        obtain ⟨u,us,eq,h⟩ := typed s k t step
-        rw [top] at eq
-        exact (List.cons.inj eq).1.symm ▸ h
+    · simp [guard,Option.bind_eq_some_iff] at ok
+      refine ⟨ok.1,fun w mem => ?_⟩
+      obtain ⟨inputs,found,sub⟩ := contained ok.2 mem
+      exact integerStep found init seen calls req.1 req.2.1
+        (fun item h => req.2.2 item (sub item h)) log
     · contradiction
 
 structure NumberInput where

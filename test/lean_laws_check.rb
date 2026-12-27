@@ -10,6 +10,23 @@ class LeanLawsTest < RepoTest
   DECLARED = (BASE + ALIASES_AND_SLICES + %w[exception:App::Error non-nil:value truthy:ready? number:n number:@offset
                                              string:user utf8:path]).freeze
 
+  def test_nested_orders_match_each_intermediate_in_both_directions
+    args = %w[integer-order:foo integer-order:bar integer-order:x integer-order:user]
+    pairs = [['2 == foo(1 == bar)', 'foo(bar == 1) == 2'],
+             ['2 == foo(1 == x)', 'foo(x == 1) == 2'],
+             ['2 == foo(1 == x, 9 <= user)', 'foo(x == 1, user >= 9) == 2'],
+             ['2 == foo(1 == bar(3 < x))', 'foo(bar(x > 3) == 1) == 2'],
+             ['2 == foo(x > 1, 9 <= user)', 'foo(1 < x, user >= 9) == 2']]
+    check_pairs('integer_order', pairs + pairs.map(&:reverse), args)
+    held([['2 == foo(1 == x)', 'foo(x == 1) != 2'],
+          ['2 == foo(1 == bar)', 'foo(bar == 0) == 2'],
+          ['2 == foo(1 == bar)', 'foo(other == 1) == 2'],
+          ['2 == foo(x, 1 == bar)', 'foo(user, bar == 1) == 2'],
+          ['2 == foo(1 == x)', 'foo(x != 1) == 2'],
+          ['2 == foo(1 == bar)', 'foo(bar() == 1) == 2']], args)
+    args.each { |law| held([pairs.fetch(3)], args - [law]) unless law == 'integer-order:user' }
+  end
+
   def test_integer_order_moves_only_an_inert_integer_and_flips_the_selected_operation
     args = %w[integer-order:n integer-order:measure integer-order:@count integer-order:answer]
     comparisons = { '<' => '>', '>' => '<', '<=' => '>=', '>=' => '<=', '==' => '==', '!=' => '!=' }

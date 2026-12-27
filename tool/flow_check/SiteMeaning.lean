@@ -15,6 +15,22 @@ def run (code : Array Label) (s : S) := code.foldl (fun t l => step l t) s
 theorem append (a b : Array Label) (s : S) :
     run step (a ++ b) s = run step b (run step a s) := by simp [run]
 
+-- Congruence for a sequence of local replacements. Each premise sees
+-- its actual intermediate prefix, not the state at the interval entry.
+theorem Series.compose {α : Type} {emit : α → Bool → Array Label}
+    {start goal : Array Label} {ws : List (Substitution α)} {s : S}
+    (connected : Series.links emit start goal ws)
+    (same : ∀ w ∈ ws, run step (emit w.change false) (run step w.front s) =
+      run step (emit w.change true) (run step w.front s)) :
+    run step start s = run step goal s := by
+  induction ws generalizing start with
+  | nil => simp [Series.links] at connected; rw [connected]
+  | cons w ws ih =>
+    obtain ⟨first,later⟩ := Bool.and_eq_true_iff.mp connected
+    rw [of_decide_eq_true first]
+    refine Eq.trans ?_ (ih later (fun x h => same x (List.mem_cons_of_mem _ h)))
+    simp only [Substitution.code,append,same w List.mem_cons_self]
+
 -- A normal, effect-free instance exception() returns its receiver.
 -- Both constructor entry points must also agree on exceptional exits.
 structure ExceptionProtocol (n : Nat) (s : S) where
@@ -130,7 +146,9 @@ def Ready (s : S) : Rule → Prop
   | .slice src => Nonempty (SliceProtocol step src s)
   | .exception load n => Nonempty (ExceptionProtocol step n (run step load s))
   | .number load t => Nonempty (NumericProtocol step t (run step load s))
-  | .exchange q => ExchangeReady step q s
+  | .exchange q =>
+    Series.links Exchange.Change.emit q.before q.after q.changes ∧
+    ∀ w ∈ q.changes, ExchangeReady step w.change (run step w.front s)
   | .reversed l e t => Nonempty (ReverseProtocol step l e t s)
   | .leading l v w =>
     ∃ d : Strings step, d.literal l ∧ (∀ x, w = some x → d.literal x) ∧ ∃ b s',
@@ -170,13 +188,19 @@ theorem local_sound (s : S) (r : Rule) (ok : Ready step s r) :
     cases d.ord with
     | none => cases t <;> rfl
     | some o => cases o <;> cases t <;> rfl
-  | exchange q =>
-    have both : run step (q.code false) s = run step (q.code true) s := by
+  | exchange g =>
+    refine Series.compose step ok.1 ?_
+    intro w mem
+    have ready := ok.2 w mem
+    let q := w.change
+    let u := run step w.front s
+    have both : run step (q.code false) u = run step (q.code true) u := by
       simp only [Exchange.Change.code,Bool.false_eq_true,if_false,if_true,append,single,two]
-      cases ok with
+      cases ready with
       | stop z left right absorbs => rw [left,right,absorbs,absorbs,absorbs]
       | done x y output left right => rw [left,right,Exchange.Relation.symmetric]
-    cases dir : q.back <;> simp only [Rule.old,Rule.new,dir,Bool.not_false,Bool.not_true,both]
+    change run step (q.emit false) u = run step (q.emit true) u
+    cases dir : q.back <;> simp [Exchange.Change.emit,dir,both]
   | reversed l e t =>
     obtain ⟨d⟩ := ok
     simp only [Rule.old,Rule.new,two,three]

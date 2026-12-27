@@ -1,4 +1,4 @@
-import SiteExchange
+import SiteSeries
 
 /-! Certificates for contiguous, single-entry replacements. Search uses
     the first differing label as a hint. Validation checks both full
@@ -88,7 +88,7 @@ def Slice.range (endless : Bool) : Slice → Array Label
 -- The right-hand instruction stream is constructed, not taken from the
 -- proposed program. A Match can only use one of these templates.
 inductive Rule where
-  | exchange (q : Exchange.Change)
+  | exchange (q : Exchange.Group)
   | aliasRead (target : Alias) (back : Bool)
   | slice (source : Slice)
   | exception (load : Array Label) (argc : Nat)
@@ -98,7 +98,7 @@ inductive Rule where
   | trailing (value : Array Label) (lit : Label) (tail : Option Label)
 
 def Rule.old : Rule → Array Label
-  | .exchange q => q.code q.back
+  | .exchange q => q.before
   | .aliasRead target back => target.inputs ++ #[target.label back]
   | .slice src => src.range false ++ #[send "[]" 1]
   | .exception load n => load ++ #[send "new" n,send "raise" 1 20]
@@ -112,7 +112,7 @@ def Rule.old : Rule → Array Label
 def literalPart (l : Label) := {l with opcode := "putobject"}
 
 def Rule.new : Rule → Array Label
-  | .exchange q => q.code (!q.back)
+  | .exchange q => q.after
   | .aliasRead target back => target.inputs ++ #[target.label (!back)]
   | .slice src => src.range true ++ #[send "[]" 1]
   | .exception load n => load ++ #[send "raise" (n+1) 20]
@@ -141,7 +141,7 @@ def Rule.mode : Rule → Nat
   | .slice .. => 2048
 
 def authorized (args : List String) (p : Pool) (f : Body) : Rule → Bool
-  | .exchange q => q.valid args p (producer p f)
+  | .exchange q => Exchange.valid q args p (producer p f)
   | .aliasRead (.method call) _ => call.valid args p
   | .aliasRead (.globalRead q) _ => q.valid args p
   | .aliasRead .. => true
@@ -235,8 +235,7 @@ def searchOne (mode : Nat) (args : List String) (p : Pool) (a b : Body)
   | 8388608 =>
     let ys := labels b
     for back in [false,true] do
-      let (left,right) := if back then (ys,xs) else (xs,ys)
-      if let some q := Exchange.suggest p left right j back then
+      if let some q := Exchange.suggest p xs ys j back then
         let e := Edit.mk j (.exchange q)
         if atSite e then return e
   | 131072 =>
@@ -272,6 +271,7 @@ def search (mode : Nat) (args : List String) (p : Pool) (a b : Body) : Option Ed
 -- A body may use only the largest temporary stack change justified
 -- by a site actually checked in that body. Other enabled laws add none.
 def Rule.slack (r : Rule) : Nat := match r with
+  | .exchange q => q.changes.length
   | .leading .. | .trailing .. => 3
   | .aliasRead .. | .slice .. => 0
   | _ => 1

@@ -143,6 +143,7 @@ import Flow
 #print axioms Site.Exec.Stack.Ranges.ranges
 #print axioms Site.Exec.Stack.Ranges.applicable
 #print axioms Site.Exec.Stack.Hidden.expression
+#print axioms Site.Series.compose
 #print axioms Site.Exchange.integers_perm
 #print axioms Site.Exchange.reserved_slot
 #print axioms Site.Exchange.Relation.symmetric

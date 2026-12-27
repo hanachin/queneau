@@ -355,6 +355,27 @@ private def named (l : Label) : Option String := if l = load then some "n" else 
 #guard !({less with literal := {less.literal with event := 8}}.valid orderArgs comparisons named)
 #guard (Stack.Integers.inspect comparisons {less with expression := #[load,plain "pop",flag]}).isNone
 
+-- A link must include the exact intermediate prefix and suffix.
+-- Joining two locally valid rewrites at an unrelated body is invalid.
+private def outer : Exchange.Change :=
+  {less with literal := zero, expression := #[plain "putself"] ++ less.emit false ++ #[send "[]" 1]}
+private def nested : Substitution Exchange.Change :=
+  ⟨#[plain "putself"],less,#[send "[]" 1,zero,outer.test.flip.call]⟩
+private def exchangeTrace : Exchange.Group :=
+  ⟨outer.emit false,nested.code Exchange.Change.emit true,[⟨#[],outer,#[]⟩,nested]⟩
+private def exchangeOK (xs : Exchange.Group) :=
+  Exchange.valid xs ["integer-order:n","integer-order:[]"] comparisons
+    (fun l => if l = load then some "n" else if l = send "[]" 1 then some "[]" else none)
+
+#guard exchangeOK exchangeTrace
+#guard !(exchangeOK {exchangeTrace with changes := exchangeTrace.changes.reverse})
+#guard !(exchangeOK {exchangeTrace with changes := [⟨#[],outer,#[]⟩]})
+#guard !(exchangeOK {exchangeTrace with changes := [⟨#[],outer,#[]⟩,{nested with front := #[load]}]})
+#guard !(exchangeOK {exchangeTrace with changes := [⟨#[],outer,#[]⟩,{nested with rest := #[]}]})
+#guard !(exchangeOK {exchangeTrace with after := exchangeTrace.after.push load})
+#guard (Exchange.suggest comparisons exchangeTrace.before exchangeTrace.after 0 false).any exchangeOK
+#guard (Exchange.suggest comparisons exchangeTrace.after exchangeTrace.before 0 true).any exchangeOK
+
 -- A saved empty string must originate in a real pool slot. Only an
 -- independent stack expression and a separate unwritten local qualify.
 private def tailText (arg : Array Label) := Stack.Trailing.check textPool arg text

@@ -3,8 +3,17 @@
 # Shared driver for the fixed read and cache fixtures. Capture every
 # branch poll in evaluation order before reading the final outcome.
 module BranchSamples
-  def self.collect(ruby, fixture, inject)
+  def self.check_modes(ruby, fixture)
+    [0, 1].product([false, true]).sum do |inject, specialized|
+      rows = collect(ruby, fixture, inject, specialized: specialized)
+      yield rows, inject
+      rows.size
+    end
+  end
+
+  def self.collect(ruby, fixture, inject, specialized: false)
     env = { 'QUENEAU_TEST_VM' => '1', 'QUENEAU_TEST_BRANCH_INTERRUPT' => inject.to_s,
+            'QUENEAU_TEST_SPECIALIZED' => specialized ? '1' : nil,
             'QUENEAU_TEST_POLL_INPUTS' => '1', 'QUENEAU_TEST_UNWIND' => nil,
             'QUENEAU_SNAPSHOT' => nil, 'RUBYOPT' => nil }
     _, trace, status = Open3.capture3(env, ruby, '--disable-gems', fixture, '--samples')

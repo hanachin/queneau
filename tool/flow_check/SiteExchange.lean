@@ -145,19 +145,8 @@ def Change.valid (c : Change) (args : List String) (p : Pool)
     Exec.Stack.Operands.height c.expression.toList.reverse == some 1 &&
     (Exec.Stack.Operands.identify c.expression.toList.reverse).isSome
 
--- The unchecked search is deliberately separate from Change.valid
--- and from matching the full code on both sides.
-def suggest (p : Pool) (left right : Array Label) (j : Nat) (back : Bool) : Option Change := do
-  let first ← left[j]?
-  guard (immediate p first).isSome
-  let lit := {first with event := 0}
-  for i in [j+1:right.size] do
-    if right[i]? = some lit then
-      let op ← left[i+1]?
-      for test in [Relation.lt,.gt,.eq,.ne,.le,.ge] do
-        if op = test.call then
-          return ⟨lit,right.extract j i,test,back⟩
-  none
+def Change.emit (c : Change) (after : Bool) : Array Label :=
+  c.code (if after then !c.back else c.back)
 
 end Exchange
 end Site

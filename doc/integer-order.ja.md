@@ -34,7 +34,32 @@ x = Alternative.new
 x > 12  # false
 ```
 
-MRI 4.1.0preview2 では `Integer#<` から `coerce` が呼ばれます。後の式では `Alternative#>` が呼ばれます。比較を条件に使うと分岐先に加えて割り込み確認の有無も変わります。[計測用 MRI の実験](../tool/flow_check/mri/ordering.rb)では 6 種類の比較について、整数の大小・等値、評価途中と後続での例外、割り込み、上の例を含めて 148 回実行しました。
+MRI 4.1.0preview2 では `Integer#<` から `coerce` が呼ばれます。後の式では `Alternative#>` が呼ばれます。比較を条件に使うと分岐先に加えて割り込み確認の有無も変わります。[計測用 MRI の実験](../tool/flow_check/mri/ordering.rb)では 6 種類の比較について、整数の大小・等値、評価途中と後続での例外、割り込み、上の例を含めて、MRI の既定のコンパイル設定と `specialized_instruction: false` で各 148 回実行しました。
+
+## 入れ子になった比較
+
+```ruby
+2 == combine(1 == first_value, 3 < count)
+combine(first_value == 1, count > 3) == 2
+```
+
+RuboCop の `Style/YodaCondition` で 3 箇所を直すと、外側の比較の中で 2 個の引数も変わります。[検査器](../tool/flow_check/SiteSeries.lean)は外側を先に移し、次に第 1 引数、第 2 引数を直す中間命令列を組み立てます。各段階の出力が次の入力と、最後の出力が変更後の区間と、周囲の命令も含めて一致する必要があります。[Lean の定理 `Series.compose`](../tool/flow_check/SiteMeaning.lean) はこの接続と各段階の実行の一致から、全体の実行の一致を導きます。現在この形で候補を作るのは、途中に分岐がない整数比較の区間です。
+
+第 1 引数で例外が起これば、第 2 引数や `combine` は実行されません。第 2 引数まで進んだ場合は、**第 1 引数の評価後も** `count` が整数である必要があります。[入口からの検証](../tool/flow_check/BodyRequirements.lean)では、各段階で先に実行される命令を取り出し、対象のローカル変数への書き込みがないことを調べます。呼び出した処理が外からその変数を書き換えないことも仮定します。
+
+[実験](../tool/flow_check/mri/ordered_arguments.rb)では、`count` に `4` を渡し、`first_value` の中で `binding` を通じて上の `Alternative.new` に差し替えました。第 2 引数の値は変更前が `true`、変更後が `false` です。外側の条件が変わり、変更後だけ分岐で割り込みを確認しました。そこで割り込みを発生させると、選ばれる `rescue` も変わります。正常終了、途中と後続の例外、割り込み、`ensure` を含む 28 実行を 2 種類のコンパイル設定で確認しました。
+
+[一括コミットと再検証のテスト](../test/lean_body_check.rb)では、`integer-order:combine`、`integer-order:first_value`、`integer-order:count` を指定して上の 3 箇所をまとめて採用しました。どれか一つを外すと `--verify=all` は失敗します。
+
+## RuboCop 本体の spec での試行
+
+RuboCop 1.93.0 の spec から同じ設定で修正を生成し、`--lean` で前提を付ける前後を比べました。指定した名前は測定用です。
+
+```sh
+laws=integer-order:mon,integer-order:sec,integer-order:length,integer-order:foo,integer-order:@foo,integer-order:bar,integer-order:answer,integer-order:my_var
+```
+
+`-a` の 6,885 組で追加の採用は 0 組です。`-A` の 10,232 組では `Style/YodaCondition` の 15 組のうち 9 組を新たに採用し、9 組とも入口の条件を抽出できました。`2 == foo(1 == bar)` を `foo(bar == 1) == 2` に直す例も含みます。残る 6 組は `false` が 2 組、`nil` が 2 組、文字列と定数が 1 組ずつでした。
 
 ## 標準ライブラリでの試行
 

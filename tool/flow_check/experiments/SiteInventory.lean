@@ -23,7 +23,7 @@ private def label (p : Pool) (x : Body) : Option String := do
   String.fromUTF8? lit.bytes
 
 private def subject (p : Pool) (x : Body) : Rule → Option String
-  | .exchange q => q.expression.back?.bind (producer p x)
+  | .exchange q => q.changes.head?.bind fun w => w.change.expression.back?.bind (producer p x)
   | .number load _ => load[0]?.bind (producer p x)
   | .reversed l .. | .slice (.dynamic l) => producer p x l
   | .exception load _ => load[1]?.bind (pathName p x)
@@ -117,7 +117,7 @@ private def obligation (args : List String) (a : Image) (i : Nat) (x y : Body) (
     | .same | .endPC | .terminal _ => none
     | .law _ rule u v =>
       let contracts := match rule with
-        | .exchange q => (q.declaration (producer p x)).toList
+        | .exchange q => (q.changes.filterMap fun w => w.change.declaration (producer p x)).eraseDups
         | .aliasRead (.globalRead q) _ => witness args (q.valid · p)
         | .aliasRead (.method q) _ => witness args (q.valid · p)
         | _ => name rule :: args.filter fun arg => !authorized (args.erase arg) p x rule
@@ -301,7 +301,7 @@ private def earlier (args : List String) (a : Image) (i : Nat) : PreviousDemand 
      ("pure",toJson (if stable then (c.map Reads.Contract.pureReads).getD [] else []))]
 
 private abbrev OtherInputs := Context.Suffix ⊕ Identity.Change ⊕ PreviousDemand
-private abbrev Demand := Context.IntegerInput ⊕ OtherInputs
+private abbrev Demand := List Context.IntegerInput ⊕ OtherInputs
 
 private def otherInputs (args : List String) (a : Image) (i : Nat) : OtherInputs → List (String × Json)
   | .inl s =>
@@ -322,13 +322,17 @@ private def otherInputs (args : List String) (a : Image) (i : Nat) : OtherInputs
       ("left",toJson (c.left.flatMap Identity.Piece.code |>.map (·.opcode))),
       ("right",toJson (c.right.flatMap Identity.Piece.code |>.map (·.opcode)))]
 
+private def integerInput (a : Image) (i : Nat) (r : Context.IntegerInput) : List (String × Json) :=
+  let c := r.change
+  [("input",value a i r.value),("literal",toJson (Exchange.immediate a.pool c.literal)),
+    ("literal_first",.bool (!c.back)),("comparison",.str c.test.name),("flipped",.str c.test.flip.name),
+    ("earlier",toJson (r.earlier.map (·.opcode))),("protected",toJson (c.expression.map (·.opcode)))]
+
 private def required (args : List String) (a : Image) (i : Nat) : Demand → List (String × Json)
-  | .inl r =>
-    let c := r.change
-    [("contract",.str "integer-order"),("input",value a i r.value),
-      ("literal",toJson (Exchange.immediate a.pool c.literal)),("literal_first",.bool (!c.back)),
-      ("comparison",.str c.test.name),("flipped",.str c.test.flip.name),
-      ("protected",toJson (c.expression.map (·.opcode)))]
+  | .inl (r :: more) =>
+    [("contract",.str "integer-order"),
+      ("nested",toJson (more.map fun later => Json.mkObj (integerInput a i later)))] ++ integerInput a i r
+  | .inl [] => []
   | .inr d => otherInputs args a i d
 
 private def claimsFor (args : List String) (a : Image) (items : List (Context.Claim Demand)) :=
@@ -404,9 +408,10 @@ private def describe (m : Nat) (args : List String) (a b : Image) : Option Json 
       | _ => true).map Hint.mode
     let obligations := plan.filterMap (obligation args a i x y)
     guard (obligations.length == rules.length)
-    let nested := cert.hints.countP fun
-      | .edit e => e.rule.old.any (·.opcode == "checked-value")
-      | _ => false
+    let nested := (cert.hints.map fun
+      | .edit ⟨_,.exchange g⟩ => g.changes.length - 1
+      | .edit e => if e.rule.old.any (·.opcode == "checked-value") then 1 else 0
+      | _ => 0).sum
     let maps := Exec.plans m args a b
     let exceptions := rules.contains 64 && Exec.Stack.Exceptions.check args a maps i
     bodies := bodies.push <| Json.mkObj [

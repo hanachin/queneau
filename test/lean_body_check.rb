@@ -8,6 +8,7 @@ require_relative '../tool/flow_check/mri/predicates'
 require_relative '../tool/flow_check/mri/aliases'
 require_relative '../tool/flow_check/mri/moved'
 require_relative '../tool/flow_check/mri/ordering'
+require_relative '../tool/flow_check/mri/ordered_arguments'
 
 # Exercise the production branch, including IBF compilation from actual
 # RuboCop proposals. The MRI source is read and compiled, never executed.
@@ -108,6 +109,33 @@ class LeanBodyTest < RepoTest
       refute claim.fetch(:temporary)
       assert_equal 'tr', claim.dig(:input, :subject)
       assert_equal %w[getlocal_WC_0 dupstring dupstring send], claim.fetch(:protected)
+    end
+  end
+
+  def test_the_second_argument_uses_the_intermediate_state_and_the_original_slot
+    before, after = OrderedArguments::PAIR.map { |expr| OrderedArguments.definition(expr) }
+    names = %w[combine first_value count]
+    laws = names.map { |name| "integer-order:#{name}" }
+    project({ 'nested.rb' => before }) do
+      base = ["--lean=#{SiteInventory::CHECKER}", '-j1']
+      cli(*base, '--commit=all', '--only', 'Style/YodaCondition', "--assume=#{laws.join(',')}")
+      assert_equal after, File.read('nested.rb')
+      verify = [*base, '--verify=all', 'HEAD^..HEAD']
+      assert_equal 'verified', cli(*verify, "--assume=#{laws.join(',')}").first.fetch(:event)
+      laws.each do |law|
+        assert_includes cli(*verify, "--assume=#{(laws - [law]).join(',')}", exit_code: 2), 'verification failed'
+      end
+      files = SiteInventory.new(Dir.pwd, laws.join(',')).run(require_entries: true).fetch(:files)
+      body = files.fetch('nested.rb').fetch(:bodies).find { |row| row[:label] == 'probe' }
+      assert_equal 2, body.fetch(:nested)
+      assert_equal laws, body.dig(:on_each_visit, 0, :requires)
+      claim = body.dig(:entry, :claims, 0)
+      assert_equal [0], claim.fetch(:entry_slots)
+      assert_equal 'combine', claim.dig(:input, :subject)
+      first, second = claim.fetch(:nested)
+      assert_equal 'first_value', first.dig(:input, :subject)
+      assert_equal 0, second.dig(:input, :argument)
+      assert_equal %w[putself putself send putobject_INT2FIX_1_ send], second.fetch(:earlier)
     end
   end
 
