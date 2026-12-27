@@ -7,11 +7,14 @@ import DecisionWalk
 namespace Site.Exec.Decision.Joint
 open Flow Flow.Machine Stack Jumps Elision
 
-def guardAt (a b : Body) (ma mb : List Nat) (r : Links) (q : Joint) :=
-  ma.contains q.x && mb.contains q.y && r (q.x+2) (q.y+2) &&
+-- A path with a known input needs only its chosen continuation.
+-- A test reached again from an ordinary call must cover both outcomes.
+def guardAt (a b : Body) (ma mb : List Nat) (r : Links) (q : Joint)
+    (selected : Option Bool := none) :=
+  ma.contains q.x && mb.contains q.y && (selected == some true || r (q.x+2) (q.y+2)) &&
   rowCheck r (active a (q.x+2)) (active b (q.y+2)) &&
   (Pred.target a q.x q.kind).any fun u =>
-    (Pred.target b q.y q.kind).any fun v => r u v
+    (Pred.target b q.y q.kind).any fun v => selected == some false || r u v
 
 def compatible (kind : Predicate.Jump) : List Token → List Token → Bool
   | x::xs,y::ys => x.takes kind == y.takes kind && xs == ys
@@ -52,21 +55,34 @@ private theorem run {v : Value} (ca : ControlsAt a host i)
     | ok => simp [applyEffect,action]
     | error out => cases out <;> simp [applyEffect,action,finish] <;> rfl
 
-theorem take {x y : Value}
+theorem take {x y : Value} {selected : Option Bool}
     (ca : ControlsAt a host i) (cb : ControlsAt b host i) (pending : Pending maps l r)
-    (ok : guardAt (atIndex a i) (atIndex b i) (ma i) (mb i) (links (maps i)) q)
-    (align : branch q.kind.name x = branch q.kind.name y) :
+    (ok : guardAt (atIndex a i) (atIndex b i) (ma i) (mb i) (links (maps i)) q selected)
+    (align : branch q.kind.name x = branch q.kind.name y)
+    (used : selected = none ∨ selected = some (branch q.kind.name x)) :
     Together maps (projected a host ma (here i l q.x (put s x) log))
       (projected b host mb (here i r q.y (put s y) log)) := by
   simp only [guardAt,Bool.and_eq_true,Option.any_eq_true] at ok
   obtain ⟨⟨⟨⟨left,right⟩,fall⟩,rows⟩,u,old,v,new,jump⟩ := ok
   rw [run ca left old,run cb right new,align]
+  rw [align] at used
   unfold transfer
   split
-  · cases e : (host.vm i).interrupt s with
-    | ok => exact ⟨pending,.pc jump⟩
+  · rename_i yes
+    rw [yes] at used
+    have actual := (Bool.or_eq_true_iff.mp jump).resolve_left
+      (by rcases used with rfl|rfl <;> decide)
+    cases e : (host.vm i).interrupt s with
+    | ok => exact ⟨pending,.pc actual⟩
     | error out => exact ⟨pending,Aligned.finish (rows_ok rows) log out⟩
-  · exact ⟨pending,.pc fall⟩
+  · rename_i no
+    have miss : branch q.kind.name y = false := by
+      cases hit : branch q.kind.name y
+      · rfl
+      · exact False.elim (no hit)
+    rw [miss] at used
+    exact ⟨pending,.pc ((Bool.or_eq_true_iff.mp fall).resolve_left
+      (by rcases used with rfl|rfl <;> decide))⟩
 
 private theorem consumes_test {b : Body} {pc : Nat} (valid : (Pred.target b pc kind).isSome) :
     consumes b pc := by
@@ -92,6 +108,6 @@ theorem shared {x y : Nat}
         underflow cb (consumes_test (Option.isSome_iff_exists.mpr ⟨v,new⟩)) rfl]
     exact ⟨pending,.done⟩
   | cons val tail =>
-    exact take (s := ⟨tail,locals,receiver,world⟩) (x := val) (y := val) ca cb pending joint rfl
+    exact take (s := ⟨tail,locals,receiver,world⟩) (x := val) (y := val) ca cb pending joint rfl (.inl rfl)
 
 end Site.Exec.Decision.Joint

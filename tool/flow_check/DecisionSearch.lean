@@ -111,7 +111,7 @@ private def route (d : Policy) (a b : Body) (i j : Nat) (shared stay : Bool) (t 
     else pure trails
   for l in options d a i t shared do
     if let some r := ys.find? (stable a b l) then
-      return (⟨t,l.cells.reverse,r.cells.reverse,none⟩,l.ending.pc,r.ending.pc)
+      return (⟨t,l.cells.reverse,r.cells.reverse,none,none⟩,l.ending.pc,r.ending.pc)
   none
 
 private def rawStart (l : Label) :=
@@ -191,14 +191,18 @@ private def nilExit (d : Policy) (a b : Body) (i j : Nat) (result : Token)
     for r in ys do
       let joint := if stable a b l r then none else syncAt l r
       if joint.isSome || stable a b l r then
-        let path : Path := ⟨.nil,left ++ l.cells.reverse,right ++ r.cells.reverse,joint⟩
+        let path : Path := ⟨.nil,left ++ l.cells.reverse,right ++ r.cells.reverse,joint,none⟩
         return (path,l.ending.pc,r.ending.pc)
   none
 
-private def optional (d : Policy) (a b : Body) (ix iy : Nat) (q : Load) (swap : Bool) :
+private def Path.flip (t : Path) : Path :=
+  ⟨t.input,t.right,t.left,t.joint.map fun z => ⟨z.kind,z.y,z.x⟩,
+    t.again.map fun (left,k) => (!left,k)⟩
+
+private def optional (d : Policy) (a b : Body) (ix iy : Nat) (g : Input) (swap : Bool) :
     Option (Point × Relation) := do
-  let u := ix + q.code.length
-  let v := iy + q.code.length
+  let u := ix + g.code.length
+  let v := iy + g.code.length
   let head ← a.code[u]?
   let here ← b.code[v]?
   guard (head.label == plain "dup" && here.label != head.label)
@@ -210,23 +214,110 @@ private def optional (d : Policy) (a b : Body) (ix iy : Nat) (q : Load) (swap : 
   guard (old == send && stop == dst)
   let cuts : List Cell := [⟨head.pc,.dup⟩,⟨test.pc,.test .ifNil dst⟩]
   let (path,l,r) ← nilExit d a b dst after send.output cuts newCall
-  let paths := path :: [Token.bool false,.bool true,.other].map fun t => Path.mk t cuts [] none
+  let .nil :: rest := g.cases | none
+  let paths := path :: rest.map fun t => Path.mk t cuts [] none none
   let links := [(l,r),((← oldCall.head?).pc,here.pc)]
   let (x,y) := ((← a.code[ix]?).pc,(← b.code[iy]?).pc)
   if swap then
-    let reversed := paths.map fun t => Path.mk t.input t.right t.left
-      (t.joint.map fun z => ⟨z.kind,z.y,z.x⟩)
-    return (⟨y,x,.decision ⟨.load q,reversed⟩ here.pc head.pc⟩,links.map Prod.swap)
-  return (⟨x,y,.decision ⟨.load q,paths⟩ head.pc here.pc⟩,links)
+    let reversed := paths.map Path.flip
+    return (⟨y,x,.decision ⟨g,reversed⟩ here.pc head.pc⟩,links.map Prod.swap)
+  return (⟨x,y,.decision ⟨g,paths⟩ head.pc here.pc⟩,links)
 
 private def nilOffer (d : Policy) (a b : Body) (ix iy : Nat) : Option (Point × Relation) := do
-  let q ← loadAt a ix
-  guard (loadAt b iy == some q && d.args.any (·.startsWith "nil-result:"))
-  (optional d a b ix iy q false).orElse fun _ => optional d b a iy ix q true
+  let x ← a.code[ix]?
+  let g ← if let some q := loadAt a ix then do
+      guard (loadAt b iy == some q)
+      pure (Input.load q)
+    else do
+      guard (call x.label && ((a.code[ix+1]?).any (·.label == plain "dup") ||
+        (b.code[iy+1]?).any (·.label == plain "dup")))
+      let (key,post) ← (d.args.filterMap ReturnLaw.parse).find? fun (key,post) =>
+        post == .nonFalse && ReturnLaw.matchesCall d.pool key x.label
+      pure (Input.call x.label key post)
+  guard (d.args.any (·.startsWith "nil-result:"))
+  (optional d a b ix iy g false).orElse fun _ => optional d b a iy ix g true
+
+-- Search for the first test of a receiver. Both sides must start
+-- with the same producer. The body checker, not this scan, proves the
+-- reload using the post-state of that producer on the truthy path.
+private def prefixAt (d : Policy) (a b : Body) (ix iy : Nat) : Option (Reads.Change × Nat × Bool) := do
+  let mut n := 1
+  for _ in [ix+1:a.code.size] do
+    let head ← a.code[ix+n]?
+    if head.label == plain "branchunless" || head.label == plain "dup" then break
+    guard ((Reads.pushArg d.pool head.label || (Reads.positional d.pool head.label).isSome) &&
+      (b.code[iy+n]?).any (·.label == head.label))
+    n := n+1
+  let copied := (a.code[ix+n]?).any (·.label == plain "dup")
+  let edit ← Reads.search d.args d.pool a (if copied then ix+n+1 else ix+n)
+  guard (edit.start == ix && edit.change.filters.isEmpty && edit.change.initial.length == n)
+  let q := {edit.change with consumed := false,excludeNil := false,trailer := [],allowFalse := false}
+  guard (Reads.matchesAt b iy q.initial)
+  return (q,n,copied)
+
+-- The surviving test need not have an aligned fallthrough on a
+-- known nil. Link just the selected successor. The ordinary send
+-- reaches the same test with unknown results and checks both edges.
+private def exitOnNil (d : Policy) (a b : Body) (i j : Nat) (result : Token)
+    (right : List Cell) : Option (Path × Nat × Nat) := do
+  let ys := beyond d b j result
+  let xs := beyond d a i .nil
+  for l in xs do
+    for r in ys do
+      if let some q := syncAt l r then
+        let x ← fetch a q.x
+        let y ← fetch b q.y
+        let taken := (← l.ending.stack.head?).takes q.kind
+        let path : Path := ⟨.nil,l.cells.reverse,right ++ r.cells.reverse,some q,none⟩
+        if taken then return (path,← x.dest,← y.dest)
+        return (path,nextPC x,nextPC y)
+  nilExit d a b i j result [] right
+
+private def guarded (d : Policy) (a b : Body) (ix iy : Nat) (swap : Bool) :
+    Option (Point × Relation) := do
+  let (q,n,copied) ← prefixAt d a b ix iy
+  let laws ← repeatLaws d.args d.pool a q
+  let u := ix+n
+  let v := iy+n
+  let first ← a.code[u]?
+  let peer ← b.code[v]?
+  let test ← a.code[if copied then u+1 else u]?
+  guard (test.label == plain "branchunless")
+  let again := if copied then u+3 else u+1
+  guard (Reads.matchesAt a again q.again)
+  let continued ← a.code[again+q.again.length]?
+  let dest ← test.dest
+  let load : List Cell := if copied then
+      [⟨first.pc,.dup⟩,⟨test.pc,.test .ifFalse dest⟩,⟨nextPC test,.pop⟩]
+    else [⟨test.pc,.test .ifFalse dest⟩]
+  let (branches,after,result,live,callPC) ←
+    if Reads.matchesAt b v [plain "dup",plain "branchnil"] then do
+      let guardOp ← b.code[v+1]?
+      let follow ← guardOp.dest
+      let cuts : List Cell := [⟨peer.pc,.dup⟩,⟨guardOp.pc,.test .ifNil follow⟩]
+      pure (cuts,follow,Token.nil,cuts,nextPC guardOp)
+    else do
+      let (calls,send,next) ← sendAt d b v
+      pure (calls,next,send.output,[],peer.pc)
+  let (nilPath,l,r) ← exitOnNil d a b first.pc after result branches
+  let positive := [Token.bool true,.other].map fun t =>
+    Path.mk t load live none (some (true,continued.pc))
+  let paths := nilPath :: positive
+  let links := [(l,r),(continued.pc,callPC)]
+  let (x,y) := ((← a.code[ix]?).pc,(← b.code[iy]?).pc)
+  let g := Input.reread q laws
+  if swap then
+    return (⟨y,x,.decision ⟨g,paths.map Path.flip⟩ peer.pc first.pc⟩,links.map Prod.swap)
+  return (⟨x,y,.decision ⟨g,paths⟩ first.pc peer.pc⟩,links)
+
+private def readOffer (d : Policy) (a b : Body) (ix iy : Nat) : Option (Point × Relation) := do
+  guard (Reads.enabled d.args)
+  (guarded d a b ix iy false).orElse fun _ => guarded d b a iy ix true
 
 def offer (d : Policy) (a b : Body) : Suggest := fun x ix y iy => do
   if x.label == y.label then
     if let some nilCase := nilOffer d a b ix iy then return nilCase
+    if let some read := readOffer d a b ix iy then return read
   if rawStart y.label || crossed x.label y.label then
     if let some hit := attempt d a b x ix y iy .any then return hit
   guard (x.label == y.label && possible a ix x.label)

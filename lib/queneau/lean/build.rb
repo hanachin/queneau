@@ -19,10 +19,7 @@ module Queneau
                   SiteCaches.lean SiteGuard.lean
                   SitePredicates.lean SiteEffects.lean SiteAliases.lean SiteMethods.lean
                   SiteFallthrough.lean SiteReads.lean
-                  SiteSignatures.lean SiteIdentity.lean
-                  SiteGlobals.lean
-                  SiteExchange.lean
-                  SiteSeries.lean
+                  SiteSignatures.lean SiteIdentity.lean SiteGlobals.lean SiteExchange.lean SiteSeries.lean
                   ArrayIndex.lean
                   OffsetPool.lean SiteOffsets.lean
                   SiteCatalog.lean
@@ -36,7 +33,7 @@ module Queneau
                   BodyIdentityVM.lean
                   BodyIdentityRuntime.lean
                   BodyGlobals.lean
-                  BodyReads.lean
+                  BodyReads.lean DecisionReplay.lean
                   BodyReadChain.lean
                   BodyReadFrame.lean
                   BodyRepeat.lean
@@ -53,7 +50,7 @@ module Queneau
                   BranchPaths.lean BranchReturn.lean
                   BranchFork.lean BranchChoice.lean
                   DecisionStep.lean DecisionWalk.lean
-                  DecisionJoint.lean DecisionSite.lean DecisionSearch.lean
+                  DecisionJoint.lean DecisionLanding.lean DecisionSite.lean DecisionSearch.lean
                   BranchPlans.lean BranchRows.lean
                   BranchSimulation.lean BranchDecision.lean BranchEntry.lean
                   JumpSimulation.lean JumpDecision.lean JumpEntry.lean
@@ -69,14 +66,12 @@ module Queneau
                   BodyExchange.lean
                   BodyOffsets.lean BodyOffsetInputs.lean BodyTrailing.lean BodyDuplicate.lean
                   BodyContext.lean BodyFile.lean
-                  BodyProviders.lean BodyRelay.lean
+                  BodyPacked.lean BodyProviders.lean BodyRelay.lean
                   BodyPathValues.lean BodyLineage.lean BodyBindings.lean
                   BodyRequirements.lean BodyRanges.lean
-                  BodyConsumers.lean
-                  BodyPrepared.lean
+                  BodyConsumers.lean BodyPrepared.lean
                   BodyDelivery.lean BodyRangeInputs.lean BodyFallback.lean BodyMethods.lean BodyAliases.lean
-                  BodyProtocols.lean
-                  BodyReadRuntime.lean
+                  BodyProtocols.lean BodyReadRuntime.lean
                   BodyDispatch.lean BodyStandard.lean BodyDependencies.lean
                   BodyDestructure.lean BodyDestructureVM.lean BodySelected.lean BodyInitial.lean
                   BodyCompatibility.lean BodyProjection.lean

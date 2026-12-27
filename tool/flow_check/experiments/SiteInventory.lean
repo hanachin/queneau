@@ -115,6 +115,9 @@ private def witness (args : List String) (valid : List String → Bool) :=
 private def skipClause (c : Fallthrough.Change) : Option String :=
   if c.conversion then some "string-conversion" else returnClause (.returned c.call c.name c.given)
 
+private def decisionTerms (d : Exec.Decision.Cut) :=
+  if d.gate.repeated.isSome then (Exec.Elision.name :: d.required).eraseDups else d.required
+
 private def obligation (args : List String) (a : Image) (i : Nat) (x y : Body) (t : Exec.Point) :
     Option Json := do
   let p := a.pool
@@ -140,7 +143,7 @@ private def obligation (args : List String) (a : Image) (i : Nat) (x y : Body) (
         | .literal src _ => some src.condition
       pure (u,v,q.mode,subject,needed.eraseDups)
     | .decision d i j =>
-      pure (i,j,d.mode,some "conditional-paths",d.required)
+      pure (i,j,d.mode,some "conditional-paths",decisionTerms d)
     | .read c _ _ u v => do
       let declaration ← c.contract p x
       let needed := if c.pureOK args p x then declaration.required c.post args
@@ -212,12 +215,19 @@ private def readArray (a : Image) (i pc : Nat) : Option Json := do
     ("name",toJson subject),("steps",toJson (steps r pc).reverse),
     ("theorem",.str "Site.Exec.Stack.Unpack.Model.provides")]
 
+private def literalValue : Flow.Machine.Value → Json
+  | .nil => Json.null
+  | .bool b => toJson b
+  | .integer x => toJson x
+  | .ref id => Json.mkObj [("pool",toJson id)]
+
 private def provider (a : Image) (i : Nat) : Binding.Provider → Json
-  | .constant v => Json.mkObj [("literal",match v with
-    | .nil => Json.null
-    | .bool b => toJson b
-    | .integer x => toJson x
-    | .ref id => Json.mkObj [("pool",toJson id)])]
+  | .constant v => Json.mkObj [("literal",literalValue v)]
+  | .packed q r =>
+    Json.mkObj [("operation",.str "expandarray"),("pc",toJson r.first),
+      ("width",toJson r.form.width),("flags",toJson r.form.flags),
+      ("load",.str q.opcode),("template",toJson q.index),("stack_index",toJson r.index),
+      ("literal",literalValue (q.value r)),("theorem",.str "Site.Exec.Stack.Unpack.packed_value")]
   | .argument n k => Json.mkObj [("slot",toJson n),("argument",toJson k)]
   | .field root r =>
     let post := r.form.flags ≥ 2
@@ -234,7 +244,7 @@ private def onPath (g : Lineage.Cases) : Json :=
   toJson ([(g.absent,"nil"),(g.negative,"false"),(g.positive,"truthy")].filterMap fun (ok,name) =>
     if ok then some name else none)
 
-private def traceFields (a : Image) (i : Nat) (rs : List Lineage.Request) : List (String × Json) :=
+private def traceFields (a : Image) (i : Nat) (rs : List Lineage.Request) (fixed := false) : List (String × Json) :=
   let through := rs.filterMap fun r => match r with
     | .input pc slot g => some <| Json.mkObj [("slot",toJson slot), ("pc",toJson pc),
       ("argument",toJson (Local.position (Exec.signature (Exec.atIndex a i)) slot)),
@@ -250,12 +260,15 @@ private def traceFields (a : Image) (i : Nat) (rs : List Lineage.Request) : List
   let throughOps := rs.filterMap fun r => match r with
     | .operands pc => some pc
     | _ => none
-  let privateSlots := rs.filterMap fun r => match r with
-    | .protect slot => some slot
+  let retained := rs.filterMap fun r => match r with
+    | .protect slot g => some (slot,g)
     | _ => none
   [("inputs",toJson through), ("assignments",toJson sources),
     ("operand_effects",toJson throughOps.eraseDups),
-    ("preserved_stack_at_polls",toJson polls.eraseDups), ("private_slots",toJson privateSlots.eraseDups)]
+    ("preserved_stack_at_polls",toJson polls.eraseDups)] ++
+    (if fixed then [("private_slots",toJson (retained.map Prod.fst).eraseDups)]
+     else [("preserved_properties",toJson (retained.eraseDups.map fun (slot,g) =>
+       Json.mkObj [("slot",toJson slot),("when",onPath g)]))])
 
 private def traced (a : Image) (i n : Nat) (rs : List Lineage.Request) : Json :=
   Json.mkObj ([("slot",toJson n),("theorem",.str "Site.Exec.Stack.Lineage.resolved")] ++ traceFields a i rs)
@@ -269,7 +282,7 @@ private def originAt (a : Image) (i : Nat) (e : Delivery.Evidence) : Json :=
       [("owner",toJson name), ("paths",toJson paths.eraseDups)]
     | .exact v => [("value",provider a i (.constant v))]
   Json.mkObj ([("depth",toJson e.target.depth),("theorem",.str "Site.Exec.Stack.Delivery.dispatch")] ++
-    subject ++ traceFields a i e.requests)
+    subject ++ traceFields a i e.requests true)
 
 private def value (a : Image) (i : Nat) : Context.Input → Json
   | .operation op => provider a i (.operation op)
@@ -376,23 +389,30 @@ private def repeatedClaim (args : List String) (a : Image) (i : Nat) (q : Reads.
      ("unobserved_repeat",if stable then .null else toJson (q.memoName a.pool)),
      ("pure",toJson (if stable then (c.map Reads.Contract.pureReads).getD [] else []))]
 
+private def conditionalClaim (d : Exec.Decision.Cut) (source : Json) : List (String × Json) :=
+    [("contract",.str "conditional-paths"),("requires",toJson (decisionTerms d)),("input",source),
+     ("cases",toJson (d.paths.map fun path => Json.mkObj [
+       ("input",.str (match path.input with
+         | .nil => "nil" | .bool b => toString b | .other => "other truthy value"
+         | .symbol _ => "symbol")),
+       ("replay",match path.again with
+         | none => .null
+         | some (left,k) => Json.mkObj [("side",.str (if left then "before" else "after")),
+             ("end",toJson k),("theorem",.str "Site.Exec.Decision.restore_side")]),
+       ("joint",match path.joint with
+         | none => .null
+         | some z => Json.mkObj [("before",toJson z.x),("after",toJson z.y),
+             ("test",toJson z.kind.name),("theorem",.str "Site.Exec.Decision.Joint.take")]),
+       ("before",toJson (path.left.map (·.pc))),("after",toJson (path.right.map (·.pc)))]))]
+
 private def earlier (args : List String) (a : Image) (i : Nat) : PreviousDemand → List (String × Json)
   | .inl c =>
     [("contract",.str "return-guards"),
      ("postcondition",toJson (skipClause c)),
      ("left",toJson (c.left.map Predicate.Jump.name)),("right",toJson (c.right.map Predicate.Jump.name))]
   | .inr (.inr other) => previous a i other
-  | .inr (.inl (.decision d)) =>
-    [("contract",.str "conditional-paths"),("requires",toJson d.required),
-     ("cases",toJson (d.paths.map fun path => Json.mkObj [
-       ("input",.str (match path.input with
-         | .nil => "nil" | .bool b => toString b | .other => "other truthy value"
-         | .symbol _ => "symbol")),
-       ("joint",match path.joint with
-         | none => .null
-         | some z => Json.mkObj [("before",toJson z.x),("after",toJson z.y),
-             ("test",toJson z.kind.name),("theorem",.str "Site.Exec.Decision.Joint.take")]),
-       ("before",toJson (path.left.map (·.pc))),("after",toJson (path.right.map (·.pc)))]))]
+  | .inr (.inl (.decision d)) => conditionalClaim d Json.null
+  | .inr (.inl (.decisionSlot d _ n f)) => conditionalClaim d (variableInput a i n f)
   | .inr (.inl (.again (.literal src _))) =>
     [("contract",.str "exact-boolean"),("requires",toJson [src.condition]),
      ("postcondition",.str "true or false on normal return")]
@@ -601,7 +621,9 @@ private def describe (m : Nat) (args : List String) (a b : Image) : Option Json 
       let current ← Exec.Elision.aligned false t
       return Json.mkObj [("before",toJson old),("after",toJson current),
         ("theorem",.str "Site.Exec.Elision.togetherPoll"),("interrupt",.str "same post-pop state")]
-    let hints ← if omitted.isEmpty then do
+    -- A branch with synchronized polls can have no quiet obligations.
+    let projected := !omitted.isEmpty || plan.any (Exec.Elision.fork ·.part)
+    let hints ← if !projected then do
       let cert ← pair m args a.pool x y
       guard (Exec.Index.validate m args a.pool x y plan)
       pure cert.hints
@@ -609,7 +631,7 @@ private def describe (m : Nat) (args : List String) (a b : Image) : Option Json 
     let exits := plan.filterMap fun t => match t.part with
       | .terminal _ => some [t.x,t.y]
       | _ => none
-    let rules := if omitted.isEmpty then
+    let rules := if !projected then
         (hints.filter fun h => match h with
           | .terminal _ => false
           | _ => true).map Hint.mode
@@ -619,7 +641,7 @@ private def describe (m : Nat) (args : List String) (a b : Image) : Option Json 
         ++ omitted.map Prod.fst
     let obligations := plan.filterMap (obligation args a i x y) ++ omitted.map Prod.snd
     guard (obligations.length == rules.length)
-    let nested := (if !omitted.isEmpty then (plan.map fun t => match t.part with
+    let nested := (if projected then (plan.map fun t => match t.part with
         | .law _ (.exchange g) .. => g.changes.length - 1
         | _ => 0).sum else 0) + (hints.map fun
       | .edit ⟨_,.exchange g⟩ => g.changes.length - 1

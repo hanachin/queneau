@@ -93,7 +93,7 @@ theorem iff (p : Dependencies f) {cs : List (Claim α)} {a : Image}
 def providers (sources : List (Nat × Binding.Provider)) : List Key :=
   sources.filterMap fun item => match item.2 with
     | .argument n _ => some (.slot n)
-    | .constant _ | .operation _ => none
+    | .constant _ | .operation _ | .packed .. => none
     | .field .. => some .initial
 
 def request : Lineage.Request → List Key
@@ -133,7 +133,7 @@ private theorem keepSources {sources : List (Nat × Binding.Provider)}
   rintro ⟨pc,source⟩ mem
   have fact := data _ mem
   cases source with
-  | constant | operation => exact fact
+  | constant | operation | packed => exact fact
   | field =>
     have eq : s = t := same .initial (List.mem_filterMap.mpr ⟨_,mem,rfl⟩)
     exact eq ▸ fact
@@ -160,7 +160,7 @@ private theorem keepBinding {r : Binding.Requirement} (same : Same (binding n r)
     (fact : Binding.Holds a host s x i n P r) : Binding.Holds a host t x i n P r := by
   cases r with
   | argument => exact ⟨fact.1,keep (same (.slot n) List.mem_cons_self) fact.2⟩
-  | flow => exact ⟨fact.1,keepRequests same fact.2⟩
+  | flow => exact keepRequests same fact
   | joined =>
     exact ⟨fact.1,fun mem => keep (same (.slot n) List.mem_cons_self) (fact.2.1 mem),
       keepSources (fun j h => same j (List.mem_cons_of_mem _ h)) fact.2.2⟩
@@ -236,12 +236,12 @@ def values : Dependencies Context.values := exceptions.orElse (strings.orElse (n
 def reads : Dependencies Context.reads where
   slots
     | .again _ | .decision _ | .operation _ => []
-    | .variable _ n f => variableSlots n f
+    | .variable _ n f | .decisionSlot _ _ n f => variableSlots n f
   transfer := by
     intro H args a host s t x i d same h
     cases d with
     | again | decision | operation => exact h
-    | «variable» => exact ⟨h.1,keepVariable same h.2⟩
+    | «variable» | decisionSlot => exact ⟨h.1,keepVariable same h.2⟩
 
 def other : Dependencies Context.other := predicates.orElse (ranges.orElse (aliases.orElse values))
 
@@ -276,7 +276,7 @@ def trailing : Dependencies Context.trailing where
       | some pair =>
         obtain ⟨n,r⟩ := pair
         rw [v] at extra same
-        exact ⟨extra.1,keepBinding (fun n m => same n (List.mem_append_right _ m)) extra.2⟩
+        exact ⟨extra.1,extra.2.1,keepBinding (fun n m => same n (List.mem_append_right _ m)) extra.2.2⟩
 
 def integers : Dependencies Context.integers where
   slots claims := claims.flatMap fun d => input d.value
@@ -284,10 +284,10 @@ def integers : Dependencies Context.integers where
     intro H args a host s t x i ds same h
     obtain ⟨size,ops,inputs⟩ := h
     refine ⟨size,ops,fun d mem => ?_⟩
-    obtain ⟨stack,typed⟩ := inputs d mem
+    obtain ⟨stack,privacy,typed⟩ := inputs d mem
     have agree : Same (input d.value) s t :=
       fun n m => same n (List.mem_flatMap.mpr ⟨d,mem,m⟩)
-    refine ⟨stack,?_⟩
+    refine ⟨stack,privacy,?_⟩
     cases v : d.value <;> rw [v] at typed
     · exact keepBinding (by rw [v] at agree; exact agree) typed
     · exact typed

@@ -832,6 +832,51 @@ class LeanLawsTest < RepoTest
     held(values, %w[unobserved-branch-polls nil-result:other:nil])
   end
 
+  def test_guarded_dispatch_can_replay_only_the_live_receiver
+    laws = %w[unobserved-branch-polls non-false:local:x nil-result:respond_to?/sym/work:false]
+    guarded = 'if x && x.respond_to?(:work); log; end'
+    optional = 'if x&.respond_to?(:work); log; end'
+    direct = 'if x.respond_to?(:work); log; end'
+    check_pairs('combined', [[guarded, optional], [optional, guarded], ['x.run if x', 'x&.run']], laws.take(2))
+    check_pairs('combined', [[guarded, direct], [direct, guarded]], laws)
+    laws.drop(1).each { |law| held [[guarded, direct]], laws - [law] }
+    held [[guarded, direct]], laws.take(2) + %w[nil-result:respond_to?/sym/play:false]
+    held [[guarded, direct]], laws.take(2) + %w[nil-result:respond_to?/sym/work:true]
+    held [[guarded, direct]], %w[unobserved-branch-polls non-false:local:n] + laws.last(1)
+    held [
+      [guarded, direct.sub('log', 'other')],
+      [guarded, direct.sub('work', 'play')],
+      [guarded, direct.sub('x.', 'n.')],
+      [guarded.sub('x.', 'n.'), direct],
+      [guarded, optional.sub('log', 'other')],
+      ['x && x.respond_to?(:work)', 'x.respond_to?(:work)']
+    ], laws
+    methods = [['if source && source.ask; log; end', 'if source.ask; log; end']]
+    memo = %w[unobserved-branch-polls non-false:source unobserved-repeat:source nil-result:ask:false]
+    check_pairs('combined', methods + methods.map(&:reverse), memo)
+    memo.drop(1).each { |law| held methods, memo - [law] }
+  end
+
+  def test_every_parallel_assignment_slot_checks_its_own_value
+    laws = %w[unobserved-branch-polls non-false:local:x]
+    pairs = lambda do |value|
+      [3, 4, 9].flat_map do |n|
+        Array.new(n * 2) do |k|
+          names = Array.new(n) { |i| "v#{i}" }
+          names[k % n] = 'x'
+          values = Array.new(n, k < n ? '[]' : '1')
+          values[(k + 1) % n] = 'false'
+          values[k % n] = value
+          init = "#{names.join(',')} = #{values.join(',')}"
+          ["#{init}; x.run if x", "#{init}; x&.run"]
+        end
+      end
+    end
+    check_pairs('combined', pairs.call('nil'), laws)
+    held pairs.call('false'), laws
+    held [['x = n ? nil : false; x.run if x', 'x = n ? nil : false; x&.run']], laws
+  end
+
   def test_a_consumed_condition_may_go_directly_to_the_original_call
     locals = [['if x && x.respond_to?(:work); log; end', 'if x.respond_to?(:work); log; end']]
     check_pairs('repeated_read', locals, %w[truthy:local:x])

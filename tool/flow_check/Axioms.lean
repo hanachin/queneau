@@ -94,7 +94,12 @@ import Flow
 #print axioms Site.Exec.Stack.Local.method_slot
 #print axioms Site.Exec.Stack.Local.method_value
 #print axioms Site.Exec.Stack.Lineage.deeper
-#print axioms Site.Exec.Stack.Lineage.copied
+#print axioms Site.Exec.Stack.Unpack.packed_value
+#print axioms Site.Exec.Stack.Binding.provides_exact
+#print axioms Site.Exec.Stack.Lineage.reverse_slot
+#print axioms Site.Exec.Stack.Local.step_tracks
+#print axioms Site.Exec.Stack.Lineage.maintained
+#print axioms Site.Exec.Stack.Lineage.transported
 #print axioms Site.Exec.Stack.Lineage.covers
 #print axioms Site.Exec.Stack.Lineage.edgeValue
 #print axioms Site.Exec.Stack.Lineage.onPath
@@ -171,7 +176,9 @@ import Flow
 #print axioms Site.Exec.Answer.Rebuild.sound
 #print axioms Site.Exec.Decision.restore
 #print axioms Site.Exec.Decision.truth
+#print axioms Site.Exec.Decision.Cut.read
 #print axioms Site.Exec.Decision.input
+#print axioms Site.Exec.Decision.restore_side
 #print axioms Site.Exec.Decision.test_semantics
 #print axioms Site.Exec.Decision.checked_branch
 #print axioms Site.Exec.Decision.perform

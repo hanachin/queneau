@@ -24,6 +24,7 @@ require_relative '../tool/flow_check/mri/boolean_results'
 require_relative '../tool/flow_check/mri/boolean_paths'
 require_relative '../tool/flow_check/mri/nil_choices'
 require_relative '../tool/flow_check/mri/nil_dispatch'
+require_relative '../tool/flow_check/mri/guarded_dispatch'
 require_relative '../tool/flow_check/mri/shared_tail'
 require_relative '../tool/flow_check/mri/optional_inputs'
 require_relative '../tool/flow_check/mri/value_paths'
@@ -1006,6 +1007,69 @@ class LeanBodyTest < RepoTest
     end
   end
 
+  def test_guarded_dispatch_proves_both_intermediate_changes_and_their_endpoints
+    kinds = %i[local_direct cache_direct]
+    files = kinds.to_h { |kind| ["#{kind}.rb", GuardedDispatch.definition(kind, 0)] }
+    config = "#{CONFIG}\nLint/RedundantSafeNavigation:\n  Enabled: true\nStyle/SafeNavigation:\n  Enabled: true\n"
+    project(files, config: config) do
+      flags = ['-j2', "--lean=#{SiteInventory::CHECKER}"]
+      fix = [*flags, '--only=Lint/RedundantSafeNavigation,Style/SafeNavigation']
+      laws = GuardedDispatch::LAWS
+      arg = "--assume=#{laws.join(',')}"
+      base = git('rev-parse', 'HEAD').strip
+      cli(*fix, arg, '--commit=cop')
+      assert_equal 2, cli(*flags, arg, '--verify=cop', base).size
+      assert_equal 'verified', cli(*flags, arg, '--verify=all', base).first.fetch(:event)
+      kinds.each do |kind|
+        mid = kind.to_s.sub('_direct', '_safe').to_sym
+        assert_equal GuardedDispatch.definition(mid, 1).chomp, git('show', "HEAD^:#{kind}.rb")
+        assert_equal GuardedDispatch.definition(kind, 1), File.read("#{kind}.rb")
+      end
+
+      git('switch', '-qc', 'together', base)
+      cli(*fix, arg, '--commit=all')
+      assert_empty git('diff', 'main', 'together')
+      verify = [*flags, '--verify=all', 'HEAD^..HEAD']
+      assert_equal 'verified', cli(*verify, arg).first.fetch(:event)
+      laws.drop(1).each do |law|
+        assert_includes cli(*verify, "--assume=#{(laws - [law]).join(',')}", exit_code: 2), 'verification failed'
+      end
+      entries = SiteInventory.new(Dir.pwd, laws.join(',')).run(require_entries: true).fetch(:files)
+      assert_equal files.keys.sort, entries.keys.sort
+      entries.each { |name, file| check_guarded_dispatch(name, file) }
+    end
+  end
+
+  def test_assignment_evidence_distinguishes_a_template_from_a_preserved_property
+    init = { 'template.rb' => 'a, b, x = 1, 2, nil',
+             'block.rb' => 'a, b, x = [], [], nil; items.each { |item| x = item if item }' }
+    sources = init.transform_values { |setup| "def f; #{setup}; x.run if x; end\n" }
+    project(sources) do
+      laws = 'unobserved-branch-polls,non-false:local:x'
+      init.each { |name, setup| File.write(name, "def f; #{setup}; x&.run; end\n") }
+      git('commit', '-qam', 'use optional sends')
+      verify = ['-j2', "--lean=#{SiteInventory::CHECKER}", "--assume=#{laws}", '--verify=all']
+      assert_equal 'verified', cli(*verify, 'HEAD^..HEAD').first.fetch(:event)
+      files = SiteInventory.new(Dir.pwd, laws).run(require_entries: true).fetch(:files)
+      inputs = files.transform_values { |file| file.dig(:bodies, 0, :entry, :claims, 0, :input) }
+      source = inputs.dig('template.rb', :assignments, 0, :source)
+      assert_equal %w[putobject expandarray], source.values_at(:load, :operation)
+      assert_equal [3, 2], source.values_at(:width, :stack_index)
+      assert_equal 'Site.Exec.Stack.Unpack.packed_value', source.fetch(:theorem)
+      assert_nil source.fetch(:literal)
+      flow = inputs.fetch('block.rb')
+      assert_equal 'Site.Exec.Stack.Lineage.resolved', flow.fetch(:theorem)
+      assert_equal([flow.fetch(:slot)], flow.fetch(:preserved_properties).map { |row| row.fetch(:slot) })
+      assert_nil flow.dig(:assignments, 0, :source).fetch(:literal)
+      git('switch', '-qc', 'contradiction', 'HEAD^')
+      File.write('template.rb', sources['template.rb'].sub('nil', 'false'))
+      git('commit', '-qam', 'store false')
+      File.write('template.rb', File.read('template.rb').sub('x.run if x', 'x&.run'))
+      git('commit', '-qam', 'change guard on false')
+      assert_includes cli(*verify, 'HEAD^..HEAD', exit_code: 2), 'verification failed'
+    end
+  end
+
   def test_closed_captures_supply_frame_evidence_for_commit_and_verify
     kinds = %i[direct other capture nested]
     files = kinds.to_h { |kind| ["#{kind}.rb", LocalStates.definition(kind, 0)] }
@@ -1787,6 +1851,26 @@ class LeanBodyTest < RepoTest
     only_nil = claim.fetch(:cases).select { |path| path[:joint] }
     assert_equal(['nil'], only_nil.map { |row| row.fetch(:input) })
     assert_equal 'Site.Exec.Decision.Joint.take', only_nil.first.dig(:joint, :theorem)
+  end
+
+  def check_guarded_dispatch(name, file)
+    body = file.fetch(:bodies).find { |row| row.dig(:entry, :claims)&.any? { |c| c[:contract] == 'conditional-paths' } }
+    assert body.fetch(:handlers)
+    assert_empty(body.fetch(:on_each_visit).select { |row| row[:omitted] == 'poll' })
+    claim = body.dig(:entry, :claims).find { |row| row[:contract] == 'conditional-paths' }
+    local = name.start_with?('local')
+    reads = local ? ['non-false:local:item'] : %w[non-false:source unobserved-repeat:source]
+    assert_equal (NilDispatch::LAWS + reads).sort, claim.fetch(:requires).sort
+    absent, *positive = claim.fetch(:cases)
+    assert_equal 'nil', absent.fetch(:input)
+    assert_nil absent.fetch(:replay)
+    assert_equal 'Site.Exec.Decision.Joint.take', absent.dig(:joint, :theorem)
+    assert_equal(['true', 'other truthy value'], positive.map { |row| row[:input] })
+    positive.each do |path|
+      assert_equal 'Site.Exec.Decision.restore_side', path.dig(:replay, :theorem)
+      assert_equal 'before', path.dig(:replay, :side)
+      assert_nil path.fetch(:joint)
+    end
   end
 
   def check_closed_captures(file)

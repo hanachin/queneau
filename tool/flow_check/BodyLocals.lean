@@ -12,9 +12,24 @@ def unwritten (slot : Nat) (l : Label) : Bool :=
   | "setlocal_WC_0",[.word i] | "setlocal",[.word i,.word 0] => i != slot+3
   | _,_ => true
 
-def Keeps (n : Nat) (s : State H) : Move H → Prop
-  | .take _ t | .stop (.raised _ t) => t.locals[n]? = s.locals[n]?
+-- The same instruction proof serves two clients. One needs an
+-- unchanged local even when a primitive raises. The other needs only
+-- a property of the slot on normal return.
+abbrev SlotRelation := Bool → Option Value → Option Value → Prop
+
+def Tracks (R : SlotRelation) (n : Nat) (s : State H) : Move H → Prop
+  | .take _ t => R false s.locals[n]? t.locals[n]?
+  | .stop (.raised _ t) => R true s.locals[n]? t.locals[n]?
   | _ => True
+
+def slotEq : SlotRelation := fun _ x y => y = x
+
+abbrev Keeps := @Tracks H slotEq
+
+structure Effects (a : Image) (host : Host H) (i n : Nat) (R : SlotRelation) : Prop where
+  refl : ∀ v, R false v v
+  primitive : ∀ l s, Tracks R n s (applyEffect ((host.vm i).primitive a.pool l s))
+  interrupt : ∀ s, Tracks R n s (applyEffect ((host.vm i).interrupt s))
 
 -- A host may inspect other locals and raise or deliver interrupts.
 -- Changing this slot via a binding or captured environment is excluded.
@@ -26,8 +41,10 @@ structure Private (a : Image) (host : Host H) (i n : Nat) : Prop where
 
 variable {a : Image} {host : Host H} {i n : Nat} {s : State H}
 
-private theorem local_keeps {idx : Nat} (s : State H) (get : Bool)
-    (ok : get = true ∨ idx ≠ n+3) : Keeps n s (localSlot get idx s) := by
+variable {R : SlotRelation}
+
+private theorem local_tracks (refl : ∀ v, R false v v) {idx : Nat} (s : State H) (get : Bool)
+    (ok : get = true ∨ idx ≠ n+3) : Tracks R n s (localSlot get idx s) := by
   simp only [localSlot]
   split
   · trivial
@@ -35,49 +52,55 @@ private theorem local_keeps {idx : Nat} (s : State H) (get : Bool)
   split
   · trivial
   split
-  · rfl
+  · exact refl _
   rename_i no
   split
   · trivial
   have ne : idx-3 ≠ n := by
     have := ok.resolve_left no
     omega
-  exact Array.getElem?_setIfInBounds_ne ne
+  change R false _ ((s.locals.setIfInBounds (idx-3) _)[n]?)
+  rw [Array.getElem?_setIfInBounds_ne ne]
+  exact refl _
 
-private theorem checkpoint (privacy : Private a host i n) (s : State H) (xs : List Value) :
-    Keeps n s (applyEffect ((host.vm i).interrupt {s with stack := xs})) := by
-  have h := privacy.interrupt {s with stack := xs}
+private theorem checkpoint (effects : Effects a host i n R) (s : State H) (xs : List Value) :
+    Tracks R n s (applyEffect ((host.vm i).interrupt {s with stack := xs})) := by
+  have h := effects.interrupt {s with stack := xs}
   generalize applyEffect _ = v at *
   cases v with
   | take => exact h
   | stop r => cases r <;> exact h
 
 set_option maxHeartbeats 1800000 in
-theorem step_keeps (privacy : Private a host i n) (l : Label) (s : State H)
-    (ok : unwritten n l) : Keeps n s (step a.pool (host.vm i) l s).2 := by
+theorem step_tracks (effects : Effects a host i n R) (l : Label) (s : State H)
+    (ok : unwritten n l) : Tracks R n s (step a.pool (host.vm i) l s).2 := by
   obtain ⟨op,event,xs⟩ := l
   simp only [step,Flow.Machine.advance]
   split
   all_goals
     first
-    | exact privacy.primitive _ s
-    | exact privacy.interrupt s
-    | exact local_keeps s true (.inl rfl)
-    | apply local_keeps s false; right; simpa [unwritten] using ok
-    | rfl
+    | exact effects.primitive _ s
+    | exact effects.interrupt s
+    | exact local_tracks effects.refl s true (.inl rfl)
+    | apply local_tracks effects.refl s false; right; simpa [unwritten] using ok
+    | exact effects.refl _
     | skip
   all_goals
     repeat' first
-      | exact privacy.primitive _ s
-      | exact privacy.interrupt s
-      | exact checkpoint privacy s _
-      | rfl
+      | exact effects.primitive _ s
+      | exact effects.interrupt s
+      | exact checkpoint effects s _
+      | exact effects.refl _
       | trivial
       | split
   rename_i err
-  have h := checkpoint privacy s []
+  have h := checkpoint effects s []
   rw [err] at h
   exact h
+
+theorem step_keeps (privacy : Private a host i n) (l : Label) (s : State H)
+    (ok : unwritten n l) : Keeps n s (step a.pool (host.vm i) l s).2 :=
+  step_tracks (R := slotEq) ⟨fun _ => rfl,privacy.primitive,privacy.interrupt⟩ l s ok
 
 -- Slot of a leading positional parameter in an initialized frame.
 -- Blocks here refer to the formal *after* argument destructuring.

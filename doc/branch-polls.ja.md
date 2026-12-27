@@ -223,6 +223,18 @@ if now.respond_to?(:getlocal)          # 2 周目
 
 元の 347 件から **273 件**を採用し、関連する変更で 2 件が消え、72 件が残りました。5 周で収束し、`--commit=all` と `--verify=all HEAD^..HEAD` が 18 ファイルで成功しました。Git tree は `1e8833605f58fcb756fa65ff76d08539c6301fd0` です。前提付きの 13 ファイルで変更した ISeq は 102 本、記録した区間は 158 件でした。元の測定と同じく[成り立たない前提](stdlib-observations.ja.md#引数と添字の読み直しで実行回数が変わる)も含む参考値です。
 
+### 条件を省いた呼び出しを元の版と比べる
+
+`now` に `nil` が入る場合まで含めるため、上の試行の `truthy:` をすべて `non-false:` に置き換えました。`non-false:local:now` なら、`now` は `false` 以外の値を取れます。`nil` のとき、元の式では短絡し、最終版では `nil.respond_to?(:getlocal)` を呼びます。この呼び出しが作用を起こさず `false` を返せば、どちらも条件が成立しません。両方の `branchunless` は値を取り除いた後に同じ状態で割り込みを確認します。この位置での例外も比較します。`if` の外に値を返す場合は `nil` と `false` の差が残るので、この理由では採用できません。
+
+`now` が真なら、[読み直しの証明](../tool/flow_check/DecisionReplay.lean)で最初の判定直後の状態から同じ値を復元し、[残る呼び出しの入口](../tool/flow_check/DecisionLanding.lean)を対応づけます。メソッドを読み直す場合、最初の呼び出しで起きた作用は残ります。`unobserved-repeat:` には、真の値が得られたときの 2 回目が無作用で同じ値を返すという条件があります。
+
+[計測用の MRI](../tool/flow_check/mri/guarded_dispatch.rb)で、読み直すものが変数かメソッドか、行き先が中間版か最終版かを組み合わせました。4 形式、15 入力、変更前後、引数の省略と明示、特殊化の有無、注入なしと 1〜5 回目の割り込みで **2,880 回**です。比較したのは各版の予測と実際の記録です。2 回目だけ `nil` を返す、または例外を送出する入力では前提が崩れ、呼び出し先や例外が変わりました。
+
+同じ試行で `lib/optparse.rb` の `make_switch` に 1 件増えました。初期化では 9 個の値を `opt_reverse` で並べ直し、`not_style` に `nil` を入れます。ブロックを実行した後では値が変わって構いません。[代入元の検査](repeated-reads.ja.md#多重代入から値を追う)は、呼び出しや割り込みから正常に戻るたびに `false` 以外という性質が保たれることを前提にします。任意のブロックについてこの前提が成り立つことは証明していません。
+
+元の 347 件のうち **274 件**を採用し、重複で 2 件が消え、71 件が残りました。5 周で収束し、Git tree は `ba7bb3f11beee0f323907efa843f10892817456a` でした。18 ファイルで `--commit=all` と `--verify=all HEAD^..HEAD` が通りました。`--commit=cop` でも同じ Git tree になり、20 コミットを `--verify=cop` で 1 件ずつ検査し、同じ範囲の `--verify=all` でも両端が通りました。前提付きの 13 ファイルでは 103 本の ISeq に 184 区間を記録しました。変更のない親も含めて 1,579 本、入口は 1,702 組です。この試行にも[実際の入力で崩れる前提](stdlib-observations.ja.md#引数と添字の読み直しで実行回数が変わる)が含まれます。
+
 ## RuboCop 1.93.0 の spec での測定
 
 [本体の修正案](spec-entries.ja.md)のうち `Lint/UselessOr` には `-A` で 70 組、`-a` で 0 組ありました。14 種類のメソッドが各 5 組です。
@@ -253,6 +265,7 @@ ruby tool/flow_check/mri/branch_choices.rb "$MRI/miniruby"
 ruby tool/flow_check/mri/boolean_results.rb "$MRI/miniruby"
 ruby tool/flow_check/mri/nil_choices.rb "$MRI/miniruby"
 ruby tool/flow_check/mri/nil_dispatch.rb "$MRI/miniruby"
+ruby tool/flow_check/mri/guarded_dispatch.rb "$MRI/miniruby"
 ruby tool/flow_check/mri/boolean_paths.rb "$MRI/miniruby"
 root=$PWD
 out=$(cd "$out" && pwd)

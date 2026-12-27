@@ -28,6 +28,7 @@ def fromStack (d : Nat) : Label → Option Cell
   | ⟨"dup",_,[]⟩ => some (.stack (d-1))
   | ⟨"swap",_,[]⟩ => some (.stack (if d == 0 then 1 else if d == 1 then 0 else d))
   | ⟨"topn",_,[.word j]⟩ => some (.stack (if d == 0 then j else d-1))
+  | ⟨"opt_reverse",_,[.word j]⟩ => some (.stack (if d < j then j-1-d else d))
   | ⟨"adjuststack",_,[.word j]⟩ => some (.stack (j+d))
   | ⟨"jump",_,[]⟩ => some (.stack d)
   | ⟨"branchif",_,[]⟩ | ⟨"branchunless",_,[]⟩ | ⟨"branchnil",_,[]⟩ => some (.stack (d+1))
@@ -93,7 +94,19 @@ private theorem dropLocal {e : Nat}
     split at go <;> contradiction
   | cons v vs => rw [(stored eq go).1]; rfl
 
-set_option maxHeartbeats 1200000 in
+-- MRI reverses precisely the top n entries before a sequence of
+-- local assignments. Both the untouched prefix and the reversed
+-- segment can contain values used by a later branch.
+theorem reverse_slot {n : Nat} (xs : List Value) (size : n ≤ xs.length) (d : Nat) :
+    ((xs.take n).reverse ++ xs.drop n)[d]? = xs[if d < n then n-1-d else d]? := by
+  have len : (xs.take n).length = n := by simp [Nat.min_eq_left size]
+  have out : (xs.take n).reverse.length = n := by simp [len]
+  split
+  · rw [List.getElem?_append_left (by omega),List.getElem?_reverse (by omega),len,
+      List.getElem?_take,if_pos (by omega)]
+  · rw [List.getElem?_append_right (by omega),out,List.getElem?_drop,Nat.add_sub_of_le (by omega)]
+
+set_option maxHeartbeats 1500000 in
 theorem copiedStack {u : Cell} (relation : fromStack d l = some u)
     (safe : checked l → Poll vm d) (go : (step p vm l s).2 = .take k t) :
     t.stack[d]? = u.get s := by
@@ -131,6 +144,12 @@ theorem copiedStack {u : Cell} (relation : fromStack d l = some u)
   · cases relation
     simp [step,Flow.Machine.advance] at go
     split at go
+    · rename_i size
+      cases go; exact reverse_slot _ size d
+    · contradiction
+  · cases relation
+    simp [step,Flow.Machine.advance] at go
+    split at go
     · cases go; exact List.getElem?_drop
     · contradiction
   · cases relation; exact polled (safe rfl) go
@@ -148,34 +167,65 @@ theorem deeper {u : Cell} (relation : underneath l d = some u)
   rw [eq,List.getElem?_append_right (by omega),len,List.getElem?_drop]
   rfl
 
-def Frame (a : Image) (host : Host H) (i : Nat) (l : Label) : Cell → Prop
-  | .slot j => Private a host i j
+-- A captured local can change during a call. To propagate a
+-- property across a normal return, only the implication on that
+-- slot is needed. A raise is not a normal edge. Handler re-entry
+-- is handled separately and remains forbidden in this slice.
+def Satisfies (P : Value → Prop) (x : Option Value) := ∃ v, x = some v ∧ P v
+
+def retain (P : Value → Prop) : SlotRelation :=
+  fun raised before after => raised = false → Satisfies P before → Satisfies P after
+
+abbrev Maintains (a : Image) (host : Host H) (i j : Nat) (P : Value → Prop) :=
+  Effects a host i j (retain P)
+
+private theorem retained {P : Value → Prop} {out : Move H}
+    (same : Keeps n s out) : Tracks (retain P) n s out := by
+  cases out with
+  | take k t =>
+    change t.locals[n]? = s.locals[n]? at same
+    change false = false → Satisfies P s.locals[n]? → Satisfies P t.locals[n]?
+    rw [same]
+    exact fun _ h => h
+  | stop r =>
+    cases r <;> first | trivial | exact fun impossible => by contradiction
+
+theorem maintained {a : Image} {host : Host H} {i j : Nat} {P : Value → Prop}
+    (own : Private a host i j) : Maintains a host i j P :=
+  ⟨fun _ _ h => h,fun l s => retained (own.primitive l s),fun s => retained (own.interrupt s)⟩
+
+def Frame (a : Image) (host : Host H) (i : Nat) (l : Label) (P : Value → Prop) : Cell → Prop
+  | .slot j => Maintains a host i j P
   | .stack j => (checked l → Poll (host.vm i) j) ∧
     (fromStack j l = none → Operands.Primitives a.pool (host.vm i))
 
-theorem copied {a : Image} {host : Host H} {i : Nat} {u v : Cell}
-    (relation : fromCell l v = some u) (frame : Frame a host i l v)
-    (go : (step a.pool (host.vm i) l s).2 = .take k t) :
-    v.get t = u.get s := by
+theorem transported {a : Image} {host : Host H} {i : Nat} {u v : Cell} {P : Value → Prop}
+    (relation : fromCell l v = some u) (frame : Frame a host i l P v)
+    (go : (step a.pool (host.vm i) l s).2 = .take k t) (has : Has P s u) : Has P t v := by
   cases v with
   | stack j =>
-    cases e : fromStack j l with
-    | none => exact deeper (by simpa [fromCell,e] using relation) (frame.2 e) go
-    | some cell =>
-      simp [fromCell,e] at relation
-      subst u
-      exact copiedStack e frame.1 go
+    have eq : t.stack[j]? = u.get s := by
+      cases e : fromStack j l with
+      | none => exact deeper (by simpa [fromCell,e] using relation) (frame.2 e) go
+      | some cell =>
+        simp [fromCell,e] at relation
+        subst u
+        exact copiedStack e frame.1 go
+    obtain ⟨w,known,holds⟩ := has
+    exact ⟨w,eq.trans known,holds⟩
   | slot j =>
     simp only [fromCell] at relation
     split at relation
     · cases relation
-      have same := step_keeps frame l s (by assumption)
+      have same := step_tracks frame l s (by assumption)
       rw [go] at same
-      exact same
+      exact same rfl has
     split at relation
     · rename_i eq
       cases relation
       rw [eq] at go
+      obtain ⟨w,known,holds⟩ := has
+      refine ⟨w,Eq.trans ?_ known,holds⟩
       change t.locals[j]? = s.stack[0]?
       cases st : s.stack with
       | nil =>

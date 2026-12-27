@@ -76,7 +76,7 @@ variable {H : Type} {args : List String} {a : Image} {p : Pool} {vm : Runtime H}
 -- No assumptions on the contents of a local on entry. We only rely
 -- on frame protection, stack effects and the named constant lookups.
 def Relies (a : Image) (host : Host H) (i : Nat) (named : ClassObjects) : Lineage.Request → Prop
-  | .protect slot => Local.Private a host i slot
+  | .protect slot _ => Local.Private a host i slot
   | .poll _ d => Poll (host.vm i) d
   | .operands _ => Operands.Primitives a.pool (host.vm i)
   | .output _ _ (.operation op) => ∀ owner, Signature.path a.pool (atIndex a i) op = some owner →
@@ -90,7 +90,8 @@ theorem justified {r : Lineage.Request} {test : Expect} (ok : permitted a i test
     (used : Relies a host i named r) :
     r.Holds a host s x i (test.property named) := by
   cases r with
-  | protect | poll | operands => exact used
+  | protect => exact maintained used
+  | poll | operands => exact used
   | input => contradiction
   | output pc g src =>
     cases src with
@@ -108,7 +109,7 @@ theorem justified {r : Lineage.Request} {test : Expect} (ok : permitted a i test
       intro initial k after go
       obtain ⟨val,rest,top,has⟩ := used owner h initial k after go
       exact ⟨val,rest,top,fun _ => has⟩
-    | argument | field => contradiction
+    | argument | field | packed => contradiction
 
 def Present (named : ClassObjects) (s : State H) (q : Target) :=
   ∃ v, s.stack[q.depth]? = some v ∧ q.test.property named v

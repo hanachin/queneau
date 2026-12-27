@@ -59,8 +59,18 @@ def extraPC (a b : Body) (left : Bool) (t : Point) : Option Nat := do
   guard (shifts b a t.y t.x)
   return t.y
 
+-- A test used by the nil path may also follow the ordinary send.
+-- Mark its partner too. The ordinary row still needs a proof for
+-- both outcomes, with unrestricted interrupt delivery.
 def cutMarks (a b : Body) (left : Bool) (w : Plan) :=
-  (marks (if left then a else b) left w ++ w.filterMap (extraPC a b left)).eraseDups
+  let before := marks a true w
+  let after := marks b false w
+  let partners := w.filterMap fun t => do
+    let .same := t.part | none
+    guard (if left then after.contains t.y else before.contains t.x)
+    guard (isTest a t.x && isTest b t.y)
+    return if left then t.x else t.y
+  ((if left then before else after) ++ partners ++ w.filterMap (extraPC a b left)).eraseDups
 
 def single (a : Body) (left : Bool) (t : Point) : Option Nat := do
   guard (left || (aligned left t).isNone)
@@ -240,7 +250,7 @@ private def constantArm (d : Policy) (a b : Body) : Suggest := fun x ix y iy => 
 
 def discover (d : Policy) (a b : Body) : Option Plan := do
   guard (a.code.any (fun x => tests x.label || x.label.opcode == "jump") ||
-    b.code.any (fun x => x.label.opcode == "branchif" || x.label.opcode == "branchnil"))
+    b.code.any (fun x => tests x.label || x.label.opcode == "jump"))
   let offer := pick d a b (index a)
   let chart ← Jumps.traverse d a b fun x ix y iy => do
     if Jumps.enabled d.args && x.label.opcode == "jump" && y.label.opcode != "jump" then

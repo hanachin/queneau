@@ -11,9 +11,8 @@ open Flow Flow.Machine Context
 variable {H : Type} {a : Image} {host : Host H} {s : State H} {x i n : Nat}
   {P : Value → Prop} {allows : Value → Bool}
 
-def source (allows : Value → Bool) (filtered : Bool) : Binding.Provider → Bool
-  | .constant v => (filtered && !v.truth) || allows v
-  | _ => true
+def source (allows : Value → Bool) (filtered : Bool) (p : Binding.Provider) :=
+  p.exact.all fun v => (filtered && !v.truth) || allows v
 
 def stores (allows : Value → Bool) (filtered : Bool) (xs : List (Nat × Binding.Provider)) :=
   xs.all fun e => source allows filtered e.2
@@ -25,17 +24,22 @@ theorem stores_ok {xs : List (Nat × Binding.Provider)} {filtered : Bool}
   apply List.all_eq_true.mpr
   rintro ⟨pc,p⟩ mem
   have h := given _ mem
-  cases p <;> try rfl
+  change source allows filtered p
+  unfold source
+  cases picked : p.exact
+  · rfl
   rename_i v
+  simp only [Option.all]
+  have h := Binding.provides_exact h picked
   change Binding.Filter P filtered v at h
   cases filtered
   · exact spec v h
   · cases hv : v.truth
-    · simp [source,hv]
-    · simpa [source,hv] using spec v (h hv)
+    · simp
+    · simpa using spec v (h hv)
 
 def request (allows : Value → Bool) : Lineage.Request → Bool
-  | .output _ g (.constant v) => !g.includes v || allows v
+  | .output _ g p => p.exact.all fun v => !g.includes v || allows v
   | _ => true
 
 def binding (allows : Value → Bool) : Binding.Requirement → Bool
@@ -52,15 +56,18 @@ theorem binding_ok {r : Binding.Requirement} (spec : ∀ v, P v → allows v)
   | flow rs =>
     apply List.all_eq_true.mpr
     intro r mem
-    have data := given.2 _ mem
+    have data := given _ mem
     cases r with
     | output pc g src =>
-      cases src with
-      | constant v =>
-        cases hit : g.includes v
-        · simp [request,hit]
-        · simpa [request,hit] using spec v (data hit)
-      | _ => rfl
+      simp only [request]
+      cases picked : src.exact
+      · rfl
+      rename_i v
+      simp only [Option.all]
+      have selected := Binding.provides_exact data picked
+      cases hit : g.includes v
+      · simp
+      · simpa using spec v (selected hit)
     | _ => rfl
 
 def input (allows : Value → Bool) : Context.Input → Bool
@@ -109,7 +116,7 @@ def integers : Screen Context.integers where
     intro H args a host s x i xs h
     apply List.all_eq_true.mpr
     intro r mem
-    exact input_ok (fun v => by cases v <;> simp [integral,Integers.integer]) (h.2.2 r mem).2
+    exact input_ok (fun v => by cases v <;> simp [integral,Integers.integer]) (h.2.2 r mem).2.2
 
 def result (q : Reads.Change) (v : Value) : Bool :=
   let need := (Replay.contextPost q).info
@@ -118,12 +125,12 @@ def result (q : Reads.Change) (v : Value) : Bool :=
 def reads : Screen Context.reads where
   accepts
     | .again _ | .decision _ | .operation _ => true
-    | .variable q _ src => variableInput (result q) src
+    | .variable q _ src | .decisionSlot _ q _ src => variableInput (result q) src
   necessary := by
     intro H args a host s x i r h
     cases r with
     | again | decision | operation => rfl
-    | «variable» q n src =>
+    | «variable» q n src | decisionSlot _ q n src =>
       apply variable_ok _ h.2
       intro v data
       simp only [result,Bool.and_eq_true,Bool.or_eq_true,Bool.not_eq_true',decide_eq_true_eq]
@@ -158,7 +165,7 @@ def point (args : List String) (a : Image) (i : Nat) (t : Point) :=
   match t.part with
   | .law _ (.number ..) .. | .law _ (.reversed ..) .. => numbers.test args a i t
   | .law _ (.exchange ..) .. => integers.test args a i t
-  | .read .. => reads.test args a i t
+  | .read .. | .decision .. => reads.test args a i t
   | _ => true
 
 def Infeasible (f : Scheme α) (args : List String) (a : Image) (i : Nat) (t : Point) :=

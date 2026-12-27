@@ -75,6 +75,7 @@ def all := [Token.nil,.bool false,.bool true,.other]
 inductive Input where
   | any
   | load (q : Load)
+  | reread (q : Reads.Change) (laws : List String)
   | boolean (src : Answer.Source)
   | call (op : Label) (name : String) (post : Contracts.Return)
   deriving DecidableEq
@@ -82,11 +83,18 @@ inductive Input where
 def Input.code : Input → List Label
   | .any => []
   | .load q => q.code
+  | .reread q _ => q.initial
   | .boolean src => src.code
   | .call op .. => [op]
 
+def Input.repeated : Input → Option Reads.Change
+  | .reread q _ => some q
+  | _ => none
+
+def Input.extra (g : Input) := (g.repeated.map (·.again)).getD []
+
 def Input.block : Input → Option Nat
-  | .any | .load _ => none
+  | .any | .load _ | .reread .. => none
   | .boolean src => src.block
   | .call op .. => ReturnLaw.literalBlock op
 
@@ -97,65 +105,49 @@ def clause : Contracts.Return → String
 
 def Input.required : Input → List String
   | .any | .load _ => []
+  | .reread _ laws => laws
   | .boolean src => [src.condition]
   | .call _ name post => [clause post ++ name]
 
-def Input.legal (args : List String) (p : Pool) : Input → Bool
+-- Name the replay contract from the real operand and the local table.
+-- Only the initial expression and its replay are part of this gate.
+def repeatLaws (args : List String) (p : Pool) (a : Body) (q : Reads.Change) : Option (List String) := do
+  guard (q.filters.isEmpty && q.gates.isEmpty && q.trailer.isEmpty && !q.allowFalse &&
+    !q.consumed && !q.excludeNil && q.permitted 4096 args p a)
+  let c ← q.contract p a
+  if q.pureOK args p a then return c.required q.post args
+  return Reads.memoRequired c.result q.post args
+
+def Input.legal (args : List String) (p : Pool) (a : Body) : Input → Bool
   | .any | .load _ => true
+  | .reread q laws => repeatLaws args p a q == some laws
   | .boolean src => src.allowed args p
   | .call op name post =>
     (Predicate.Source.returned op name post).permitted 4096 args p
 
+def byResult : Contracts.Return → List Token
+  | .nonNil => [.bool false,.bool true,.other]
+  | .nonFalse => [.nil,.bool true,.other]
+  | .truthy => [.bool true,.other]
+
 def Input.cases : Input → List Token
   | .any | .load _ => all
   | .boolean _ => [.bool false,.bool true]
-  | .call _ _ .nonNil => [.bool false,.bool true,.other]
-  | .call _ _ .nonFalse => [.nil,.bool true,.other]
-  | .call _ _ .truthy => [.bool true,.other]
+  | .reread q _ => byResult q.post
+  | .call _ _ post => byResult post
 
 def Input.requires {H : Type} (p : Pool) (vm : Runtime H) : Input → Prop
-  | .any | .load _ => True
+  | .any | .load _ | .reread .. => True
   | .boolean src => Answer.Returns p vm src
   | .call l name post => Pred.Promises p vm (.returned l name post)
 
-theorem shape {post : Contracts.Return} {v : Value} {l : Label} {name : String}
-    (ok : post.info.ok v) : classify v ∈ (Input.call l name post).cases := by
-  cases post <;> cases v <;> simp_all [Contracts.Return.info,Facts.Info.ok,Input.cases,classify]
+theorem shape {post : Contracts.Return} {v : Value}
+    (ok : post.info.ok v) : classify v ∈ byResult post := by
+  cases post <;> cases v <;> simp_all [Contracts.Return.info,Facts.Info.ok,byResult,classify]
   all_goals rename_i b; cases b <;> simp_all
 
 variable {H : Type} {p : Pool} {vm : Runtime H} {log hist : History} {s t : State H}
   {args : List String} {g : Input}
-
-theorem input (ok : g.legal args p) (law : g.requires p vm)
-    (exec : along p vm g.code (.live s log) = .live t hist) :
-    (g = .any ∧ t.stack = []) ∨ ∃ w xs, t.stack = w :: xs ∧ classify w ∈ g.cases := by
-  cases g with
-  | any =>
-    cases h : t.stack with
-    | nil => exact .inl ⟨rfl,rfl⟩
-    | cons w xs =>
-      refine .inr ⟨w,xs,rfl,?_⟩
-      cases w <;> simp [classify,Input.cases,all]
-  | load q =>
-    obtain ⟨w,xs,h⟩ := Load.operand (q := q) exec
-    refine .inr ⟨w,xs,h,?_⟩
-    cases w <;> simp [classify,Input.cases,all]
-  | boolean src =>
-    have name : src.named p := (Bool.and_eq_true_iff.mp ok).2
-    obtain ⟨b,xs,h⟩ := Answer.exact name law exec
-    exact .inr ⟨.bool b,xs,h,by cases b <;> simp [classify,Input.cases]⟩
-  | call l name post =>
-    simp only [Input.legal,Predicate.Source.permitted,Bool.and_eq_true] at ok
-    simp only [Input.code,along,List.foldl_cons,List.foldl_nil] at exec
-    cases go : (step p vm l s).2 with
-    | stop => simp [scalar,go] at exec
-    | take k state =>
-      have zero := Pred.first ok.2 go
-      subst k
-      obtain ⟨w,xs,stk,known⟩ := law s state go
-      simp [scalar,go] at exec
-      obtain ⟨rfl,rfl⟩ := exec
-      exact .inr ⟨w,xs,stk,shape known⟩
 
 inductive Action where
   | dup | pop | negate
@@ -245,6 +237,8 @@ structure Path where
   left : List Cell
   right : List Cell
   joint : Option Joint := none
+  -- Re-evaluate the producer after consuming the first test on one side.
+  again : Option (Bool × Nat) := none
   deriving DecidableEq
 
 structure Cut where
@@ -257,7 +251,7 @@ def Path.side (left : Bool) (w : Path) := if left then w.left else w.right
 def Cut.cells (left : Bool) (d : Cut) := d.paths.flatMap (Path.side left)
 def Cut.used (d : Cut) := d.cells true ++ d.cells false
 def Cut.labelsOK (allow : Label → Bool) (d : Cut) :=
-  d.gate.code.all allow && d.used.all fun c => c.action.localOnly allow
+  (d.gate.code.all allow && d.gate.extra.all allow) && d.used.all fun c => c.action.localOnly allow
 def Cut.required (d : Cut) := (d.gate.required ++ d.used.filterMap (·.action.rule)).eraseDups
 def Cut.negates (d : Cut) := d.used.any (·.action == .negate)
 def Cut.requires (p : Pool) (vm : Runtime H) (d : Cut) :=
@@ -266,6 +260,7 @@ def Cut.requires (p : Pool) (vm : Runtime H) (d : Cut) :=
 def Cut.mode (d : Cut) :=
   let base := match d.gate with
     | .any | .load _ => 0
+    | .reread .. => Reads.mode
     | .boolean src => src.mode
     | .call .. => 32
   if d.negates then base ||| Predicate.Unary.negate.flag else base

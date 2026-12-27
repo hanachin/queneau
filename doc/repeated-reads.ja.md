@@ -19,6 +19,7 @@ queneau --diff --assume=pure:source,non-false:source
 | --- | --- | --- |
 | `x && x.run`（`x` は引数） | `x&.run` | `non-false:local:x` |
 | `x.run if x`（`x` は引数） | `x&.run` | `truthy:local:x` |
+| `x.run if x`（`x` が `nil` でもよい場合） | `x&.run` | `non-false:local:x,unobserved-branch-polls` |
 | `source.run if source` | `source&.run` | `pure:source,truthy:source` |
 | `@job && @job.run` | `@job&.run` | `pure:@job,non-false:@job` |
 | `Jobs::DEFAULT && Jobs::DEFAULT.run` | `Jobs::DEFAULT&.run` | `pure:const:Jobs::DEFAULT,non-false:const:Jobs::DEFAULT` |
@@ -49,6 +50,19 @@ queneau --diff --assume=pure:source,non-false:source
 [読み取りのモデル](../tool/flow_check/BodyReadVM.lean)では、宣言した操作に現在の状態から結果を返す関数を与えます。失敗時には状態の変更を伴う例外も表現できます。[`Stack.Getters.binary`](../tool/flow_check/BodyReadRuntime.lean) は、このモデルの下で、ローカル変数の値に条件を必要としない対象だけで構成された変更について、任意の初期状態からの実行の一致を示します。適用できる場合は [SiteInventory](../tool/flow_check/experiments/SiteInventory.lean) の `getters` に定理名が出ます。ローカル変数の値に条件がある場合には、別に[入口の条件を検査](entry-conditions.ja.md)できます。
 
 名前に対する前提は利用者の宣言です。Ruby が実行時にその動作をするかは証明の外です。例えば `source` 自体のメソッド呼び出しを数えるトレーサーがある場合は、読み取り 1 回分の差を観測できます。
+
+### 多重代入から値を追う
+
+```ruby
+a, b, x = 1, 2, false
+x.run if x
+```
+
+`x&.run` に変えると `false.run` が呼ばれます。`non-false:local:x` を指定しても、代入で確実に `false` が入るなら保留します。右辺の `false` を `nil` に変えると、`unobserved-branch-polls` も指定した場合に採用できます。
+
+- [配列定数の展開](../tool/flow_check/BodyPacked.lean)では、`expandarray` の入力に到達する経路を調べます。`putobject` または `duparray` が使う配列を IBF から読み、担当する要素や不足分の `nil` を求めます。残りの値をまとめた配列そのものに要素の条件は使いません。読み出しや展開が成功したときに MRI が所定の内容を積むことが前提です。
+- [スタックの並べ替え](../tool/flow_check/BodyRelay.lean)では、`opt_reverse` の対象になる範囲だけを逆順に追い、変数ごとに代入元を調べます。別の変数に入る `false` は `x` の判定に影響しません。
+- [途中に呼び出しがある場合](../tool/flow_check/BodyLocals.lean)は、戻った後も同じ値が必要な場合と、`false` 以外のような性質だけが必要な場合を分けます。後者で必要なスロットと条件は検査記録の `preserved_properties` に残ります。外側の変数を書き換えるブロックや割り込み処理が条件を破れば、判定の前提は成立しません。
 
 ## 最初の読み取りで状態が変わる場合
 
@@ -272,6 +286,8 @@ queneau --diff --assume='pure:id,pure:index/1,pure:fetch/2,truthy:fetch/2'
 [計測用の例](../tool/flow_check/mri/indexed_reads.rb)は 528 回実行しました。`table[:key].perform if table[:key]` をメソッドの最後に置いた例は通りました。同じ式に `rescue` と `ensure` を付けると、成功時の `perform` の後に前方ジャンプが残ります。その位置に割り込みを入れると修正前だけで `Interrupt` を受け取り、検査も保留になりました。2 回目に限って例外を送出する Hash のデフォルト処理や、`key.id` がカウンターを進める例は `pure` を満たしません。[実際の標準ライブラリで前提が崩れた例](stdlib-observations.ja.md#引数と添字の読み直しで実行回数が変わる)もあります。
 
 ## `nil` を許すと保留になる例
+
+ここでは割り込みの機会とその時点の状態も比較します。`unobserved-branch-polls` を指定すると、[二つの分岐の違いを考慮して `nil` を含む経路を検査](branch-polls.ja.md#条件を省いた呼び出しを元の版と比べる)できます。
 
 | 変更前 | 変更後 | `x` が `nil` のときに観測した差 |
 | --- | --- | --- |

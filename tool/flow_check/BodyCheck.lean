@@ -6,6 +6,7 @@ import BodyShortCircuit
 import BodyTerminal
 import BodyIdentity
 import BodyRepeat
+import DecisionReplay
 
 /-! Validate an entire ISeq against the two uncollapsed bodies. Each
     point is checked independently. The search algorithm is not trusted
@@ -48,7 +49,7 @@ def Need (args : List String) (p : Pool) (vm : Runtime H) (s : State H) (log : H
     Part → Prop
   | .law _ full _ _ => Local p vm s log full
   | .pick q .. => q.Same p vm s log
-  | .decision d .. => d.requires p vm
+  | .decision d .. => d.Ready p vm s
   | .read c .. => Replay.Ready p vm c s
   | .identity c _ _ => SameValue.Ready args p vm s c
   | .skip c _ _ => Skip.need p vm c
@@ -148,7 +149,7 @@ def localOnly (allow : Label → Bool) : Part → Bool
 
 private theorem always (d : Decision.Cut) : d.labelsOK (fun _ => true) := by
   simp only [Decision.Cut.labelsOK,Bool.and_eq_true,List.all_eq_true]
-  refine ⟨fun _ _ => trivial,?_⟩
+  refine ⟨⟨fun _ _ => trivial,fun _ _ => trivial⟩,?_⟩
   intro c _
   cases c.action <;> rfl
 

@@ -102,7 +102,7 @@ def laterInput (a : Image) (root i pc : Nat) (xs : Array Label) (w : Option Labe
 def laterHolds {H : Type} (a : Image) (host : Host H) (s : State H) (x i : Nat) (d : Text.Strings H) :
     Option (Nat × Binding.Requirement) → Prop
   | none => True
-  | some (n,r) => Text.Temporary d ∧ Binding.Holds a host s x i n (Strings.Ordinary d) r
+  | some (n,r) => Text.Temporary d ∧ Local.Private a host i n ∧ Binding.Holds a host s x i n (Strings.Ordinary d) r
 
 private theorem later {a : Image} {host : Host H} {s t : State H} {d : Text.Strings H}
     {root i pc x : Nat} {xs : Array Label} {w : Option Label}
@@ -120,8 +120,7 @@ private theorem later {a : Image} {host : Host H} {s t : State H} {d : Text.Stri
     · rename_i safe
       simp [Option.bind_eq_some_iff] at cert
       obtain ⟨source,found,rfl⟩ := cert
-      obtain ⟨temporary,holds⟩ := typed
-      have privacy : Local.Private a host i n := by cases source <;> exact holds.1
+      obtain ⟨temporary,privacy,holds⟩ := typed
       obtain ⟨v,get,ok⟩ := Binding.resolved found init seen calls holds
       have stable := Moved.kept privacy
         (fun l h => List.all_eq_true.mp safe l (List.mem_reverse.mp h)) run
@@ -168,10 +167,17 @@ def integerSource (a : Image) (root i pc : Nat) (w : Substitution Exchange.Chang
   guard safe
   return [⟨← producerInput a root i pc src,w.change,w.front⟩]
 
+-- Moving an operand across another expression also requires the same
+-- value after that expression. Ordinary propagation to a read requires
+-- only its declared property, which can survive reassignment.
+def Input.fixed {H : Type} (a : Image) (host : Host H) (i : Nat) : Input → Prop
+  | .slot n _ => Local.Private a host i n
+  | .operation _ => True
+
 def IntegerInput.Holds {H : Type} (a : Image) (host : Host H) (s : State H) (x i : Nat)
     (r : IntegerInput) :=
   Moved.Allowed a.pool (host.vm i) r.change.expression ∧
-    r.value.Holds a host s x i Integers.integer
+    r.value.fixed a host i ∧ r.value.Holds a host s x i Integers.integer
 
 -- Each inner expression sees the state left by the unchanged prefix
 -- of *its own* substitution. A prefix that stopped needs no operand.
@@ -198,12 +204,11 @@ private theorem integerStep {a : Image} {host : Host H} {s t : State H}
       simpa [Site.run,along] using out
     simp [integerSource,guard,Option.bind_eq_some_iff] at cert
     obtain ⟨src,valid,safe,v,supplied,rfl⟩ := cert
-    obtain ⟨stack,typed⟩ := req _ List.mem_cons_self
+    obtain ⟨stack,privacy,typed⟩ := req _ List.mem_cons_self
     apply Integers.established size ops stack valid _ h
     cases src with
     | slot n =>
       obtain ⟨r,found,rfl⟩ := Option.map_eq_some_iff.mp supplied
-      have privacy : Local.Private a host i n := by cases r <;> exact typed.1
       obtain ⟨z,get,ok⟩ := Binding.resolved found init seen calls typed
       have safe' : w.front.toList.all (Local.unwritten n) := by simpa using safe
       have keep := Moved.kept privacy
@@ -337,20 +342,25 @@ def predicates : Scheme Predicate.Change where
 inductive ReadInput where
   | again (q : Answer.Rebuild)
   | decision (d : Decision.Cut)
+  | decisionSlot (d : Decision.Cut) (q : Reads.Change) (slot : Nat) (source : Binding.Variable)
   | operation (q : Reads.Change)
   | variable (q : Reads.Change) (slot : Nat) (source : Binding.Variable)
 
 def reads : Scheme ReadInput where
   inspect _ a root i pc
     | .pick q .. => some (.again q)
-    | .decision d .. => some (.decision d)
+    | .decision d .. => match d.readSlot with
+      | none => some (.decision d)
+      | some (q,n) => (Binding.variableAt a root i n pc).map (ReadInput.decisionSlot d q n)
     | .read c .. => match Replay.contextSlot c with
       | none => some (.operation c)
       | some n => (Binding.variableAt a root i n pc).map (ReadInput.variable c n)
     | _ => none
   requires args a host s x i
     | .again q => q.Premise args a.pool (atIndex a i) (host.vm i)
-    | .decision d => d.requires a.pool (host.vm i)
+    | .decision d => d.rules a.pool (host.vm i)
+    | .decisionSlot d q n f => d.rules a.pool (host.vm i) ∧
+      f.Holds a host s x i n (Replay.Accept (Replay.contextPost q))
     | .operation q => Replay.Rules a.pool (host.vm i) q
     | .variable q n f => Replay.Rules a.pool (host.vm i) q ∧
       f.Holds a host s x i n (Replay.Accept (Replay.contextPost q))
@@ -359,8 +369,25 @@ def reads : Scheme ReadInput where
     split at ok
     · cases ok
       exact Answer.Rebuild.sound req
-    · cases ok
-      exact req
+    · split at ok
+      · rename_i absent
+        cases ok
+        refine ⟨req,?_⟩
+        intro q n slot
+        rw [absent] at slot
+        contradiction
+      · rename_i q n selected
+        obtain ⟨f,known,rfl⟩ := Option.map_eq_some_iff.mp ok
+        obtain ⟨rules,input⟩ := req
+        obtain ⟨v,read,holds⟩ := Binding.variable_value known init seen calls input
+        refine ⟨rules,?_⟩
+        intro other index slot
+        rw [selected] at slot
+        cases slot
+        intro w eq
+        rw [read] at eq
+        cases eq
+        exact holds
     · split at ok
       · rename_i absent
         cases ok

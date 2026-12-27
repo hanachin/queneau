@@ -1,7 +1,7 @@
 import BodyContext
 import BodyInitial
 import BodyInputs
-import BodyDestructure
+import BodyPacked
 
 /-! Extract a list of input arguments, producers and non-returning
     operations for one local. The same proof works for e.g. strings
@@ -61,27 +61,45 @@ inductive Provider where
   | argument (slot position : Nat)
   | operation (l : Label)
   | field (root : Nat) (r : Unpack.Field)
+  | packed (q : Unpack.Packed) (r : Unpack.Field)
   deriving DecidableEq
 
 def input (a : Image) (root i n pc : Nat) : Option Provider := do
   guard (root == i)
   return .argument n (← choice a i n pc (fun _ => true))
 
+def unpack (a : Image) (root i : Nat) (r : Unpack.Field) : Provider :=
+  match Unpack.packed a.pool (atIndex a i) r with
+  | some q => .packed q r
+  | none => .field root r
+
 def source (a : Image) (root i pc : Nat) : Label → Option Provider
   | ⟨"getlocal_WC_0",_,[.word (n+3)]⟩ => input a root i n pc
   | l => if external l then some (.operation l)
     else if let some v := constant a.pool l then some (.constant v)
-    else (Unpack.select (atIndex a i) pc l).map (Provider.field root)
+    else (Unpack.select (atIndex a i) pc l).map (unpack a root i)
 
 def Provides (a : Image) (host : Host H) (s : State H) (i : Nat) (property : Value → Prop) :
     Provider → Prop
   | .constant v => property v
   | .argument n _ => Argument a host s i property n
   | .operation l => Output a.pool (host.vm i) property l
+  | .packed q r => q.Premise a.pool (host.vm i) property r
   | .field root r =>
     ∃ arrays, Unpack.Expands a.pool (host.vm i) arrays r.form ∧
       ∀ x, Started a (start root x s) →
         Unpack.Applies a host (start root x s) i property r arrays
+
+def Provider.exact : Provider → Option Value
+  | .constant v => some v
+  | .packed q r => some (q.value r)
+  | _ => none
+
+theorem provides_exact {src : Provider} {v : Value} (given : Provides a host s i property src)
+    (ok : src.exact = some v) : property v := by
+  cases src <;> cases ok
+  · exact given
+  · exact given.1
 
 theorem provided {p : Provider} {l : Label} (cert : source a root i pc l = some p)
     (init : Started a (start root x s)) (calls : Scope.Opaque a host)
@@ -106,8 +124,12 @@ theorem provided {p : Provider} {l : Label} (cert : source a root i pc l = some 
         exact ⟨val,_,rfl,data⟩
       rename_i no
       obtain ⟨r,checked,rfl⟩ := Option.map_eq_some_iff.mp cert
-      obtain ⟨arrays,law,typed⟩ := data
-      exact Unpack.offers checked init calls ⟨arrays,law,typed x init⟩ u fetch seen k v go
+      unfold unpack at data
+      split at data
+      · exact Unpack.offers checked init calls (Unpack.packed_value (by assumption) init calls data)
+          u fetch seen k v go
+      · obtain ⟨arrays,law,typed⟩ := data
+        exact Unpack.offers checked init calls ⟨arrays,law,typed x init⟩ u fetch seen k v go
 
 def Filter (property : Value → Prop) (filtered : Bool) (v : Value) :=
   if filtered then TrueValue v → property v else property v

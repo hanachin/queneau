@@ -14,7 +14,7 @@ structure Node where
   deriving DecidableEq, Hashable, Repr
 
 inductive Request where
-  | protect (slot : Nat)
+  | protect (slot : Nat) (allowed : Cases)
   | input (pc slot : Nat) (allowed : Cases)
   | poll (pc depth : Nat)
   | operands (pc : Nat)
@@ -23,7 +23,7 @@ inductive Request where
 
 def Request.Holds {H : Type} (a : Image) (host : Host H) (s : State H) (x i : Nat)
     (P : Value → Prop) : Request → Prop
-  | .protect n => Private a host i n
+  | .protect n g => Maintains a host i n (g.Only P)
   | .input pc n g => x = pc → Local.Has (g.Only P) s n
   | .poll _ d => Poll (host.vm i) d
   | .operands _ => Operands.Primitives a.pool (host.vm i)
@@ -62,8 +62,8 @@ def head (b : Body) (node : Node) : Option (List Request) := do
   | .slot n =>
     if entry b node.pc then
       guard ((position (signature b) n).isSome || (!node.allowed.absent && initialized (signature b) n))
-      return [.protect n,.input node.pc n node.allowed]
-    return [.protect n]
+      return [.protect n node.allowed,.input node.pc n node.allowed]
+    return [.protect n node.allowed]
   | .stack _ =>
     guard (!entry b node.pc)
     return []
@@ -109,22 +109,22 @@ def Node.Holds (P : Value → Prop) (s : State H) (node : Node) :=
 
 theorem transfer {prev : Node} (init : Started a (start i x s))
     (seen : At a host (start i x s) i op.pc t) (calls : Scope.Opaque a host)
-    (frame : Frame a host i op.label node.cell) (rel : prior (atIndex a i) node op = some prev)
+    (frame : Frame a host i op.label (node.allowed.Only P) node.cell) (rel : prior (atIndex a i) node op = some prev)
     (go : (step a.pool (host.vm i) op.label t).2 = .take k u)
     (dest : (if k == 0 then op.dest.getD (nextPC op) else nextPC op) = node.pc)
     (known : prev.Holds P t) : node.Holds P u := by
   simp [prior,Option.bind_eq_some_iff] at rel
   obtain ⟨cell,fromOld,rfl⟩ := rel
   obtain ⟨v,read,fact⟩ := known
-  have eq := (copied fromOld frame go).trans read
-  refine ⟨v,eq,?_⟩
+  apply transported fromOld frame go
+  refine ⟨v,read,?_⟩
   exact fun used => fact (Cases.both used (onPath init seen calls fromOld read go dest))
 
 theorem header (checked : head (atIndex a i) node = some rs)
     (data : Requires a host s x i P rs) :
     ¬resumeAt (atIndex a i) (fun _ => true) node.pc ∧
     (entry (atIndex a i) node.pc → x = node.pc → node.Holds P s) ∧
-    ∀ j, node.cell = .slot j → Private a host i j := by
+    ∀ j, node.cell = .slot j → Maintains a host i j (node.allowed.Only P) := by
   unfold head at checked
   cases cell : node.cell with
   | stack d =>
@@ -149,9 +149,9 @@ theorem header (checked : head (atIndex a i) node = some rs)
       cases high
       exact data _ List.mem_cons_self
 
-private theorem frame (own : ∀ j, node.cell = .slot j → Private a host i j)
+private theorem frame (own : ∀ j, node.cell = .slot j → Maintains a host i j (node.allowed.Only P))
     (data : Requires a host s x i P (crossing op.pc op.label node.cell)) :
-    Frame a host i op.label node.cell := by
+    Frame a host i op.label (node.allowed.Only P) node.cell := by
   cases e : node.cell with
   | slot j => exact own j e
   | stack d =>
@@ -170,7 +170,7 @@ theorem edge (init : Started a (start i x s)) (calls : Scope.Opaque a host)
     (ih : Before nodes P op.pc t)
     (go : (step a.pool (host.vm i) op.label t).2 = .take k u)
     (dest : (if k == 0 then op.dest.getD (nextPC op) else nextPC op) = node.pc)
-    (own : ∀ j, node.cell = .slot j → Private a host i j)
+    (own : ∀ j, node.cell = .slot j → Maintains a host i j (node.allowed.Only P))
     (ok : link a i nodes node op = some rs) (data : Requires a host s x i P rs) :
     node.Holds P u := by
   have hit : incoming (singleton node.pc) op := incoming_of_step go (by rw [dest]; simp [singleton])
@@ -194,7 +194,7 @@ structure Valid (a : Image) (host : Host H) (s : State H) (x i : Nat)
     (P : Value → Prop) (nodes : List Node) (node : Node) : Prop where
   noResume : ¬ resumeAt (atIndex a i) (fun _ => true) node.pc
   entry : Origin.entry (atIndex a i) node.pc → x = node.pc → node.Holds P s
-  privateSlot : ∀ j, node.cell = .slot j → Private a host i j
+  preservedSlot : ∀ j, node.cell = .slot j → Maintains a host i j (node.allowed.Only P)
   links : ∀ op ∈ (atIndex a i).code.toList,
     ∃ ys, link a i nodes node op = some ys ∧ Requires a host s x i P ys
 
@@ -241,7 +241,7 @@ theorem validated (cert : validate a root i node nodes = some rs)
     have good := valid checked data mem
     obtain ⟨items,gathered,values⟩ :=
       good.links op (Array.mem_toList_iff.mpr (Array.mem_of_find?_eq_some found))
-    exact edge init calls found visited (ih rfl) go hit.symm good.privateSlot gathered values
+    exact edge init calls found visited (ih rfl) go hit.symm good.preservedSlot gathered values
 
 theorem resolved (cert : inspect a root i n pc = some rs)
     (init : Started a (start root x s)) (seen : At a host (start root x s) i pc t)

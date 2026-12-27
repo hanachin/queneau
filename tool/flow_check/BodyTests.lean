@@ -1661,6 +1661,57 @@ private def vary (f : Decision.Path → Decision.Path) := dispatchPlan.map fun t
 #guard !dispatchOK dispatchPlan optionalSend unconditional [Elision.name,"nil-result:n/sym/condition:true"]
 #guard !Elision.check (policy consent) optionalSend unconditional dispatchPlan [3] []
 
+-- When nil, the two branchunless instructions take their own, known
+-- edge together. Only live receivers may reach the second read.
+private def guardedSend : Body := {old with code := #[
+  ⟨load,0,none⟩,⟨plain "branchunless",2,some 16⟩,⟨load,4,none⟩,
+  ⟨sym,6,none⟩,⟨invoke 16 1 0,8,none⟩,⟨plain "branchunless",11,some 16⟩,
+  ⟨yes,13,none⟩,⟨plain "leave",15,none⟩,⟨no,16,none⟩,⟨plain "leave",18,none⟩],size := 19}
+private def guardedArgs := "non-false:local:n" :: consent
+private def replayPlan := choose guardedSend unconditional guardedArgs
+private def viaSafe := choose guardedSend optionalSend guardedArgs
+private def replayOK (w := replayPlan) (a := guardedSend) (b := unconditional)
+    (args := guardedArgs) :=
+  Elision.check (policy args) a b w (Elision.cutMarks a b true w) (Elision.cutMarks a b false w)
+private def editReplay (f : Decision.Path → Decision.Path) := replayPlan.map fun t =>
+  match t.part with
+  | .decision d i j => {t with part := .decision {d with paths := d.paths.map f} i j}
+  | _ => t
+
+#guard replayOK replayPlan
+#guard replayOK viaSafe guardedSend optionalSend
+#guard Elision.due guardedSend true replayPlan (Elision.cutMarks guardedSend unconditional true replayPlan) == []
+#guard Elision.due unconditional false replayPlan (Elision.cutMarks guardedSend unconditional false replayPlan) == []
+#guard Elision.due optionalSend false viaSafe (Elision.cutMarks guardedSend optionalSend false viaSafe) == [3]
+#guard !replayOK (editReplay fun p => {p with again := none})
+#guard !replayOK (editReplay fun p => {p with again := some (true,8)})
+#guard !replayOK (editReplay fun p => {p with again := p.again.map fun t => (!t.1,t.2)})
+#guard !replayOK (editReplay fun p => {p with joint := none})
+#guard !replayOK (editReplay fun p => {p with joint := p.joint.map fun t => {t with x := 11}})
+#guard !replayOK replayPlan (replace guardedSend 2 ⟨flag,4,none⟩)
+#guard !replayOK replayPlan (replace guardedSend 1 ⟨plain "branchunless",2,some 13⟩)
+#guard !replayOK replayPlan guardedSend (replace unconditional 1 ⟨word "putobject" atoms.size,2,none⟩)
+#guard !replayOK replayPlan guardedSend unconditional consent
+#guard !replayOK replayPlan guardedSend unconditional guardedArgs.dropLast
+
+private def template (l : Label) : Body := {old with code := #[
+  ⟨l,0,none⟩,⟨⟨"expandarray",0,[.word 4,.word 0]⟩,2,none⟩,
+  ⟨plain "pop",5,none⟩,⟨plain "pop",6,none⟩,⟨plain "pop",7,none⟩,⟨plain "leave",8,none⟩],size := 9}
+private def member (a : Body) (j : Nat) (flags := 0) := Id.run do
+  let f : Stack.Unpack.Field := ⟨2,⟨4,flags,0⟩,j⟩
+  return (Stack.Unpack.packed nestedLits a f).map fun q => q.value f
+
+#guard member (template (word "putobject" 2)) 1 == some (.ref 1)
+#guard member (template (word "duparray" 2)) 2 == some (.ref 0)
+#guard member (template (word "putobject" 2)) 3 == some .nil
+#guard member (template (word "putobject" 2)) 4 1 == none
+#guard member (template (word "putobject" 2)) 0 3 == none
+#guard member (template (word "putobject" 1)) 0 == none
+#guard member (template (word "duphash" 2)) 0 == none
+#guard member (replace (template (word "putobject" 2)) 4 ⟨plain "jump",7,some 2⟩) 0 == none
+#guard ((List.range 12).map fun i => Stack.Lineage.fromStack i (word "opt_reverse" 9)) ==
+  [8,7,6,5,4,3,2,1,0,9,10,11].map fun j => some (.stack j)
+
 end AnswerTests
 
 end BodyTests

@@ -54,9 +54,7 @@ def basic (a : Image) (root i n pc : Nat) (filterFalse : Bool) : Option Requirem
 private def refineInputs : Option Requirement → Bool
   | none => true
   | some (.joined _ _ false sources) | some (.stored false sources _) =>
-    sources.any fun r => match r.2 with
-      | .constant _ => true
-      | _ => false
+    sources.any fun r => r.2.exact.isSome
   | _ => false
 
 def inspect (a : Image) (root i n pc : Nat) (filterFalse : Bool) : Option Requirement :=
@@ -65,14 +63,14 @@ def inspect (a : Image) (root i n pc : Nat) (filterFalse : Bool) : Option Requir
     match Lineage.inspect a root i n pc with
     | some rs =>
       if usual.isNone || rs.any (fun r => match r with
-        | .output _ g (.constant v) => !g.includes v
+        | .output _ g src => src.exact.any fun v => !g.includes v
         | _ => false) then some (.flow rs) else usual
     | none => usual
   else usual
 
 def Holds (a : Image) (host : Host H) (s : State H) (x i n : Nat) (property : Value → Prop) :
     Requirement → Prop
-  | .flow requests => Private a host i n ∧ Lineage.Requires a host s x i property requests
+  | .flow requests => Lineage.Requires a host s x i property requests
   | .argument _ => Argument a host s i property n
   | .joined _ pcs filtered providers =>
     Private a host i n ∧ (x ∈ pcs → Has (Filter property filtered) s n) ∧
@@ -174,7 +172,7 @@ theorem resolved {r : Requirement} {allowFalse : Bool}
   · split at cert
     · split at cert
       · cases cert
-        exact Lineage.resolved (by assumption) init seen calls data.2
+        exact Lineage.resolved (by assumption) init seen calls data
       · exact from_basic cert init seen calls data
     · exact from_basic cert init seen calls data
   · exact from_basic cert init seen calls data

@@ -84,7 +84,10 @@ def stopsAt : Part → Option (Nat × Nat)
 def covers (after : Bool) (pc : Nat) (t : Point) :=
   let start := if after then t.y else t.x
   let second := match t.part with
-    | .decision d .. => (d.cells (!after)).any (·.pc == pc)
+    | .decision d .. =>
+      (d.cells (!after)).any (·.pc == pc) || d.paths.any fun path =>
+        path.again.any fun (left,k) =>
+          left != after && k - Replay.Chain.endPC 0 d.gate.extra ≤ pc && pc < k
     | _ => false
   start == pc || second || (start < pc && (stopsAt t.part).any fun pair =>
     decide (pc < if after then pair.2 else pair.1))
