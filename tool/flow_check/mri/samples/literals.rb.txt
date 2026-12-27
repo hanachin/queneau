@@ -1,0 +1,11 @@
+# frozen_string_literal: false
+
+def literals(x)
+  values = [nil, true, false, -1, 0.0, -0.0, 18446744073709551617, -18446744073709551618,
+            1r, 2i, (1..2), (2...3), :name, "\x00", "日本語", /foo/i, /#{x}/o, __ENCODING__]
+  case x
+  when :a, :b, :c then {one: 1, two: 2}
+  when :d then [3, 4, 5]
+  else values
+  end
+end

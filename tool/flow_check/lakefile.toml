@@ -17,3 +17,31 @@ root = "Audit"
 [[lean_exe]]
 name = "vm-trace"
 root = "Live"
+
+[[lean_lib]]
+name = "experiments"
+roots = ["experiments.ArrayIndex", "experiments.Observation", "experiments.Contexts", "experiments.Composition", "experiments.CompositionIBF", "experiments.Branches", "experiments.BranchIBF", "experiments.Handlers", "experiments.HandlerIBF"]
+
+[[lean_exe]]
+name = "array-effects"
+root = "experiments.ArrayEffects"
+
+[[lean_exe]]
+name = "string-effects"
+root = "experiments.StringEffects"
+
+[[lean_exe]]
+name = "call-contracts"
+root = "experiments.Contracts"
+
+[[lean_exe]]
+name = "composition-check"
+root = "experiments.CompositionCheck"
+
+[[lean_exe]]
+name = "branch-check"
+root = "experiments.BranchCheck"
+
+[[lean_exe]]
+name = "handler-check"
+root = "experiments.HandlerCheck"

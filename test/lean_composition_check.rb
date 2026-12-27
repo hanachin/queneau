@@ -1,0 +1,137 @@
+# frozen_string_literal: true
+
+require_relative 'test_helper'
+
+# This experiment uses the development binary and the pinned MRI sources.
+class LeanCompositionTest < Minitest::Test
+  CHECK = File.expand_path('../tool/flow_check/.lake/build/bin/composition-check', __dir__)
+  LAWS = %w[exception-construction string-concatenation string:arg].freeze
+  COPS = %w[Style/StringConcatenation Style/RaiseArgs].freeze
+  OLD = 'raise ArgumentError.new("IPv4 address with invalid value: " + arg)'
+  NEW = <<~'RUBY'.chomp
+    raise ArgumentError, "IPv4 address with invalid value: #{arg}"
+  RUBY
+
+  def source(expr)
+    <<~RUBY
+      # frozen_string_literal: true
+      def self.create(arg)
+        #{expr}
+      end
+    RUBY
+  end
+
+  def check(before, after, laws: LAWS, corrupt: false)
+    Dir.mktmpdir do |dir|
+      paths = [before, after].each_with_index.map do |text, i|
+        body = RubyVM::InstructionSequence.compile_prism(text, 'lib/resolv.rb', 'lib/resolv.rb', 1,
+                                                         specialized_instruction: false)
+        path = File.join(dir, "#{i}.#{body.source_hash}")
+        File.binwrite(path, body.to_binary)
+        File.truncate(path, 50) if corrupt && i == 1
+        path
+      end
+      out, err, status = Open3.capture3(CHECK, *paths, *laws)
+      assert status.success?, err
+      JSON.parse(out)
+    end
+  end
+
+  def test_two_actual_corrections_in_isolation_and_in_resolv
+    inspector = Queneau::Inspector.new(COPS)
+    corrected = COPS.reduce(source(OLD)) do |text, cop|
+      batch = inspector.propose('example.rb', text, cop)
+      assert_equal 1, batch.pending
+      batch.text
+    end
+    assert_equal source(NEW), corrected
+    small = check(source(OLD), corrected)
+    assert_equal [1, 0, 7, 9], small.values_at('body', 'start', 'before', 'after')
+
+    path = ENV.fetch('RESOLV_SOURCE') { File.join(RbConfig::CONFIG.fetch('rubylibdir'), 'resolv.rb') }
+    original = File.read(path)
+    assert_equal 1, original.scan(OLD).size
+    full = check(original, original.sub(OLD, NEW))
+    assert_equal 'Composition.binary_sound', full.fetch('conditional')
+    assert_equal [78, 68, 7, 9], full.values_at('body', 'start', 'before', 'after')
+  end
+
+  def test_reject_missing_laws_different_operands_and_unrelated_changes
+    left = source(OLD)
+    right = source(NEW)
+    LAWS.each { |name| assert_nil check(left, right, laws: LAWS - [name]) }
+    assert_nil check(left, right.sub('invalid', 'different'))
+    assert_nil check(left, right.sub('ArgumentError', 'TypeError'))
+    assert_nil check(left, right.sub('arg}', 'other}'))
+    assert_nil check(left, right.sub('raise', 'fail'))
+    assert_nil check(left, "#{right}warn 'added'\n")
+    assert_nil check(left, right, corrupt: true)
+    assert_nil check(source("#{OLD} rescue nil"), source("#{NEW} rescue nil"))
+    assert_nil check(source("warn 'a'\n#{OLD}"), source("warn 'b'\n#{NEW}"))
+  end
+
+  # Only run the two fixed, reviewed snippets, never code read from a file.
+  def observe(expr, arg, error = ArgumentError)
+    mod = Module.new
+    mod.const_set(:ArgumentError, error)
+    mod.module_eval(source(expr), 'example.rb', 1)
+    mod.create(arg)
+    flunk 'expected an exception'
+  rescue StandardError => e
+    [e.class, e.message, e.message.encoding, e.cause]
+  end
+
+  def test_same_exception_and_failure_during_conversion
+    assert_equal observe(OLD, '256.0.0.1'), observe(NEW, '256.0.0.1')
+    [OLD, NEW].each do |expr|
+      log = []
+      arg = Object.new
+      %i[to_s to_str].each do |name|
+        arg.define_singleton_method(name) do
+          log << :conversion
+          raise 'conversion failed'
+        end
+      end
+      error = Class.new(ArgumentError) { define_method(:initialize) { |_| log << :constructed } }
+      assert_equal [RuntimeError, 'conversion failed'], observe(expr, arg, error).first(2)
+      assert_equal [:conversion], log
+    end
+  end
+
+  def test_constructor_failure_keeps_both_effects_in_order
+    [OLD, NEW].each do |expr|
+      log = []
+      arg = Object.new
+      %i[to_s to_str].each do |name|
+        arg.define_singleton_method(name) do
+          log << :converted
+          'value'
+        end
+      end
+      error = Class.new(ArgumentError) do
+        define_method(:initialize) do |message|
+          log << message
+          raise 'constructor failed'
+        end
+        define_method(:exception) { log << :unexpected }
+      end
+      assert_equal [RuntimeError, 'constructor failed'], observe(expr, arg, error).first(2)
+      assert_equal [:converted, 'IPv4 address with invalid value: value'], log
+    end
+  end
+
+  def test_instance_exception_can_have_an_effect
+    log = []
+    error = Class.new(ArgumentError) do
+      define_method(:exception) do
+        log << :instance
+        self
+      end
+    end
+    old = observe(OLD, 'value', error)
+    assert_equal [:instance], log
+    log.clear
+    assert_equal old, observe(NEW, 'value', error)
+    assert_empty log
+  end
+end

@@ -55,3 +55,60 @@ jobs:
           path: pkg/queneau.gem
           if-no-files-found: error
           retention-days: 7
+
+  lean:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6.1.0
+        with:
+          persist-credentials: false
+      - uses: ruby/setup-ruby@v1.349.0
+        with:
+          bundler-cache: true
+      - name: Install the pinned Lean toolchain
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -fsSL --retry 3 -o lean.tar.zst \
+            https://github.com/leanprover/lean4/releases/download/v4.24.0/lean-4.24.0-linux.tar.zst
+          echo 'b14f5e5159219dd1a1956c3b806813319f5e94ccd5bdfd56f54520609a5bb5ec  lean.tar.zst' | sha256sum -c -
+          tar --zstd -xf lean.tar.zst
+          echo "$PWD/lean-4.24.0-linux/bin" >> "$GITHUB_PATH"
+      - name: Check proofs and build the executable
+        working-directory: tool/flow_check
+        run: |
+          lake build flow-check ibf-view vm-trace array-effects string-effects call-contracts composition-check branch-check handler-check
+          lake env lean LinearTests.lean
+          lake env lean Axioms.lean > "$RUNNER_TEMP/axioms.txt"
+          lake env lean experiments/ArrayEffectsTests.lean >> "$RUNNER_TEMP/axioms.txt"
+          lake env lean experiments/StringEffectsTests.lean >> "$RUNNER_TEMP/axioms.txt"
+          lake env lean experiments/ContractsTests.lean >> "$RUNNER_TEMP/axioms.txt"
+          lake env lean experiments/Contexts.lean >> "$RUNNER_TEMP/axioms.txt"
+          lake env lean experiments/CompositionTests.lean >> "$RUNNER_TEMP/axioms.txt"
+          lake env lean experiments/BranchTests.lean >> "$RUNNER_TEMP/axioms.txt"
+          lake env lean experiments/HandlerTests.lean >> "$RUNNER_TEMP/axioms.txt"
+          cat "$RUNNER_TEMP/axioms.txt"
+          if grep -q 'sorryAx' "$RUNNER_TEMP/axioms.txt"; then exit 1; fi
+      - run: bundle exec ruby test/lean_flow_check.rb
+      - run: bundle exec ruby test/lean_effects_check.rb
+      - run: bundle exec ruby test/lean_strings_check.rb
+      - run: bundle exec ruby test/lean_contracts_check.rb
+      - run: bundle exec ruby test/lean_laws_check.rb
+      - run: bundle exec ruby test/lean_branch_check.rb
+      - run: bundle exec ruby test/lean_handler_check.rb
+      - run: bundle exec ruby tool/flow_check/exhaustive.rb
+      - name: Compare decoded IBF with live MRI structures
+        working-directory: tool/flow_check
+        run: |
+          archive="$RUNNER_TEMP/ruby-4.1.0-preview2.tar.xz"
+          curl -fsSL --retry 3 -o "$archive" \
+            https://cache.ruby-lang.org/pub/ruby/4.1/ruby-4.1.0-preview2.tar.xz
+          sh mri/build.sh "$archive" "$RUNNER_TEMP/probe"
+          RESOLV_SOURCE="$RUNNER_TEMP/probe/lib/resolv.rb" bundle exec ruby ../../test/lean_composition_check.rb
+          ruby mri/check.rb "$RUNNER_TEMP/probe/miniruby"
+          ruby mri/live.rb "$RUNNER_TEMP/probe/miniruby"
+          ruby mri/branches.rb "$RUNNER_TEMP/probe/miniruby"
+          ruby mri/handlers.rb "$RUNNER_TEMP/probe/miniruby"
+          ruby mri/check.rb "$RUNNER_TEMP/probe/miniruby" "$RUNNER_TEMP/probe"/lib/*.rb
+          make -C "$RUNNER_TEMP/probe" -j3 ruby enc
+          bundle exec ruby mri/check.rb "$RUNNER_TEMP/probe/ruby" --corpus

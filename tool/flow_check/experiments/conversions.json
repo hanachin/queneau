@@ -1,0 +1,7 @@
+{
+  "to_s": "non-nil",
+  "to_i": "non-nil",
+  "to_f": "non-nil",
+  "to_a": "non-nil",
+  "to_h": "non-nil"
+}

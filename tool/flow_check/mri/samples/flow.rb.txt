@@ -1,0 +1,27 @@
+# frozen_string_literal: true
+
+def exercise(x, y)
+  x ||= y
+  while x
+    x = y
+    y = nil
+  end
+  if x
+    return [1, 2]
+  else
+    return { left: 1, right: 2 }
+  end
+end
+
+def invoke(x)
+  x&.work(flag: true)
+end
+
+def destructure(x)
+  case x
+  in y then return 1
+  in z then return 2
+  in q
+  else return 3
+  end
+end

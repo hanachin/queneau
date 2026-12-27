@@ -1,0 +1,11 @@
+{"id":"string","safe":false,"cop":"experiment","expected":"literal","versions":["'a'&.strip","'a'.strip"]}
+{"id":"hash","safe":false,"cop":"experiment","expected":"literal","versions":["{k: :v}&.count","{k: :v}.count"]}
+{"id":"guarded","safe":false,"cop":"experiment","expected":"local","versions":["foo.each { |v| v&.bar if v }","foo.each { |v| v.bar if v }"]}
+{"id":"conditional","safe":false,"cop":"experiment","expected":"requires-nonfalse","versions":["def f; s = lookup; s && s.check; end","def f; s = lookup; s&.check; end"]}
+{"id":"method","safe":false,"cop":"experiment","expected":"-","versions":["foo.each { v&.bar if v }","foo.each { v.bar if v }"]}
+{"id":"reassignment","safe":false,"cop":"experiment","expected":"-","versions":["foo.each { |v| if v; v = nil; v&.bar; end }","foo.each { |v| if v; v = nil; v.bar; end }"]}
+{"id":"other call","safe":false,"cop":"experiment","expected":"-","versions":["{k: :v}&.count","{k: :v}.size"]}
+{"id":"other literal","safe":false,"cop":"experiment","expected":"-","versions":["{k: :v}&.count","{k: :w}.count"]}
+{"id":"other source","safe":false,"cop":"experiment","expected":"-","versions":["def f; s = lookup; s && s.check; end","def f; s = other; s&.check; end"]}
+{"id":"self","safe":false,"cop":"experiment","expected":"-","versions":["self&.foo","self.foo"]}
+{"id":"two loads","safe":false,"cop":"experiment","expected":"-","versions":["def f; lookup && lookup.check; end","def f; lookup&.check; end"]}
