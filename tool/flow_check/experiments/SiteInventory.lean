@@ -163,11 +163,26 @@ private def fromValue (a : Image) (i : Nat) :
       | .truthy => "truthy"
     [("contract",.str "returns"),("result",.str result),("input",provider a i (.operation c.label))]
 
-private def required (a : Image) (i : Nat) : Aliases.Demand ⊕ ValueDemand → List (String × Json)
+private def aliasOrValue (a : Image) (i : Nat) : Aliases.Demand ⊕ ValueDemand → List (String × Json)
   | .inl .globals => [("contract",.str "program-name-alias")]
   | .inl (.keys q) => [("contract",.str "hash-key-alias"),
     ("receiver_pc",toJson q.pc),("input",variableInput a i q.slot q.source)]
   | .inr other => fromValue a i other
+
+private def operand (a : Image) (i : Nat) : Ranges.Source → Json
+  | .slot n r => variableInput a i n r
+  | .operation op => provider a i (.operation op)
+  | .accepted n calls =>
+    let witnesses := calls.map fun r =>
+      Json.mkObj [("pc",toJson r.pc),("depth",toJson r.depth),
+        ("subject",toJson (producer a.pool (Exec.atIndex a i) r.call))]
+    Json.mkObj [("slot",toJson n),("on_return_from",toJson witnesses)]
+
+private def required (a : Image) (i : Nat) :
+    Ranges.Demand ⊕ Aliases.Demand ⊕ ValueDemand → List (String × Json)
+  | .inl r => [("contract",.str "endless-slice"),("receiver_pc",toJson r.pc),
+    ("receiver",operand a i r.receiver),("start",operand a i r.start)]
+  | .inr other => aliasOrValue a i other
 
 def summary (args : List String) (a : Image) (maps : Exec.Maps) (root : Nat) : Json := Id.run do
   let some items := Context.all.analyze args a maps root | return .null

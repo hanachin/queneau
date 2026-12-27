@@ -198,6 +198,46 @@ class LeanBodyTest < RepoTest
     end
   end
 
+  def test_a_normal_return_can_refine_a_slice_receiver
+    source = <<~RUBY
+      def accepted(src, other)
+        path = split(src) rescue nil
+        i = common(path, other)
+        path[i..-1]
+      end
+
+      def bypass(src, other)
+        path = split(src) rescue nil
+        common(path, other) if src
+        path[other..-1]
+      end
+
+      def overwritten(src, other)
+        path = split(src) rescue nil
+        i = common(path, other)
+        path = split(other) rescue nil
+        path[i..-1]
+      end
+    RUBY
+    project({ 'paths.rb' => source }) do
+      cop = 'Style/SlicingWithRange'
+      batch = Queneau::Inspector.new([cop]).propose('paths.rb', source, cop)
+      assert_equal 3, batch.pending
+      File.write('paths.rb', batch.text)
+      git('commit', '-qam', 'slices')
+      report = SiteInventory.new(Dir.pwd, 'endless-slice').run.fetch(:files)
+      accepted, bypass, overwritten = report.fetch('paths.rb').fetch(:bodies)
+      refute bypass.fetch(:entry)
+      refute overwritten.fetch(:entry)
+      rule = accepted.fetch(:entry).fetch(:claims).first
+      assert_equal 'endless-slice', rule.fetch(:contract)
+      use = rule.fetch(:receiver).fetch(:on_return_from).first
+      assert_equal 'common', use.fetch(:subject)
+      assert_equal 1, use.fetch(:depth)
+      assert_equal use.fetch(:pc), rule.dig(:start, :assignments, 0, :pc)
+    end
+  end
+
   def test_branch_destination_handler_and_effect_changes_are_held
     edited = FrameFixtures::AFTER
     controls = [edited.sub('if n.positive?', 'unless n.positive?'),

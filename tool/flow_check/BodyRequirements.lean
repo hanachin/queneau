@@ -1,4 +1,4 @@
-import BodyAliases
+import BodyRangeInputs
 import BodyExceptions
 import BodyStringSources
 import BodyArithmetic
@@ -157,6 +157,6 @@ def guards : Scheme (Option Contracts.Need) where
 
 def values := exceptions.orElse (strings.orElse (numbers.orElse guards))
 
-def all := Aliases.scheme.orElse values
+def all := Ranges.scheme.orElse (Aliases.scheme.orElse values)
 
 end Site.Exec.Stack.Context

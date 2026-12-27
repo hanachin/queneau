@@ -88,4 +88,19 @@ theorem localValue {property : Value → Prop} {index event : Nat} {v : Value} {
     rcases success with ⟨_,rfl⟩
     exact (List.cons.inj stack).1 ▸ ok
 
+open Origin
+variable {a : Image} {host : Host H} {i pc : Nat}
+
+theorem operand {ls suffix : List Label} {initial : Process H}
+    (earlier : Past a host initial i (ls ++ suffix) pc t) :
+    ∃ u, Past a host initial i suffix (ls.foldl previous pc) u ∧
+      Evaluation a.pool (host.vm i) u ls t := by
+  induction ls generalizing pc t with
+  | nil => exact ⟨t,earlier,.empty⟩
+  | cons head rest ih =>
+    cases earlier with
+    | step _ _ go prior =>
+      obtain ⟨before,older,progress⟩ := ih prior
+      exact ⟨before,older,.next progress go⟩
+
 end Site.Exec.Stack.Operands

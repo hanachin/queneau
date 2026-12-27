@@ -102,6 +102,10 @@ import Flow
 #print axioms Site.Exec.Stack.Binding.variable_value
 #print axioms Site.Exec.Stack.Aliases.global
 #print axioms Site.Exec.Stack.Aliases.keys
+#print axioms Site.Exec.Stack.Consumer.admitted
+#print axioms Site.Exec.Stack.Consumer.resolved
+#print axioms Site.Exec.Stack.Ranges.ranges
+#print axioms Site.Exec.Stack.Ranges.applicable
 #print axioms Site.Exec.Stack.Context.all
 #print axioms Site.Exec.Stack.Local.binary
 #print axioms Site.Exec.Stack.Scope.within
