@@ -303,6 +303,7 @@ import Flow
 #print axioms Site.Caches.recover_count
 #print axioms Site.Caches.allocation
 #print axioms Site.Caches.unique_count
+#print axioms Site.Exec.Jumps.extend_exact
 #print axioms Site.Exec.Jumps.changed_counts
 #print axioms Site.Caches.private_slots
 #print axioms Site.Caches.anchor_derived

@@ -138,6 +138,27 @@ private def roots (a b : Body) : Option Relation := do
 -- several successors. Every proposal is validated independently.
 abbrev Suggest := Op → Nat → Op → Nat → Option (Point × Relation)
 
+-- MRI can leave a putnil after leave, or a putnil/pop/jump after
+-- the entry jump of a loop. Keep these instructions too. Only try
+-- exact rows in code order. Both validators still check coverage,
+-- labels, edges and handlers at every row, including these.
+def remaining (after : Bool) (b : Body) (plan : Plan) :=
+  b.code.toList.filter fun op => !plan.any (covers after op.pc)
+
+def extend (a b : Body) (plan : Plan) : Plan :=
+  let left := remaining false a plan
+  let right := remaining true b plan
+  if left.length != right.length then plan
+  else plan ++ (left.zip right).map fun (x,y) => ⟨x.pc,y.pc,.same⟩
+
+theorem extend_exact {a b : Body} {plan : Plan} {row : Point}
+    (found : row ∈ extend a b plan) (new : row ∉ plan) : row.part = .same := by
+  simp only [extend] at found
+  split at found
+  · exact (new found).elim
+  · obtain ⟨⟨x,y⟩,_,rfl⟩ := List.mem_map.mp ((List.mem_append.mp found).resolve_left new)
+    rfl
+
 def traverse (d : Policy) (a b : Body) (offer : Suggest) : Option Chart := do
   let limit := max (a.frame.metadata[19]?.getD 0) (b.frame.metadata[19]?.getD 0)
   guard (layout a b (if d.mode == 4096 then limit else 0))
@@ -193,7 +214,7 @@ def traverse (d : Policy) (a b : Body) (offer : Suggest) : Option Chart := do
     if let some u := x.dest then todo := (u,← y.dest,true) :: todo
     if !terminal x.label then todo := (nextPC x,nextPC y,x.dest.isSome) :: todo
   guard todo.isEmpty
-  return ⟨plan.reverse,extra.reverse⟩
+  return ⟨extend a b plan.reverse,extra.reverse⟩
 
 def proposeWith (d : Policy) (a b : Body) : Option Chart := do
   guard (b.code.any (fun op => op.label.opcode == "jump"))

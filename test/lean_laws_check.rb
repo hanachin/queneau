@@ -171,6 +171,18 @@ class LeanLawsTest < RepoTest
           [before.sub('@dest', '@other'), after], [before, after.sub('; a;', '; b;')]], law)
   end
 
+  def test_unlinked_tails_after_return_or_a_loop_entry_still_need_matching_instructions
+    pairs = [["if b\n  b\nelse\n  c while d\nend", 'b || (c while d)'],
+             ['x = if b then b else return 1 end', 'x = b || (return 1)']]
+    laws = %w[unobserved-branch-polls pure:b]
+    check_pairs('combined', pairs, laws)
+    check_pairs('combined', pairs, %w[unobserved-branch-polls unobserved-repeat:b])
+    laws.each { |law| held(pairs, [law]) }
+    held([[pairs.first.first, 'b || (c until d)'], [pairs.first.first, 'b || (d while c)'],
+          [pairs.last.first, 'x = b || (return 2)'],
+          [pairs.last.first, 'x = b || 1']], laws)
+  end
+
   def test_replaying_one_arm_needs_no_result_restriction
     poll = 'unobserved-branch-polls'
     local = [['x ? x : fallback', 'x || fallback'],

@@ -1245,6 +1245,17 @@ private def image (b : Body) : Image := (rawImage pool #[b])
 #guard !accepts {right with frame := {localFrame with handlers := #[1,3,0,7,8,0]}}
 #guard !accepts {right with code := right.code.push ⟨plain "leave",6,none⟩}
 
+-- Even a row reached by no ordinary successor must pair exactly.
+private def gap (b : Body) (target : Nat) (first := plain "putnil") : Body :=
+  {b with size := b.size+4, code := b.code ++ #[
+    ⟨first,b.size,none⟩,⟨plain "pop",b.size+1,none⟩,⟨plain "jump",b.size+2,some target⟩]}
+
+#guard (Jumps.discover (gap left 6) (gap right 7)).isSome
+#guard (Jumps.discover (gap left 6) (gap right 7 zero)).isNone
+#guard (Jumps.discover (gap left 6) (gap right 8)).isNone
+#guard (Jumps.discover (gap left 6) right).isNone
+#guard (Jumps.discover left (gap right 7)).isNone
+
 -- One arm can reach the shared predicate via the extra jump. The
 -- other reaches it directly. Neither may borrow the other's proof.
 private def bothLeft : Body :=

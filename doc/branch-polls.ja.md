@@ -160,9 +160,11 @@ queneau --diff --assume='boolean:ready?,unobserved-branch-polls'
 | `string-conversion` と `unobserved-branch-polls` | 5 / 70 |
 | [14 種類の `truthy` と `unobserved-branch-polls`](../tool/cop_audit/branch-assumptions.txt) | 70 / 70 |
 
-`Style/RedundantCondition` は `-a` と `-A` に同じ 66 組がありました。`unobserved-branch-polls` だけで採用したのは 0 組、そこに `unobserved-repeat:b` を加えると 16 組です。代わりに 10 個の `pure` 宣言を加えると **28 組**になりました。28 組のうち 25 組は `pure` を `unobserved-repeat` に変えても再現できました。変更したことで呼び出しの順序が変わる式や、真の側に `true` を返す式は、この読み直しの証明には入りません。
+`Style/RedundantCondition` は `-a` と `-A` に同じ 66 組がありました。`unobserved-branch-polls` だけで採用したのは 0 組、そこに `unobserved-repeat:b` を加えると 18 組です。代わりに 10 個の `pure` 宣言を加えると **33 組**になりました。33 組のうち 29 組は `pure` を `unobserved-repeat` に変えても再現できました。変更したことで呼び出しの順序が変わる式や、真の側に `true` を返す式は、この読み直しの証明には入りません。
 
-`nil-comparison`、`boolean:zero?`、`boolean:empty?`、`boolean:foo?/1` も指定すると `Style/RedundantCondition` は **39 / 66 組**になりました。内訳はそれぞれ 3、5、1、2 組の増分です。
+`nil-comparison`、`boolean:zero?`、`boolean:empty?`、`boolean:foo?/1` も指定すると `Style/RedundantCondition` は **44 / 66 組**になりました。内訳はそれぞれ 3、5、1、2 組の増分です。
+
+[キャッシュの復元](forward-jumps.ja.md#インスタンス変数に代入する場合)で 3 組、[命令を対応付ける探索](../tool/flow_check/JumpGraph.lean)で 2 組増えました。例えば `x = if b then b else return 1 end` と `x = b || (return 1)` では、どちらの命令列にも `return` を実行する `leave` の直後に `putnil` が残ります。通常の実行ではそこに進みません。条件付きループでも入口から飛び越す `putnil; pop; jump` が残る場合があります。探索で残った命令を両側の順番どおりに対応付け、命令の内容、行き先、例外処理をほかの命令と同様に確認します。一方にだけ命令が残ればこの対応付けはできません。
 
 `Style/IfWithBooleanLiteralBranches` の `-A` の 62 組では、`unobserved-branch-polls` に `boolean-negation` を加えると 28 組、[比較演算子などの `boolean` 宣言](../tool/cop_audit/boolean-assumptions.txt)も加えると 58 組、さらに `non-nil:bar` を加えると **62 組**を確認できました。`&&` または `||` を含む 10 組が含まれます。`-a` では候補がありませんでした。
 
@@ -194,7 +196,9 @@ mkdir -p "$out/branch"
   jq -c 'select(.cop == "Style/RedundantCondition")' "${rows[@]}" > choose.jsonl
   extra='pure:b,pure:a,pure:x,pure:@b,pure:updated_during,pure:test,pure:do_something,pure:b/1'
   poll=unobserved-branch-polls
-  for flags in "$poll" "$poll,unobserved-repeat:b" "$poll,$extra,pure:foo,pure:[]/1"; do
+  repeat='unobserved-repeat:b,unobserved-repeat:a,unobserved-repeat:x,unobserved-repeat:foo'
+  repeat="$repeat,unobserved-repeat:updated_during,unobserved-repeat:test,unobserved-repeat:do_something"
+  for flags in "$poll" "$poll,unobserved-repeat:b" "$poll,$extra,pure:foo,pure:[]/1" "$poll,$repeat"; do
     BUNDLE_GEMFILE="$root/Gemfile" bundle exec ruby "$tools/entry_report.rb" \
       "$flags" example.rb choose.jsonl | jq .summary
   done
