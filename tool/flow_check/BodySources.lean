@@ -178,14 +178,14 @@ theorem conditions {maps : Maps} {args : List String} (startOK : Started a initi
 
 theorem binary {left right : IBF.Input} {m count : Nat} {args : List String}
     (ok : verify m args left right = .ok (some count)) :
-    ∃ a b, Site.readFor args left = .ok (some a) ∧ Site.readFor args right = .ok (some b) ∧
+    ∃ a b, Site.readPair args left right = .ok (some (a,b)) ∧
       ∀ {H : Type} (host : Host H) (i x y : Nat) (s : State H) (domain : Nat → Prop),
         ((x = 0 ∧ y = 0) ∨
           (x,y) ∈ (entries (atIndex a i)).zip (entries (atIndex b i))) →
         Inputs args a (plans m args a b) host (start i x s) domain →
         Agreement a b host (start i x s) (start i y s) := by
-  obtain ⟨a,b,l,r,_,proof⟩ := Stack.binary ok
-  refine ⟨a,b,l,r,?_⟩
+  obtain ⟨a,b,l,_,proof⟩ := Stack.binary ok
+  refine ⟨a,b,l,?_⟩
   intro H host i x y s domain entrance facts
   apply proof host i x y s entrance
   apply conditions _ facts

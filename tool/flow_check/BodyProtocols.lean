@@ -210,15 +210,15 @@ theorem complete (linked : LinkedImage m args left right (plans m args left righ
 -- covers the common runtime even if the first entry is a handler, or
 -- uses a nonzero optional-argument offset, or calls itself forever.
 theorem binary {x y : IBF.Input} {count : Nat} (ok : verify m args x y = .ok (some count)) :
-    ∃ a b, Site.readFor args x = .ok (some a) ∧ Site.readFor args y = .ok (some b) ∧
+    ∃ a b, Site.readPair args x y = .ok (some (a,b)) ∧
       LinkedImage m args a b (plans m args a b) ∧
       (covers args a (plans m args a b) →
       ∀ {H : Type} (host : Host H), Holds args a host (plans m args a b) →
         ∀ i pc pc' (s : State H),
         ((pc = 0 ∧ pc' = 0) ∨ (pc,pc') ∈ (entries (atIndex a i)).zip (entries (atIndex b i))) →
         Agreement a b host (start i pc s) (start i pc' s)) := by
-  obtain ⟨a,b,l,r,linked,result⟩ := Stack.binary ok
-  exact ⟨a,b,l,r,linked,fun all _ host laws i pc pc' s entry =>
+  obtain ⟨a,b,l,linked,result⟩ := Stack.binary ok
+  exact ⟨a,b,l,linked,fun all _ host laws i pc pc' s entry =>
     result host i pc pc' s entry (complete linked all laws)⟩
 
 end Stack.Uniform

@@ -32,6 +32,7 @@ private def subject (p : Pool) (x : Body) : Rule → Option String
   | _ => none
 
 private def name : Rule → String
+  | .interpolation .. => "literal-interpolation"
   | .offset .. => "array-index"
   | .exchange .. => "integer-order"
   | .exception .. => "exception-construction"
@@ -119,6 +120,7 @@ private def obligation (args : List String) (a : Image) (i : Nat) (x y : Body) (
     | .same | .endPC | .terminal _ => none
     | .law _ rule u v =>
       let contracts := match rule with
+        | .interpolation .. => ["literal-interpolation"]
         | .offset q => ((q.required p x).getD []).eraseDups
         | .exchange q => (q.changes.filterMap fun w => w.change.declaration (producer p x)).eraseDups
         | .aliasRead (.globalRead q) _ => witness args (q.valid · p)
@@ -320,7 +322,7 @@ private def earlier (args : List String) (a : Image) (i : Nat) : PreviousDemand 
      ("pure",toJson (if stable then (c.map Reads.Contract.pureReads).getD [] else []))]
 
 private abbrev OtherInputs := Context.Suffix ⊕ Identity.Change ⊕ PreviousDemand
-private abbrev Demand := Indexing.Demand ⊕ List Context.IntegerInput ⊕ OtherInputs
+private abbrev PriorDemand := Indexing.Demand ⊕ List Context.IntegerInput ⊕ OtherInputs
 
 private def otherInputs (args : List String) (a : Image) (i : Nat) : OtherInputs → List (String × Json)
   | .inl s =>
@@ -347,7 +349,7 @@ private def integerInput (a : Image) (i : Nat) (r : Context.IntegerInput) : List
     ("literal_first",.bool (!c.back)),("comparison",.str c.test.name),("flipped",.str c.test.flip.name),
     ("earlier",toJson (r.earlier.map (·.opcode))),("protected",toJson (c.expression.map (·.opcode)))]
 
-private def required (args : List String) (a : Image) (i : Nat) : Demand → List (String × Json)
+private def priorInputs (args : List String) (a : Image) (i : Nat) : PriorDemand → List (String × Json)
   | .inl d =>
     let q := d.change
     let recv := match d.input with
@@ -364,6 +366,18 @@ private def required (args : List String) (a : Image) (i : Nat) : Demand → Lis
       ("nested",toJson (more.map fun later => Json.mkObj (integerInput a i later)))] ++ integerInput a i r
   | .inr (.inl []) => []
   | .inr (.inr d) => otherInputs args a i d
+
+private abbrev Demand := Pieces.Change ⊕ PriorDemand
+
+private def required (args : List String) (a : Image) (i : Nat) : Demand → List (String × Json)
+  | .inl q =>
+    let holes := q.before.filterMap fun x => match x with
+      | .dynamic ops => some (ops.map (·.opcode))
+      | _ => none
+    [("contract",.str "literal-interpolation"),("retained",toJson holes),
+      ("removed_conversions",toJson (Pieces.renderedCount q.before - Pieces.renderedCount q.after.parts)),
+      ("before_parts",toJson q.before.length),("after_parts",toJson q.after.parts.length)]
+  | .inr d => priorInputs args a i d
 
 private def claimsFor (args : List String) (a : Image) (items : List (Context.Claim Demand)) :=
   items.map fun c => Json.mkObj
@@ -477,7 +491,7 @@ def main (argv : List String) : IO Unit := do
     if row.isEmpty then continue
     let [flag,left,right] := row.splitOn " " | throw <| IO.userError "invalid pair"
     let some m := flag.toNat? | throw <| IO.userError "invalid mode"
-    let .ok (some a) := Site.readFor args (← Observation.input (dir ++ "/" ++ left)) | throw <| IO.userError left
-    let .ok (some b) := Site.readFor args (← Observation.input (dir ++ "/" ++ right)) | throw <| IO.userError right
+    let .ok (some (a,b)) := Site.readPair args (← Observation.input (dir ++ "/" ++ left))
+        (← Observation.input (dir ++ "/" ++ right)) | throw <| IO.userError (left ++ " / " ++ right)
     let some report := describe m args a b | throw <| IO.userError s!"inventory failed: {row}"
     IO.println report.compress

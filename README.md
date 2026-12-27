@@ -302,6 +302,7 @@ queneau --assume=string-concatenation,utf8:path --diff
 | `boolean-negation` | `!` inverts truthiness without side effects | `!work; done` → `work; done` |
 | [`array-index`](doc/array-index.ja.md) | Ordinary Array indexing with stable length and no observable effects from computing the offset. The same positions must be selected at every array length | `a[0...a.size - 2]` → `a[0...-2]` |
 | `endless-slice` | An Array or String is sliced from an integer index and building the range has no side effects | `a[i..-1]` → `a[i..]` |
+| [`literal-interpolation`](doc/interpolation.ja.md) | Constants use ordinary Ruby formatting, temporary conversions have no visible effects and string encodings are compatible | `"#{name}/#{42}"` → `"#{name}/42"` |
 | `string-conversion` | `to_s` returns a string and returns its receiver without side effects on plain strings | `x.to_s&.strip` → `x.to_s.strip`, `'hello'.to_s` → `'hello'` |
 
 `sync-yield:map` assumes that `map` waits for each block call to finish, never lets the block escape and propagates exits and exceptions unchanged. The assumption applies to every call named `map`, including `xs.lazy.map`, where the assumption can fail. The argument condition must hold on every invocation. [Examples with ordinary blocks and with `rescue` and `ensure` (Japanese)](doc/repeated-yields.ja.md)

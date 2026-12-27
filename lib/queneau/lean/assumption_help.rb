@@ -16,6 +16,7 @@ module Queneau
               'global-alias:$NAME:$OTHER: both names select the same global at every read',
               'program-name-alias: $0 and $PROGRAM_NAME read the same global',
               'hash-key-alias: has_key? and key? call the same Hash implementation',
+              'literal-interpolation: ordinary constant formatting with private temporaries and compatible strings',
               'array-index: ordinary Array indexing with stable length and unobservable offset calculations',
               '  extra receiver reads require pure:NAME. Reject offsets that differ for any array length.',
               'endless-slice: ordinary Array or String slicing from an integer index',

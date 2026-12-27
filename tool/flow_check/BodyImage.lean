@@ -30,10 +30,10 @@ def plans (m : Nat) (args : List String) (a b : Image) : Maps :=
 
 theorem linked_image {left right : IBF.Input} {n : Nat}
     (ok : verify m args left right = .ok (some n)) :
-    ∃ a b, readFor args left = .ok (some a) ∧ readFor args right = .ok (some b) ∧
+    ∃ a b, readPair args left right = .ok (some (a,b)) ∧
       LinkedImage m args a b (plans m args a b) := by
-  obtain ⟨_,a,b,l,r,ev,all⟩ := binary ok
-  refine ⟨a,b,l,r,ev.1,ev.2.1,?_⟩
+  obtain ⟨_,a,b,l,ev,all⟩ := binary ok
+  refine ⟨a,b,l,ev.1,ev.2.1,?_⟩
   unfold plans
   ·
     intro i
@@ -50,18 +50,16 @@ theorem linked_image {left right : IBF.Input} {n : Nat}
 
 theorem block_bodies {left right : IBF.Input} {n : Nat}
     (ok : verify m args left right = .ok (some n))
-    (l : readFor args left = .ok (some a)) (r : readFor args right = .ok (some b))
+    (l : readPair args left right = .ok (some (a,b)))
     (i : Fin a.bodies.size) {t : Point} {root j : Nat}
     (mem : t ∈ plans m args a b i.val) (ref : Blocks.child t.part = some root)
     (inside : Blocks.Inside a root j ∨ Blocks.Inside b root j) :
     Blocks.parent a root = some i.val ∧
     (a.bodies[root]? >>= (·.frame.metadata[0]?)) = some 2 ∧
     ∃ body, a.bodies[j]? = some body ∧ b.bodies[j]? = some body := by
-  obtain ⟨_,a',b',ha,hb,_,all⟩ := binary ok
+  obtain ⟨_,a',b',ha,_,all⟩ := binary ok
   rw [l] at ha
-  rw [r] at hb
   cases ha
-  cases hb
   obtain ⟨x,y,ua,ub,blocks,_⟩ := all i
   simp only [plans,atIndex,ua,ub,Option.getD_some] at mem
   exact Blocks.subtree blocks mem ref inside

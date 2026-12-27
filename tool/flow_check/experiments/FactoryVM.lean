@@ -175,11 +175,11 @@ def laws := ["exception-construction","exception:Problem"]
 
 theorem certified {left right : IBF.Input} {count : Nat}
     (ok : Site.Exec.verify 64 laws left right = .ok (some count)) :
-    ∃ a b, Site.readFor laws left = .ok (some a) ∧ Site.readFor laws right = .ok (some b) ∧
+    ∃ a b, Site.readPair laws left right = .ok (some (a,b)) ∧
       ∀ i, Exceptions.check laws a (plans 64 laws a b) i →
         ∀ (s : S), Agreement a b host (start i 0 s) (start i 0 s) := by
-  obtain ⟨a,b,l,r,proof⟩ := Exceptions.binary ok
-  refine ⟨a,b,l,r,?_⟩
+  obtain ⟨a,b,l,proof⟩ := Exceptions.binary ok
+  refine ⟨a,b,l,?_⟩
   intro i cert s
   exact proof host i 0 0 s (.inl ⟨rfl,rfl⟩)
     (.inr ⟨cert,fun _ => rfl,fun j _ _ => ⟨registry laws a j⟩⟩)

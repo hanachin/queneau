@@ -32,7 +32,7 @@ theorem input (p : Literals) : Strings.Ordinary (memory p) (.ref p.size) := by
 
 theorem frozen (p : Literals) : Text.Frozen (memory p) p := by
   intro l v a cert h
-  unfold Text.constant at cert
+  unfold Text.constant Pieces.frozen at cert
   split at cert
   · rename_i e i
     simp [guard,Option.bind_eq_some_iff] at cert
@@ -248,11 +248,11 @@ def certify (a b : Image) (i : Nat) : Bool :=
 
 theorem certified {left right : IBF.Input} {count : Nat}
     (ok : Site.Exec.verify 4096 laws left right = .ok (some count)) :
-    ∃ a b, Site.readFor laws left = .ok (some a) ∧ Site.readFor laws right = .ok (some b) ∧
+    ∃ a b, Site.readPair laws left right = .ok (some (a,b)) ∧
       ∀ i, certify a b i → ∀ (s : S), s.locals[0]? = some (.ref a.pool.size) →
         Agreement a b host (start i 0 s) (start i 0 s) := by
-  obtain ⟨a,b,l,r,proof⟩ := Context.values.binary ok
-  refine ⟨a,b,l,r,?_⟩
+  obtain ⟨a,b,l,proof⟩ := Context.values.binary ok
+  refine ⟨a,b,l,?_⟩
   intro i cert s arg
   unfold certify at cert
   cases found : Context.values.analyze laws a (plans 4096 laws a b) i with

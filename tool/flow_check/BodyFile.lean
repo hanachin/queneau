@@ -43,29 +43,25 @@ theorem Scheme.indexed (f : Scheme α) {args : List String} {a : Image} {maps : 
 
 def Scheme.audit (f : Scheme α) (m : Nat) (args : List String) (left right : IBF.Input) :
     Except String (Option (Rows α)) := do
-  let some a ← Site.readFor args left | return none
-  let some b ← Site.readFor args right | return none
+  let some (a,b) ← Site.readPair args left right | return none
   if check m args a b then return f.inventory args a (plans m args a b)
   return none
 
 variable {args : List String} {left right : IBF.Input} {m : Nat} {rows : Rows α}
 
 private theorem decoded (f : Scheme α) (ok : f.audit m args left right = .ok (some rows)) :
-    ∃ a b count, Site.readFor args left = .ok (some a) ∧ Site.readFor args right = .ok (some b) ∧
+    ∃ a b count, Site.readPair args left right = .ok (some (a,b)) ∧
       verify m args left right = .ok (some count) ∧ a.bodies.size = b.bodies.size ∧
       f.inventory args a (plans m args a b) = some rows := by
-  cases hl : Site.readFor args left <;> simp [Scheme.audit,hl,bind,Except.bind,pure,Except.pure] at ok
-  rename_i a
-  cases a <;> simp at ok
-  rename_i a
-  cases hr : Site.readFor args right <;> simp [hr] at ok
-  rename_i b
-  cases b <;> simp at ok
-  rename_i b
+  cases hl : Site.readPair args left right <;> simp [Scheme.audit,hl,bind,Except.bind,pure,Except.pure] at ok
+  rename_i v
+  cases v <;> simp at ok
+  rename_i pair
+  obtain ⟨a,b⟩ := pair
   by_cases pass : check m args a b
   · let n := ((a.bodies.zip b.bodies).filter (fun (l,r) => decide (l ≠ r))).size
-    refine ⟨a,b,n,rfl,rfl,?_,?_,by simpa [pass] using ok⟩
-    · simp [verify,hl,hr,bind,Except.bind,pure,Except.pure,pass,n]
+    refine ⟨a,b,n,rfl,?_,?_,by simpa [pass] using ok⟩
+    · simp [verify,hl,bind,Except.bind,pure,Except.pure,pass,n]
     · simp only [check,Bool.and_eq_true,decide_eq_true_eq] at pass
       exact pass.1.2.1
   · simp [pass] at ok
@@ -74,7 +70,7 @@ private theorem decoded (f : Scheme α) (ok : f.audit m args left right = .ok (s
 -- body under one common host. A handler also occurs in the row of every
 -- owner which can enter it. No global assumption on intermediate PCs.
 theorem Scheme.file (f : Scheme α) (ok : f.audit m args left right = .ok (some rows)) :
-    ∃ a b count, Site.readFor args left = .ok (some a) ∧ Site.readFor args right = .ok (some b) ∧
+    ∃ a b count, Site.readPair args left right = .ok (some (a,b)) ∧
       verify m args left right = .ok (some count) ∧
       rows.length = a.bodies.size ∧ rows.length = b.bodies.size ∧
       ∀ i, i < a.bodies.size → ∃ cs, rows[i]? = some cs ∧
@@ -82,14 +78,12 @@ theorem Scheme.file (f : Scheme α) (ok : f.audit m args left right = .ok (some 
         ((x = 0 ∧ y = 0) ∨ (x,y) ∈ (entries (atIndex a i)).zip (entries (atIndex b i))) →
         Scope.Opaque a host → f.Holds args a host s cs →
         Agreement a b host (start i x s) (start i y s) := by
-  obtain ⟨a,b,n,l,r,v,same,report⟩ := decoded f ok
-  obtain ⟨a',b',l',r',proof⟩ := f.gathered v
+  obtain ⟨a,b,n,l,v,same,report⟩ := decoded f ok
+  obtain ⟨a',b',l',proof⟩ := f.gathered v
   rw [l] at l'
-  rw [r] at r'
   cases l'
-  cases r'
   obtain ⟨size,cert⟩ := f.indexed report
-  refine ⟨a,b,n,l,r,v,size,size.trans same,?_⟩
+  refine ⟨a,b,n,l,v,size,size.trans same,?_⟩
   intro i bound
   have row := List.getElem?_eq_getElem (l := rows) (i := i) (by omega)
   exact ⟨_,row,proof i _ ((cert i bound).trans row)⟩

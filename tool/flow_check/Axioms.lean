@@ -225,6 +225,17 @@ import Flow
 #print axioms Site.Caches.lossless
 #print axioms Site.Caches.unique
 #print axioms Site.readFor_recover
+#print axioms Site.Pieces.equivalent
+#print axioms Site.Exec.Stack.Interpolation.load
+#print axioms Site.Exec.Stack.Interpolation.Arrays.items
+#print axioms Site.Exec.Stack.Interpolation.Arrays.create
+#print axioms Site.Exec.Stack.Interpolation.array
+#print axioms Site.Exec.Stack.Interpolation.render
+#print axioms Site.Exec.Stack.Interpolation.dynamic
+#print axioms Site.Exec.Stack.Interpolation.duplicate
+#print axioms Site.Exec.Stack.Interpolation.observed
+#print axioms Site.Catalog.checked
+#print axioms Site.readPair_recover
 #print axioms Site.Exec.Stack.Formals.binary
 #print axioms Site.Exec.Stack.Frames.invariant
 #print axioms Site.Exec.Stack.Fields.stable

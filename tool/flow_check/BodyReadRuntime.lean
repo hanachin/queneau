@@ -143,13 +143,13 @@ theorem conditions {d : Nat → Interface args H} {base : Host H} {initial : Pro
     exact returned (d i) named (by simpa [normal] using auth.1.1.1.1.2) stepOK
 
 theorem binary {x y : IBF.Input} {count : Nat} (ok : verify m args x y = .ok (some count)) :
-    ∃ a b, Site.readFor args x = .ok (some a) ∧ Site.readFor args y = .ok (some b) ∧
+    ∃ a b, Site.readPair args x y = .ok (some (a,b)) ∧
       (covers args a (plans m args a b) →
       ∀ {H : Type} (d : Nat → Interface args H) (base : Host H) (i pc pc' : Nat) (s : State H),
         ((pc = 0 ∧ pc' = 0) ∨ (pc,pc') ∈ (entries (atIndex a i)).zip (entries (atIndex b i))) →
         Agreement a b (install a d base) (start i pc s) (start i pc' s)) := by
-  obtain ⟨a,b,l,r,linked,result⟩ := Stack.binary ok
-  exact ⟨a,b,l,r,fun covered {_} d base i pc pc' s entry =>
+  obtain ⟨a,b,l,linked,result⟩ := Stack.binary ok
+  exact ⟨a,b,l,fun covered {_} d base i pc pc' s entry =>
     result (install a d base) i pc pc' s entry (conditions linked covered)⟩
 
 end Site.Exec.Stack.Getters

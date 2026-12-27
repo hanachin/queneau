@@ -880,4 +880,48 @@ private def parentName (l r : Label) := (Reads.input l r).request pool a
 #guard (Reads.methods pool 0 [reread,deepVar 2 7,invoke 16 2 0]).isSome
 #guard (Reads.methods pool 0 [word "setlocal_WC_1" 5,invoke 16 1 0]).isNone
 
+-- Piece data in a search hint is never trusted. Check both the claimed
+-- expansion and the code that produces a retained dynamic operand.
+private def oneBytes := Pieces.bytes "1"
+private def withOne := atoms.push ⟨69,#[1,1],"1".toUTF8⟩
+private def onePiece := Pieces.Part.render (plain "putobject_INT2FIX_1_") oneBytes
+private def hole := Pieces.Part.dynamic (#[load] ++ convert)
+private def joined : Pieces.Change :=
+  ⟨[onePiece,hole], .concat [.text (word "putobject" atoms.size) oneBytes,hole]⟩
+private def pieceOK (q : Pieces.Change) := q.valid ["literal-interpolation"] withOne
+#guard pieceOK joined
+#guard !joined.valid [] withOne
+#guard !pieceOK {joined with before := [.render zero oneBytes,hole]}
+#guard !pieceOK {joined with before := [hole,onePiece]}
+#guard !pieceOK {joined with before := [.render (plain "putobject_INT2FIX_1_" 1) oneBytes,hole]}
+#guard !pieceOK {joined with after := .concat [.text (word "putobject" 0) oneBytes,hole]}
+#guard !(Pieces.Part.dynamic (#[plain "dup"] ++ convert)).valid withOne
+#guard !(Pieces.Part.dynamic (#[load,load] ++ convert)).valid withOne
+#guard !(Pieces.Part.dynamic #[load]).valid withOne
+#guard (Pieces.copy withOne (word "dupstring" atoms.size)) == some oneBytes
+#guard (Pieces.copy withOne (word "dupchilledstring" atoms.size)).isNone
+#guard (Pieces.copy withOne (word "putobject" atoms.size)).isNone
+#guard (Pieces.copy (atoms.push ⟨69,#[2,1],"1".toUTF8⟩) (word "dupstring" atoms.size)).isNone
+
+private def nestedLits : Site.Pool := #[symbol "a",symbol "b",⟨199,#[0,1,0],.empty⟩]
+#guard (Site.slots nestedLits #[symbol "b",symbol "a"]
+    #[⟨199,#[atoms.size+1,atoms.size,atoms.size+1],.empty⟩]).any fun (ids,q) =>
+  preserves nestedLits q ids && !preserves nestedLits q (ids.swapIfInBounds 0 1) &&
+    !preserves nestedLits (q.setIfInBounds (atoms.size+2) ⟨199,#[atoms.size+1,atoms.size,atoms.size],.empty⟩) ids
+#guard (Site.slots #[symbol "a",symbol "a"] #[symbol "a"]).isNone
+
+#guard Pieces.Elements.quoted [35,123,120,125] == some [34,92,35,123,120,125,34]
+#guard Pieces.Elements.quoted [0] == none
+#guard Pieces.Elements.quoted [127] == none
+#guard Pieces.Elements.render nestedLits [] (word "duparray" 2) == some (Pieces.bytes "[:a, :b, :a]")
+#guard Pieces.Elements.render nestedLits [zero] (word "duparray" 2) == none
+#guard Pieces.Elements.render nestedLits [zero] (word "newarray" 2) == none
+#guard Pieces.Elements.render nestedLits [load] (word "newarray" 1) == none
+#guard Pieces.Elements.render nestedLits [plain "putnil"] (word "newarray" 1) == some (Pieces.bytes "[nil]")
+#guard Pieces.Elements.render nestedLits [] (word "newarray" 0) == some (Pieces.bytes "[]")
+
+private def noEndpoints : Site.Pool := #[nilValue,⟨73,#[0,3,0,0,1],.empty⟩]
+#guard Pieces.display noEndpoints (.ref 1) == some (Pieces.bytes "...")
+#guard Pieces.Elements.inspect noEndpoints (.known (.ref 1)) == some (Pieces.bytes "nil...nil")
+
 end BodyTests

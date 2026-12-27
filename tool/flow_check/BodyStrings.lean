@@ -36,11 +36,7 @@ def Temporary (d : Strings H) :=
 
 -- Only literals whose original and interpolated load are identical.
 -- A template that duplicates a string is a different proof obligation.
-def constant (p : Pool) (l : Label) : Option (Value × Bytes) := do
-  let ⟨"putobject",_,[.word i]⟩ := l | none
-  guard (utf8 p l == some i)
-  let lit ← p[i]?
-  return (← Machine.literal p i, lit.bytes.data.toList)
+abbrev constant := Pieces.frozen
 
 def Frozen (d : Strings H) (p : Pool) :=
   ∀ l v a, constant p l = some (v,a) → ∀ world, d.read world v = some a
@@ -51,7 +47,7 @@ theorem push_literal (found : constant p l = some (v,a)) :
     literal p l a ∧ literalPart l = l ∧
       ∀ (vm : Runtime H) (s : State H) (log : History),
         scalar p vm l (.live s log) = .live (put s v) log := by
-  unfold constant at found
+  unfold constant Pieces.frozen at found
   split at found
   · rename_i e i
     simp [Option.bind_eq_some_iff,guard] at found
@@ -61,11 +57,10 @@ theorem push_literal (found : constant p l = some (v,a)) :
     simp [scalar,step,advance,load,record,put]
   · contradiction
 
-theorem prepared (ops : Protocol d p vm) (ok : d.read s.world v = some a) (log : History) :
-    ∃ w, d.read s.world w = some a ∧ asString p vm (.live (put s v) log) =
-      .live (put s w) log := by
-  obtain ⟨z,convert,read⟩ := ops.convert (put s v) v a ok
-  have choose := ops.select s v z _ read
+theorem converted {z : Value}
+    (convert : vm.primitive p convertTop (put (put s v) v) = .ok (put (put s v) z))
+    (choose : vm.primitive p (plain "anytostring") (put (put s v) z) = .ok (put s z)) (log : History) :
+    asString p vm (.live (put s v) log) = .live (put s z) log := by
   have first : scalar p vm convertTop (.live (put (put s v) v) log) =
       .live (put (put s v) z) log := by
     have h : advance p vm convertTop (put (put s v) v) = (false,applyEffect (.ok (put (put s v) z))) :=
@@ -76,10 +71,15 @@ theorem prepared (ops : Protocol d p vm) (ok : d.read s.world v = some a) (log :
     have h : advance p vm (plain "anytostring") (put (put s v) z) = (false,applyEffect (.ok (put s z))) :=
       congrArg (fun r => (false,applyEffect r)) choose
     simp [scalar,step,h,record,applyEffect]
-  refine ⟨z,read,?_⟩
   change scalar p vm (plain "anytostring")
     (scalar p vm convertTop (.live (put (put s v) v) log)) = _
   rw [first,last]
+
+theorem prepared (ops : Protocol d p vm) (ok : d.read s.world v = some a) (log : History) :
+    ∃ w, d.read s.world w = some a ∧ asString p vm (.live (put s v) log) =
+      .live (put s w) log := by
+  obtain ⟨z,convert,read⟩ := ops.convert (put s v) v a ok
+  exact ⟨z,read,converted convert (ops.select s v z _ read) log⟩
 
 private theorem allocate {x : State H} {l : Label} {bs : Bytes}
     (primitive : vm.primitive p l x = response (d.allocate bs s))

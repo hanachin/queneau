@@ -55,8 +55,7 @@ private theorem run_eq (a b : Image) : run m args (job a b) = check m args a b :
   split <;> simp_all only [Bool.false_and]
 
 private def prepare (x y : IBF.Input) : Except String (Option Job) := do
-  let some a ← readFor args x | return none
-  let some b ← readFor args y | return none
+  let some (a,b) ← readPair args x y | return none
   return some (job a b)
 
 private def answer (prepared : Except String (Option Job)) : Except String (Option Nat) := do
@@ -67,13 +66,13 @@ private def answer (prepared : Except String (Option Job)) : Except String (Opti
 
 private theorem answer_eq (x y : IBF.Input) :
     answer m args (prepare args x y) = verify m args x y := by
-  cases hl : readFor args x <;>
+  cases hl : readPair args x y <;>
     simp [answer,prepare,verify,hl,bind,Except.bind,pure,Except.pure]
-  rename_i a
-  cases a <;> simp
-  cases hr : readFor args y <;> simp
-  rename_i b
-  cases b <;> simp [run_eq]
+  rename_i v
+  cases v <;> simp
+  rename_i pair
+  obtain ⟨a,b⟩ := pair
+  simp [run_eq]
   rfl
 
 structure Saved where

@@ -140,15 +140,15 @@ def checked (a : Image) (maps : Maps) (w : Layout) (allow : Captured.Allow)
 -- of a value inside a call. The static constraints supply all three.
 theorem binary {left right : IBF.Input} {m count : Nat} {args : List String}
     (ok : verify m args left right = .ok (some count)) :
-    ∃ a b, Site.readFor args left = .ok (some a) ∧ Site.readFor args right = .ok (some b) ∧
+    ∃ a b, Site.readPair args left right = .ok (some (a,b)) ∧
       ∀ {H : Type} (host : Host H) (parent : Parent H) (w : Layout) (kind : Operator) (target : Target),
         checked a (plans m args a b) w (host.router.allow a.pool) kind target →
         RuntimeFacts a host parent → Operators a host kind → Determines a host target →
         ∀ i x y (s : State H),
           ((x = 0 ∧ y = 0) ∨ (x,y) ∈ (entries (atIndex a i)).zip (entries (atIndex b i))) →
           Fields.Valid w parent i s → Agreement a b host (start i x s) (start i y s) := by
-  obtain ⟨a,b,l,r,proof⟩ := Captured.binary ok
-  refine ⟨a,b,l,r,?_⟩
+  obtain ⟨a,b,l,proof⟩ := Captured.binary ok
+  refine ⟨a,b,l,?_⟩
   intro H host parent w kind target cert runtime ops lookup i x y s ent input
   obtain ⟨bodies,sends⟩ := Bool.and_eq_true_iff.mp cert
   apply proof host parent w bodies runtime i x y s ent input

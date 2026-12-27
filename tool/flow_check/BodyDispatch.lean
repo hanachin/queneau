@@ -172,7 +172,7 @@ theorem conditions {a b : Image} {maps : Maps} {initial : Process H}
       | method q =>
         obtain ⟨law⟩ := protocol args a.pool (d i)
         exact Method.applicable law (q := q) valid.2.1 s log
-    | _ => simp [Rule.mode,Offsets.mode] at mode
+    | _ => simp [Rule.mode,Offsets.mode,Pieces.mode] at mode
   | identity c _ _ =>
     have auth : c.permitted 131072 args a.pool := valid
     simp [Identity.Change.permitted,Identity.mode] at auth
@@ -196,12 +196,12 @@ theorem conditions {a b : Image} {maps : Maps} {initial : Process H}
 
 theorem binary {x y : IBF.Input} {count : Nat}
     (ok : verify 131072 args x y = .ok (some count)) :
-    ∃ a b, Site.readFor args x = .ok (some a) ∧ Site.readFor args y = .ok (some b) ∧
+    ∃ a b, Site.readPair args x y = .ok (some (a,b)) ∧
       ∀ {H : Type} (d : Nat → Interface H) (base : Host H) (i pc pc' : Nat) (s : State H),
         ((pc = 0 ∧ pc' = 0) ∨ (pc,pc') ∈ (entries (atIndex a i)).zip (entries (atIndex b i))) →
         Agreement a b (install args d base) (start i pc s) (start i pc' s) := by
-  obtain ⟨a,b,l,r,linked,result⟩ := Stack.binary ok
-  exact ⟨a,b,l,r,fun d base i pc pc' s entry =>
+  obtain ⟨a,b,l,linked,result⟩ := Stack.binary ok
+  exact ⟨a,b,l,fun d base i pc pc' s entry =>
     result (install args d base) i pc pc' s entry (conditions linked)⟩
 
 end Site.Exec.Stack.Dispatch

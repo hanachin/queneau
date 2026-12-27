@@ -102,17 +102,15 @@ theorem agreement {i x y n : Nat} {s : State H}
 
 theorem binary {i x y n count : Nat} {s : State H} {left right : IBF.Input}
     (accepted : Exec.verify m args left right = .ok (some count))
-    (l : Site.readFor args left = .ok (some a)) (r : Site.readFor args right = .ok (some b))
+    (l : Site.readPair args left right = .ok (some (a,b)))
     (entry : (x,y) ∈ (entries (atIndex a i)).zip (entries (atIndex b i)))
     (ok : check args a (plans m args a b) host n (Stack.start i x s)) :
     Stack.Agreement a b host (Stack.start i x s) (Stack.start i y s) ∧
     ∃ j v log, v ≠ .invalid ∧ Stack.Returns a host (Stack.start i x s) j v log ∧
       Stack.Returns b host (Stack.start i y s) j v log := by
-  obtain ⟨a',b',h,k,linked⟩ := linked_image accepted
+  obtain ⟨a',b',h,linked⟩ := linked_image accepted
   rw [l] at h
-  rw [r] at k
   cases h
-  cases k
   exact agreement linked entry ok
 
 end FrameVisits

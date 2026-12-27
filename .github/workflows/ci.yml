@@ -136,6 +136,7 @@ jobs:
           ruby mri/navigation.rb "$RUNNER_TEMP/probe/miniruby"
           ruby mri/retained_call.rb "$RUNNER_TEMP/probe/miniruby"
           ruby mri/array_offsets.rb "$RUNNER_TEMP/probe/miniruby"
+          ruby mri/interpolation.rb "$RUNNER_TEMP/probe/miniruby"
           ruby mri/indexed_reads.rb "$RUNNER_TEMP/probe/miniruby"
           ruby mri/lexical_reads.rb "$RUNNER_TEMP/probe/miniruby"
           ruby mri/predicates.rb "$RUNNER_TEMP/probe/miniruby"

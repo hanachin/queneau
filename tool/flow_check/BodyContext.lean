@@ -112,14 +112,14 @@ theorem Scheme.conditions (f : Scheme α)
 
 theorem Scheme.gathered (f : Scheme α) {left right : IBF.Input} {m count : Nat}
     (ok : verify m args left right = .ok (some count)) :
-    ∃ a b, Site.readFor args left = .ok (some a) ∧ Site.readFor args right = .ok (some b) ∧
+    ∃ a b, Site.readPair args left right = .ok (some (a,b)) ∧
       ∀ i claims, f.gather args a (plans m args a b) i = some claims →
         ∀ {H : Type} (host : Host H) (x y : Nat) (s : State H),
         ((x = 0 ∧ y = 0) ∨ (x,y) ∈ (entries (atIndex a i)).zip (entries (atIndex b i))) →
         Scope.Opaque a host → f.Holds args a host s claims →
         Agreement a b host (start i x s) (start i y s) := by
-  obtain ⟨a,b,l,r,_,proof⟩ := Stack.binary ok
-  refine ⟨a,b,l,r,?_⟩
+  obtain ⟨a,b,l,_,proof⟩ := Stack.binary ok
+  refine ⟨a,b,l,?_⟩
   intro i facts checked H host x y s ent calls inputs
   apply proof host i x y s ent
   apply f.conditions checked _ calls inputs
@@ -130,14 +130,14 @@ theorem Scheme.gathered (f : Scheme α) {left right : IBF.Input} {m count : Nat}
 
 theorem Scheme.binary (f : Scheme α) {left right : IBF.Input} {m count : Nat}
     (ok : verify m args left right = .ok (some count)) :
-    ∃ a b, Site.readFor args left = .ok (some a) ∧ Site.readFor args right = .ok (some b) ∧
+    ∃ a b, Site.readPair args left right = .ok (some (a,b)) ∧
       ∀ i claims, f.analyze args a (plans m args a b) i = some claims →
         ∀ {H : Type} (host : Host H) (x y : Nat) (s : State H),
         ((x = 0 ∧ y = 0) ∨ (x,y) ∈ (entries (atIndex a i)).zip (entries (atIndex b i))) →
         Scope.Opaque a host → f.Holds args a host s claims →
         Agreement a b host (start i x s) (start i y s) := by
-  obtain ⟨a,b,l,r,proof⟩ := f.gathered ok
-  refine ⟨a,b,l,r,?_⟩
+  obtain ⟨a,b,l,proof⟩ := f.gathered ok
+  refine ⟨a,b,l,?_⟩
   intro i claims checked
   unfold analyze at checked
   split at checked

@@ -49,16 +49,20 @@ def relocate (ids : Array Nat) (v : IBF.Literal) : Option IBF.Literal := do
       f := f.setIfInBounds i (← ids[x]?)
   return {v with fields := f}
 
--- These optional slots contain relocated Range records, never raw IBF
--- indices. Look up the values of BOTH endpoints before comparing indices.
-def rangeSlot (p reserved ranges : Pool) (lit : IBF.Literal) : Option Nat := do
-  guard (!ranges.isEmpty && lit.tag == 73 && lit.bytes.isEmpty)
+-- Only build a composite key from the exact slots of its children.
+-- Never compare a raw Range or Array index to a relocated index.
+def composite (p reserved : Pool) (lit : IBF.Literal) : Option IBF.Literal := do
+  guard lit.bytes.isEmpty
+  let index := fun (i : Nat) => p[i]?.bind fun x => reserved.findIdx? (fun v => decide (v = x))
+  if lit.tag == 199 then return {lit with fields := ← lit.fields.mapM index}
+  guard (lit.tag == 73)
   let [0,3,a,b,flag] := lit.fields.toList | none
-  let index := fun x => reserved.findIdx? (fun v => decide (v = x))
-  let first ← index (← p[a]?)
-  let last ← index (← p[b]?)
-  let key := {lit with fields := #[0,3,first,last,flag]}
-  return reserved.size + (← ranges.findIdx? (fun v => decide (v = key)))
+  return {lit with fields := #[0,3,← index a,← index b,flag]}
+
+def compositeSlot (p reserved keys : Pool) (lit : IBF.Literal) : Option Nat := do
+  guard (!keys.isEmpty)
+  let key ← composite p reserved lit
+  return reserved.size + (← keys.findIdx? (fun v => decide (v = key)))
 
 -- Recheck the entire map against the finished graph. In particular
 -- a generated slot cannot change an unrelated use of a Range.
@@ -78,16 +82,16 @@ theorem preserves_at {p q : Pool} {ids : Array Nat} (ok : preserves p q ids)
 
 -- Reserve both alternatives for each eligible literal range. Their
 -- indices are distinct. Only a checked [] window can exchange them.
-def slots (p : Pool) (extra rangesFixed : Pool := #[]) : Option (Array Nat × Pool) := do
+def slots (p : Pool) (extra keys : Pool := #[]) : Option (Array Nat × Pool) := do
   let fixed := atoms ++ extra
-  let reserved := fixed ++ rangesFixed
+  let reserved := fixed ++ keys
   let mut ids := #[]
   let mut rest := #[]
   let mut seen := #[]
   let mut ranges := #[]
   for lit in p do
     let id := (fixed.findIdx? (fun v => decide (v = lit))).orElse fun _ =>
-      rangeSlot p fixed rangesFixed lit
+      compositeSlot p fixed keys lit
     if let some i := id then
       guard (!seen.contains i)
       seen := seen.push i
@@ -105,7 +109,7 @@ def slots (p : Pool) (extra rangesFixed : Pool := #[]) : Option (Array Nat × Po
     pool := pool.setIfInBounds i (withStop v minusOne)
     pool := pool.setIfInBounds (i+1) (withStop v nilValue)
   let out := reserved ++ pool
-  guard (rangesFixed.isEmpty || preserves p out ids)
+  guard (keys.isEmpty || preserves p out ids)
   return (ids,out)
 
 structure Op where
@@ -194,14 +198,17 @@ structure Image where
   pool : Pool
   bodies : Array Body
 
-def image (a : IBF.Raw) (extra rangesFixed : Pool := #[]) : Option Image := do
-  let (ids,pool) ← slots a.literals extra rangesFixed
+def buildImage (a : IBF.Raw) (ids : Array Nat) (pool : Pool) : Option Image := do
   let bodies ← a.records.toArray.mapM (program ids)
   let linked ← bodies.mapM fun b => do
     match b.frame.metadata[11]? with
     | some (i+1) => return {b with outer := (← bodies[i]?).frame.locals}
     | _ => return b
   return ⟨pool, linked⟩
+
+def image (a : IBF.Raw) (extra keys : Pool := #[]) : Option Image := do
+  let (ids,pool) ← slots a.literals extra keys
+  buildImage a ids pool
 
 -- A lexical refinement can change the dispatch of a seemingly
 -- built-in operation. A symbol literal named :using is harmless.

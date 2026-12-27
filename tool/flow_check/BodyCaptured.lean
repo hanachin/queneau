@@ -86,7 +86,7 @@ theorem conditions {x : Nat} (init : Started a (start i x s))
 
 theorem binary {left right : IBF.Input} {m count : Nat}
     (ok : verify m args left right = .ok (some count)) :
-    ∃ a b, Site.readFor args left = .ok (some a) ∧ Site.readFor args right = .ok (some b) ∧
+    ∃ a b, Site.readPair args left right = .ok (some (a,b)) ∧
       ∀ {H : Type} (host : Host H) (parent : Parent H) (w : Layout),
         check a (plans m args a b) (host.router.allow a.pool) w →
         RuntimeFacts a host parent → ∀ i x y (s : State H),
@@ -94,8 +94,8 @@ theorem binary {left right : IBF.Input} {m count : Nat}
           (x,y) ∈ (entries (atIndex a i)).zip (entries (atIndex b i))) →
         Fields.Valid w parent i s → Calls a host (start i x s) w parent →
         Agreement a b host (start i x s) (start i y s) := by
-  obtain ⟨a,b,l,r,_,proof⟩ := Stack.binary ok
-  refine ⟨a,b,l,r,?_⟩
+  obtain ⟨a,b,l,_,proof⟩ := Stack.binary ok
+  refine ⟨a,b,l,?_⟩
   intro H host parent w cert facts i x y s ent input calls
   apply proof host i x y s ent
   apply conditions _ cert facts input calls

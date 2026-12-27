@@ -14,6 +14,7 @@ require_relative '../tool/flow_check/mri/filters'
 require_relative '../tool/flow_check/mri/read_chain'
 require_relative '../tool/flow_check/mri/retained_call'
 require_relative '../tool/flow_check/mri/array_offsets'
+require_relative '../tool/flow_check/mri/interpolation'
 require_relative '../tool/flow_check/mri/indexed_reads'
 require_relative '../tool/flow_check/mri/lexical_reads'
 require_relative '../tool/cop_audit/entry_report'
@@ -653,6 +654,36 @@ class LeanBodyTest < RepoTest
       files = SiteInventory.new(Dir.pwd, args).run(require_entries: true).fetch(:files)
       assert_equal sources.keys.sort, files.keys.sort
       files.each_value { |file| assert_equal 'Site.Exec.Stack.Getters.binary', file.fetch(:getters) }
+    end
+  end
+
+  def test_literal_interpolation_keeps_dynamic_calls_and_protects_mutability
+    sources = Interpolation::FORMS.keys.to_h { |kind| ["#{kind}.rb", Interpolation.definition(kind, 0)] }
+    project(sources, config: "#{CONFIG}\nLint/LiteralInInterpolation:\n  Enabled: true\n") do
+      flags = ['-j2', "--lean=#{SiteInventory::CHECKER}"]
+      fix = [*flags, '--only=Lint/LiteralInInterpolation']
+      law = 'literal-interpolation'
+      assert_empty cli(*fix, '--diff')
+      cli(*fix, "--assume=#{law}", '--commit=all')
+      Interpolation::FORMS.each_key do |kind|
+        expected = Interpolation.definition(kind, Interpolation::HELD.include?(kind) ? 0 : 1)
+        assert_equal expected, File.read("#{kind}.rb"), kind.to_s
+      end
+      verify = [*flags, '--verify=all', 'HEAD^..HEAD']
+      assert_equal 'verified', cli(*verify, "--assume=#{law}").first.fetch(:event)
+      assert_includes cli(*verify, exit_code: 2), 'verification failed'
+      files = SiteInventory.new(Dir.pwd, law).run(require_entries: true).fetch(:files)
+      assert_equal sources.keys.sort - Interpolation::HELD.map { |kind| "#{kind}.rb" }, files.keys.sort
+      claims = files.transform_values do |file|
+        file.fetch(:bodies).find { |b| b.fetch(:label) == 'probe' }.fetch(:entry).fetch(:claims)
+      end
+      assert_equal 2, claims.fetch('double.rb').size
+      many = claims.fetch('many.rb').first
+      assert_equal law, many.fetch(:contract)
+      assert_equal 2, many.fetch(:retained).size
+      assert_equal 2, many.fetch(:removed_conversions)
+      assert_empty many.fetch(:entry_slots)
+      assert_equal 0, claims.fetch('literal.rb').first.fetch(:after_parts)
     end
   end
 

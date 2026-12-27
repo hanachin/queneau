@@ -1,0 +1,58 @@
+import SiteOffsets
+
+/-! Two programs can refer to different sets of literal strings, even
+    though a particular use elsewhere must still denote the very same
+    object. Joint keys are only hints. Recheck each original graph,
+    including shape, encoding, flags and sharing, after relocation. -/
+namespace Site.Catalog
+
+def enabled (args : List String) := args.contains "literal-interpolation"
+
+structure Layout where
+  extra : Pool
+  keys : Pool
+
+def scalar (v : IBF.Literal) : Bool :=
+  [241,242,243,245,68].contains v.tag ||
+    ([69,84].contains v.tag && v.fields[0]?.getD 13 ≤ 12)
+
+-- Existing slice certificates refer to the two consecutive slots
+-- regardless of which endpoint occurs in the original program.
+def extend (fixed keys : Pool) (v : IBF.Literal) : Pool :=
+  if keys.contains v then keys else
+    if (sliceStop fixed v).isSome then
+      (keys.push (withStop v minusOne)).push (withStop v nilValue)
+    else keys.push v
+
+def plan (args : List String) (a b : IBF.Raw) : Layout := Id.run do
+  let union := a.literals ++ b.literals
+  let mut extra := if Offsets.enabled args then Offsets.extra args union else Exchange.extra args #[]
+  for v in union do
+    if scalar v && !atoms.contains v && !extra.contains v then extra := extra.push v
+  let fixed := atoms ++ extra
+  let mut keys := #[]
+  for x in [a,b] do
+    for v in x.literals do
+      if let some key := composite x.literals fixed v then keys := extend fixed keys key
+  return ⟨extra,keys⟩
+
+def project (layout : Layout) (x : IBF.Raw) : Option Image := do
+  let (ids,q) ← slots x.literals layout.extra layout.keys
+  guard (ids.toList.Nodup ∧ preserves x.literals q ids)
+  buildImage x ids q
+
+def Faithful (x : IBF.Raw) (v : Image) : Prop :=
+  ∃ (ids : Array Nat) (q : Pool), buildImage x ids q = some v ∧ ids.toList.Nodup ∧
+    ids.size = x.literals.size ∧
+    ∀ (i : Nat) (obj : IBF.Literal), x.literals[i]? = some obj →
+      ∃ (j : Nat) (obj' : IBF.Literal), ids[i]? = some j ∧ relocate ids obj = some obj' ∧ q[j]? = some obj'
+
+theorem checked {layout : Layout} {x : IBF.Raw} {v : Image}
+    (ok : project layout x = some v) : Faithful x v := by
+  simp [project,guard,Option.bind_eq_some_iff] at ok
+  obtain ⟨ids,q,_,⟨distinct,h⟩,image⟩ := ok
+  have size := h
+  simp only [preserves,Bool.and_eq_true,beq_iff_eq] at size
+  exact ⟨ids,q,image,distinct,size.1,fun _ _ found => preserves_at h found⟩
+
+end Site.Catalog

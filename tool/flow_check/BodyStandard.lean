@@ -17,9 +17,9 @@ def only (m : Nat) (args : List String) :=
 private theorem noRule (ok : only m args) (r : Rule) : r.mode ∉ modes m args := by
   simp only [only,Bool.and_eq_true,Bool.or_eq_true,beq_iff_eq,List.isEmpty_iff] at ok
   rcases ok.1.1 with (rfl | rfl) | ⟨_,empty⟩
-  · cases r <;> simp [modes,Rule.mode,Offsets.mode]
+  · cases r <;> simp [modes,Rule.mode,Offsets.mode,Pieces.mode]
     split <;> simp [Globals.Read.mode,Globals.mode] <;> split <;> decide
-  · cases r <;> simp [modes,Rule.mode,Offsets.mode]
+  · cases r <;> simp [modes,Rule.mode,Offsets.mode,Pieces.mode]
     split <;> simp [Globals.Read.mode,Globals.mode] <;> split <;> decide
   · simp [empty]
 
@@ -124,12 +124,12 @@ theorem conditions {a b : Image} {maps : Maps} {initial : Process H}
 
 theorem binary {left right : IBF.Input} {count : Nat} (mode : only m args)
     (ok : verify m args left right = .ok (some count)) :
-    ∃ a b, Site.readFor args left = .ok (some a) ∧ Site.readFor args right = .ok (some b) ∧
+    ∃ a b, Site.readPair args left right = .ok (some (a,b)) ∧
       ∀ {H : Type} (base : Host H) (i pc pc' : Nat) (s : State H),
         ((pc = 0 ∧ pc' = 0) ∨ (pc,pc') ∈ (entries (atIndex a i)).zip (entries (atIndex b i))) →
         Agreement a b (install base) (start i pc s) (start i pc' s) := by
-  obtain ⟨a,b,l,r,linked,result⟩ := Stack.binary ok
-  exact ⟨a,b,l,r,fun base i pc pc' s entry =>
+  obtain ⟨a,b,l,linked,result⟩ := Stack.binary ok
+  exact ⟨a,b,l,fun base i pc pc' s entry =>
     result (install base) i pc pc' s entry (conditions mode linked)⟩
 
 end Site.Exec.Stack.Standard

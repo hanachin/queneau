@@ -86,15 +86,15 @@ theorem conditions (checked : check a maps i ns) (init : Started a (start i x s)
 
 theorem binary {left right : IBF.Input} {m count : Nat}
     (ok : verify m args left right = .ok (some count)) :
-    ∃ a b, Site.readFor args left = .ok (some a) ∧ Site.readFor args right = .ok (some b) ∧
+    ∃ a b, Site.readPair args left right = .ok (some (a,b)) ∧
       ∀ i ns, check a (plans m args a b) i ns →
         ∀ {H : Type} (host : Host H) (x y : Nat) (s : State H),
         ((x = 0 ∧ y = 0) ∨
           (x,y) ∈ (entries (atIndex a i)).zip (entries (atIndex b i))) →
         Environment a host i ns → Integers s ns →
         Agreement a b host (start i x s) (start i y s) := by
-  obtain ⟨a,b,l,r,_,proof⟩ := Stack.binary ok
-  refine ⟨a,b,l,r,?_⟩
+  obtain ⟨a,b,l,_,proof⟩ := Stack.binary ok
+  refine ⟨a,b,l,?_⟩
   intro i ns checked H host x y s ent env values
   apply proof host i x y s ent
   apply conditions checked _ env values

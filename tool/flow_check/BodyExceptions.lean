@@ -90,7 +90,7 @@ theorem whole {x : Nat} (init : Started a (start i x s)) (cert : check args a ma
 
 theorem binary {left right : IBF.Input} {m count : Nat}
     (ok : verify m args left right = .ok (some count)) :
-    ∃ a b, Site.readFor args left = .ok (some a) ∧ Site.readFor args right = .ok (some b) ∧
+    ∃ a b, Site.readPair args left right = .ok (some (a,b)) ∧
       ∀ {H : Type} (host : Host H) (i x y : Nat) (s : State H),
         ((x = 0 ∧ y = 0) ∨
           (x,y) ∈ (entries (atIndex a i)).zip (entries (atIndex b i))) →
@@ -98,8 +98,8 @@ theorem binary {left right : IBF.Input} {m count : Nat}
           (check args a (plans m args a b) i ∧ Scope.Opaque a host ∧
             Covered args a host (plans m args a b) i)) →
         Agreement a b host (start i x s) (start i y s) := by
-  obtain ⟨a,b,l,r,_,proof⟩ := Stack.binary ok
-  refine ⟨a,b,l,r,?_⟩
+  obtain ⟨a,b,l,_,proof⟩ := Stack.binary ok
+  refine ⟨a,b,l,?_⟩
   intro H host i x y s ent claims
   apply proof host i x y s ent
   have init : Started a (start i x s) := by

@@ -19,8 +19,7 @@ def check (m : Nat) (args : List String) (a b : Image) : Bool :=
      rows.all Option.isSome && familiesOK m a b rows)
 
 def verify (m : Nat) (args : List String) (x y : IBF.Input) : Except String (Option Nat) := do
-  let some a ← readFor args x | return none
-  let some b ← readFor args y | return none
+  let some (a,b) ← readPair args x y | return none
   if check m args a b then
     return some ((a.bodies.zip b.bodies).filter (fun (l,r) => decide (l ≠ r))).size
   return none
@@ -81,20 +80,17 @@ theorem checked (ok : check m args a b) :
 theorem binary {left right : IBF.Input} {n : Nat}
     (ok : verify m args left right = .ok (some n)) :
     Site.verify m args left right = .ok (some n) ∧
-    ∃ a b, readFor args left = .ok (some a) ∧ readFor args right = .ok (some b) ∧
+    ∃ a b, readPair args left right = .ok (some (a,b)) ∧
       Evidence m args a b ∧ ∀ i : Fin a.bodies.size, Certified m args a b i := by
-  cases hl : readFor args left <;> simp [verify,hl,bind,Except.bind,pure,Except.pure] at ok
-  rename_i a
-  cases a <;> simp at ok
-  rename_i a
-  cases hr : readFor args right <;> simp [hr] at ok
-  rename_i b
-  cases b <;> simp at ok
-  rename_i b
+  cases hl : readPair args left right <;> simp [verify,hl,bind,Except.bind,pure,Except.pure] at ok
+  rename_i v
+  cases v <;> simp at ok
+  rename_i pair
+  obtain ⟨a,b⟩ := pair
   by_cases h : check m args a b
   · obtain ⟨old,all⟩ := checked h
-    refine ⟨?_,a,b,rfl,rfl,evidence old,all⟩
-    simp [Site.verify,hl,hr,bind,Except.bind,pure,Except.pure,old]
+    refine ⟨?_,a,b,rfl,evidence old,all⟩
+    simp [Site.verify,hl,bind,Except.bind,pure,Except.pure,old]
     simpa [h] using ok
   · simp [h] at ok
 

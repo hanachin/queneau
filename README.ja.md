@@ -302,6 +302,7 @@ queneau --assume=string-concatenation,utf8:path --diff
 | `boolean-negation` | `!` が副作用なしで真偽を反転する | `!work; done` → `work; done` |
 | [`array-index`](doc/array-index.ja.md) | 通常の配列で長さが安定し、添字計算に観測できる副作用がない。どの配列長でも同じ位置を選ぶ場合に限る | `a[0...a.size - 2]` → `a[0...-2]` |
 | `endless-slice` | 配列か文字列を整数位置から切り出し、範囲の生成に副作用がない | `a[i..-1]` → `a[i..]` |
+| [`literal-interpolation`](doc/interpolation.ja.md) | 定数が通常の書式で文字列になり、途中の変換に観測できる副作用がなく、文字コードに互換性がある | `"#{name}/#{42}"` → `"#{name}/42"` |
 | `string-conversion` | `to_s` は文字列を返し、通常の文字列では副作用なく自身を返す | `x.to_s&.strip` → `x.to_s.strip`、`'hello'.to_s` → `'hello'` |
 
 `sync-yield:map` は、`map` がブロックを持ち出さず、前の呼び出しが終わってから次を呼び、脱出や例外をそのまま伝えるという前提です。メソッド名で指定するため、遅延評価する `xs.lazy.map` にも同じ前提が及びます。引数の条件は呼び出すたびに必要です。[通常のブロックと、`rescue`・`ensure` を含む場合の判定例](doc/repeated-yields.ja.md)

@@ -2,7 +2,7 @@
 
 [呼び出し箇所の調査](effects.ja.md)で見つかった 389 組を検証しました。RuboCop 1.93.0 の公式 spec から取り出した `Lint/RedundantTypeConversion` の 63 組と `Lint/LiteralInInterpolation` の 326 組です。いずれも `to_s` の呼び出し情報が減り、`--lean --sources=iseq,flow,guards` が `ISeq` の違いで保留した修正です。
 
-**明示的な `to_s` を省く 31 組で、呼び出し先に条件を置くと一致を証明できました。** 文字列補間では、190 組で結果の文字列を変更したときの挙動が変わり得ます。[`--assume=string-conversion`](assumptions.ja.md#string-conversion) を指定すると最初の 31 組を採用します。補間による文字列の生成はこの前提の対象外です。
+**明示的な `to_s` を省く 31 組で、呼び出し先に条件を置くと一致を証明できました。** 文字列補間では、190 組で結果の文字列を変更したときの挙動が変わり得ます。[`--assume=string-conversion`](assumptions.ja.md#string-conversion) を指定すると最初の 31 組を採用します。補間で生成される文字列は、[`--assume=literal-interpolation` での検証](interpolation.ja.md)で別に扱います。
 
 ## 明示的な `to_s` の削除
 

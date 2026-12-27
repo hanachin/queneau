@@ -1,4 +1,4 @@
-import SiteLaws
+import SitePieceMeaning
 
 /-! Local semantics of the templates. S includes the value stack, external
     state and exceptional exits (absorbing). No axiom about the whole
@@ -7,13 +7,7 @@ import SiteLaws
 namespace Site
 open Flow
 
-abbrev Step (S : Type) := Label → S → S
 variable {S : Type} (step : Step S)
-
-def run (code : Array Label) (s : S) := code.foldl (fun t l => step l t) s
-
-theorem append (a b : Array Label) (s : S) :
-    run step (a ++ b) s = run step b (run step a s) := by simp [run]
 
 -- Congruence for a sequence of local replacements. Each premise sees
 -- its actual intermediate prefix, not the state at the interval entry.
@@ -86,7 +80,6 @@ inductive ExchangeReady (c : Exchange.Change) (s : S) : Prop where
 -- The byte model applies to compatible operands with the same result
 -- encoding and fresh mutable result. Intermediate allocations, method
 -- tracing and resource exhaustion are outside this observation.
-abbrev Bytes := List UInt8
 
 structure Strings where
   push : Bytes → S → S
@@ -157,6 +150,7 @@ structure OffsetProtocol (q : Offsets.Change) (s : S) where
 -- For the trailing form the expression runs above an additional empty
 -- literal. Preserve its effects and the byte sequence it returns.
 def Ready (s : S) : Rule → Prop
+  | .interpolation q => Pieces.Ready step q
   | .offset q => q.start.form.uniform q.k ∧
     Nonempty (OffsetProtocol step q (run step q.receiver.first s))
   | .aliasRead target _ => Nonempty (AliasProtocol step target (run step target.inputs s))
@@ -188,6 +182,7 @@ theorem local_sound (s : S) (r : Rule) (ok : Ready step s r) :
   have push (xs : Array Label) (l : Label) (z : S) :
       run step (xs.push l) z = step l (run step xs z) := by simp [run]
   cases r with
+  | interpolation q => exact Pieces.equivalent s ok
   | offset q =>
     obtain ⟨safe,⟨d⟩⟩ := ok
     have h := ((ArrayIndex.uniform_iff _ _).mp safe).2 d.size
@@ -324,12 +319,12 @@ theorem checked {m args p slack x y} (h : Corresponds m args p slack x y) : Chec
     exact .site _ m allowed proof a b ih
 
 theorem binary_windows {m args left right n} (ok : verify m args left right = .ok (some n)) :
-    ∃ a b, readFor args left = .ok (some a) ∧ readFor args right = .ok (some b) ∧
+    ∃ a b, readPair args left right = .ok (some (a,b)) ∧
       a.pool = b.pool ∧ a.bodies.size = b.bodies.size ∧ a.bodies ≠ b.bodies ∧
       ∀ i : Fin a.bodies.size, ∃ x y, a.bodies[i.val]? = some x ∧ b.bodies[i.val]? = some y ∧
         (x = y ∨ Checked step m args a.pool 0 x y) := by
-  obtain ⟨a,b,l,r,pool,size,diff,all⟩ := binary ok
-  refine ⟨a,b,l,r,pool,size,diff,?_⟩
+  obtain ⟨a,b,l,pool,size,diff,all⟩ := binary ok
+  refine ⟨a,b,l,pool,size,diff,?_⟩
   intro i
   obtain ⟨x,y,h,k,eq⟩ := all i
   exact ⟨x,y,h,k,eq.imp_right (fun pair => checked step pair.2)⟩

@@ -277,15 +277,15 @@ theorem agreement (linked : LinkedImage m args a b maps)
 -- bodies. The input to the theorem is the production IBF decision.
 theorem binary {left right : IBF.Input} {n : Nat}
     (ok : verify m args left right = .ok (some n)) :
-    ∃ a b, readFor args left = .ok (some a) ∧ readFor args right = .ok (some b) ∧
+    ∃ a b, readPair args left right = .ok (some (a,b)) ∧
       LinkedImage m args a b (plans m args a b) ∧
       ∀ {H : Type} (host : Host H) (i x y : Nat) (s : State H),
         ((x = 0 ∧ y = 0) ∨
           (x,y) ∈ (entries (atIndex a i)).zip (entries (atIndex b i))) →
         Conditions args a (plans m args a b) host (start i x s) →
         Agreement a b host (start i x s) (start i y s) := by
-  obtain ⟨a,b,l,r,proof⟩ := linked_image ok
-  refine ⟨a,b,l,r,proof,?_⟩
+  obtain ⟨a,b,l,proof⟩ := linked_image ok
+  refine ⟨a,b,l,proof,?_⟩
   intro H host i x y s entry conditions
   apply agreement proof _ conditions
   refine ⟨.nil,.pc ?_⟩

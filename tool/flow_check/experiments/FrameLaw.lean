@@ -193,15 +193,15 @@ theorem dispatch_target (a : Image) (calls : Bool) :
 
 theorem routed_binary {left right : IBF.Input} {m count : Nat} {args : List String}
     (ok : Site.Exec.verify m args left right = .ok (some count)) :
-    ∃ a b, Site.readFor args left = .ok (some a) ∧ Site.readFor args right = .ok (some b) ∧
+    ∃ a b, Site.readPair args left right = .ok (some (a,b)) ∧
       (names a.pool → ∀ (calls : Bool) (w : Fields.Layout),
         Routes.checked a (plans m args a b) w ((runtime a calls).router.allow a.pool)
           (classify a.pool) (target a) →
         ∀ i x y (s : S), (x,y) ∈ (entries (atIndex a i)).zip (entries (atIndex b i)) →
         Fields.Valid w World.outer i s →
         Agreement a b (runtime a calls) (start i x s) (start i y s)) := by
-  obtain ⟨a,b,l,r,proof⟩ := Routes.binary ok
-  refine ⟨a,b,l,r,?_⟩
+  obtain ⟨a,b,l,proof⟩ := Routes.binary ok
+  refine ⟨a,b,l,?_⟩
   intro name calls w checked i x y s ent input
   exact proof _ _ _ _ _ checked (facts name calls) (arithmetic a calls) (dispatch_target a calls)
     i x y s (.inr ent) input
@@ -225,13 +225,13 @@ def certify (a b : Image) (calls : Bool) : Option (Nat × List Nat) := do
 -- No finite traversal or assumption at a visit to an instruction.
 theorem certified {left right : IBF.Input} {count : Nat}
     (ok : Site.Exec.verify 128 laws left right = .ok (some count)) :
-    ∃ a b, Site.readFor laws left = .ok (some a) ∧ Site.readFor laws right = .ok (some b) ∧
+    ∃ a b, Site.readPair laws left right = .ok (some (a,b)) ∧
       ∀ calls i ns, certify a b calls = some (i,ns) →
         ∀ x y (s : S), (x,y) ∈ (entries (atIndex a i)).zip (entries (atIndex b i)) →
         Formals.Integers s ns →
         Agreement a b (runtime a calls) (start i x s) (start i y s) := by
-  obtain ⟨a,b,l,r,proof⟩ := routed_binary ok
-  refine ⟨a,b,l,r,?_⟩
+  obtain ⟨a,b,l,proof⟩ := routed_binary ok
+  refine ⟨a,b,l,?_⟩
   intro calls i ns checked x y s ent numbers
   simp [certify,guard,Option.bind_eq_some_iff] at checked
   obtain ⟨root,_,callee,_,⟨names,entry,routes⟩,eq,slots⟩ := checked

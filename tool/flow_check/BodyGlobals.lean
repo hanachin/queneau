@@ -73,13 +73,13 @@ theorem conditions {d : Nat → Access H} {base : Host H} {initial : Process H}
     | _ => contradiction
 
 theorem binary {x y : IBF.Input} {count : Nat} (ok : verify m args x y = .ok (some count)) :
-    ∃ a b, Site.readFor args x = .ok (some a) ∧ Site.readFor args y = .ok (some b) ∧
+    ∃ a b, Site.readPair args x y = .ok (some (a,b)) ∧
       (covers a (plans m args a b) →
       ∀ {H : Type} (d : Nat → Access H) (base : Host H) (i pc pc' : Nat) (s : State H),
         ((pc = 0 ∧ pc' = 0) ∨ (pc,pc') ∈ (entries (atIndex a i)).zip (entries (atIndex b i))) →
         Agreement a b (install args d base) (start i pc s) (start i pc' s)) := by
-  obtain ⟨a,b,l,r,linked,result⟩ := Stack.binary ok
-  exact ⟨a,b,l,r,fun covered {_} d base i pc pc' s entry =>
+  obtain ⟨a,b,l,linked,result⟩ := Stack.binary ok
+  exact ⟨a,b,l,fun covered {_} d base i pc pc' s entry =>
     result (install args d base) i pc pc' s entry (conditions linked covered)⟩
 
 end Site.Exec.Stack.Shared

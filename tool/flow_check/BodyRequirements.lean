@@ -3,6 +3,7 @@ import BodyExceptions
 import BodyTrailing
 import BodyExchange
 import BodyOffsetInputs
+import BodyPieces
 import BodyArithmetic
 
 /-! Instantiate the entry checker with separately proved analyses.
@@ -396,6 +397,8 @@ def identities : Scheme Identity.Change where
     · contradiction
 
 def ordinary := skipped.orElse (reads.orElse other)
-def all := Indexing.scheme.orElse (integers.orElse (trailing.orElse (identities.orElse ordinary)))
+def previous := Indexing.scheme.orElse (integers.orElse (trailing.orElse (identities.orElse ordinary)))
+
+def all := Interpolation.scheme.orElse previous
 
 end Site.Exec.Stack.Context

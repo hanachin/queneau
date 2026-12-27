@@ -137,7 +137,7 @@ theorem arbitrary (p : Dependencies f) (none : p.keys cs = [])
 -- receiver or stack. Contextual claims require the original state.
 theorem file (p : Dependencies f) {m : Nat} {x y : IBF.Input} {rows : Rows α}
     (ok : f.audit m args x y = .ok (some rows)) :
-    ∃ a b count, Site.readFor args x = .ok (some a) ∧ Site.readFor args y = .ok (some b) ∧
+    ∃ a b count, Site.readPair args x y = .ok (some (a,b)) ∧
       verify m args x y = .ok (some count) ∧
       rows.length = a.bodies.size ∧ rows.length = b.bodies.size ∧
       ∀ i, i < a.bodies.size → ∃ cs, rows[i]? = some cs ∧
@@ -148,8 +148,8 @@ theorem file (p : Dependencies f) {m : Nat} {x y : IBF.Input} {rows : Rows α}
           ∃ xs, (p.required (atIndex a i) cs).isSome ∧
             Bound host.router (atIndex a i) xs s ∧ p.Admissible args a host cs none (inputAt (atIndex a i) xs)) →
         Agreement a b host (start i pc s) (start i pc' s) := by
-  obtain ⟨a,b,n,l,r,prod,sz,sz',cert⟩ := f.file ok
-  refine ⟨a,b,n,l,r,prod,sz,sz',?_⟩
+  obtain ⟨a,b,n,l,prod,sz,sz',cert⟩ := f.file ok
+  refine ⟨a,b,n,l,prod,sz,sz',?_⟩
   intro i hi
   obtain ⟨cs,row,proof⟩ := cert i hi
   refine ⟨cs,row,?_⟩

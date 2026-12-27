@@ -10,6 +10,63 @@ class LeanLawsTest < RepoTest
   DECLARED = (BASE + ALIASES_AND_SLICES + %w[exception:App::Error non-nil:value truthy:ready? number:n number:@offset
                                              string:user utf8:path]).freeze
 
+  # rubocop:disable Lint/InterpolationCheck
+  def test_literal_interpolation_aligns_arbitrary_numbers_of_parts_and_calls
+    inputs = [['"#{x}/#{42}"', '"#{x}/42"'],
+              ['"#{-1} #{x} #{0x123} #{x} #{nil}a"', '"-1 #{x} 291 #{x} a"'],
+              ['"#{2}#{1}#{0}#{x}"', '"210#{x}"'],
+              ['"#{true}#{false}#{:alpha}#{1..2}#{x}"', '"truefalsealpha1..2#{x}"'],
+              ['"#{1}#{foo(x.id)}#{nil}#{bar(42)}#{-2}"', '"1#{foo(x.id)}#{bar(42)}-2"'],
+              ['"日#{1}本#{x}語"', '"日1本#{x}語"'],
+              ['"#{x}#{..2}"', '"#{x}..2"'],
+              ['["a", "#{:a}#{x}", :a, { x: "a" }]', '["a", "a#{x}", :a, { x: "a" }]']]
+    law = ['literal-interpolation']
+    check_pairs('literal_interpolation', inputs, law)
+    held(inputs, ['string-conversion'])
+    held([['"#{1}#{a}#{2}#{b}"', '"1#{b}2#{a}"'],
+          ['"#{1}#{a}#{2}#{b}"', '"1#{a}3#{b}"'],
+          ['"#{1}#{a}#{2}#{a}"', '"1#{a}2"'],
+          ['"#{x(1)}#{2}"', '"#{x(2)}2"'],
+          ['"#{a}#{1}"', '"#{a()}1"'],
+          ['"#{x}#{1.5}"', '"#{x}1.6"'],
+          ['"#{x}#{1...2}"', '"#{x}1..2"'],
+          ['"#{x}/#{%i[s1 s2]}"', '"#{x}/[\"s1\", \"s2\"]"'],
+          ['"#{x}/#{{foo: 1}}"', '"#{x}/{:foo=>1}"'],
+          ['"#{1}"', '"1"'],
+          ['using Overrides; "#{1}#{x}"', 'using Overrides; "1#{x}"']], law)
+  end
+
+  def test_array_interpolation_checks_every_inspected_element
+    printable = (32..126).map { |b| [b.chr] }
+    more = [[], %i[s1 s2], [true, nil, 42, false, :x], [1, 'x', false], ['#{x}', '#@x', '#$x'], ['a', 'b', 'a']]
+    ends = [nil, -(2**62), -1, 0, 1, (2**62) - 1]
+    bounds = ends.product(ends, [true, false]).map { |a, b, exclusive| [Range.new(a, b, exclusive)] }
+    pairs = (printable + more + bounds).map do |values|
+      ["\"\#{x}/\#{#{values.inspect}}\"", "\"\#{x}/#{values.inspect.dump.delete_prefix('"')}"]
+    end
+    args = ['literal-interpolation']
+    check_pairs('literal_interpolation', pairs, args)
+    held(pairs.map { |src, dest| [src, dest.sub('[', '{')] }, args)
+    held([['"#{x}/#{%i[s1 s2]}"', '"#{x}/[\"s1\", \"s2\"]"'],
+          ['"#{x}/#{[1, 2]}"', '"#{x}/[2, 1]"'],
+          ['"#{x}/#{[nil..nil]}"', '"#{x}/[..]"'],
+          ['"#{x}/#{[nil]}"', '"#{x}/[]"'],
+          ['"#{x}/#{[side_effect]}"', '"#{x}/[1]"'],
+          ['"#{x}/#{%w[#{v1}]}"', '"#{x}/[\"#{v1}\"]"']], args)
+  end
+
+  def test_literal_catalog_keeps_each_original_reference_and_combines_with_other_laws
+    args = %w[literal-interpolation array-index integer-order:n]
+    pair = ['["a", "#{:a}#{user}", :a, x[1..x.size - 2], 42 == n, { x: "a" }]',
+            '["a", "a#{user}", :a, x[1..-2], n == 42, { x: "a" }]']
+    check_pairs('combined', [pair], args)
+    args.each { |law| held([pair], args - [law]) }
+    variants = [pair.last.sub('"a"', '"b"'), pair.last.sub(':a', ':b'), pair.last.sub('1..', '2..'),
+                pair.last.sub('x: "a"', 'x: "b"'), pair.last.sub('42', '43'), pair.last.sub('user', 'path')]
+    held(variants.map { |replacement| [pair.first, replacement] }, args)
+  end
+
+  # rubocop:enable Lint/InterpolationCheck
   def test_negative_offsets_are_uniform_over_all_array_lengths
     cases = (-8..8).to_a.product((1..9).to_a, %w[.. ...])
     pairs = cases.map { |s, k, op| ["x[#{s}#{op}x.size - #{k}]", "x[#{s}#{op}-#{k}]"] }

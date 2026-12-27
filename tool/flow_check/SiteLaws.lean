@@ -1,13 +1,10 @@
-import SiteOffsets
+import SitePieces
 
 /-! Certificates for contiguous, single-entry replacements. Search uses
     the first differing label as a hint. Validation checks both full
     instruction templates, all other records and every incoming edge. -/
 namespace Site
 open Flow
-
-def convert : Array Label :=
-  #[plain "dup", ⟨"objtostring",0,[(send "to_s" 0 20).operands.headD (.word 0)]⟩, plain "anytostring"]
 
 def builtin (name : String) : Bool :=
   ["ArgumentError","StandardError","NotImplementedError","RuntimeError","TypeError",
@@ -42,13 +39,6 @@ def text (args : List String) (p : Pool) (f : Body) (xs : Array Label) (leading 
   let some name := producer p f l | return false
   return args.contains ("utf8:" ++ name) || (leading && args.contains ("string:" ++ name)) ||
     (leading && l.opcode == "send" && ["to_s","join","sub","gsub","ljust","rjust","tr"].contains name)
-
-def utf8 (p : Pool) (l : Label) : Option Nat := do
-  guard (["putobject","dupstring","dupchilledstring"].contains l.opcode)
-  let [.word i] := l.operands | none
-  let v ← p[i]?
-  guard (v.tag == 69 && v.fields[0]? == some 1 && (String.fromUTF8? v.bytes).isSome)
-  return i
 
 inductive Test where
   | zero | negative | positive
@@ -88,6 +78,7 @@ def Slice.range (endless : Bool) : Slice → Array Label
 -- The right-hand instruction stream is constructed, not taken from the
 -- proposed program. A Match can only use one of these templates.
 inductive Rule where
+  | interpolation (q : Pieces.Change)
   | offset (q : Offsets.Change)
   | exchange (q : Exchange.Group)
   | aliasRead (target : Alias) (back : Bool)
@@ -99,6 +90,7 @@ inductive Rule where
   | trailing (value : Array Label) (lit : Label) (tail : Option Label)
 
 def Rule.old : Rule → Array Label
+  | .interpolation q => q.old
   | .offset q => q.old
   | .exchange q => q.before
   | .aliasRead target back => target.inputs ++ #[target.label back]
@@ -114,6 +106,7 @@ def Rule.old : Rule → Array Label
 def literalPart (l : Label) := {l with opcode := "putobject"}
 
 def Rule.new : Rule → Array Label
+  | .interpolation q => q.new
   | .offset q => q.new
   | .exchange q => q.after
   | .aliasRead target back => target.inputs ++ #[target.label (!back)]
@@ -134,6 +127,7 @@ def Rule.new : Rule → Array Label
        | some x => #[x] ++ convert ++ #[word "concatstrings" 4])
 
 def Rule.mode : Rule → Nat
+  | .interpolation .. => Pieces.mode
   | .offset .. => Offsets.mode
   | .exchange .. => 8388608
   | .exception .. => 64
@@ -145,6 +139,7 @@ def Rule.mode : Rule → Nat
   | .slice .. => 2048
 
 def authorized (args : List String) (p : Pool) (f : Body) : Rule → Bool
+  | .interpolation q => q.valid args p
   | .offset q => q.valid args p f
   | .exchange q => Exchange.valid q args p (producer p f)
   | .aliasRead (.method call) _ => call.valid args p
@@ -192,7 +187,7 @@ def modes (mode : Nat) (args : List String) : List Nat :=
     let orders := if Exchange.enabled args then [Exchange.mode] else []
     aliases ++ ([("exception-construction",64), ("numeric-predicates",128), ("string-concatenation",256),
      ("program-name-alias",512), ("hash-key-alias",1024), ("endless-slice",2048),
-     ("array-index",Offsets.mode)].filterMap
+     ("array-index",Offsets.mode), ("literal-interpolation",Pieces.mode)].filterMap
       fun (name,flag) => if args.contains name then some flag else none) ++ globals ++ orders
 
 -- Outside the window all instructions and addresses must agree. No
@@ -238,6 +233,10 @@ def searchOne (mode : Nat) (args : List String) (p : Pool) (a b : Body)
         for w in [tail,none] do
           let e := Edit.mk j (.trailing (xs.extract j (k-1)) lit w)
           if atSite e then return e
+  | 33554432 =>
+    let (i,q) ← Pieces.suggest args p xs (labels b) j
+    let e := Edit.mk i (.interpolation q)
+    if atSite e then return e
   | 16777216 =>
     let (i,q) ← Offsets.suggest p a b j
     let e := Edit.mk i (.offset q)
@@ -281,6 +280,7 @@ def search (mode : Nat) (args : List String) (p : Pool) (a b : Body) : Option Ed
 -- A body may use only the largest temporary stack change justified
 -- by a site actually checked in that body. Other enabled laws add none.
 def Rule.slack (r : Rule) : Nat := match r with
+  | .interpolation q => q.slack
   | .offset q => 1 + q.start.before.size
   | .exchange q => q.changes.length
   | .leading .. | .trailing .. => 3
@@ -292,7 +292,7 @@ def Rule.slack (r : Rule) : Nat := match r with
 -- A marker can never establish a named operand or an inferred type.
 def Rule.mark : Rule → Marker
   | .aliasRead (.method q) _ => if q.guarded then .guarded else .site
-  | .leading .. | .trailing .. | .exchange .. | .offset .. => .value
+  | .leading .. | .trailing .. | .exchange .. | .offset .. | .interpolation .. => .value
   | _ => .site
 
 def Edit.left (e : Edit) (a : Body) : Option Body := do
@@ -474,7 +474,7 @@ def familiesOK (m : Nat) (a b : Image) (rows : List (Option Nat)) : Bool :=
   -- Apply this veto to proofs which actually rely on a conversion
   -- contract. Supplying an unused law must not disable another proof.
   (m != 4096 || mask &&& (mask-1) != 0) &&
-    (mask &&& (16 ||| Identity.mode ||| Offsets.mode) == 0 || !(a.invokes "using" || b.invokes "using"))
+    (mask &&& (16 ||| Identity.mode ||| Offsets.mode ||| Pieces.mode) == 0 || !(a.invokes "using" || b.invokes "using"))
 
 def check (mode : Nat) (args : List String) (a b : Image) : Bool :=
   decide (a.pool = b.pool ∧ a.bodies.size = b.bodies.size ∧ a.bodies ≠ b.bodies) &&
@@ -513,26 +513,52 @@ theorem readFor_recover {args : List String} {x : IBF.Input} {v : Image}
   rw [Caches.lossless check]
   exact source
 
-def verify (mode : Nat) (args : List String) (left right : IBF.Input) : Except String (Option Nat) := do
+def readPair (args : List String) (left right : IBF.Input) : Except String (Option (Image × Image)) := do
+  if Catalog.enabled args then
+    let x ← IBF.decode left
+    let y ← IBF.decode right
+    let layout := Catalog.plan args x y
+    return (do
+      let a ← Catalog.project layout x >>= Caches.project args
+      let b ← Catalog.project layout y >>= Caches.project args
+      return (a,b))
   let some a ← readFor args left | return none
   let some b ← readFor args right | return none
+  return some (a,b)
+
+theorem readPair_recover {args : List String} {left right : IBF.Input} {a b : Image}
+    (useCatalog : Catalog.enabled args)
+    (ok : readPair args left right = .ok (some (a,b))) :
+    ∃ x y, IBF.decode left = .ok x ∧ IBF.decode right = .ok y ∧
+      Catalog.Faithful x (Caches.recover args a) ∧
+      Catalog.Faithful y (Caches.recover args b) := by
+  cases hx : IBF.decode left <;>
+    simp [readPair,useCatalog,hx,bind,Except.bind,pure,Except.pure] at ok
+  rename_i x
+  cases hy : IBF.decode right <;> simp [hy] at ok
+  rename_i y
+  refine ⟨x,y,rfl,rfl,?_⟩
+  simp [Option.bind_eq_some_iff] at ok
+  obtain ⟨⟨u,hx',ca⟩,v,hy',cb⟩ := ok
+  rw [Caches.lossless ca,Caches.lossless cb]
+  exact ⟨Catalog.checked hx',Catalog.checked hy'⟩
+
+def verify (mode : Nat) (args : List String) (left right : IBF.Input) : Except String (Option Nat) := do
+  let some (a,b) ← readPair args left right | return none
   if check mode args a b then
     return some ((a.bodies.zip b.bodies).filter (fun (x,y) => decide (x ≠ y))).size
   return none
 
 theorem binary {mode : Nat} {args : List String} {left right : IBF.Input} {n : Nat}
     (ok : verify mode args left right = .ok (some n)) :
-    ∃ a b, readFor args left = .ok (some a) ∧ readFor args right = .ok (some b) ∧ Evidence mode args a b := by
-  cases hl : readFor args left <;> simp [verify,hl,bind,Except.bind,pure,Except.pure] at ok
-  rename_i a
-  cases a <;> simp at ok
-  rename_i a
-  cases hr : readFor args right <;> simp [hr] at ok
-  rename_i b
-  cases b <;> simp at ok
-  rename_i b
+    ∃ a b, readPair args left right = .ok (some (a,b)) ∧ Evidence mode args a b := by
+  cases hl : readPair args left right <;> simp [verify,hl,bind,Except.bind,pure,Except.pure] at ok
+  rename_i v
+  cases v <;> simp at ok
+  rename_i pair
+  obtain ⟨a,b⟩ := pair
   by_cases h : check mode args a b
-  · exact ⟨a,b,rfl,rfl,evidence h⟩
+  · exact ⟨a,b,rfl,evidence h⟩
   · simp [h] at ok
 
 end Site
