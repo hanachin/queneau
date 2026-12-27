@@ -1,25 +1,16 @@
 # frozen_string_literal: true
 
 require_relative 'test_helper'
+require_relative 'lean_pair'
 require_relative '../tool/flow_check/mri/handlers'
 
 # Read both actual compiler outputs, including their child ISeqs.
 class LeanHandlerTest < Minitest::Test
-  COPS = %w[Style/SafeNavigation Style/StringConcatenation Style/RaiseArgs].freeze
+  include LeanPair
 
-  def check(left, right, laws = LiveBranches::LAWS)
-    Dir.mktmpdir do |dir|
-      paths = [left, right].each_with_index.map do |text, i|
-        body = Queneau::Lean::Binary.compile(text, 'example.rb', specialized_instruction: false)
-        path = File.join(dir, "#{i}.#{body.stamp}")
-        File.binwrite(path, block_given? && i == 1 ? yield(body.bytes.dup) : body.bytes)
-        path
-      end
-      out, err, status = Open3.capture3(LiveHandlers::DRIVER, *paths, *laws)
-      assert status.success?, err
-      JSON.parse(out)
-    end
-  end
+  LAWS = LiveBranches::LAWS
+  DRIVER = LiveHandlers::DRIVER
+  COPS = %w[Style/SafeNavigation Style/StringConcatenation Style/RaiseArgs].freeze
 
   def test_rubocop_corrections_under_handlers
     inspector = Queneau::Inspector.new(COPS)
@@ -62,7 +53,7 @@ class LeanHandlerTest < Minitest::Test
     assert_nil check(old, "#{corrected}warn 'extra'\n")
     assert_nil check(old, HandlerFixtures.source('rescue', true, true))
     assert_nil check(old, HandlerFixtures.source('ensure', true, true))
-    LiveBranches::LAWS.each { |law| assert_nil check(old, corrected, LiveBranches::LAWS - [law]) }
+    LAWS.each { |law| assert_nil check(old, corrected, LAWS - [law]) }
   end
 
   def test_unsupported_control_flow_on_both_sides

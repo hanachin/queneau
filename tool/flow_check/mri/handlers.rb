@@ -6,30 +6,37 @@ require_relative 'handler_history'
 
 # Compare the whole history of each test, including successful cleanup,
 # $!, cause, the parent's resume PC at child entry, and every marked poll.
-module LiveHandlers
+class LiveHandlers
+  FIXTURES = 'handler_fixtures.rb'
+  LAWS = LiveBranches::LAWS
   DRIVER = File.expand_path('../.lake/build/bin/handler-check', __dir__)
   INJECT = %w[none gate-1 gate-2 rescue-miss rescue-leave method-leave rescue-pop ensure-pop method-pop].freeze
   PER_RUN = HandlerFixtures::MODES.size * 4 * HandlerFixtures::TESTS.size
 
-  def self.predictions(pair)
-    out, err, status = Open3.capture3(DRIVER, '--probe', *pair, *LiveBranches::LAWS)
+  def self.predictions(pair, driver, laws)
+    out, err, status = Open3.capture3(driver, '--probe', *pair, *laws)
     abort err unless status.success?
 
     JSON.parse(out) || abort("unrecognized pair #{pair}")
   end
 
-  def self.predict(files)
+  def self.predict(files, driver, laws)
     files.each_slice(2).with_object({}) do |pair, rows|
-      result = predictions(pair)
+      result = predictions(pair, driver, laws)
       result.fetch('samples').each do |sample|
         side = sample.fetch('after') ? 1 : 0
         key = File.basename(pair.fetch(side)).split('.').first
-        pc = result.fetch('stops').fetch(side) + (result.fetch('rescue') ? 1 : 0)
+        pc = result.fetch('stops').fetch(side)
         rows[[key, sample.fetch('test'), sample.fetch('inject')]] = sample.fetch('trace').map do |event|
-          { 'rescue' => "rescue #{pc}", 'ensure' => "ensure #{pc + 5}" }.fetch(event, event)
+          yield event, pc, result
         end
       end
     end
+  end
+
+  def self.handler_pc(event, stop, result)
+    pc = stop + (result.fetch('rescue') ? 1 : 0)
+    { 'rescue' => "rescue #{pc}", 'ensure' => "ensure #{pc + 5}" }.fetch(event, event)
   end
 
   def self.category(saved, test)
@@ -75,10 +82,15 @@ module LiveHandlers
     abort "unpaired runs #{pairs.keys}" unless pairs.empty?
   end
 
+  def self.environment(injection)
+    { 'QUENEAU_TEST_VM' => '1', 'QUENEAU_TEST_BRANCH_INTERRUPT' => injection.delete_prefix('gate-'),
+      'QUENEAU_TEST_UNWIND' => injection, 'QUENEAU_TEST_NESTED' => nil, 'QUENEAU_TEST_SECOND' => nil,
+      'QUENEAU_SNAPSHOT' => nil, 'RUBYOPT' => nil }
+  end
+
   def self.capture(ruby, dir, injection)
-    env = { 'QUENEAU_TEST_VM' => '1', 'QUENEAU_TEST_BRANCH_INTERRUPT' => injection.delete_prefix('gate-'),
-            'QUENEAU_TEST_UNWIND' => injection, 'QUENEAU_SNAPSHOT' => nil, 'RUBYOPT' => nil }
-    files, trace, status = Open3.capture3(env, ruby, '--disable-gems', File.join(__dir__, 'handler_fixtures.rb'), dir)
+    env = environment(injection)
+    files, trace, status = Open3.capture3(env, ruby, '--disable-gems', File.join(__dir__, self::FIXTURES), dir)
     abort trace unless status.success?
     [files, trace]
   end
@@ -86,10 +98,10 @@ module LiveHandlers
   def self.verify(ruby, dir)
     totals = Hash.new { |h, k| h[k] = Hash.new(0) }
     expected = nil
-    INJECT.each_with_index do |injection, i|
+    self::INJECT.each_with_index do |injection, i|
       files, trace = capture(ruby, dir, injection)
-      expected ||= predict(files.lines(chomp: true))
-      abort 'incomplete handler prediction' unless expected.size == PER_RUN * (INJECT.size - i)
+      expected ||= predict(files.lines(chomp: true), self::DRIVER, self::LAWS, &method(:handler_pc))
+      abort 'incomplete handler prediction' unless expected.size == self::PER_RUN * (self::INJECT.size - i)
       compare(trace, injection, expected, totals)
     end
     abort "unobserved cases #{expected.keys.inspect}" unless expected.empty?
@@ -98,7 +110,7 @@ module LiveHandlers
   end
 
   def self.report(totals)
-    puts "#{PER_RUN * INJECT.size} handler executions agree on effects, resume PCs, polls, returns and exception chains"
+    puts "#{self::PER_RUN * self::INJECT.size} #{name} executions agree on effects, PCs, polls, returns and exceptions"
     totals.each do |group, row|
       puts "#{group} (#{row[:pairs]} pairs), same history #{row[:trace]}, same result #{row[:result]}"
     end

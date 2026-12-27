@@ -116,16 +116,20 @@ def leave (p : Point) (active : Option E) (v : Value) (w : W) : Outcome W E :=
   | .error (e,u) => .exit e u
 
 -- On a miss the taken branch polls before executing throw 0.
-def rescueBody (r : Rescue) (e : E) (w : W) : Outcome W E × Bool :=
+def attempt (r : Rescue) (e : E) (w : W) : Outcome W E × Bool :=
   match c.matchClass r.klass e w with
   | .error (d,u) => (.exit d u,false)
   | .ok (v,u) =>
     -- A custom === can return any VALUE, including nil on a miss.
-    if v.truth then ((c.recover r.mid e u).bind (leave c .rescueLeave (some e)),false)
+    if v.truth then (c.recover r.mid e u,false)
     else
       match c.poll .miss (some e) v u with
       | .ok t => (.exit e t,true)
       | .error (d,t) => (.exit d t,false)
+
+def rescueBody (r : Rescue) (e : E) (w : W) : Outcome W E × Bool :=
+  let (out,rethrow) := attempt c r e w
+  (out.bind (leave c .rescueLeave (some e)),rethrow)
 
 def escape (rethrow : Bool) (e : E) (w : W) : Outcome W E :=
   let (d,u) := c.pop (.method rethrow) e w
@@ -208,11 +212,13 @@ structure Region where
   yes : Array Flow.Label
   deriving DecidableEq
 
-structure Program where
+structure Protected (S : Type) where
   body : Region
-  shape : Shape
+  shape : S
   stop : Nat
   deriving DecidableEq
+
+abbrev Program := Protected Shape
 
 def region (p : Branches.Plan) (after : Bool) : Region :=
   ⟨if after then p.gate.new else p.gate.old, if after then p.yes.new else p.yes.old⟩

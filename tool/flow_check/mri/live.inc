@@ -3,6 +3,8 @@
 /* Additional handler/leave probes are opt-in, including in this build. */
 static const char *q_unwind;
 static const char *q_point;
+static bool q_nested;
+static int q_skip;
 
 static bool
 q_fixture(const rb_control_frame_t *cfp)
@@ -11,12 +13,13 @@ q_fixture(const rb_control_frame_t *cfp)
     if (enabled < 0) {
         enabled = getenv("QUENEAU_TEST_VM") != NULL;
         q_unwind = getenv("QUENEAU_TEST_UNWIND");
+        q_nested = q_unwind && getenv("QUENEAU_TEST_NESTED");
     }
     if (!enabled || !cfp || !VM_FRAME_RUBYFRAME_P(cfp)) return false;
     const rb_iseq_t *iseq = CFP_ISEQ(cfp);
     if (!iseq) return false;
     int type = ISEQ_BODY(iseq)->type;
-    if (type != ISEQ_TYPE_METHOD &&
+    if (type != ISEQ_TYPE_METHOD && !(q_nested && type == ISEQ_TYPE_BLOCK) &&
         !(q_unwind && (type == ISEQ_TYPE_RESCUE || type == ISEQ_TYPE_ENSURE))) return false;
     VALUE path = rb_iseq_path(iseq);
     static const char fixture[] = "<queneau-vm-test>";
@@ -48,7 +51,8 @@ q_unwind_pop(const rb_control_frame_t *cfp)
     if (!q_fixture(cfp) || !q_unwind) return;
     int type = ISEQ_BODY(CFP_ISEQ(cfp))->type;
     q_point = type == ISEQ_TYPE_RESCUE ? "rescue-pop" :
-        type == ISEQ_TYPE_ENSURE ? "ensure-pop" : "method-pop";
+        type == ISEQ_TYPE_ENSURE ? "ensure-pop" :
+        type == ISEQ_TYPE_BLOCK ? "block-pop" : "method-pop";
     q_branch = false;
 }
 
@@ -60,7 +64,7 @@ q_poll(void)
         const char *point = q_point;
         q_point = NULL;
         fprintf(stderr, "K %s\n", point);
-        if (!q_fired && !strcmp(q_unwind, point)) {
+        if (!q_fired && !strcmp(q_unwind, point) && q_skip-- == 0) {
             q_fired = true;
             q_branch = false;
             rb_raise(rb_eInterrupt, "injected at %s", point);
@@ -83,8 +87,12 @@ q_enter(const rb_control_frame_t *cfp, const VALUE *pc, const VALUE *base, const
     }
     int type = ISEQ_BODY(CFP_ISEQ(cfp))->type;
     if (pc == ISEQ_BODY(CFP_ISEQ(cfp))->iseq_encoded) {
-        if (type == ISEQ_TYPE_METHOD) { q_count = 0; q_fired = false; }
-        else if (q_unwind) {
+        if (type == ISEQ_TYPE_METHOD) {
+            q_count = 0;
+            q_fired = false;
+            q_skip = q_nested && getenv("QUENEAU_TEST_SECOND");
+        }
+        else if (q_unwind && type != ISEQ_TYPE_BLOCK) {
             const rb_control_frame_t *parent = RUBY_VM_PREVIOUS_CONTROL_FRAME(cfp);
             fprintf(stderr, "H %s %ld\n", type == ISEQ_TYPE_RESCUE ? "rescue" : "ensure",
                     (long)(parent->pc - ISEQ_BODY(CFP_ISEQ(parent))->iseq_encoded));
@@ -93,13 +101,14 @@ q_enter(const rb_control_frame_t *cfp, const VALUE *pc, const VALUE *base, const
     if (q_unwind) {
         q_point = NULL;
         if (!strcmp(name, "leave")) {
-            q_point = type == ISEQ_TYPE_RESCUE ? "rescue-leave" : "method-leave";
+            q_point = type == ISEQ_TYPE_RESCUE ? "rescue-leave" :
+                type == ISEQ_TYPE_BLOCK ? "block-leave" : "method-leave";
         }
         else if (type == ISEQ_TYPE_RESCUE && !strcmp(name, "branchunless")) {
             q_point = "rescue-miss";
         }
     }
-    q_branch = type == ISEQ_TYPE_METHOD &&
+    q_branch = (type == ISEQ_TYPE_METHOD || type == ISEQ_TYPE_BLOCK) &&
         (!strcmp(name, "branchunless") || !strcmp(name, "branchnil") || !strcmp(name, "branchif"));
     fprintf(stderr, "I %ld %s", (long)(pc - ISEQ_BODY(CFP_ISEQ(cfp))->iseq_encoded), name);
     for (const VALUE *p = cfp->sp; p > base;) q_value(*--p);

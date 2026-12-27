@@ -13,15 +13,15 @@ def localSlot (b : Body) (i : Nat) := 3 ≤ i && i < b.frame.locals.size + 3
 
 -- The longest supported path has nine instructions. Only forward edges
 -- within the condition or to the two arm entries are allowed.
-def tree (b : Body) (yes no : Nat) : Nat → Nat → Option Code
+def treeAt (event : Nat) (b : Body) (yes no : Nat) : Nat → Nat → Option Code
   | fuel, pc => do
     if pc == yes then return .arm true
     if pc == no then return .arm false
     guard (pc < yes)
     let n+1 := fuel | none
     let op ← b.code.find? (fun op => op.pc == pc)
-    guard (op.label.event == (if pc == 0 then 8 else 0))
-    let next ← tree b yes no n (Composition.fallthrough op)
+    guard (op.label.event == (if pc == 0 then event else 0))
+    let next ← treeAt event b yes no n (Composition.fallthrough op)
     match op.label.opcode, op.label.operands, op.dest with
     | "getlocal_WC_0", [.word i], none => guard (localSlot b i); return .load i next
     | "setlocal_WC_0", [.word i], none => guard (localSlot b i); return .store i next
@@ -30,8 +30,10 @@ def tree (b : Body) (yes no : Nat) : Nat → Nat → Option Code
     | "send", [.call (i+1) 16 0 [],.word 0], none => return .call i next
     | name, [], some dst =>
       guard (pc < dst && ["branchunless","branchnil"].contains name)
-      return .test name (← tree b yes no n dst) next
+      return .test name (← treeAt event b yes no n dst) next
     | _, _, _ => none
+
+def tree := treeAt 8
 
 def starts (b : Body) : Option (Nat × Nat) := do
   let yes ← b.code.findIdx? (fun op => op.label.opcode == "putself")

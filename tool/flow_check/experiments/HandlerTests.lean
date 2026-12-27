@@ -21,36 +21,12 @@ def direct : Ticket := ⟨1,⟨⟨4,22,none⟩,⟨0,0,21,3⟩,none⟩,both,30,29
 #guard pick both 36 42 = none
 #guard pick ⟨some handler,none⟩ 36 37 = none
 
--- Discharge both message and factory obligations in the probe itself,
--- including the effect preceding failure of both conversion methods.
-theorem prepared (g : Branches.Gate) (test : String) (p : Composition.Plan) (w : World) :
-    Composition.ReadyAt (ops g test) p w := by
-  by_cases fail : test = "convert"
-  · subst test
-    intro cls u _
-    refine ⟨.exit ["RuntimeError:conversion"] (u.note "convert"), ⟨?_,rfl⟩,?_⟩
-    · exact .failed _ _
-    · intro _ _ h; contradiction
-  · apply Composition.ready_of_string
-    intro cls u _
-    refine ⟨[],[],rfl,rfl,?_,?_,rfl,?_⟩
-    · simp [ops,convert,fail]
-    · simp [ops,convert,fail]
-    · intro msg t _
-      exact ⟨rfl,fun _ _ _ => rfl⟩
-
 theorem probe_agreement (t : Ticket) (test inject : String)
     (nf : input test ≠ .bool false) (ok : t.plan.gate.saved ≠ none ∨ input test ≠ .nil)
     (l : 0 < t.left) (r : 0 < t.right) :
     predict t test inject false = predict t test inject true := by
   let e := env t.plan.gate test inject
-  have read : e.runtime.read t.plan.gate.slot {} = input test := by
-    simp [e,env,Branches.Env.runtime,ops]
-  have ready : Branches.Requires e t.plan {} := by
-    refine ⟨read ▸ nf,?_,fun _ u _ p _ => prepared t.plan.gate test p u⟩
-    intro direct nil
-    rw [read] at nil
-    exact False.elim (ok.elim (· direct) (· nil))
+  have ready := HandlerProbe.ready t.plan test inject nf ok
   obtain ⟨out,a,b⟩ := composed (callbacks test inject) e t.plan t.shape {} ready l (Nat.le_refl _) r (Nat.le_refl _)
   change run _ _ (t.program false) (t.program false).stop _ = _ at a
   change run _ _ (t.program true) (t.program true).stop _ = _ at b

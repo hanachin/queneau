@@ -33,16 +33,18 @@ def filterOf (pool : Pool) (b : Body) (l : Label) : Option Filter := do
     return .standard
   | _ => none
 
-def rescueInfo (a : Image) (i id : Nat) : Option Rescue := do
+def rescueWith (a : Image) (i id : Nat) (extra : Array Label) (miss : Nat) : Option Rescue := do
   let b ← child a i id 4
   let ops := labels b
   let load ← ops[1]?
   let klass ← filterOf a.pool b load
   let mid ← callId a.pool (← ops[5]?)
-  guard ((← b.code[3]?).dest == some 13)
+  guard ((← b.code[3]?).dest == some miss)
   guard (ops = #[word "getlocal_WC_0" 3, load, word "checkmatch" 3,
-    plain "branchunless", plain "putself" 16384, invoke mid, plain "leave"] ++ rethrow)
+    plain "branchunless", plain "putself" 16384, invoke mid] ++ extra ++ #[plain "leave"] ++ rethrow)
   return ⟨id,klass,mid⟩
+
+def rescueInfo (a : Image) (i id : Nat) := rescueWith a i id #[] 13
 
 def cleanupCode (mid : Nat) := #[plain "putself",invoke mid,plain "pop"]
 
@@ -63,20 +65,25 @@ def epilogue (s : Shape) : Array Label :=
   (if s.rescue.isSome then #[plain "nop"] else #[]) ++
     ((s.ensure.map fun f => cleanupCode f.mid).getD #[]) ++ #[Branches.leave]
 
-def decode (a : Image) (index : Nat) : Option Program := do
-  let b ← a.bodies[index]?
-  guard (b.frame.optional.isEmpty && b.frame.metadata[0]? == some 1)
-  let s ← shapeHint a index b.frame.handlers
+def window (b : Body) (event : Nat) (tail : Array Label) : Option (Region × Nat) := do
   let ops := labels b
   let i ← ops.findIdx? (fun op => op.opcode == "putself")
   let j ← ops.findIdx? (fun op => op.opcode == "jump")
   guard (i < j)
   let stop := (← b.code[j+2]?).pc
-  guard (0 < stop && b.frame.handlers == table s stop)
+  guard (0 < stop)
   guard ((← b.code[j]?).dest == some stop)
-  guard (ops.extract j ops.size = #[plain "jump",plain "putnil"] ++ epilogue s)
-  let gate ← Branches.tree b (← b.code[i]?).pc (← b.code[j+1]?).pc 9 0
-  return ⟨⟨gate,ops.extract i j⟩,s,stop⟩
+  guard (ops.extract j ops.size = #[plain "jump",plain "putnil"] ++ tail)
+  let gate ← Branches.treeAt event b (← b.code[i]?).pc (← b.code[j+1]?).pc 9 0
+  return ⟨⟨gate,ops.extract i j⟩,stop⟩
+
+def decode (a : Image) (index : Nat) : Option Program := do
+  let b ← a.bodies[index]?
+  guard (b.frame.optional.isEmpty && b.frame.metadata[0]? == some 1)
+  let s ← shapeHint a index b.frame.handlers
+  let (body,stop) ← window b 8 (epilogue s)
+  guard (b.frame.handlers == table s stop)
+  return ⟨body,s,stop⟩
 
 def hint (b : Body) : Option Branches.Plan := do
   let i ← (labels b).findIdx? (fun op => op.opcode == "putself")
@@ -84,62 +91,86 @@ def hint (b : Body) : Option Branches.Plan := do
 
 def frameOnly (b : Body) := {b with frame := {b.frame with handlers := #[]}}
 
-structure Ticket where
+-- The body decoder and table layout depend on the enclosing scope.
+-- Everything outside the edited body must match in both experiments.
+namespace Pair
+
+structure Spec (S : Type) where
+  readBody : Image → Nat → Option (Protected S)
+  raw : S → Nat → Array Nat
+  allow : List String → S → Bool
+
+variable {S : Type}
+
+structure Ticket (S : Type) where
   index : Nat
   plan : Branches.Plan
-  shape : Shape
+  shape : S
   left : Nat
   right : Nat
 
-def Ticket.program (t : Ticket) (after : Bool) : Program :=
+def Ticket.program (t : Ticket S) (after : Bool) : Protected S :=
   ⟨region t.plan after,t.shape,if after then t.right else t.left⟩
 
-def Checked (a : Image) (x : Body) (i : Nat) (p : Program) : Prop :=
-  0 < p.stop ∧ x.frame.handlers = table p.shape p.stop ∧ decode a i = some p
+variable (spec : Spec S)
 
-instance (a x i p) : Decidable (Checked a x i p) := by unfold Checked; infer_instance
+def Checked (a : Image) (x : Body) (i : Nat) (p : Protected S) : Prop :=
+  0 < p.stop ∧ x.frame.handlers = spec.raw p.shape p.stop ∧ spec.readBody a i = some p
 
-def Covered (args : List String) (a b : Image) (t : Ticket) : Prop :=
+variable [DecidableEq S]
+
+instance (a x i p) : Decidable (Checked spec a x i p) := by unfold Checked; infer_instance
+
+def Covered (args : List String) (a b : Image) (t : Ticket S) : Prop :=
   a.pool = b.pool ∧ a.bodies.size = b.bodies.size ∧
   (∀ j : Fin a.bodies.size, j.val ≠ t.index → a.bodies[j.val]? = b.bodies[j.val]?) ∧
   ∃ x y, a.bodies[t.index]? = some x ∧ b.bodies[t.index]? = some y ∧
     Branches.sameFrame (frameOnly x) (frameOnly y) ∧ Branches.policy args a.pool x t.plan ∧
-    Checked a x t.index (t.program false) ∧ Checked b y t.index (t.program true)
+    spec.allow args t.shape ∧
+    Checked spec a x t.index (t.program false) ∧ Checked spec b y t.index (t.program true)
 
-def certify (args : List String) (a b : Image) : Option {t : Ticket // Covered args a b t} := do
+def certify (args : List String) (a b : Image) : Option {t : Ticket S // Covered spec args a b t} := do
   let i := (a.bodies.zip b.bodies).findIdx (fun (x,y) => decide (x ≠ y))
   match hx : a.bodies[i]?, hy : b.bodies[i]? with
   | some x, some y =>
     let p ← hint x
-    let l ← decode a i
-    let r ← decode b i
-    let t : Ticket := ⟨i,p,l.shape,l.stop,r.stop⟩
+    let l ← spec.readBody a i
+    let r ← spec.readBody b i
+    let t : Ticket S := ⟨i,p,l.shape,l.stop,r.stop⟩
     if h : a.pool = b.pool ∧ a.bodies.size = b.bodies.size ∧
         (∀ j : Fin a.bodies.size, j.val ≠ i → a.bodies[j.val]? = b.bodies[j.val]?) ∧
         Branches.sameFrame (frameOnly x) (frameOnly y) ∧ Branches.policy args a.pool x p ∧
-        Checked a x i (t.program false) ∧ Checked b y i (t.program true) then
+        spec.allow args t.shape ∧
+        Checked spec a x i (t.program false) ∧ Checked spec b y i (t.program true) then
       return ⟨t,h.1,h.2.1,h.2.2.1,x,y,hx,hy,h.2.2.2⟩
     else none
   | _, _ => none
 
-def verify (args : List String) (l r : IBF.Input) : Option Ticket :=
+def verify (args : List String) (l r : IBF.Input) : Option (Ticket S) :=
   match Site.read l, Site.read r with
-  | .ok (some a), .ok (some b) => (certify args a b).map Subtype.val
+  | .ok (some a), .ok (some b) => (certify spec args a b).map Subtype.val
   | _, _ => none
 
-theorem images {args l r t} (ok : verify args l r = some t) :
+theorem images {args l r t} (ok : verify spec args l r = some t) :
     ∃ a b, Site.read l = .ok (some a) ∧ Site.read r = .ok (some b) ∧
-      Covered args a b t := by
+      Covered spec args a b t := by
   unfold verify at ok
   split at ok
   · rename_i a b ha hb
     refine ⟨a,b,ha,hb,?_⟩
-    cases cert : certify args a b with
+    cases cert : certify spec args a b with
     | none => simp [cert] at ok
     | some z =>
       simp [cert] at ok
       exact ok ▸ z.property
   · contradiction
+
+end Pair
+
+abbrev Ticket := Pair.Ticket Shape
+def spec : Pair.Spec Shape := ⟨decode,table,fun _ _ => true⟩
+abbrev verify := Pair.verify spec
+abbrev Covered := Pair.Covered spec
 
 theorem binary_sound {args l r t} (ok : verify args l r = some t) :
     ∃ a b u v, Site.read l = .ok (some a) ∧ Site.read r = .ok (some b) ∧
@@ -148,8 +179,8 @@ theorem binary_sound {args l r t} (ok : verify args l r = some t) :
       ∀ {W E : Type} (c : Callbacks W E) (env : Branches.Env W E) w, Branches.Requires env t.plan w →
         ∀ i j, 0 < i → i ≤ u.stop → 0 < j → j ≤ v.stop →
           ∃ o, run c env u i w = some o ∧ run c env v j w = some o := by
-  obtain ⟨a,b,ha,hb,h⟩ := images ok
-  obtain ⟨_,_,_,_,_,_,⟨nl,_,du⟩,⟨nr,_,dv⟩⟩ := h.2.2.2
+  obtain ⟨a,b,ha,hb,h⟩ := Pair.images spec ok
+  obtain ⟨_,_,_,_,_,_,_,⟨nl,_,du⟩,⟨nr,_,dv⟩⟩ := h.2.2.2
   exact ⟨a,b,_,_,ha,hb,h,du,dv,nl,nr,fun c env w ready _ _ li hi lj hj =>
     composed c env t.plan t.shape w ready li hi lj hj⟩
 
