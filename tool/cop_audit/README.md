@@ -30,12 +30,145 @@ bundle exec ruby "$tool/optimizations.rb" "$out/rubocop.jsonl" "$out" > "$out/ru
 - 判定は MRI 4.1 で、標準の `Verifier` に前後を直接渡します。spec の `target` と `engine` は抽出元の条件です。既定で有効な Cop の頻度、実際のプロジェクトの設定で同じ修正が出る割合、指摘を分割して採用できる割合はこの測定からは分かりません。
 - `report.rb` は実行環境の自動修正対応 Cop も列挙します。`total: 0` はソース変更の組を観測できなかったことを表します。
 
+`assumptions.rb` は `--assume=LIST` で CLI と同じ前提を指定できます。省略時は `string-conversion` です。[標準ライブラリの 229 件を使った測定手順](../../doc/assumption-laws.ja.md#再現手順)に複数指定の例があります。
+
+## string-conversion
+
+[測定結果](../../doc/assumptions.ja.md#string-conversion)は MRI 4.1.0preview2 と RuboCop 1.93.0 での記録です。[`assumptions.rb`](assumptions.rb) は同じ修正前後の組を、`--assume=string-conversion` の指定なし・ありの順に比較し、既存の一致が失われた場合は停止します。Lean 4.24.0 の Lake が必要です。
+
+```sh
+# 上の抽出に加え、rubydex を利用できる RuboCop の環境で project_index の例も抽出
+(
+  cd "$rc" || exit 1
+  for engine in parser_prism parser_whitequark
+  do
+    PARSER_ENGINE=$engine bundle exec ruby -Ilib -Ispec "$tool/extract.rb" \
+      "$out/index-$engine.jsonl" --tag project_index spec/rubocop/cop || exit 1
+  done
+)
+set -- "$out/parser_prism.jsonl" "$out/parser_whitequark.jsonl" \
+       "$out/index-parser_prism.jsonl" "$out/index-parser_whitequark.jsonl"
+
+# 公式 spec に記録された修正前後を直接比較
+bundle exec ruby "$tool/assumptions.rb" "$@" > "$out/pairs.jsonl"
+bundle exec ruby "$tool/assumptions.rb" --lean "$@" > "$out/strict.jsonl"
+
+# 固定した設定で -a と -A をかけ直して比較
+mkdir "$out/replay"
+(
+  cd "$out/replay" || exit 1
+  printf 'AllCops:\n  TargetRubyVersion: 4.1\n  NewCops: disable\n' > .rubocop.yml
+  BUNDLE_GEMFILE="$root/Gemfile" bundle exec ruby "$tool/assumptions.rb" \
+    --replay example.rb "$@" > "$out/modes.jsonl"
+)
+```
+
+- 直接比較では Cop、Safe 分類、修正前と最終版が同じ組を一度だけ数えます。`--lean` は `--lean --sources=iseq,flow,guards` と同じ比較条件です。各行に指定なしの `before` と指定ありの `after` を記録します。`prism_` で始まる値が採用で、`prism_string_conversion` が追加の証明です。
+- `--replay` は Cop と元のソースで重複を除き、同じ入力を `--only` で指定した Cop に `-a` と `-A` で別々に渡します。各行の `safe_mode`、`all_mode` に変更があった場合だけ `before` と `after` を含むオブジェクトが入ります。`same_output` は RuboCop の両モードが生成した文字列の一致です。
+- 初回測定は 12,228 入力でした。Queneau の入力条件で 71 件を除外し、`--only` を使えない `Lint/RedundantCopDisableDirective` の 38 件と `AutocorrectNotice` 未設定の `Style/Copyright` の 8 件は `error` に記録しました。両モードとも変更なしが 1,879 件で、残る 10,232 件が `-A` の分母です。
+
+## 拡張の修正を再実行する
+
+[拡張の検証記録](../../doc/extensions.ja.md)では、公式 spec の期待する修正前後と、その元コードを同じ設定で再調査した結果を分けました。`replay.rb` は再調査用です。プロジェクトの設定を読み、指定したパスの標準入力として修正前の文字列を RuboCop の Runner に渡します。各モードは同じ元の文字列から開始し、そのモードでの最終結果を Queneau の Verifier と照合します。抽出した Ruby の断片を実行する処理はありません。
+
+測定時の Ruby には Queneau の実行依存、RuboCop 1.93.0、rubocop-ast 1.54.0、rubocop-rspec 3.11.0、rubocop-rails 2.38.0、rspec 3.13.2、activesupport 8.1.4.1、rack 3.2.9 をインストールしました。Queneau の Gemfile に拡張は含めていません。以下はその検証専用の gem 環境で、各タグと同じバージョンの gem を `-r` で読み込む例です。拡張の gem を有効化しておくと、RuboCop のテストヘルパーがプラグインの設定を読み込みます。
+
+```sh
+root=$PWD
+tool=$root/tool/cop_audit
+out=$(mktemp -d)
+rs=/path/to/rubocop-rspec-3.11.0
+ra=/path/to/rubocop-rails-2.38.0
+for kind in rspec rails
+do
+  if [ "$kind" = rspec ]; then repo=$rs; else repo=$ra; fi
+  for engine in prism whitequark
+  do
+    (
+      cd "$repo" || exit 1
+      NO_COVERAGE=1 PARSER_ENGINE=parser_$engine ruby -rrubocop-"$kind" -Ispec \
+        "$tool/extract.rb" "$out/$kind-$engine.jsonl" "spec/rubocop/cop/$kind"
+    ) || exit 1
+  done
+  ruby "$tool/classify.rb" "$out/$kind-prism.jsonl" "$out/$kind-whitequark.jsonl" > "$out/$kind-class.jsonl"
+done
+mkdir "$out/project"
+cat > "$out/project/.rubocop.yml" <<'YAML'
+plugins:
+  - rubocop-rspec
+  - rubocop-rails
+AllCops:
+  TargetRubyVersion: 4.1
+  TargetRailsVersion: 8.1
+  NewCops: enable
+YAML
+(
+  cd "$out/project" || exit 1
+  ruby "$tool/replay.rb" spec/example_spec.rb "$out/rspec-prism.jsonl" "$out/rspec-whitequark.jsonl" > "$out/rspec-replay.jsonl" &&
+  ruby "$tool/replay.rb" app/models/example.rb "$out/rails-prism.jsonl" "$out/rails-whitequark.jsonl" > "$out/rails-replay.jsonl"
+)
+```
+
+- `classify.rb` は spec 固有の設定で期待された修正前後を比較します。`replay.rb` は Cop 名と修正前の文字列で重複排除し、元の Cop だけを `--only` で指定します。ファイル名、対象バージョン、設定などが異なるため、元の spec と違う修正が出る場合があります。乱数で値を作る spec もあります。
+- `safe_mode` は `-a`、`all_mode` は `-A` の結果です。`unchanged` は変更なし、`prism_ast` と `prism_iseq` は既定の一致、`prism_flow` は `flow` を追加した場合だけの一致です。保留の場合は理由が入り、解析できなかった入力には別途 `unsupported` が入ります。`same_output` は両モードの最終ソースが一致したかどうかです。
+- 次のコマンドは [Cop 別 CSV](../../doc/extensions-by-cop.csv) の集計用です。`-a` が変更した入力について両モードの出力が異なる場合や、解析できない入力がある場合は集計を止めます。
+
+```sh
+jq -sr '
+  def matched: . == "prism_ast" or . == "prism_iseq";
+  if any(.[]; .unsupported or (.safe_mode != "unchanged" and (.same_output | not)))
+  then error("inspect unsupported inputs or differing corrections before aggregation") else . end |
+  (["cop","unique_inputs","changed_by_-a","matched_-a","changed_by_-A","matched_-A","extra_-A","matched_extra_-A"],
+   (group_by(.cop)[] |
+    map(select(.safe_mode != "unchanged")) as $safe |
+    map(select(.all_mode != "unchanged")) as $all |
+    ($all | map(select(.safe_mode == "unchanged"))) as $extra |
+    [.[0].cop, length, ($safe|length), ($safe|map(select(.safe_mode|matched))|length),
+     ($all|length), ($all|map(select(.all_mode|matched))|length),
+     ($extra|length), ($extra|map(select(.all_mode|matched))|length)])) | @csv
+' "$out/rspec-replay.jsonl" "$out/rails-replay.jsonl" > "$out/extensions-by-cop.csv"
+```
+
+### 公開メソッドの定義を照合する
+
+`Rails/PluralizationGrammar` で提案される単数形と複数形を調べる例です。対象のコードは読み込まず、検証用の Active Support だけを読み込みます。`-ractive_support/all` で、次の出力は `[Integer, []]` と `[Float, [:month, :year]]` でした。公式 spec は一部の数値を乱数で作るため、入力の値や重複排除後の件数が変わる場合があります。
+
+```ruby
+units = %i[second minute hour day week fortnight month year byte kilobyte
+           megabyte gigabyte terabyte petabyte exabyte zettabyte]
+[Integer, Float].each do |klass|
+  unresolved = units.reject do |unit|
+    plural = "#{unit}s"
+    klass.public_method_defined?(unit) && klass.public_method_defined?(plural) &&
+      klass.instance_method(unit) == klass.instance_method(plural)
+  end
+  p [klass, unresolved]
+end
+```
+
+集計時は `rails-class.jsonl` の `file` と `row` から元の `versions` を取得し、初版と最終版を Prism で解析しました。リテラルをレシーバーに持つ呼び出しの `message_loc` を 1 か所だけ修正後の名前で置換し、全体のバイト列が最終版と一致した組を調べています。`Rails/ActiveSupportAliases` の 6 組は `String` の `starts_with?` と `start_with?`、`ends_with?` と `end_with?`、`Array` の `prepend` と `unshift` が各 2 組でした。これは検証の候補を数えるための実験です。
+
+## 同じ修正案で比較条件を変える
+
+[設計の検討に使った測定](../../doc/design.ja.md)は `policies.rb` で再現できます。各行は比較条件 1 つの集計です。公式 spec の入力に追加分を含める場合は、[プロジェクト索引を有効にした抽出結果](../../doc/validation.md#調査条件と本体の点検)の 2 ファイルも末尾に指定します。
+
+```sh
+bundle exec ruby tool/cop_audit/policies.rb test/fixtures/autocorrection/core.jsonl
+bundle exec ruby tool/cop_audit/policies.rb test/fixtures/autocorrection/extensions.jsonl
+bundle exec ruby tool/cop_audit/policies.rb "$out/parser_prism.jsonl" "$out/parser_whitequark.jsonl"
+```
+
+- 公式 spec は `benchmark_sources.rb` と同じ条件で重複を除き、最初と最後のソースを比較します。`path` を持つ観測例は 1 行を 1 組として保持します。`total` は入力対象外を含む組数です。
+- `accepted` は一致数、`safe` と `unsafe` は分類のある組の一致数です。`added` は既定で保留し、その条件では一致した組数です。`removed` はその逆です。両方向の変化を同じ入力の添字で数えます。`options` は `Verifier` の既定値に追加した指定です。`all_checks` では `node-ids` と `trace-events` があるため、CLI と同じく ISeq だけで比較します。
+- [本体の 42 例](../../test/fixtures/autocorrection/core.jsonl)と[拡張の 16 例](../../test/fixtures/autocorrection/extensions.jsonl)は、[本体](../../doc/safe-autocorrection.ja.md)と[拡張](../../doc/extensions.ja.md)の検証時に保存した修正前後のソースです。拡張には出力が同じだった対照例も含みます。テストでは Queneau の採否を調べます。RuboCop の修正の再生成や、コードを実行して出力を観測する手順は各検証記録にあります。
+
 ## 情報源とパーサーの組み合わせを計測する
 
-抽出した同じ入力を使い、`--sources` と `--parsers` で選べる 16 通りを計測します。プロジェクト索引を使って抽出した追加分がある場合は、同じ形式のファイルを引数に追加できます。
+既定では `ast` と `iseq` の選択と順序 4 通りを、パーサーの選択と順序 4 通りと組み合わせて計測します。`--flow` を指定した場合はパーサーを Prism に固定し、`ast`、`iseq`、`flow` の選択と順序 15 通りを計測します。プロジェクト索引を使って抽出した追加分がある場合は、同じ形式のファイルを引数に追加できます。
 
 ```sh
 bundle exec ruby "$tool/benchmark_sources.rb" "$out/parser_prism.jsonl" "$out/parser_whitequark.jsonl" > "$out/times.jsonl"
+bundle exec ruby "$tool/benchmark_sources.rb" --flow "$out/parser_prism.jsonl" "$out/parser_whitequark.jsonl" > "$out/flow-times.jsonl"
 ```
 
 入力の重複は `classify.rb` と同じ単位で除きます。実ファイルの修正前後を個別に測る場合は、各行に `path` と `versions`（修正前と修正後の文字列の配列）を含む JSONL も使えます。`path` がある行はすべて計測します。
@@ -77,9 +210,56 @@ bundle exec ruby "$tool/optimizations.rb" "$out/mri.jsonl" "$out" > "$out/mri-op
 
 `remaining.rb` は同じ指摘に属する複数箇所の編集を一緒に適用し、別の指摘とは分けます。実ファイルの各指摘には `path`、`line`、`column` があり、重複を取り除きません。ログ上の `reason` は最初に試した一括修正の理由なので、個別の判定と異なることがあります。
 
+[標準ライブラリで保留した 229 件の調査](../../doc/held-assumptions.ja.md#再現手順)では、`raise_args.rb` で例外を生成する命令の差を調べ、`held_scenarios.rb` で分類ごとに修正を再適用しています。どちらも計測専用です。
+
+[名前を指定した後の 125 件](../../doc/after-laws.ja.md#再現手順)については、`after_laws.rb` が収束したコピーの 123 件と[元の一覧](../../doc/after-laws.csv)の対応を確認し、仮定ごとに提案を作り直して指摘を再集計します。`operand_changes.rb` はこの出力から、特殊変数、Hash、範囲の変更で命令列のどこが異なるかを調べます。どちらも採用の判定には使いません。
+
+[実行結果の調査](../../doc/stdlib-observations.ja.md#再現手順)の `stdlib_observations.rb` は、信頼できる MRI 配布物から作った `-a` と既定の Queneau の適用後のコピーで使います。このスクリプトは修正前後の標準ライブラリを別々の Ruby プロセスで実行します。
+
+## 制御フローの比較
+
+前節のコピーとログから、指摘単位の修正案と、ファイル・Cop 単位の一括修正案を比較します。`remaining.rb --batch` の `count` は一括修正に含まれる指摘数です。コピーは書き換えません。
+
+```sh
+(
+  cd /path/to/unchanged-copy || exit 1
+  export BUNDLE_GEMFILE="$root/Gemfile"
+  bundle exec ruby "$tool/remaining.rb" --batch "$out/preview.jsonl" > "$out/batch.jsonl"
+)
+bundle exec ruby "$tool/flow_audit.rb" "$out/real.jsonl" > "$out/individual-flow.jsonl"
+bundle exec ruby "$tool/flow_audit.rb" "$out/batch.jsonl" > "$out/batch-flow.jsonl"
+bundle exec ruby "$tool/flow_audit.rb" "$out/parser_prism.jsonl" "$out/parser_whitequark.jsonl" > "$out/spec-flow.jsonl"
+```
+
+`baseline` は既定で一致した情報源または保留の理由です。`ISeq` で保留した場合だけ、4 ルールの全 16 通りを試し、一致した組み合わせをルール数の少ない順に `matches` に記録します。`matches: []` は追加の一致がなかったことを示します。中間版があるときは最初と最後の直接比較に加え、隣り合う版の比較結果を `steps` に保存します。
+
+追加で一致しなかった場合は、最初に比較を打ち切った条件が `stopped_at` に入ります。`iseq_count` は ISeq の個数、`objects` はオブジェクト表、`unsupported` は未対応の命令や例外処理など、`frame` はフレーム情報、`graph` は制御フローグラフの不一致です。
+
+次の例は一括修正案のうち追加で一致した組を、最小のルールの組み合わせごとに数えます。同数の候補があれば先頭のものを使います。
+
+```sh
+jq -s 'map(select((.matches | length) > 0)) | group_by(.matches[0]) |
+  map({rules: .[0].matches[0], pairs: length, offenses: map(.count) | add})' "$out/batch-flow.jsonl"
+```
+
+[実測と比較の範囲](../../doc/control-flow.md)にある公式 spec の集計には、[プロジェクト索引を使って抽出した追加分](../../doc/validation.md#調査条件と本体の点検)も入力ファイルとして渡しています。この 4 ルールの正規化は実験用です。
+
+### 双模倣による比較
+
+`flow_audit.rb --bisimulation` は同じ入力で [2 種類の双模倣](../../doc/control-flow.md#双模倣による比較)も調べます。従来の `matches` と `stopped_at` はそのまま残ります。
+
+```sh
+bundle exec ruby "$tool/flow_audit.rb" --bisimulation "$out/batch.jsonl" > "$out/bisimulation.jsonl"
+jq -c 'select(.bisimulation.mode) | {path, cop, count, mode: .bisimulation.mode}' "$out/bisimulation.jsonl"
+```
+
+一致した場合、`bisimulation.mode` は `strong` または `weak`、`bisimulation.proof` は各 ISeq の番号と命令位置の対応表です。各対は修正前、修正後の順で、位置は ISeq の先頭から数えた VM のスロット数です。一致しない場合は `bisimulation.stopped_at` に理由が入ります。
+
 ## 出力の読み方
 
 - `status` は採用、保留、入力対象外を `accepted`、`held`、`unsupported` で区別します。`steps` は中間版がある場合の隣接比較です。`before` と `after` は表示用に共通の先頭行と末尾行を省いています。
 - `blocked` は既定で通った組に各情報源（`--sources`）や検査項目（`--compare`）を一つずつ指定したとき保留になる項目です。複数の項目で同じ組が止まります。`ast` と `iseq` は既定のパーサー（Prism）を使い、`prism_ast`、`parsey_ast`、`prism_iseq`、`parsey_iseq` は特定の組み合わせだけで比較した場合です。
 - `category` は集計用に、入力対象外・採用・コメント・VCALL・最適化無効時の一致・その他の差の順で一つ選びます。`differences` は診断用に Prism の ISeq から見た差の一覧です。判定には使いません。たとえば `methods` は呼び出すメソッド名の列が違うことを表します。回数や順序の差も含みます。値の同値性や実行時の振る舞いを証明するものではありません。
 - `vcall` は `--ignore=vcall` での一致です。`unoptimized` は MRI の最適化 6 項目を無効にした場合の一致、`desugared` は Prism の `DesugarCompiler` を通した AST の一致、`without_comments` はコメント条件だけを外したときの一致です。後者 3 つは実験専用です。`optimizations.rb` は既定で有効な最適化を一つずつ無効にし、一致があった組だけを書き出します。実験用の比較を CLI の採用条件には加えていません。
+
+`flow_audit.rb` は以前の実験との比較用に、既定で保留した組だけを対象にして、ローカル変数名を保持したまま実ソースの命令列を比較します。CLI の `--sources=flow` では強い双模倣だけを使い、ローカル変数名や `__LINE__` には `iseq` と同じ設定が適用されます。実際の CLI の判定を測る場合は `benchmark_sources.rb --flow` が利用できます。

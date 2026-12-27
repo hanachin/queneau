@@ -2,7 +2,7 @@
 
 [日本語](safe-autocorrection.ja.md) · [Queneau](../README.md)
 
-This record covers **40 examples across 26 RuboCop core cops**. The first 34 examples and [six additional examples](#six-additional-examples) were collected separately. Across both sets, Queneau held back 28 edits, accepted 11 and skipped one file with the default settings. See also [the RSpec and Rails results](extensions.md).
+This record covers **42 examples across 28 RuboCop core cops**. We collected the first 34 examples, [six additional examples](#six-additional-examples) and two cases involving [interpolation](#interpolation-and-frozen-strings) and [method lookup](#refinements-and-to_s). With default settings, Queneau held back 30 edits, accepted 11 and skipped one file. See also [the RSpec and Rails results](extensions.md).
 
 We ran `rubocop -a` on **34 examples across 23 cops** on **24 December 2026**. RuboCop reported each correction as safe. In one example, a method modified an array before forwarding its arguments. The next method received `[1]` before the correction and `[1, 2]` afterwards.
 
@@ -40,9 +40,41 @@ For the other examples we replaced `Style/ArgumentsForwarding` with the cop name
 
 We also ran `queneau --diff --only COP example.rb` on each original file in the first set. With its default comparisons, the Queneau development build held back 22 of these 34 examples, accepted 11 and skipped one file containing `__END__`. Queneau compares bytecode, syntax trees and comments. The results below come from running the examples separately.
 
+## Refinements and `to_s`
+
+On 26 December 2026, we checked `Lint/RedundantTypeConversion` with a refinement in scope during the [string experiment (Japanese)](string-effects.ja.md).
+
+```ruby
+module Decorated
+  refine String do
+    def to_s
+      upcase
+    end
+  end
+end
+using Decorated
+p 'hello'.to_s
+```
+
+Both `-a` and `-A` changed line 9 to `p 'hello'` and reported `correction.safe: true` in JSON. The original called the `to_s` method defined in `Decorated` and printed `"HELLO"`. The edited program printed `"hello"`. Queneau held back the edit with the default settings and with `--lean --sources=iseq,flow,guards`.
+
+The refined `to_s` returns a `String`. Its return type alone cannot tell us whether the contents stay the same or whether the call can be omitted. [Assumptions for individual edits (Japanese)](assumptions.ja.md) compares this case with an edit that keeps the call.
+
+## Interpolation and frozen strings
+
+On 26 December 2026, we checked `Lint/LiteralInInterpolation` while [investigating changes in call sites (Japanese)](effects.ja.md).
+
+```ruby
+# frozen_string_literal: true
+s = "#{1}"
+p s << "!"
+```
+
+Both `-a` and `-A` changed line 2 to `s = "1"` and reported `correction.safe: true` in JSON. The interpolated string allowed the append and the program printed `"1!"`. The replacement literal was frozen, so line 3 raised `FrozenError`. Queneau held back the edit with the default settings and with `--lean --sources=iseq,flow,guards`.
+
 ## Six additional examples
 
-On 26 December 2026 we tested six more examples from three cops with the same setup. We ran `-a` and `-A` on separate copies of each original file. Both modes produced the same edits and reported `correction.safe: true` in the JSON output. Queneau held back all six with its defaults.
+On 26 December 2026 we tested six more examples from three cops with the same setup. We ran `-a` and `-A` on separate copies of each original file. Both modes produced the same edits and reported `correction.safe: true` in the JSON output. Queneau held back all six with its defaults and with `--sources=ast,iseq,flow`.
 
 ### Style/RedundantReturn
 
@@ -63,6 +95,8 @@ Changing `return *x` to `x` removed the MRI instruction `splatarray true`. The [
 | `f(1)` | `[1]` | `1` |
 | `f([1, 2])` | `[1, 2]` | `[1, 2]` |
 | `f(a).equal?(a)` | `false` | `true` |
+
+For comparison, the same cop also changed `return x` to `x`. Both versions had the same reachable instructions, `getlocal_WC_0` and `leave`, so that edit passed the [control flow check](control-flow.md#cli-での再検証).
 
 ### Style/RedundantAssignment
 
@@ -251,6 +285,8 @@ p(String === value)
 ```
 
 `String === value` printed `false`. The replacement `value.is_a?(String)` called the method on `value` and printed `true`.
+
+In a [separate standard library run (Japanese)](stdlib-observations.ja.md#ruby-同梱のテストでの確認), `::Delegator === obj` in `pp.rb` became `obj.is_a?(::Delegator)`. Ruby’s `test_basic_object` then raised `NoMethodError` because instances of `BasicObject` have no `is_a?` method. The 42 examples above exclude this separate measurement.
 
 ### Style/NegatedIf
 

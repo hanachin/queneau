@@ -29,12 +29,14 @@ flowchart TD
     C --> F["Check the updated file<br/>for more fixes"]
 ```
 
-Queneau first tries all fixes from one cop in a file. If the checks fail, it tries individual fixes in source order. It retries the same cop until it can make no further changes, then moves to the next cop. It repeats the full set until a pass makes no changes.
+Queneau first tries all fixes from one cop in a file. If the checks fail, it tries individual fixes from the top of the file. After accepting one fix, it asks RuboCop for a fresh list. Individual checks resume at the same position in that list and wrap around to revisit earlier fixes.
+
+Queneau moves to the next cop when the current one can make no further changes. It repeats the full set until a pass makes no changes.
 
 - Queneau allows differences that are usually incidental to formatting. For example, removing a blank line can change the value of `__LINE__`.
 - Queneau checks details that are likely to affect behavior. For example, it holds back an edit that removes `# frozen_string_literal: true`, which freezes string literals.
 
-[40 examples from RuboCop 1.93.0](doc/safe-autocorrection.md) show how `rubocop -a` affected return values, exceptions and tool output, including changes Queneau accepted. The [RSpec and Rails results](doc/extensions.md) cover both `-a` and `-A` for the two plugins.
+[42 examples from RuboCop 1.93.0](doc/safe-autocorrection.md) show how `rubocop -a` affected return values, exceptions and tool output, including changes Queneau accepted. The [RSpec and Rails results](doc/extensions.md) cover both `-a` and `-A` for the two plugins.
 
 </details>
 
@@ -79,7 +81,7 @@ An empty patch can still leave offenses unresolved. Even a correction marked saf
 
 - `complete` reports file, skip, step and commit counts. `changed` counts files in working file and stdin runs. Git runs report the final `tree` ID.
 - Each `decision` covers one cop in one file. `matched` means all proposed fixes passed, `partial` means some passed and `held` means none passed. `pending` counts remaining corrections. `reason` identifies the difference, such as `ISeq`, `AST`, `comments` or `warnings`. `unsafe: true` reflects RuboCop’s classification.
-- `matched_by` shows which comparison passed for the last edit accepted in that decision. The first match is recorded as `prism_ast`, `parsey_ast`, `prism_iseq` or `parsey_iseq`. For `--verify`, the log lists the result for each file.
+- `matched_by` shows which comparison passed for the last edit accepted in that decision. The first match is recorded as `prism_ast`, `parsey_ast`, `prism_iseq` or `parsey_iseq`. With `flow` enabled, you may also see `prism_flow` or `parsey_flow`. For `--verify`, the log lists the result for each file.
 - Exit status `0` means the run completed, even with skipped files or pending edits. Invalid arguments, processing errors and failed verification return `2`. `QUENEAU_DEBUG=1` adds error details.
 - `skipped` records explain why a file could not be checked. Queneau expects UTF-8 Ruby files with LF endings, no BOM, no NUL and no `__END__`. It skips symlinks and embedded templates and refuses to replace hard links. A write failure can leave earlier files updated.
 - A cycle or limit stops the run before a new branch is created. `--max-passes` defaults to 20 including the final check. `--max-attempts` defaults to 4096 candidates per file and cop per pass.
@@ -140,6 +142,8 @@ Queneau checks committed code across the entire repository. It leaves out staged
 
 On the current branch, Queneau updates the checkout after verification. It stops if a file it would change has local edits. A different branch, as in `queneau --commit --branch queneau/style`, leaves the checkout untouched.
 
+Queneau also checks each commit’s full diff against its parent using the same options. If the individual edits pass but the combined diff fails, Queneau stops before updating the branch.
+
 A later cop can make more fixes possible for an earlier cop. In `--commit=cop` mode, the additional fixes go into a separate commit.
 
 ## Verify commits
@@ -161,14 +165,14 @@ Each successful comparison produces a JSON line with the two commit IDs and the 
 
 ## Comparison options
 
-These options also apply to `--verify`.
+`--verify` uses the comparison options supplied at verification time. For example, `queneau --verify --sources=ast,iseq,flow` checks the latest commit with `flow` added to the default sources.
 
 ### Default checks
 
 | Comparison | What must match | What can change |
 | --- | --- | --- |
 | Comments (all comparisons) | Text, count and order of nonempty comments, magic comment keys and values, and the leading `#!` line | Positions, empty `#` comments and whitespace at the edges of comment text |
-| Abstract syntax tree (AST) | Structure of expressions and statements, variable names and literal values | Source positions and node IDs |
+| Abstract syntax tree (AST) | Structure of expressions and statements, variable names and literal values, including the sign of floating-point zero | Source positions and node IDs |
 | Instruction sequences (ISeq) | Instructions and operands, including those in methods and blocks, literal values, exception handlers and call flags | `source_hash`, line and column positions, node IDs, line trace events and names in the local variable table |
 
 Parser warnings and the values of `__LINE__` can also change by default.
@@ -197,7 +201,7 @@ Multiple checks are comma-separated, as in `--compare=warnings,line-numbers`.
 | `node-ids` | The `node_id` of each instruction sequence and the `node_ids` of its instructions | Changing `p (1)` to `p 1` changes the node IDs. |
 | `trace-events` | Line trace events on each instruction. Line numbers can change. | Rewriting a multiline `if` as a modifier can reduce `TracePoint` line events from two to one. |
 
-`node-ids` and `trace-events` check bytecode metadata. Either one requires a bytecode match and is incompatible with `--sources=ast` alone.
+`node-ids` and `trace-events` check bytecode metadata. Either one restricts comparison to `iseq`. Omitting `iseq` from an explicit `--sources` list in that case is an error.
 
 ### Skipping a bytecode check with `--ignore`
 
@@ -221,10 +225,68 @@ An edit can [leave behavior unchanged under parse.y and still change it under Pr
 
 | Option | Available values | Default |
 | --- | --- | --- |
-| `--sources` | Syntax tree `ast`, bytecode `iseq` | `ast,iseq` |
+| `--sources` | Syntax tree `ast`, bytecode `iseq`, control flow `flow` | `ast,iseq` |
 | `--parsers` | `prism`, `parse.y` | `prism` |
 
 Both options take comma-separated lists. Queneau tries each source in order, testing the listed parsers in order for each source. It stops at the first match. For example, `--sources=iseq,ast` checks bytecode first. With `--parsers=prism,parse.y`, a match with **either parser** is enough.
+
+### Compare control flow (experimental)
+
+```sh
+queneau --sources=ast,iseq,flow --diff
+```
+
+Putting `flow` last adds a check for fixes that fail both the syntax tree and bytecode comparisons. For example, changing `return 42` to `42` at the end of a method can remove unreachable instructions. Queneau can accept this change if the instructions and operands match along every reachable path.
+
+Queneau checks jumps and branch directions too. It holds back changes to instruction sequences with exception handlers or unsupported operations. Using `--sources=flow` alone requires a control-flow match. [Measurements and limitations (Japanese)](doc/control-flow.md#双模倣による比較)
+
+### Check every edit with Lean 4
+
+```sh
+queneau --lean --diff
+queneau --lean --verify
+```
+
+`--lean` sends the two byte strings from MRI’s `ISeq#to_binary` directly to Lean 4. Lean checks that it can reconstruct each input byte for byte before normalizing and comparing the bytecode. It uses Prism and tries `iseq,flow` in that order. It also preserves local variable names, `__LINE__` values and the distinction between `price` and `price()`. AST, parse.y and `--ignore` are unavailable in this mode.
+
+This mode supports 64-bit little-endian systems. The first run uses Lake from [Lean 4.24.0](https://lean-lang.org/install/) to build and cache the checker from the gem. `--lean=PATH` uses an existing checker executable. If the checker fails, Queneau stops before writing files or updating a branch.
+
+The proofs cover reconstruction of accepted binaries, the fields preserved by normalization and execution paths through the bytecode model. Code that reads its own source or observes locations can still behave differently. [What Lean checks and what it assumes](doc/design.md#scope-of-the-lean-4-checker)
+
+### Compare branches using known values (experimental)
+
+```sh
+queneau --lean --sources=iseq,flow,guards --diff
+```
+
+`guards` tracks what each branch tells us about a value. For example, immediately inside `if x`, Queneau can accept `x.foo` in place of `x&.foo` when both reads refer to the same local variable. It makes no assumptions about the return value of a Ruby method. The model excludes changes to locals from line tracing. [Conditions and measurements (Japanese)](doc/guard-flow.ja.md)
+
+### Make assumptions about Ruby behavior (experimental)
+
+With `--assume`, Lean 4 rechecks edits that the usual comparisons held back. All assumptions are off by default.
+
+```sh
+queneau --assume=exception-construction,numeric-predicates --diff
+queneau --assume='non-false:lstat!' --diff
+queneau --assume=string-concatenation,utf8:path --diff
+```
+
+| Option value | Assumption | Example edit |
+| --- | --- | --- |
+| `exception-construction` | The supported exception classes and `raise` follow Ruby’s standard exception protocol | `raise ArgumentError.new(msg)` → `raise ArgumentError, msg` |
+| `non-false:lstat!` | A zero-argument call to `lstat!` may return `nil` but never `false` | After `s = lstat!`, `s && s.file?` → `s&.file?` |
+| `numeric-predicates` | Results of calls such as `size` follow ordinary numeric comparison rules | `xs.size > 0` → `xs.size.positive?` |
+| `string-concatenation,utf8:path` | `path` is a UTF-8 string and interpolation preserves the result and effects of concatenation | `path + "/"` → `"#{path}/"` |
+| `program-name-alias` | `$0` and `$PROGRAM_NAME` read the same global variable | `File.basename($0)` → `File.basename($PROGRAM_NAME)` |
+| `hash-key-alias` | `has_key?` and `key?` call the same Hash implementation and the method name is unobserved | `h.has_key?(k)` → `h.key?(k)` |
+| `endless-slice` | An Array or String is sliced from an integer index and building the range has no side effects | `a[i..-1]` → `a[i..]` |
+| `string-conversion` | `to_s` returns a string and returns its receiver without side effects on plain strings | `x.to_s&.strip` → `x.to_s.strip`, `'hello'.to_s` → `'hello'` |
+
+Assumptions can be combined within one file. Both `--commit=all` and `--verify=all` compare the original files directly with the final versions. [Verifying 234 standard library corrections in one commit (Japanese)](doc/aliases-and-slices.ja.md#234-件を-1-コミットで検証)
+
+A named assumption applies to every matching use across the selected files. Queneau cannot check runtime types or [changes introduced by refinements](doc/safe-autocorrection.md#refinements-and-to_s).
+
+This works with or without `--lean` and uses the same Lake build on first use. `--verify` uses only the assumptions supplied on its own command line. [Named assumptions and standard library results (Japanese)](doc/assumption-laws.ja.md) · [Aliases and slices (Japanese)](doc/aliases-and-slices.ja.md) · [Examples where assumptions fail (Japanese)](doc/stdlib-observations.ja.md) · [`to_s` results (Japanese)](doc/assumptions.ja.md#string-conversion)
 
 ## Architecture
 
@@ -237,13 +299,21 @@ flowchart TD
     R --> W["WorkingFiles<br/>Files and stdin"]
     R --> G["GitRun and Repository<br/>HEAD and commits"]
     W -->|Recheck each edit| V
-    G -->|Recheck each staged edit| V
+    G -->|Recheck edits and the commit diff| V
+    V --> A["Compare syntax trees"]
+    V --> B["Read bytecode"]
+    B --> E["Compare instructions"]
+    B --> F["With flow, build and check a relation between instructions"]
+    V -->|--lean| L["Lean reads, normalizes and compares MRI binaries"]
+    V -->|--assume| L
     G --> T["CommitTarget<br/>Update local branch"]
     CLI -->|--verify| H["CommitHistory and Repository"]
     H --> V
 ```
 
 Parallel runs reuse RuboCop processes to generate corrections and MRI Ractors to check them. The Ractor API is experimental in MRI 4.1. Queneau keeps the order of decisions and commits stable. In a [35-file comparison](doc/validation.md), `-j1` and `-j4` produced identical decisions and final files.
+
+[Research findings and verification design](doc/design.md)
 
 ## Development
 

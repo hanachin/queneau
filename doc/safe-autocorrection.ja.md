@@ -2,7 +2,7 @@
 
 [English](safe-autocorrection.md) · [Queneau](../README.ja.md)
 
-RuboCop 本体の **26 Cop、40 例**を記録しています。12 月 24 日の 34 例と[12 月 26 日の追加 6 例](#追加検証した-6-例)です。Queneau の既定設定では合計 28 例を保留し、11 例を採用、1 例をスキップしました。拡張の結果は [RSpec と Rails の検証記録](extensions.ja.md)にまとめました。
+RuboCop 本体の **28 Cop、42 例**を記録しています。12 月 24 日の 34 例に、[12 月 26 日の追加 6 例](#追加検証した-6-例)、[文字列補間](#文字列補間と凍結状態)と[メソッド探索](#refinements-と-to_s)の例を加えました。Queneau の既定設定では合計 30 例を保留し、11 例を採用、1 例をスキップしました。拡張の結果は [RSpec と Rails の検証記録](extensions.ja.md)にまとめました。
 
 **2026 年 12 月 24 日**に、RuboCop が安全な自動修正と判定した **23 種類の Cop の 34 例**で、`rubocop -a` の実行前後を比較しました。たとえば、メソッド内で配列を変更してから引数を転送する例では、転送先が受け取った値が `[1]` から `[1, 2]` に変わりました。
 
@@ -40,9 +40,41 @@ ruby example.rb
 
 12 月 24 日の各ファイルに対して `queneau --diff --only COP example.rb` も実行しました。検証時の開発版の既定設定では、34 例のうち 22 例を保留し、11 例を採用しました。`__END__` を含む 1 例は対象外でした。Queneau が比較するのはコンパイル結果や構文木などです。以下の実行結果は、検証のために別途コードを実行して得たものです。
 
+## Refinements と `to_s`
+
+2026 年 12 月 26 日の[文字列の調査](string-effects.ja.md)で、`Lint/RedundantTypeConversion` が対象とする呼び出しに refinement を適用しました。
+
+```ruby
+module Decorated
+  refine String do
+    def to_s
+      upcase
+    end
+  end
+end
+using Decorated
+p 'hello'.to_s
+```
+
+`-a` と `-A` はどちらも 9 行目を `p 'hello'` に修正し、JSON には `correction.safe: true` と記録しました。元のコードは `Decorated` で定義した `to_s` を呼び、`"HELLO"` を出力します。修正後は `"hello"` を出力しました。Queneau は既定でも `--lean --sources=iseq,flow,guards` でもこの修正を保留しました。
+
+この例の `to_s` も `String` を返します。戻り値の型が分かっても、元の文字列と同じ内容か、呼び出しを省いてもよいかは決まりません。[修正ごとに必要な前提](assumptions.ja.md)に、`to_s` を残す修正との違いをまとめました。
+
+## 文字列補間と凍結状態
+
+2026 年 12 月 26 日に、[呼び出し箇所が減る修正の調査](effects.ja.md)で `Lint/LiteralInInterpolation` を検証しました。
+
+```ruby
+# frozen_string_literal: true
+s = "#{1}"
+p s << "!"
+```
+
+`-a` と `-A` はどちらも 2 行目を `s = "1"` に修正し、JSON には `correction.safe: true` と記録しました。補間で生成した文字列には追記でき、修正前は `"1!"` を出力しました。修正後の文字列リテラルは凍結されるため、3 行目で `FrozenError` が発生しました。Queneau は既定でも `--lean --sources=iseq,flow,guards` でもこの修正を保留しました。
+
 ## 追加検証した 6 例
 
-2026 年 12 月 26 日に、同じ環境で 3 Cop の 6 例を追加しました。各例の元のファイルに `-a` と `-A` を別々に実行すると、どちらも同じ修正を行い、JSON に `correction.safe: true` と記録しました。Queneau は既定の設定で 6 例すべてを保留しました。
+2026 年 12 月 26 日に、同じ環境で 3 Cop の 6 例を追加しました。各例の元のファイルに `-a` と `-A` を別々に実行すると、どちらも同じ修正を行い、JSON に `correction.safe: true` と記録しました。Queneau は既定でも `--sources=ast,iseq,flow` でも 6 例すべてを保留しました。
 
 ### Style/RedundantReturn
 
@@ -63,6 +95,8 @@ p f(a).equal?(a)
 | `f(1)` | `[1]` | `1` |
 | `f([1, 2])` | `[1, 2]` | `[1, 2]` |
 | `f(a).equal?(a)` | `false` | `true` |
+
+同じ Cop で `return x` を `x` に変えた場合は、到達可能な命令がどちらも `getlocal_WC_0` と `leave` で、[制御フローの比較](control-flow.md#cli-での再検証)に通りました。
 
 ### Style/RedundantAssignment
 
@@ -251,6 +285,8 @@ p(String === value)
 ```
 
 `String === value` は `false` を出力しました。修正後の `value.is_a?(String)` は `value` に定義したメソッドを呼び、`true` を出力しました。
+
+[標準ライブラリの `pp.rb` でも確認した例](stdlib-observations.ja.md#ruby-同梱のテストでの確認)では、`::Delegator === obj` が `obj.is_a?(::Delegator)` に変わりました。`BasicObject` のインスタンスは `is_a?` を持たず、Ruby 同梱の `test_basic_object` が `NoMethodError` になりました。この観測は上の 42 例とは別に集計しています。
 
 ### Style/NegatedIf
 

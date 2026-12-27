@@ -1,0 +1,222 @@
+# 標準ライブラリで修正前後の実行結果が異なった例
+
+[保留 125 件の内訳と公理の候補](after-laws.ja.md) · [`rubocop -a` の検証記録](safe-autocorrection.ja.md) · [検証コード](../tool/cop_audit/stdlib_observations.rb)
+
+2026 年 12 月 27 日に MRI 4.1.0preview2（`30054fe83a`、Linux x86_64）、Prism 2.1.0、RuboCop 1.93.0 で調べました。**修正を採用するために必要な前提を調べる実験**です。通常の使用でどのくらいの頻度で差が生じるかは、この記録からは分かりません。
+
+主な対象は RuboCop が `correction.safe: false` と報告した修正案です。`rubocop -a` と既定の Queneau が収束した版で、指摘ごとに RuboCop の Corrector が作るファイルを取り出し、前後を別々のプロセスで読み込みました。`-A` が一括で行う修正を分割すると、途中の版だけで結果が異なる場合があります。その場合は一括適用も調べています。`-a` の観測は末尾に分けました。
+
+[一覧](after-laws.csv)の ID で選んだ 42 件のうち、41 件で記載の入力に対する出力、例外、状態のいずれかが変わりました。差が出そうな例を選び、通常の入力に加えて、型の制約を外した入力や内部 API も使っています。1 件は `nil` の対照例です。
+
+## 一緒に適用する必要がある修正
+
+### 分岐の末尾を共有する
+
+`Style/IdenticalConditionalBranches` の対象は `pp.rb` の `MatchData#pretty_print` です。両方の分岐の末尾にある `q.pp self[i]` を、分岐の後に 1 回置く修正です。
+
+```ruby
+PP.singleline_pp(/(a)/.match("a"), +"")
+```
+
+| 適用した指摘 | 表示 |
+| --- | --- |
+| なし | `#<MatchData "a" 1:"a">` |
+| 687 行だけ（ID 30） | `#<MatchData "a" 1:"a""a">` |
+| 695 行だけ（ID 31） | `#<MatchData "a" 1:>` |
+| 2 件を一括で適用 | `#<MatchData "a" 1:"a">` |
+
+最初の指摘に分岐の後への挿入が含まれています。もう一方は削除だけです。Queneau が一括の提案を保留してから個々の指摘を試すときにも、検証対象は実際に書き込むファイル全体になります。
+
+### 特殊変数の別名が利用可能になる時点
+
+`Style/SpecialGlobalVars` の 22 件のうち 12 件は、指摘を単独で取り出すと `require 'English'` が含まれません。別名を使う 4 件を新しいプロセスで試しました。
+
+| ID | 対象と入力 | 修正前 | 1 件だけ適用し `English` 未読み込み | 1 件だけ適用し `-rEnglish` を指定 |
+| ---: | --- | --- | --- | --- |
+| 164 | `IPAddr.new("::ffff:127.0.0.1").to_s` | `"::ffff:127.0.0.1"` | `NoMethodError`（`[]`） | 元と同じ |
+| 171 | `OptionParser.new.parse!(["--no-such-option"])` | `OptionParser::InvalidOption` | `NoMethodError`（`set_option`） | 元と同じ |
+| 180 | `PP.singleline_pp(1).class` | `IO` | `NoMethodError`（`<<`） | 元と同じ |
+| 183 | `Shellwords.split(%q{"})` | `ArgumentError` | `NoMethodError`（`[]`） | 元と同じ |
+
+`$LAST_MATCH_INFO`、`$ERROR_INFO`、`$DEFAULT_OUTPUT` は [English.rb](https://github.com/ruby/ruby/blob/30054fe83a/lib/English.rb) が定義する別名です。未読み込み時の上の例では `nil` を読みます。読み込みの追加を含む指摘も合わせた結果は[同梱テストの記録](#ruby-同梱のテストでの確認)に示します。
+
+## 別名と切り出しの前提が崩れる例
+
+[3 種類の前提](aliases-and-slices.ja.md)で採用できた修正から 1 件ずつ選び、前提が成り立たない入力を作りました。いずれも `-A` の候補で、既定では保留します。
+
+| ID | 対象 | 修正前 | 修正後 |
+| ---: | --- | --- | --- |
+| 168 | `OptionParser#program_name` が `$0` から `$PROGRAM_NAME` を読む形に変わる | `"-e"` | `"renamed"` |
+| 67 | `OpenURI.open_uri` が `has_key?(:encoding)` から `key?(:encoding)` に変わる | `ArgumentError` | `TypeError` |
+| 160 | `OptionParser::Switch#parse_arg` の `arg[s.length..-1]` が `arg[s.length..]` に変わる | `-1` | `nil` |
+
+ID 168 では `ruby -e` で実行し、`optparse` の読み込み後に `$PROGRAM_NAME` の参照先を変えました。通常は `English` を読み込まなくても両方で同じ値が取れます。
+
+```ruby
+$other = "renamed"
+alias $PROGRAM_NAME $other
+OptionParser.new.program_name
+```
+
+ID 67 では Hash の `key?` だけを再定義しました。元のコードは無効なモード `"w"` を検出し、修正後はそれより先に `key?` が例外を送出します。ファイルを開く処理には到達しません。
+
+```ruby
+opts = {}
+def opts.key?(_k) = raise(TypeError)
+OpenURI.open_uri("file:///example", "w", opts)
+```
+
+ID 160 では文字列の `[]` を差し替え、内部メソッドが渡した Range の終端を観測しました。組み込みの `String#[]` はどちらでも `"bc"` を返します。開始位置にも条件があり、[独自の `to_int` を持つオブジェクト](guard-laws.ja.md#ほかの修正を保留した理由)では範囲を作る時点で例外の有無が変わります。
+
+```ruby
+arg = +"abc"
+def arg.[](r) = r.end
+OptionParser::Switch.new(/a/).send(:parse_arg, arg) {}.first
+```
+
+## 定数を凍結する時点と同一性
+
+`Style/MutableConstant` の 11 件すべてで観測できる差がありました。
+
+| ID | 定数 | 修正前 | 修正後 |
+| --- | --- | --- | --- |
+| 36、39、40 | `FileUtils::OPT_TABLE`、`OptionParser::ArgumentStyle`、`OptionParser::Officious` | ファイルの読み込み完了 | 読み込み中の代入で `FrozenError` |
+| 35 | `Gem::BUNDLED_GEMS::WARNED` | `warning?("csv", specs: {})` が文字列を返す | 書き込み時に `FrozenError` |
+| 41 | `Resolv::DNS::RequestID` | `allocate_request_id("example", 53)` が整数を返す | 書き込み時に `FrozenError` |
+| 38、42、43、44、45 | `OpenURI::Options`、`Resolv::DNS::Resource::ClassInsensitiveTypes`、`Resolv::MDNS::Addresses`、`UN::VERSION`、`YAML::LOADER_VERSION` | `frozen?` が `false` | `true` |
+| 37 | `Forwardable::VERSION` | `[true, false]` | `[true, true]` |
+
+ID 37 には元から代入の直後に `VERSION.freeze` があります。次の観測で、どちらも凍結済みでも参照先の共有に差が出ました。
+
+```ruby
+[Forwardable::VERSION.frozen?, Forwardable::VERSION.equal?(-"1.4.0")]
+```
+
+## 文字列の内容、エンコーディング、参照
+
+### `+` を補間に変える
+
+`Style/StringConcatenation` は、各項が通常の文字列でも結果のエンコーディングに差が出る場合があります。
+
+| ID | 対象 | 修正前 | 修正後 |
+| --- | --- | --- | --- |
+| 185、186 | `Gem::BUNDLED_GEMS::LIBDIR` と `ARCHDIR`。このビルドの `RbConfig::CONFIG` のパスに `"/"` を追加 | ASCII-8BIT | UTF-8 |
+| 189、190、191 | `IPAddr#reverse`、`ip6_arpa`、`ip6_int`。[入力と式](assumption-laws.ja.md#文字列の連結を補間にする) | US-ASCII | UTF-8 |
+| 203 | 下記のバイナリのオプション名。候補の内容は `"--name="` | ASCII-8BIT | UTF-8 |
+
+```ruby
+parser = OptionParser.new
+sw = parser.define("--name=STR") {}
+sw.long[0] = sw.long[0].b
+parser.candidate("--name").map { |s| [s, s.encoding.name] }
+```
+
+ここではスイッチの内部の名前をバイナリに変えています。`sw + '='` から `"#{sw}="` への変更は Queneau で `--assume=string-concatenation,utf8:sw` を指定すると通ります。この入力は宣言に反します。宣言を名前の一致だけで広げると、このような値も対象に含まれます。
+
+ID 204 の `PP.new(out).object_group(Class.new.new) {}` で `out = +""` とすると、匿名クラスの `name` は `nil` です。`'#<' + nil` は `TypeError` を投げ、補間した版は `out` に `"#<>"` を残しました。
+
+### 補間を `to_s` に変える
+
+`Style/RedundantInterpolation` の ID 134 は `OptionParser::Switch#compsys` の `yield("#{opt}", ...)` を `yield(opt.to_s, ...)` に変えます。
+
+```ruby
+s = +"-a"
+OptionParser::Switch.new(nil, nil, [s]).compsys({}, {}) { |v, *| v << "!" }
+p s
+```
+
+元の版の `s` は `"-a"`、修正後は `"-a!"` でした。通常の `String#to_s` が自分自身を返すことが、ここでは差の原因になります。
+
+## 例外、型と分岐
+
+| ID | 変更と入力 | 修正前 | 修正後 |
+| --- | --- | --- | --- |
+| 1 | `Lint/InheritException`。`Timeout::ExitException` の親を `StandardError` に変更。下記の例 | `Timeout::Error` | `:caught` |
+| 2 | `Lint/Loop`。`FileUtils.compare_stream` に `read` が `StopIteration` を投げるオブジェクトを渡す | `StopIteration` | `false` |
+| 4 | `Lint/Loop`。`Time.parse("12:00", v)` で `v.year` は 2021、`v.mon` は `StopIteration` を投げる | `StopIteration` | `strftime("%F %H:%M")` が `"2021-01-01 12:00"` |
+| 16 | `Style/CaseLikeIf`。文字列の代わりに `Time.httpdate(nil)` | `NoMethodError`（`match?`） | `ArgumentError` |
+| 27 | `Style/HashEachMethods`。内部メソッド `OpenURI.check_options([[:encoding, "UTF-8"]])` に配列を渡す | 渡した配列 | `NoMethodError`（`each_key`） |
+| 29 | 同じ Cop。`Resolv::DNS::Requester::UnconnectedUDP.new.lazy_initialize`。可変長引数を受けた配列を列挙 | 初期化したオブジェクト | `NoMethodError`（`each_key`） |
+| 66、228 | `Timeout.timeout(Complex(1, 2)) { 0 }`。数値判定または左右交換の修正を別々に適用 | `NoMethodError`（`>`） | `NoMethodError`（`negative?` または `<`） |
+
+ID 1 は内部の例外処理を同期的に呼び出した例です。親クラスにより、引数を省略した `rescue` が例外を捕捉するかが変わります。
+
+```ruby
+Timeout::Error.handle_timeout("x") do |ex|
+  begin
+    raise ex
+  rescue
+    :caught
+  end
+end
+```
+
+ID 2、4 では `Kernel#loop` が `StopIteration` を捕捉します。ID 16、27、66、228 には通常の引数の範囲を外した入力を使っています。ID 48 の `casecmp` については、Linux では対象の分岐に入らず、[式を取り出して `nil` を確認](held-assumptions.ja.md#実際のファイルで結果が変わった例)しました。42 件には含めていません。
+
+### `false` と `nil` を区別する
+
+`Style/SafeNavigation` の 5 件で、文字列や配列を期待する箇所に意図的に `false` を渡しました。
+
+- ID 150〜153 では `OptionParser::Switch.new(nil, nil, false, [])` と、末尾 2 引数を `[], false` とした場合を試しました。`summarize {}` と `compsys({}, {}) {}` は元の版では `nil` を返し、修正後は `false.each` で `NoMethodError` になりました。
+- ID 155 の `OptionParser.new.getopts([], false)` は `{}` から `NoMethodError`（`scan`）に変わりました。
+- ID 157 は対照例です。`Time.parse("2020-02-02", nil).strftime("%F")` は前後とも `"2020-02-02"` でした。
+
+## Ruby 同梱のテストでの確認
+
+`test_ipaddr.rb`、`test_pp.rb`、`test_prettyprint.rb`、`test/optparse` を同じテストランナーで実行しました。各行は 354 テストです。[試算](after-laws.ja.md#組み合わせた場合の試算)の途中の版からこの 4 ライブラリだけを切り出しています。件数は全 32 ファイルでの累計適用数です。
+
+| 版 | 失敗 | エラー |
+| --- | ---: | ---: |
+| MRI 配布時 | 0 | 0 |
+| 配布時の `pp.rb` に `-a --only Style/CaseEquality` だけを適用 | 0 | 1 |
+| `-a` と既定の Queneau が収束した版 | 0 | 1 |
+| 名前まで指定した版、試算の 22 件時点、59 件時点 | 各 0 | 各 1 |
+| 71 件時点。別名だけを適用し、`English` の読み込み追加は保留 | 64 | 11 |
+| 同じ 71 件時点で `-rEnglish` を指定 | 0 | 1 |
+| 77 件時点。読み込みの追加も適用 | 0 | 1 |
+| 59 件時点の 4 ファイルに `rubocop -A --only Style/SpecialGlobalVars` を一括適用 | 0 | 1 |
+
+**71 件時点は指摘を分割した実験用の版です。** `-A` を一括適用した 4 ファイルの内容は 77 件時点と一致しました。読み込みを外すと増えた 64 件の失敗と 10 件のエラーは、`-rEnglish` を付けると再現しませんでした。
+
+共通の 1 件は `PPTestModule::PPInspectTest#test_basic_object` です。配布時の `pp.rb` 203 行に対する `Style/CaseEquality` の修正は `corrected: true`、`correction.safe: true` でした。`::Delegator === obj` が `obj.is_a?(::Delegator)` に変わり、`BasicObject` に `is_a?` がないため `NoMethodError` になりました。[`-a` での関連例](safe-autocorrection.ja.md#stylecaseequality)と[以前の単独検査](control-flow.md#反例と実行確認)にも記録があります。
+
+## 再現手順
+
+[標準ライブラリのコピーと試算の手順](after-laws.ja.md#再現手順)で使った `sample`、`named_sample`、`root`、`out` と、Ruby 配布物を展開した `mri` を使います。次の実験は MRI 配布物から作ったコピーの Ruby コードを実際に読み込みます。Queneau の通常の検査はこの処理を行いません。
+
+```sh
+export BUNDLE_GEMFILE="$root/Gemfile"
+(
+  cd "$sample" || exit 1
+  bundle exec ruby "$root/tool/cop_audit/stdlib_observations.rb" > "$out/observations.jsonl"
+)
+jq -r '[.id, .before, .after, .batch, .preloaded] | @tsv' "$out/observations.jsonl"
+```
+
+同梱テストで試算の 71 件時点を比較する例です。`limit` を 0、22、59、77 にすると別の段階を取り出せます。`trial.jsonl` は自分で上の手順で生成したものを使います。
+
+```sh
+limit=71
+named_sample=$(cat "$out/named.path")
+dir=$(mktemp -d)
+for lib in ipaddr prettyprint pp optparse; do cp "$named_sample/lib/$lib.rb" "$dir/"; done
+cp -R "$mri/lib/optparse" "$dir/"
+ruby -rjson -e '
+  total = 0
+  File.foreach(ARGV[0]) do |line|
+    row = JSON.parse(line)
+    total += row.fetch("count", 1)
+    break if total > ARGV[2].to_i
+    file = File.join(ARGV[1], File.basename(row.fetch("path")))
+    File.write(file, row.fetch("versions").last) if File.file?(file)
+  end
+' "$out/trial.jsonl" "$dir" "$limit"
+(
+  cd "$dir" || exit 1
+  for preload in '' -rEnglish; do
+    ruby --disable-gems -I"$dir" $preload -roptparse -ripaddr -rprettyprint -rpp \
+      "$mri/test/runner.rb" --color=never --tty=no --ruby "$(command -v ruby)" --seed 12345 \
+      test_ipaddr.rb test_prettyprint.rb test_pp.rb optparse
+  done
+)
+```

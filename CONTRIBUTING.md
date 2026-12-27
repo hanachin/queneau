@@ -55,9 +55,13 @@ MRI 4.1 の組み込み `Ruby::Prism` と RuboCop が依存する `prism` gem �
 
 1. 前後とも組み込みの `Ruby::Prism` で構文解析に成功する。文字コード・改行・`__END__` の制約も全モードで適用する。
 2. コメントの本文とマジックコメントのキー・値がそれぞれ件数・順序を含めて一致する。`#` の後に空白しかないコメントと `#` だけのコメントは `--compare=empty-comments` で比較対象に含める。既定では `#` の後の本文、または `=begin` と `=end` の行に挟まれた本文全体に `String#strip` を適用する。ファイル先頭の `#!` 行とブロックコメントの開始・終了行はそのまま比較する。`--compare=comment-whitespace` では比較対象のコメント全体のバイト列を比較する。`--compare=warnings` では Prism の警告の種類・レベル・メッセージも件数と順序を含めて比較する。行・列は比較しない。
-3. 既定では Prism の AST（`===`）を比較し、不一致なら `compile_prism` の ISeq を比較する。どちらかが一致すれば採用する。parse.y の AST と `compile_parsey` の ISeq は、`--parsers` に `parse.y` を含めた場合だけ比較対象になる。ISeq は前後とも同じコンパイラ、論理パス、開始行 1、同じ MRI 設定で生成する。使用したコンパイラが `SyntaxError` を返した場合、その比較では一致としない。
+3. 既定では [Prism の AST](lib/queneau/syntax_tree.rb) を `===` で比較し、浮動小数点リテラルのビット列も照合する。これにより `0.0` と `-0.0` を区別する。不一致なら `compile_prism` の ISeq を比較する。どちらかが一致すれば採用する。parse.y の AST と `compile_parsey` の ISeq は、`--parsers` に `parse.y` を含めた場合だけ比較対象になる。ISeq は前後とも同じコンパイラ、論理パス、開始行 1、同じ MRI 設定で生成する。使用したコンパイラが `SyntaxError` を返した場合、その比較では一致としない。
 
-[ComparisonOptions](lib/queneau/comparison_options.rb) は `--sources` と `--parsers` のそれぞれで初出順を保ちます。各情報源で指定順にパーサーを試し、どれかが一致したら残りを省きます。`--compare` の検査はすべて必須です。`node-ids` または `trace-events` があるときは ISeq に限定し、AST だけを指定していたら処理前にエラーにします。`--ignore=vcall` は ISeq にだけ作用します。
+[ComparisonOptions](lib/queneau/comparison_options.rb) は `--sources` と `--parsers` のそれぞれで初出順を保ちます。各情報源で指定順にパーサーを試し、どれかが一致したら残りを省きます。`--compare` の検査はすべて必須です。`node-ids` または `trace-events` があるときは ISeq に限定し、`iseq` を含まない場合は処理前にエラーにします。`--ignore=vcall` は命令列を使う `iseq` と `flow` に作用します。
+
+[Bytecode::Comparison](lib/queneau/bytecode/comparison.rb) はパーサーごとに修正前後のコンパイル結果を `iseq` と `flow` で共有します。基準の結果だけを次の候補へ引き継ぎます。行番号をそろえるために 2 組の比較が必要なら、同じ情報源と同じパーサーで両方の一致を求めます。
+
+`flow` は [ControlFlow](lib/queneau/bytecode/control_flow.rb) でオブジェクト表、フレーム情報、分岐先、呼び出し情報を検査してから、[Bisimulation](lib/queneau/bytecode/bisimulation.rb) で変更のある ISeq ごとに対応表を作ります。検査側は入口が含まれること、対になった命令のラベルと後続の数が一致すること、すべての後続が順序を保って対応表に含まれることを調べます。対応表は比較ごとに作り直します。ジャンプを省略する弱い双模倣は開発用ツールにだけあります。[検証記録](doc/control-flow.md#双模倣による比較)に比較対象と制約を記載しています。`--lean` は [Lean 4 が IBF の読み取りから対応表の探索・検査までを担当](doc/lean-flow.md#cli-での検査)します。MRI の IBF が変わった場合は `compile.c` と `insns_info.inc` に照らして読み書きの両方と[命令表](tool/flow_check/Opcodes.lean)を確認し、[計測用の MRI で内部構造と照合](doc/lean-flow.md#照合の再現)します。[実行モデルの照合](doc/lean-flow.md#mri-との二つの照合)で実行するのは固定のテスト用プログラムだけです。[証明のビルドとテスト](doc/lean-flow.md#再現手順)は通常の Ruby テストから独立しています。
 
 [ParseyAST](lib/queneau/parsey_ast.rb) は MRI の `RubyVM::AbstractSyntaxTree.parse` を使い、ノードの種類と子の順序、名前、値を比較します。ノード ID や絶対位置は比較しません。`__LINE__` の値は共通の `line-numbers` で扱います。公開 API の子要素に現れないハッシュの波括弧はハッシュと要素列の開始位置の関係で区別します。補間付き正規表現はオプションを失わないようにソース表記全体を比較します。マジックコメントがあるときは構文検査で得た Prism の木で文字列の凍結・可変性と定数の共有設定も確認します。[回帰テスト](test/parsey_ast_test.rb) で各条件を確認できます。
 
@@ -73,7 +77,11 @@ ISeq の比較では、既定でローカル変数表の名前を無視します
 
 A → B を採用したら、次の候補 C は B と比較します。`matched_by` はそのファイルと Cop の判定で最後に採用した修正の比較方法を示します。A → B と B → C が別の方法で一致した場合、A と C を直接比較する `--verify=all A..C` に通るとは限りません。AST だけが一致した場合、命令やリテラルの一致は保証されません。
 
-[Selector](lib/queneau/selector.rb) は同じファイルと Cop で採用できる候補がなくなるまで修正案を作り直します。[Runner](lib/queneau/runner.rb) は対象の Cop を順に処理し、1 周で変更がなくなるまで全体の調査と修正を繰り返します。循環や試行回数の上限に達すると、ファイルやブランチを更新せずに停止します。[反復のテスト](test/fixed_point_test.rb) で同じ Cop の連続修正、複数周にわたる修正、中間の版の再検証を確認できます。
+このため、Git で 1 コミットにまとめる範囲では、親とステージ済みツリーを直接照合します。`--commit=cop` でファイルごとに 1 段階ならステージ時にこの比較は完了しています。途中の版を含む場合と `--commit=all` の場合は、保存する差分だけでも `--verify` の検査を通ることをコミット作成前に確認します。失敗したときはブランチを更新しません。[境界のテスト](test/commit_boundary_test.rb)に、各段階の結果から全体の一致を導けない例があります。
+
+[Selector](lib/queneau/selector.rb) は同じファイルと Cop で採用できる候補がなくなるまで修正案を作り直します。毎回、まず全候補をまとめて試します。個別の候補を採用した場合、次の個別検査は新しい一覧で同じ順番の候補から始め、末尾で先頭に戻ります。まとめて採用した後は先頭からです。引き継ぐのは順番だけで、古い編集範囲や判定結果は使いません。修正同士が互いに影響する場合、試す順序によって最終結果が変わり得ます。
+
+[Runner](lib/queneau/runner.rb) は対象の Cop を順に処理し、1 周で変更がなくなるまで全体の調査と修正を繰り返します。循環や試行回数の上限に達すると、ファイルやブランチを更新せずに停止します。[反復のテスト](test/fixed_point_test.rb) で同じ Cop の連続修正、複数周にわたる修正、中間の版の再検証を確認できます。
 
 [比較処理](lib/queneau/bytecode.rb) は MRI 4.1.0-preview2 の [compile.c](https://github.com/ruby/ruby/blob/v4_1_0_preview2/compile.c) に依存します。MRI を更新したら次の点を確認してください。
 
@@ -89,6 +97,10 @@ A → B を採用したら、次の候補 C は B と比較します。`matched_
 起動時に使用する各コンパイラで引用符、文字列の値、位置だけの差、`__LINE__` の値の差、ノード番号、行イベント、VCALL、ローカル変数名の比較の有無で自己テストします。未知の命令や形式の不整合があれば中断します。比較用に読み取ったデータを VM にロードすることはありません。
 
 [標準ライブラリでの検証記録](doc/validation.md)
+
+## 修正前後で動作が変わる例の記録
+
+動作が変わるパターンを見つけたときは、[`-a` の例](doc/safe-autocorrection.ja.md)や[標準ライブラリの実行例](doc/stdlib-observations.ja.md)に、再現に使ったバージョンと設定、Cop、入力、修正前後のコードと観測結果を記録します。指摘を個別に抽出した場合は、一括適用時にも再現するかを区別します。`--assume` を使った場合は、どの前提を選び、入力がその条件を満たしていたかも記します。実行で確認していない可能性は、確認済みの結果と分けて記載します。
 
 ## Queneau の CI と RubyGems へのリリース
 

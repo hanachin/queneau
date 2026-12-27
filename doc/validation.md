@@ -1,8 +1,12 @@
 # MRI 4.1 での実測
 
+[調査結果と検証の設計](design.ja.md)に、本体と拡張の結果、既知の反例に対する比較条件の効果、判定から導けることをまとめています。
+
 **既定の比較は `--sources=ast,iseq --parsers=prism` です。** まず Prism の AST を比較し、不一致なら Prism の ISeq を比較します。[Prism で実行したときだけ結果が変わる修正](iseq-parsers.ja.md)があるため、既定の比較には MRI 4.1 が標準で使う Prism だけを選びました。
 
 両パーサーでの測定には `--parsers=prism,parse.y` を指定します。過去の測定結果は測定時の条件で記載しています。
+
+[RuboCop 本体で実行結果に差が出た 42 例](safe-autocorrection.ja.md)と、[RSpec と Rails での `-a`・`-A` の比較](extensions.ja.md)を別に記録しています。
 
 ## `rubocop -a` 後に取り込めた `-A` の修正
 
@@ -17,6 +21,18 @@
 | 合計 | 347 | 118 | 229 |
 
 保留した 229 件を 1 件ずつ比較すると、218 件は Prism の AST と ISeq のどちらも一致せず、11 件はコメントの比較で差が出ました。`Style/CommentedKeyword` の保留 2 件はどちらもコメントの違いです。
+
+[制御フローを比較した追加実験](control-flow.md)では、この 229 件を 1 件ずつ試した場合と、同じファイルの同じ Cop がまとめて修正した場合を比べました。[CLI での再検証](control-flow.md#cli-での再検証)では、ジャンプ命令を保つ `flow` を加えても、`-a` 後の Unsafe の採用数は 118 件でした。
+
+[`--assume=string-conversion` の追加実験](assumptions.ja.md#標準ライブラリに全-cop-を実行した結果)では、配布時のコードと `rubocop -a` 後のコードのどちらから始めても、既定と同じファイル内容に収束しました。
+
+[保留 229 件に必要な前提](held-assumptions.ja.md)では、例外生成の 64 件、Lean で条件付きの一致を確認した 7 件などを分類し、修正を組み合わせたときの指摘数の変化を調べました。
+
+[4 種類の前提を指定した追加実験](assumption-laws.ja.md)では、既定の 118 件に 48 件を加えた 166 件（47.8%）、独自例外や変数などの名前も宣言した場合は 222 件（64.0%）を採用しました。宣言が実行時に成立するかは検査していません。
+
+[変数とメソッドの別名、切り出しの 3 種類](aliases-and-slices.ja.md)を指定すると、既定の条件に加えた場合は 130 件（37.5%）、上の名前を宣言した条件に加えた場合は **234 件（67.4%）** を採用しました。`rubocop -a` 直後から [234 件を 1 コミットにまとめて再検証](aliases-and-slices.ja.md#234-件を-1-コミットで検証)しても、同じファイル内容になりました。追加の 12 件のうち 3 件では、[前提を変えると実行結果が変わること](stdlib-observations.ja.md#別名と切り出しの前提が崩れる例)も確認しています。
+
+[4 種類と名前を指定した時点の 125 件の内訳](after-laws.ja.md)には、個別検査と収束後の 123 件との差を記録しました。[標準ライブラリで結果が変わった例](stdlib-observations.ja.md)では、RuboCop の指摘を 1 件ずつ適用した場合と、一括で適用した場合を区別しています。
 
 US-ASCII 指定の `erb.rb`、`mkmf.rb`、`securerandom.rb` は Queneau の対象外でした。この 3 ファイルに残った 134 件はすべて `mkmf.rb` にありました。**35 ファイル全体では 481 件中 118 件（24.5%）** です。
 
@@ -238,7 +254,7 @@ git diff --exit-code all-cops combined
 | `--compare=empty-comments` | 9 | 4,561 |
 | `--compare=line-numbers` | 0 | 4,570 |
 
-同じ例が複数の条件に該当するので単純には足せません。今回の `line-numbers` の差は 0 ですが、`puts __LINE__` の行が動くと表示は変わります。AST 単独での採用も、たとえば `+0.0` と `-0.0` の違いを見落とします。
+同じ例が複数の条件に該当するので単純には足せません。今回の `line-numbers` の差は 0 ですが、`puts __LINE__` の行が動くと表示は変わります。測定時の Prism AST 比較は `+0.0` と `-0.0` の違いを見落としていました。[現在の比較](control-flow.md#cli-での再検証)では浮動小数点のビット列も検査します。
 
 `--ignore=vcall` を使うと、公式 spec では Safe 22 例を追加で採用できます。標準ライブラリでは `Style/RedundantSelf` 56 件と `Style/MethodCallWithoutArgsParentheses` 28 件を採用し、全 Cop を再実行して残ったのは Safe 484 件、Unsafe 229 件の計 713 件です。未定義の `unknown` と `unknown()` はそれぞれ `NameError` と `NoMethodError` になり、`rescue NoMethodError` の結果も変わります。
 
@@ -249,7 +265,7 @@ git diff --exit-code all-cops combined
 1. **各パスで対象を探す。** `Runner#discover` は各ファイルを `Verifier.parse` で検査してから、RuboCop に有効な Cop をまとめて調査させます。ここで得た Prism の AST は保存しません。RuboCop はプロジェクトの設定に従って別途 `ProcessedSource` を作ります。
 2. **1 ファイル・1 Cop の修正案を作る。** `Selector#select` が `Inspector#propose` を呼びます。先に別の Cop が書き換えた可能性があるため、現在の版を調べ直します。修正案がなければ比較はしません。
 3. **基準と修正案を解析する。** `Verifier.new` は基準の版を、`Verifier#compare` は候補を、それぞれ `Ruby::Prism.parse` に渡します。構文・文字コード・コメントなどの共通条件を確認します。この処理は `--parsers=parse.y` のときも行います。
-4. **選んだ順序で比較する。** 既定では直前の解析結果の `value` 同士を `===` で比較します。一致しなければ Prism の ISeq を比較します。`--parsers=prism,parse.y` の場合は Prism の AST、parse.y の AST、Prism の ISeq、parse.y の ISeq の順に試します。最初の一致で打ち切ります。
+4. **選んだ順序で比較する。** 既定では直前の解析結果の `value` 同士を `===` で比較し、浮動小数点リテラルのビット列も照合します。一致しなければ Prism の ISeq を比較します。`--parsers=prism,parse.y` の場合は Prism の AST、parse.y の AST、Prism の ISeq、parse.y の ISeq の順に試します。最初の一致で打ち切ります。
 5. **候補を選び直す。** 一括修正が通らず指摘が複数なら、同じ基準で指摘ごとに手順 3 の候補の解析から試します。基準の Prism の解析結果と、必要になった基準の parse.y の AST や ISeq は再利用します。1 件でも採用すると、その版を新しい基準として手順 2 に戻ります。
 6. **採用した各段階を再検証する。** `WorkingFiles#stage` は `Verifier.verify_steps!` で隣り合う版を再度比較します。全 Cop を処理して採用があれば手順 1 に戻り、採用がないパスが終わるとファイルを書き出します。
 
