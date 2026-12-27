@@ -29,18 +29,21 @@ def extend (fixed keys : Pool) (v : IBF.Literal) : Pool :=
 def plan (args : List String) (a b : IBF.Raw) : Layout := Id.run do
   let union := a.literals ++ b.literals
   let mut extra := if Offsets.enabled args then Offsets.extra args union else Exchange.extra args #[]
+  let mut names := LiteralIndex.make (atoms ++ extra)
   for v in union do
-    if scalar v && !atoms.contains v && !extra.contains v then extra := extra.push v
+    if scalar v && (LiteralIndex.find names v).isNone then
+      names := LiteralIndex.add names v (atoms.size + extra.size)
+      extra := extra.push v
   let fixed := atoms ++ extra
   let mut keys := #[]
   for x in [a,b] do
     for v in x.literals do
-      if let some key := composite x.literals fixed v then keys := extend fixed keys key
+      if let some key := composite x.literals names v then keys := extend fixed keys key
   return ⟨extra,keys⟩
 
 def project (layout : Layout) (x : IBF.Raw) : Option Image := do
   let (ids,q) ← slots x.literals layout.extra layout.keys
-  guard (ids.toList.Nodup ∧ preserves x.literals q ids)
+  guard (LiteralIndex.unique ids ∧ preserves x.literals q ids)
   buildImage x ids q
 
 def Faithful (x : IBF.Raw) (v : Image) : Prop :=
@@ -51,7 +54,7 @@ def Faithful (x : IBF.Raw) (v : Image) : Prop :=
 
 theorem checked {layout : Layout} {x : IBF.Raw} {v : Image}
     (ok : project layout x = some v) : Faithful x v := by
-  simp [project,guard,Option.bind_eq_some_iff] at ok
+  simp [project,guard,Option.bind_eq_some_iff,LiteralIndex.distinct] at ok
   obtain ⟨ids,q,_,⟨distinct,h⟩,image⟩ := ok
   have size := h
   simp only [preserves,Bool.and_eq_true,beq_iff_eq] at size

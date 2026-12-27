@@ -12,7 +12,8 @@ module Queneau
       CONTEXTS = %w[Contexts Composition CompositionIBF Branches BranchIBF Handlers HandlerIBF
                     Nested NestedIBF Repeat RepeatIBF].map { |name| "experiments/#{name}.lean".freeze }.freeze
       FILES = (%w[lean-toolchain lakefile.toml lake-manifest.json Flow.lean Indexed.lean
-                  Compact.lean IBFReader.lean Literals.lean IBF.lean IBFWriter.lean Roundtrip.lean Linear.lean
+                  Compact.lean IBFReader.lean Literals.lean
+                  LiteralIndex.lean IBF.lean IBFWriter.lean Roundtrip.lean Linear.lean
                   Opcodes.lean Images.lean Machine.lean Facts.lean GuardFlow.lean GuardIBF.lean
                   CallContracts.lean StringConversion.lean ReturnLaw.lean SiteProgram.lean
                   SiteCaches.lean SiteGuard.lean

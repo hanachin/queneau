@@ -59,7 +59,7 @@ private theorem report (ok : audit f m args left right = .ok (some reports)) :
   · rename_i h
     have pass : accept m args a b := h.1
     let n := ((a.bodies.zip b.bodies).filter (fun (x,y) => decide (x ≠ y))).size
-    exact ⟨a,b,n,rfl,by simp [verify,hl,bind,Except.bind,pure,Except.pure,pass,n],h.2,Except.ok.inj ok⟩
+    exact ⟨a,b,n,rfl,by simp [verify,evaluate,hl,bind,Except.bind,pure,Except.pure,pass,n],h.2,Except.ok.inj ok⟩
   · simp at ok
 
 theorem file (ok : audit f m args left right = .ok (some reports)) :

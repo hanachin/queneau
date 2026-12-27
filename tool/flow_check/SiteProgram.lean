@@ -1,4 +1,5 @@
 import GuardIBF
+import LiteralIndex
 
 /-! Comparison of single-entry instruction intervals. Compile both versions
     with specialized_instruction=false so send has a uniform CS operand.
@@ -51,18 +52,19 @@ def relocate (ids : Array Nat) (v : IBF.Literal) : Option IBF.Literal := do
 
 -- Only build a composite key from the exact slots of its children.
 -- Never compare a raw Range or Array index to a relocated index.
-def composite (p reserved : Pool) (lit : IBF.Literal) : Option IBF.Literal := do
+def composite (p : Pool) (fixed : LiteralIndex.Index) (lit : IBF.Literal) : Option IBF.Literal := do
   guard lit.bytes.isEmpty
-  let index := fun (i : Nat) => p[i]?.bind fun x => reserved.findIdx? (fun v => decide (v = x))
+  let index := fun (i : Nat) => p[i]?.bind (LiteralIndex.find fixed)
   if lit.tag == 199 then return {lit with fields := ← lit.fields.mapM index}
   guard (lit.tag == 73)
   let [0,3,a,b,flag] := lit.fields.toList | none
   return {lit with fields := #[0,3,← index a,← index b,flag]}
 
-def compositeSlot (p reserved keys : Pool) (lit : IBF.Literal) : Option Nat := do
+def compositeSlot (p : Pool) (fixed : LiteralIndex.Index) (offset : Nat) (keys : Pool)
+    (lit : IBF.Literal) : Option Nat := do
   guard (!keys.isEmpty)
-  let key ← composite p reserved lit
-  return reserved.size + (← keys.findIdx? (fun v => decide (v = key)))
+  let key ← composite p fixed lit
+  return offset + (← keys.findIdx? (fun v => decide (v = key)))
 
 -- Recheck the entire map against the finished graph. In particular
 -- a generated slot cannot change an unrelated use of a Range.
@@ -85,16 +87,17 @@ theorem preserves_at {p q : Pool} {ids : Array Nat} (ok : preserves p q ids)
 def slots (p : Pool) (extra keys : Pool := #[]) : Option (Array Nat × Pool) := do
   let fixed := atoms ++ extra
   let reserved := fixed ++ keys
+  let names := LiteralIndex.make fixed
   let mut ids := #[]
   let mut rest := #[]
-  let mut seen := #[]
+  let mut seen : Std.HashSet Nat := ∅
   let mut ranges := #[]
   for lit in p do
-    let id := (fixed.findIdx? (fun v => decide (v = lit))).orElse fun _ =>
-      compositeSlot p fixed keys lit
+    let id := (LiteralIndex.find names lit).orElse fun _ =>
+      compositeSlot p names fixed.size keys lit
     if let some i := id then
       guard (!seen.contains i)
-      seen := seen.push i
+      seen := seen.insert i
       ids := ids.push i
     else if let some endless := sliceStop p lit then
       ranges := ranges.push rest.size

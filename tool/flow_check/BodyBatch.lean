@@ -90,6 +90,31 @@ private def reuse (previous : Option Saved) (x y : IBF.Input) : Saved :=
     else ⟨args,x,y,prepare args x y,rfl⟩
   | none => ⟨args,x,y,prepare args x y,rfl⟩
 
+private theorem reuse_eq (previous : Option Saved) (x y : IBF.Input) :
+    (reuse args previous x y).data = prepare args x y := by
+  cases previous with
+  | none => rfl
+  | some s =>
+    simp only [reuse]
+    split
+    · next eq => rw [s.valid,eq.1,eq.2.2.2.1,eq.2.2.2.2]
+    · rfl
+
+-- Reuse decoding and lossless relocation for an independent decision.
+-- A miss or a decode error must be indistinguishable from a fresh read.
+def inputs (previous : Option Saved) (x y : IBF.Input) :
+    Except String (Option (Image × Image)) × Saved :=
+  let s := reuse args previous x y
+  (s.data.map (fun work => work.map (fun j => (j.left,j.right))),s)
+
+theorem inputs_eq (previous : Option Saved) (x y : IBF.Input) :
+    (inputs args previous x y).1 = readPair args x y := by
+  simp only [inputs,reuse_eq]
+  cases h : readPair args x y <;>
+    simp [prepare,h,bind,Except.bind,pure,Except.pure,Except.map]
+  rename_i v
+  cases v <;> rfl
+
 def dispatch (previous : Option Saved) (x y : IBF.Input) :
     Except String (Option Nat) × Saved :=
   let s := reuse args previous x y
@@ -99,14 +124,6 @@ def dispatch (previous : Option Saved) (x y : IBF.Input) :
 -- Exact bytes (not just size and stamp) are part of both keys.
 theorem dispatch_eq (previous : Option Saved) (x y : IBF.Input) :
     (dispatch m args previous x y).1 = verify m args x y := by
-  suffices h : (reuse args previous x y).data = prepare args x y by
-    simp only [dispatch,h,answer_eq]
-  cases previous with
-  | none => rfl
-  | some s =>
-    simp only [reuse]
-    split
-    · next eq => rw [s.valid,eq.1,eq.2.2.2.1,eq.2.2.2.2]
-    · rfl
+  simp only [dispatch,reuse_eq,answer_eq]
 
 end Site.Exec.Batch

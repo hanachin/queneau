@@ -89,19 +89,32 @@ theorem accepted (ok : accept m args a b) :
     simp only [maps,chart,h,Option.map_some,Option.getD_some]
     exact c.blocks
 
-def verify (m : Nat) (args : List String) (left right : IBF.Input) :
+def evaluate (m : Nat) (args : List String) (inputs : Except String (Option (Image × Image))) :
     Except String (Option Nat) := do
-  let some (a,b) ← readPair args left right | return none
+  let some (a,b) ← inputs | return none
   if accept m args a b then
     return some ((a.bodies.zip b.bodies).filter (fun (x,y) => decide (x ≠ y))).size
   return none
+
+def verify (m : Nat) (args : List String) (left right : IBF.Input) :=
+  evaluate m args (readPair args left right)
+
+def cached (m : Nat) (args : List String) (prior : Option Batch.Saved)
+    (left right : IBF.Input) : Except String (Option Nat) × Option Batch.Saved :=
+  let (inputs,next) := Batch.inputs args prior left right
+  (evaluate m args inputs,some next)
+
+theorem cached_eq (m : Nat) (args : List String) (prior : Option Batch.Saved)
+    (left right : IBF.Input) :
+    (cached m args prior left right).1 = verify m args left right := by
+  simp only [cached,verify,Batch.inputs_eq]
 
 variable {left right : IBF.Input} {n : Nat}
 
 theorem decoded (ok : verify m args left right = .ok (some n)) :
     ∃ a b, readPair args left right = .ok (some (a,b)) ∧ accept m args a b := by
   cases hl : readPair args left right <;>
-    simp [verify,hl,bind,Except.bind,pure,Except.pure] at ok
+    simp [verify,evaluate,hl,bind,Except.bind,pure,Except.pure] at ok
   rename_i pair
   cases pair <;> simp at ok
   rename_i v
@@ -134,12 +147,12 @@ theorem binary (ok : verify m args left right = .ok (some n)) :
 -- unprojected history. The new fallback is only tried on a miss.
 def dispatch (m : Nat) (args : List String) (prior : Option Batch.Saved)
     (left right : IBF.Input) : Except String (Option Nat) × Option Batch.Saved :=
-  if m == mode then (verify m args left right,prior)
+  if m == mode then cached m args prior left right
   else
     let (answer,next) := Batch.dispatch m args prior left right
     match answer with
     | .ok none =>
-      if m == 4096 && enabled args then (verify m args left right,some next)
+      if m == 4096 && enabled args then cached m args (some next) left right
       else (answer,some next)
     | _ => (answer,some next)
 
@@ -148,7 +161,7 @@ theorem dispatch_sound {prior : Option Batch.Saved}
     Exec.verify m args left right = .ok (some n) ∨ verify m args left right = .ok (some n) := by
   unfold dispatch at ok
   split at ok
-  · exact .inr ok
+  · exact .inr (by rw [cached_eq] at ok; exact ok)
   generalize job : Batch.dispatch m args prior left right = saved at ok
   obtain ⟨answer,next⟩ := saved
   have eq := Batch.dispatch_eq m args prior left right
@@ -162,7 +175,7 @@ theorem dispatch_sound {prior : Option Batch.Saved}
     | none =>
       simp only at ok
       split at ok
-      · exact .inr ok
+      · exact .inr (by rw [cached_eq] at ok; exact ok)
       · exact .inl ok
 
 end Site.Exec.Jumps

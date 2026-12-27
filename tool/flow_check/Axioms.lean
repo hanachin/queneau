@@ -113,6 +113,8 @@ import Flow
 #print axioms Site.Exec.Stack.Binding.variable_value
 #print axioms Site.Globals.path
 #print axioms Site.Exec.Batch.dispatch_eq
+#print axioms Site.Exec.Batch.inputs_eq
+#print axioms Site.Exec.Jumps.cached_eq
 #print axioms Site.Exec.Jumps.forward_ok
 #print axioms Site.Exec.Jumps.Checked.frames
 #print axioms Site.Exec.Jumps.Checked.point
@@ -250,6 +252,8 @@ import Flow
 #print axioms Site.Exec.Stack.Interpolation.dynamic
 #print axioms Site.Exec.Stack.Interpolation.duplicate
 #print axioms Site.Exec.Stack.Interpolation.observed
+#print axioms Site.LiteralIndex.same
+#print axioms Site.LiteralIndex.distinct
 #print axioms Site.Catalog.checked
 #print axioms Site.readPair_recover
 #print axioms Site.Exec.Stack.Formals.binary
