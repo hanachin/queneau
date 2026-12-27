@@ -11,7 +11,8 @@ variable {H : Type} {a b : Image} {m : Nat} {args : List String}
 def builtin (args : List String) (p : Pool) (l : Label) :=
   ["getlocal_WC_0","putself","getinstancevariable","getclassvariable","getglobal",
    "opt_getconstant_path","dup","pop","branchunless","branchnil"].contains l.opcode ||
-  (Reads.callName p l).any (fun n => args.contains ("pure:" ++ n) || declaredReturn args n)
+  (Reads.callName p l).any (fun n => args.contains ("pure:" ++ n) || args.contains ("unobserved-repeat:" ++ n) ||
+      declaredReturn args n)
 
 def install (a : Image) (d : Nat → Interface args H) (base : Host H) : Host H := {base with
   vm := fun i => runtime (atIndex a i) (base.vm i) (d i)

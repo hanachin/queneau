@@ -7,26 +7,6 @@ module ReadChecks
   PAIRS = ReadFixtures::PAIRS
   EXAMPLES = ReadFixtures::EXAMPLES
 
-  def self.traces(ruby, inject)
-    env = { 'QUENEAU_TEST_VM' => '1', 'QUENEAU_TEST_BRANCH_INTERRUPT' => inject.to_s,
-            'QUENEAU_TEST_POLL_INPUTS' => '1', 'QUENEAU_TEST_UNWIND' => nil,
-            'QUENEAU_SNAPSHOT' => nil, 'RUBYOPT' => nil }
-    _, trace, status = Open3.capture3(env, ruby, '--disable-gems', __FILE__, '--samples')
-    abort trace unless status.success?
-
-    id = nil
-    trace.lines.each_with_object({}) do |line, rows|
-      token, *fields = line.split
-      case token
-      when 'S'
-        id = [fields[0].to_sym, fields[1].to_i, fields[2].to_sym]
-        rows[id] = [[], nil]
-      when 'Q' then rows.fetch(id).first << fields.join
-      when 'R' then rows.fetch(id)[1] = fields
-      end
-    end
-  end
-
   def self.nil_case(key, side, inject)
     polls = %i[conditional discarded].include?(key) && side.zero? ? ['n'] : ['nn']
     polls << 'nn' if key == :extra && side == 1
@@ -65,7 +45,7 @@ module ReadChecks
   end
 
   def self.check(ruby, inject)
-    rows = traces(ruby, inject)
+    rows = BranchSamples.collect(ruby, __FILE__, inject)
     count = PAIRS.each_key.sum { |k| ReadFixtures.samples(k).size * 2 }
     abort "missing samples (#{rows.size})" unless rows.size == count
 
@@ -81,6 +61,7 @@ if $PROGRAM_NAME == __FILE__ && ARGV == ['--samples']
   ReadFixtures.run
 elsif $PROGRAM_NAME == __FILE__
   require 'open3'
+  require_relative 'branch_samples'
   count = (0..2).sum { |inject| ReadChecks.check(ARGV.fetch(0), inject) }
   puts "#{count} short-circuit executions checked, including interrupts and violated assumptions"
 end

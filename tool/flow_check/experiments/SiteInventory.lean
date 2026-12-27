@@ -116,7 +116,9 @@ private def obligation (args : List String) (a : Image) (i : Nat) (x y : Body) (
       pure (u,v,32,some c.name,(returnClause (.returned c.call c.name c.given)).toList)
     | .read c _ _ u v => do
       let declaration ← c.contract p x
-      pure (u,v,Reads.mode,some declaration.result,declaration.required args)
+      let needed := if c.pureOK args p x then declaration.required args
+        else Reads.memoRequired declaration.result args
+      pure (u,v,Reads.mode,some declaration.result,needed)
     | .observed c u v =>
       let post := if c.consumer.mark == .conditional then 2 else 0
       let names := ((c.left ++ c.right).map Predicate.Unary.assumption).eraseDups
@@ -240,7 +242,7 @@ private def previous (a : Image) (i : Nat) : Other → List (String × Json)
 
 private abbrev Demand := Fallthrough.Change ⊕ Context.ReadInput ⊕ Other
 
-private def required (a : Image) (i : Nat) : Demand → List (String × Json)
+private def required (args : List String) (a : Image) (i : Nat) : Demand → List (String × Json)
   | .inl c =>
     [("contract",.str "return-guards"),
      ("postcondition",toJson (returnClause (.returned c.call c.name c.given))),
@@ -251,13 +253,16 @@ private def required (a : Image) (i : Nat) : Demand → List (String × Json)
       | .operation q => (q,Json.null)
       | .variable q n f => (q,variableInput a i n f)
     let c := q.contract a.pool (Exec.atIndex a i)
+    let stable := q.pureOK args a.pool (Exec.atIndex a i)
     [("contract",.str "repeated-read"),("input",source),
-     ("non_false",toJson (c.map Reads.Contract.result)),("pure",toJson (c.map Reads.Contract.pureReads))]
+     ("non_false",toJson (c.map Reads.Contract.result)),
+     ("unobserved_repeat",if stable then .null else toJson (q.memoName a.pool)),
+     ("pure",toJson (if stable then (c.map Reads.Contract.pureReads).getD [] else []))]
 
-private def claimsFor (a : Image) (items : List (Context.Claim Demand)) :=
+private def claimsFor (args : List String) (a : Image) (items : List (Context.Claim Demand)) :=
   items.map fun c => Json.mkObj
     ([("body",toJson c.index),("pc",toJson c.pc),
-      ("entry_slots",toJson (Context.Dependencies.all.inputs [c]))] ++ required a c.index c.demand)
+      ("entry_slots",toJson (Context.Dependencies.all.inputs [c]))] ++ required args a c.index c.demand)
 
 -- This diagnostic actually runs the positional binder, so that a
 -- statement about initialised locals cannot silently use an unsupported
@@ -278,7 +283,7 @@ private def projection (b : Body) (items : List (Context.Claim Demand)) :=
 
 def summary (args : List String) (a : Image) (maps : Exec.Maps) (root : Nat) : Json := Id.run do
   let some items := Context.all.analyze args a maps root | return .null
-  let claims := claimsFor a items
+  let claims := claimsFor args a items
   return Json.mkObj [("theorem",.str "Site.Exec.Stack.Context.Scheme.binary"),
     ("scope",toJson (Scope.scope a root)), ("claims",toJson claims),
     ("inputs",projection (Exec.atIndex a root) items)]
@@ -301,7 +306,7 @@ def file (args : List String) (a b : Image) (maps : Exec.Maps) : Json := Id.run 
     if !claims.isEmpty && x = y then
       inherited := inherited.push (Json.mkObj [("index",toJson i),("label",toJson (label a.pool x)),
         ("scope",toJson (Scope.scope a i)),("entries",toJson pcs),
-        ("claims",toJson (claimsFor a claims))])
+        ("claims",toJson (claimsFor args a claims))])
   return Json.mkObj [("theorem",.str "Site.Exec.Stack.Context.Scheme.file"),
     ("projection",.str "Site.Exec.Stack.Context.Dependencies.file"),("input_dependent",.arr inputs),
     ("bodies",toJson rows.length),("entries",toJson starts),

@@ -126,11 +126,26 @@ def Contract.required (c : Contract) (args : List String) :=
   c.pureReads.map ("pure:" ++ ·) ++ [c.post args]
 
 def enabled (args : List String) := args.any fun s =>
-  s.startsWith "pure:" || s.startsWith "non-false:local:" || s.startsWith "truthy:local:"
+  s.startsWith "pure:" || s.startsWith "unobserved-repeat:" || s.startsWith "non-false:local:" || s.startsWith "truthy:local:"
+
+-- A cache fill can change the world before a second invocation. Only
+-- self can be reloaded here without consulting the modified environment.
+def Change.memoName (q : Change) (p : Pool) : Option String :=
+  match q.base,q.calls with
+  | .self _,[l] => callName p l
+  | _,_ => none
+
+def memoRequired (name : String) (args : List String) :=
+  ["unobserved-repeat:" ++ name,(Contract.mk [] name).post args]
+
+def Change.pureOK (q : Change) (args : List String) (p : Pool) (a : Body) :=
+  (q.contract p a).any fun c => (c.required args).all args.contains
+
+def Change.memoOK (q : Change) (args : List String) (p : Pool) :=
+  (q.memoName p).any fun name => (memoRequired name args).all args.contains
 
 def Change.permitted (q : Change) (m : Nat) (args : List String) (p : Pool) (a : Body) :=
-  (m == mode || m == 4096 && enabled args) &&
-    (q.contract p a).any fun c => (c.required args).all args.contains
+  (m == mode || m == 4096 && enabled args) && (q.pureOK args p a || q.memoOK args p)
 
 structure Edit where
   start : Nat

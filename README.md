@@ -283,6 +283,7 @@ queneau --assume=string-concatenation,utf8:path --diff
 | `hash-key-alias` | `has_key?` and `key?` call the same Hash implementation and the method name is unobserved | `h.has_key?(k)` → `h.key?(k)` |
 | [`method-alias:Integer:day:days`](doc/extensions.md#declaring-method-aliases) | On an integer literal, both names select the same method and the called name has no effect | `1.days.ago` → `1.day.ago` |
 | [`pure:source,non-false:source`](doc/repeated-reads.ja.md) | Repeating `source` has no effects and returns the same value. The result may be `nil` but cannot be `false` | `source && source.run` → `source&.run` |
+| [`unobserved-repeat:fetch,non-false:fetch`](doc/repeated-reads.ja.md#最初の読み取りで状態が変わる場合) | The first call may change state. Repeating it returns the same value with no observable effects or internal interrupt checks | `fetch && fetch.succ` → `fetch&.succ` |
 | `non-false:local:x` | Local `x` cannot be `false` at the read | `x && x.run` → `x&.run` |
 | [`nil-comparison`](doc/predicate-observations.ja.md) | `nil?` and comparisons with `nil` on the right give the usual booleans without side effects | `x == nil` → `x.nil?` |
 | `boolean-negation` | `!` inverts truthiness without side effects | `!work; done` → `work; done` |

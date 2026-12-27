@@ -17,7 +17,8 @@ module Queneau
       NON_NIL = /\A(?:truthy|non-nil):#{METHOD}\z/
       ALIAS = /\Amethod-alias:(?:Integer|Float|String|Array):(#{METHOD}):(#{METHOD})\z/
       EXTERNAL = /(?:@{1,2}[a-zA-Z_]\w*|\$[a-zA-Z_]\w*|const:(?:::)?[A-Z]\w*(?:::[A-Z]\w*)*)/
-      READ = /\A(?:pure:(?:#{EXTERNAL}|#{METHOD})|(?:non-false|truthy):(?:local:[a-z_]\w*|#{EXTERNAL}))\z/
+      READ = /\A(?:unobserved-repeat:#{METHOD}|pure:(?:#{EXTERNAL}|#{METHOD})|
+              (?:non-false|truthy):(?:local:[a-z_]\w*|#{EXTERNAL}))\z/x
       PARAMETER = /\A(?:yield-non-false|yield-truthy):(#{METHOD}):[a-z_]\w*\z/
       ENTRY = /\A(?:(?:non-false|non-nil|truthy):#{METHOD}|
                 sync-yield:#{METHOD}|
@@ -38,6 +39,8 @@ module Queneau
               'method-alias:CLASS:NAME:NAME: same dispatch independent of the called name',
               '  for Integer, Float, String or Array literal receivers',
               'pure:NAME: a repeated read or zero-argument call returns the same value without effects',
+              'unobserved-repeat:NAME: after a truthy result, a second call on self returns the same value',
+              '  with no further effects. Both read contracts exclude observable polls inside the repeated call.',
               '  combine with non-false:NAME or truthy:NAME for the final result',
               '  names include foo, @foo, @@foo, $FOO, const:Foo::Bar and (for results only) local:x'].freeze
 

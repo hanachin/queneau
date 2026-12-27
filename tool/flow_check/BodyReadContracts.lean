@@ -12,6 +12,8 @@ def ExcludesFalse (args : List String) (name : String) :=
   ("non-false:" ++ name) ∈ args ∨ ("truthy:" ++ name) ∈ args
 
 structure Declarations (args : List String) (p : Pool) (a : Body) (vm : Runtime H) : Prop where
+  memo : ∀ l name, callName p l = some name → ("unobserved-repeat:" ++ name) ∈ args →
+    ExcludesFalse args name → Cached p vm l
   external : ∀ l r name, externalName p a l r = some name →
     ("pure:" ++ name) ∈ args → Stable p vm (.external l r)
   externalResult : ∀ l r name, externalName p a l r = some name →
@@ -49,10 +51,10 @@ private theorem externalRequest {l r : Label} {base : String} {prev : List Strin
   obtain ⟨n,h,rfl,rfl⟩ := ok
   exact ⟨h,rfl⟩
 
-theorem declared (ok : q.permitted m args p a) (runtime : Declarations args p a vm) :
-    Rules p vm q := by
-  simp only [Change.permitted,Bool.and_eq_true,Option.any_eq_true] at ok
-  obtain ⟨_,c,contract,required⟩ := ok
+private theorem pureDeclared (ok : q.pureOK args p a) (runtime : Declarations args p a vm) :
+    PurePath p vm q := by
+  simp only [Change.pureOK,Option.any_eq_true] at ok
+  obtain ⟨c,contract,required⟩ := ok
   simp [Change.contract,Option.bind_eq_some_iff,guard] at contract
   obtain ⟨names,found,base,prev,request,nonempty,rfl⟩ := contract
   have declared := List.all_eq_true.mp required
@@ -97,5 +99,24 @@ theorem declared (ok : q.permitted m args p a) (runtime : Declarations args p a 
       rw [last,endOp]
       have mem : n ∈ names := List.mem_of_getLast? endName
       exact runtime.methodResult _ _ k (pureNames n (List.mem_append_right _ mem)) post
+
+theorem declared (ok : q.permitted m args p a) (runtime : Declarations args p a vm) :
+    Rules p vm q := by
+  rcases Bool.or_eq_true_iff.mp (Bool.and_eq_true_iff.mp ok).2 with pureRead|memo
+  · exact .inl (pureDeclared pureRead runtime)
+  · right
+    simp only [Change.memoOK,Option.any_eq_true,memoRequired,List.all_cons,Bool.and_eq_true,
+      List.contains_iff_mem] at memo
+    obtain ⟨name,found,auth,post,_⟩ := memo
+    have nf : ExcludesFalse args name := by
+      unfold Contract.post at post
+      split at post
+      · exact .inl post
+      · exact .inr post
+    unfold Change.memoName at found
+    split at found
+    · rename_i e l h k
+      exact ⟨e,l,h,k,runtime.memo l name found auth nf⟩
+    · contradiction
 
 end Site.Exec.Replay

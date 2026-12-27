@@ -231,6 +231,36 @@ ID 2、4 では `Kernel#loop` が `StopIteration` を捕捉します。ID 16、2
 - ID 155 の `OptionParser.new.getopts([], false)` は `{}` から `NoMethodError`（`scan`）に変わりました。
 - ID 157 は対照例です。`Time.parse("2020-02-02", nil).strftime("%F")` は前後とも `"2020-02-02"` でした。
 
+### 同じ値を返すキャッシュでも割り込みの機会が変わる
+
+2026 年 12 月 27 日の計測用 MRI 4.1.0preview2 で、次の 2 式を比較しました。`compute` は 1 度だけ記録を残して整数の `3` を返すものとします。
+
+```ruby
+def fetch
+  @cached ||= compute
+end
+
+def probe
+  fetch && fetch.succ # 比較した式は fetch&.succ
+rescue Interrupt
+  :interrupt
+ensure
+  record
+end
+```
+
+`@cached` が空なら、どちらも `compute` を 1 回呼び、割り込みがなければ `4` を返します。元の式では 2 度目の `fetch` で `@cached` が `3` になっています。`||=` の `branchif` が分岐し、スタックに `3` が 2 個ある状態で割り込みを確認します。変更後にはこの呼び出しがありません。
+
+| 観測した範囲 | `fetch && fetch.succ` | `fetch&.succ` |
+| --- | --- | --- |
+| 呼び出し側での分岐時の確認回数 | 0 | 0 |
+| `fetch` の中も含めた分岐時の確認回数 | 1 | 0 |
+| その確認で `Interrupt` を送出させたとき | `:interrupt` | `4` |
+
+両側で `ensure` は実行されました。確認回数は分岐命令に絞った記録です。メソッドを抜ける時点などにも割り込み確認があります。実験用の [固定した 32 回の実行](../tool/flow_check/mri/cache.rb)では、初めからキャッシュがある場合、`nil` を返す場合、初回の計算が例外を投げる場合も調べています。
+
+[`unobserved-repeat:fetch`](repeated-reads.ja.md#最初の読み取りで状態が変わる場合) を指定すると、その 2 回目の呼び出し内部を観測しないという条件が入ります。Ruby のメソッドが結果をキャッシュすることだけからは、この条件を導けません。
+
 ## Ruby 同梱のテストでの確認
 
 `test_ipaddr.rb`、`test_pp.rb`、`test_prettyprint.rb`、`test/optparse` を同じテストランナーで実行しました。各行は 354 テストです。[試算](after-laws.ja.md#組み合わせた場合の試算)の途中の版からこの 4 ライブラリだけを切り出しています。件数は全 32 ファイルでの累計適用数です。

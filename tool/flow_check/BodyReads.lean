@@ -35,10 +35,20 @@ def last (q : Change) := q.calls.getLast?.getD q.base.first
 
 -- Only the final operation needs a non-false result. For a local
 -- variable this fact is needed only at entry to this particular site.
-structure Rules (p : Pool) (vm : Runtime H) (q : Change) : Prop where
+structure PurePath (p : Pool) (vm : Runtime H) (q : Change) : Prop where
   stable : Stable p vm q.base
   calls : ∀ l ∈ q.calls, Pure p vm l
   final : slot q = none → NotFalse p vm (last q)
+
+-- A successful miss may update the state. The second call is only
+-- required to hit if the first result goes down the truthy arm.
+def Cached (p : Pool) (vm : Runtime H) (l : Label) :=
+  ∀ s log t hist, scalar p vm l (.live (put s s.self) log) = .live t hist →
+    ∃ (u : State H) (v : Value), v ≠ .bool false ∧ t = put u v ∧ hist = log ∧
+      (v ≠ .nil → scalar p vm l (.live (put u u.self) log) = .live t hist)
+
+def Rules (p : Pool) (vm : Runtime H) (q : Change) :=
+  PurePath p vm q ∨ ∃ e l, q.base = .self e ∧ q.calls = [l] ∧ Cached p vm l
 
 def InputOK (q : Change) (s : State H) :=
   ∀ n, slot q = some n → s.locals[n]? ≠ some (.bool false)
@@ -77,7 +87,7 @@ private theorem pure_tail {ls : List Label} {v : Value}
       rw [go] at ok
       exact ih (fun l m => clean l (List.mem_cons_of_mem _ m)) ok
 
-private theorem end_value (laws : Rules p vm q)
+private theorem end_value (laws : PurePath p vm q)
     (ok : along p vm q.initial (.live s log) = .live t hist)
     {v : Value} (stk : t.stack = v :: s.stack) (input : InputOK q s) :
     v ≠ .bool false := by
@@ -115,7 +125,7 @@ private theorem end_value (laws : Rules p vm q)
     dsimp only at found
     exact fun eq => no (by rw [found,stk,eq])
 
-theorem replay (ready : Ready p vm q s)
+private theorem unchanged (ready : PurePath p vm q ∧ InputOK q s)
     (ok : along p vm q.initial (.live s log) = .live t hist) :
     ∃ v, v ≠ .bool false ∧ t = put s v ∧ hist = log ∧
       along p vm q.again (.live s log) = .live t hist := by
@@ -133,5 +143,16 @@ theorem replay (ready : Ready p vm q s)
     change along _ _ q.calls (scalar p vm q.base.next _) = _
     rw [(next s log (put s w) log).mpr ⟨w,found,rfl,rfl⟩]
     exact ok
+
+theorem replay (ready : Ready p vm q s)
+    (ok : along p vm q.initial (.live s log) = .live t hist) :
+    ∃ (u : State H) (v : Value), v ≠ .bool false ∧ t = put u v ∧ hist = log ∧
+      (v ≠ .nil → along p vm q.again (.live u log) = .live t hist) := by
+  rcases ready.1 with path|⟨e,l,base,calls,repeatable⟩
+  · obtain ⟨v,nf,eq,recorded,again⟩ := unchanged ⟨path,ready.2⟩ ok
+    exact ⟨s,v,nf,eq,recorded,fun _ => again⟩
+  · simp only [Change.initial,base,calls,Input.first] at ok
+    simp only [Change.again,base,calls,Input.next]
+    exact repeatable s log t hist ok
 
 end Site.Exec.Replay

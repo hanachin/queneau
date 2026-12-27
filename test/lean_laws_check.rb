@@ -87,6 +87,23 @@ class LeanLawsTest < RepoTest
     ], args
   end
 
+  def test_a_cache_fill_is_scoped_to_a_single_receiver_and_postcondition
+    stable = %w[unobserved-repeat:source non-false:source]
+    pairs = [['source && source.perform', 'source&.perform'],
+             ['self.source && self.source.perform', 'self.source&.perform'],
+             ['source && source&.perform', 'source&.perform']]
+    check_pairs('repeated_read', pairs, stable)
+    held pairs, %w[unobserved-repeat:source non-nil:source]
+    held pairs, %w[unobserved-repeat:other non-false:source]
+    held [
+      ['x.source && x.source.perform', 'x.source&.perform'],
+      ['source(x) && source(x).perform', 'source(x)&.perform'],
+      ['source.foo && source.foo.run', 'source.foo&.run'],
+      ['source && other.perform', 'source&.perform'],
+      ['source && source.run(x)', 'source&.run(user)']
+    ], stable + %w[pure:foo non-false:foo]
+  end
+
   def test_method_alias_restricts_the_class_and_preserves_arguments
     int = %w[method-alias:Integer:day:days]
     other = %w[method-alias:Float:days:day method-alias:String:start_with?:starts_with?

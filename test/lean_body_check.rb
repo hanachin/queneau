@@ -311,6 +311,36 @@ class LeanBodyTest < RepoTest
     end
   end
 
+  def test_inspect_an_unobserved_repeat_with_a_concrete_cache_body
+    before = <<~RUBY
+      def fetch
+        @cached ||= compute
+      end
+
+      def probe
+        fetch && fetch.succ
+      rescue Interrupt
+        :interrupt
+      ensure
+        record
+      end
+    RUBY
+    after = before.sub('fetch && fetch.', 'fetch&.')
+    laws = %w[unobserved-repeat:fetch non-false:fetch]
+    project({ 'cache.rb' => before }) do
+      File.write('cache.rb', after)
+      git('commit', '-qam', 'explicitly assume an unobserved repeat')
+      flags = ['-j1', "--lean=#{SiteInventory::CHECKER}", '--verify=all', 'HEAD^..HEAD']
+      assert_includes cli(*flags, '--assume=non-false:fetch', exit_code: 2), 'verification failed'
+      assert_equal 'verified', cli(*flags, "--assume=#{laws.join(',')}").first.fetch(:event)
+      row = SiteInventory.new(Dir.pwd, laws.join(',')).run(require_entries: true).dig(:files, 'cache.rb')
+      assert_equal 'Site.Exec.Stack.Getters.binary', row.fetch(:getters)
+      claim = row.fetch(:bodies).find { |r| r[:label] == 'probe' }.dig(:entry, :claims, 0)
+      assert_equal 'fetch', claim.fetch(:unobserved_repeat)
+      assert_empty claim.fetch(:pure)
+    end
+  end
+
   def test_independent_reads_use_the_same_contract_for_multiple_entry_states
     text = <<~RUBY
       def query(x)

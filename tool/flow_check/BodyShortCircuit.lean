@@ -80,10 +80,10 @@ theorem sound (closed : Closed r a b) (ok : check a b r x y i j u v q) (pass : p
     rw [done] at aPath bPath
     exact ⟨n,m,_,_,hn ne,hm ne,aPath,bPath,.finish rows _ _⟩
   | live t h =>
-    obtain ⟨v,nf,eq,hist,reload⟩ := replay ready done
+    obtain ⟨current,v,nf,eq,hist,reload⟩ := replay ready done
     subst t h
-    have copied : scalar p rt.vm (plain "dup") (.live (put s v) log) =
-        .live (put (put s v) v) log := rfl
+    have copied : scalar p rt.vm (plain "dup") (.live (put current v) log) =
+        .live (put (put current v) v) log := rfl
     rw [done,copied] at aPath bPath
     have lOp := Pred.located lt
     have rOp := Pred.located kt
@@ -92,13 +92,13 @@ theorem sound (closed : Closed r a b) (ok : check a b r x y i j u v q) (pass : p
     simp only [resume,Pred.jump_tick lOp,Pred.jump_tick rOp] at old new
     by_cases nil : v = .nil
     · subst v
-      exact ⟨n+1,m+1,_,_,Nat.succ_pos _,Nat.succ_pos _,old,new,jump s log edge (by rw [activeEq];exact rows) rt⟩
-    · obtain ⟨oldEnd,newEnd⟩ := cont (a := a) (b := b) (i := i) (j := j) (l := l) (k := k) nf nil s log rt
+      exact ⟨n+1,m+1,_,_,Nat.succ_pos _,Nat.succ_pos _,old,new,jump current log edge (by rw [activeEq];exact rows) rt⟩
+    · obtain ⟨oldEnd,newEnd⟩ := cont (a := a) (b := b) (i := i) (j := j) (l := l) (k := k) nf nil current log rt
       rw [oldEnd] at old
       rw [newEnd] at new
-      obtain ⟨size,path⟩ := rest v reload suffix.1.1 pass.1.1.2.1
-      obtain ⟨k,extra⟩ := Skip.through rt p (put s v) log suffix.1.2 pass.1.1.2.2 suffix.2
-        (w := v) (tail := s.stack) rfl ⟨fun _ => nil,fun _ => nf⟩
+      obtain ⟨size,path⟩ := rest v (reload nil) suffix.1.1 pass.1.1.2.1
+      obtain ⟨k,extra⟩ := Skip.through rt p (put current v) log suffix.1.2 pass.1.1.2.2 suffix.2
+        (w := v) (tail := current.stack) rfl ⟨fun _ => nil,fun _ => nf⟩
       exact ⟨k+size+(n+1),m+1,_,_,by omega,Nat.succ_pos _,append old (append path extra),new,.pc fall⟩
 
 end Site.Exec.Replay

@@ -283,6 +283,7 @@ queneau --assume=string-concatenation,utf8:path --diff
 | `hash-key-alias` | `has_key?` と `key?` は同じ Hash の実装を呼び、名前の違いは観測されない | `h.has_key?(k)` → `h.key?(k)` |
 | [`method-alias:Integer:day:days`](doc/extensions.ja.md#メソッドの別名を指定する) | 整数リテラルでは両方の名前が同じ実装を呼び、呼び出した名前で動作が変わらない | `1.days.ago` → `1.day.ago` |
 | [`pure:source,non-false:source`](doc/repeated-reads.ja.md) | `source` を続けて呼んでも副作用がなく同じ値を返し、その値は `false` ではない。`nil` は許す | `source && source.run` → `source&.run` |
+| [`unobserved-repeat:fetch,non-false:fetch`](doc/repeated-reads.ja.md#最初の読み取りで状態が変わる場合) | 最初の呼び出しで状態が変わっても、2 回目は同じ値を返し、追加の作用や内部の割り込み確認を観測しない | `fetch && fetch.succ` → `fetch&.succ` |
 | `non-false:local:x` | 読み出したローカル変数 `x` は `false` ではない | `x && x.run` → `x&.run` |
 | [`nil-comparison`](doc/predicate-observations.ja.md) | `nil?` と `nil` を右辺に置いた比較が、副作用なしで通常の真偽値を返す | `x == nil` → `x.nil?` |
 | `boolean-negation` | `!` が副作用なしで真偽を反転する | `!work; done` → `work; done` |

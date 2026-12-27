@@ -14,7 +14,21 @@ abbrev Allowed (args : List String) (name : String) :=
 def declaredReturn (args : List String) (name : String) :=
   (args.filterMap ReturnLaw.parse).any (fun pair => pair.1 == name)
 
+-- A miss produces a new world. Its only cache obligation is an
+-- immediate hit when this receiver produced a non-nil value.
+structure Fill (args : List String) (H : Type) (name : String) where
+  locals : Array Value
+  world : H
+  value : Allowed args name
+
+structure Cache (args : List String) (H : Type) where
+  lookup : (name : String) → Value → H → Option (Allowed args name)
+  miss : (name : String) → (receiver : Value) → State H →
+    Except (Result H) {out : Fill args H name //
+      out.value.val ≠ .nil → lookup name receiver out.world = some out.value}
+
 structure Interface (args : List String) (H : Type) where
+  cache : Cache args H
   get : (name : String) → State H → Except (Result H) (Allowed args name)
   send : (name : String) → State H → Except (Result H) (Allowed args name)
   effect : (name : String) → State H → Except (Result H) (State H × Allowed args name)
@@ -31,8 +45,26 @@ private def method (d : Interface args H) (name : String) (s : State H) : Except
   | _ :: tail => emit {s with stack := tail} (d.send name s)
   | [] => .error .invalid
 
+private def cached (d : Interface args H) (name : String) (s : State H) :
+    Except (Result H) (State H × Allowed args name) :=
+  match s.stack with
+  | [] => .error .invalid
+  | receiver :: rest =>
+    let u := {s with stack := rest}
+    match d.cache.lookup name receiver s.world with
+    | some w => .ok (u,w)
+    | none =>
+      match d.cache.miss name receiver u with
+      | .error e => .error e
+      | .ok hit =>
+        let out := hit.val
+        .ok ({u with locals := out.locals,world := out.world},out.value)
+
+private def answer (d : Interface args H) (name : String) (s : State H) :=
+  if args.contains ("unobserved-repeat:" ++ name) then cached d name s else d.effect name s
+
 private def effectful (d : Interface args H) (name : String) (s : State H) : Except (Result H) (State H) :=
-  match d.effect name s with
+  match answer d name s with
   | .error e => .error e
   | .ok (t,v) => .ok (put t v.val)
 
@@ -41,7 +73,7 @@ def runtime (a : Body) (base : Runtime H) (d : Interface args H) := {base with
     match callName p l,fieldName p a l with
     | some n,_ =>
       if args.contains ("pure:" ++ n) then method d n s
-      else if declaredReturn args n then effectful d n s
+      else if declaredReturn args n || args.contains ("unobserved-repeat:" ++ n) then effectful d n s
       else base.primitive p l s
     | none,some n => if args.contains ("pure:" ++ n) then emit s (d.get n s) else base.primitive p l s
     | _,_ => base.primitive p l s }
@@ -109,7 +141,7 @@ theorem returned {r : Contracts.Return} {s t : State H} (h : callName p l = some
     (live : (step p (runtime a base d) l s).2 = .take 0 t) :
     ∃ v rest, t.stack = v :: rest ∧ r.info.ok v := by
   have declared : declaredReturn args name := List.any_eq_true.mpr ⟨(name,r),given,by simp⟩
-  simp only [step,callPrimitive h,runtime,h,declared,if_true] at live
+  simp only [step,callPrimitive h,runtime,h,declared,Bool.true_or,if_true] at live
   split at live
   · cases st : s.stack with
     | nil => simp [method,st,applyEffect] at live
@@ -120,7 +152,7 @@ theorem returned {r : Contracts.Return} {s t : State H} (h : callName p l = some
         simp [method,st,applyEffect,out,emit] at live
         subst t
         exact ⟨_,_,rfl,w.property.2 r given⟩
-  · cases out : d.effect name s with
+  · cases out : answer d name s with
     | error => simp [effectful,out,applyEffect] at live
     | ok pair =>
       obtain ⟨u,w⟩ := pair
@@ -128,9 +160,57 @@ theorem returned {r : Contracts.Return} {s t : State H} (h : callName p l = some
       subst t
       exact ⟨_,_,rfl,w.property.2 r given⟩
 
+private theorem nextHit {s u : State H} {w : Allowed args name}
+    (ok : cached d name (put s s.self) = .ok (u,w)) (nn : w.val ≠ .nil) :
+    cached d name (put u u.self) = .ok (u,w) := by
+  cases lookup : d.cache.lookup name s.self s.world with
+  | some found =>
+    simp [cached,put,lookup] at ok
+    obtain ⟨rfl,rfl⟩ := ok
+    simp [cached,put,lookup]
+  | none =>
+    cases fill : d.cache.miss name s.self s with
+    | error => simp [cached,put,lookup,fill] at ok
+    | ok written =>
+      simp [cached,put,lookup,fill] at ok
+      obtain ⟨rfl,rfl⟩ := ok
+      simp [cached,put,written.property nn]
+
+theorem memoized (h : callName p l = some name) (auth : ("unobserved-repeat:" ++ name) ∈ args)
+    (post : ExcludesFalse args name) :
+    Cached p (runtime a base d) l := by
+  intro s log t hist live
+  by_cases clean : "pure:" ++ name ∈ args
+  · obtain ⟨_,_,stk,w,eq,histEq⟩ := sent d h clean live
+    cases stk
+    exact ⟨s,w.val,w.property.1 post,eq,histEq,fun _ => live⟩
+  have eval : ∀ u log, scalar p (runtime a base d) l (.live (put u u.self) log) =
+      match cached d name (put u u.self) with
+      | .ok (t,v) => .live (put t v.val) log
+      | .error e => .stop e log := by
+    intro u log
+    simp only [scalar,step,callPrimitive h]
+    cases eq : cached d name (put u u.self) with
+    | error => simp [runtime,h,clean,auth,answer,effectful,eq,applyEffect,record]
+    | ok pair =>
+      cases pair
+      simp [runtime,h,clean,auth,answer,effectful,eq,applyEffect,record]
+  rw [eval] at live
+  cases eq : cached d name (put s s.self) with
+  | error => rw [eq] at live; contradiction
+  | ok pair =>
+    obtain ⟨u,w⟩ := pair
+    rw [eq] at live
+    cases live
+    refine ⟨u,w.val,w.property.1 post,rfl,rfl,?_⟩
+    intro nn
+    rw [eval,nextHit d eq nn]
+
 theorem declarations (p : Pool) (a : Body) (base : Runtime H) :
     Declarations args p a (runtime a base d) := by
   constructor
+  · intro l n ok h post
+    exact memoized d ok h post
   · intro l r n ok h
     obtain ⟨f,g⟩ := external ok
     exact ⟨_,loadedField d f h,loadedField d g h⟩
