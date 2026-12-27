@@ -2,7 +2,7 @@
 
 [English](safe-autocorrection.md) · [Queneau](../README.ja.md)
 
-RuboCop 本体の **31 Cop、48 例**を記録しています。12 月 24 日の 34 例に、[12 月 26 日の追加 6 例](#追加検証した-6-例)、[文字列補間](#文字列補間と凍結状態)と[メソッド探索](#refinements-と-to_s)の例、[真偽と nil の判定に関する 3 例](#真偽と-nil-を調べるメソッドを再定義した場合)、[配列とハッシュを補間した 3 例](#シンボルの配列とハッシュを補間する場合)を加えました。Queneau の既定設定では合計 36 例を保留し、11 例を採用、1 例をスキップしました。拡張の結果は [RSpec と Rails の検証記録](extensions.ja.md)にまとめました。
+RuboCop 本体の **31 Cop、49 例**を記録しています。12 月 24 日の 34 例に、[12 月 26 日の追加 6 例](#追加検証した-6-例)、[文字列補間](#文字列補間と凍結状態)と[メソッド探索](#refinements-と-to_s)の例、[真偽と nil の判定に関する 3 例](#真偽と-nil-を調べるメソッドを再定義した場合)、[配列とハッシュを補間した 3 例](#シンボルの配列とハッシュを補間する場合)、[Proc を共有する 1 例](#proc-を共有する場合)を加えました。Queneau の既定設定では合計 37 例を保留し、11 例を採用、1 例をスキップしました。拡張の結果は [RSpec と Rails の検証記録](extensions.ja.md)にまとめました。
 
 **2026 年 12 月 24 日**に、RuboCop が安全な自動修正と判定した **23 種類の Cop の 34 例**で、`rubocop -a` の実行前後を比較しました。たとえば、メソッド内で配列を変更してから引数を転送する例では、転送先が受け取った値が `[1]` から `[1, 2]` に変わりました。
 
@@ -130,6 +130,29 @@ puts label("A")
 | `#{{"a" => "b"}}` | `{"a" => "b"}` | `{"a"=>"b"}` |
 
 1 例目の配列の要素はシンボルです。2 例目では、この版の Ruby はシンボルのキーの後ろにコロンを付け、置き換えた文字列は先頭のコロンと `=>` を使っています。3 例目のように文字列をキーにすると、`=>` 前後の空白がなくなりました。3 例とも `a` の補間は残り、修正前後とも可変文字列になります。Queneau は既定の設定で 3 例とも保留しました。
+
+## Proc を共有する場合
+
+2026 年 12 月 27 日に RuboCop 1.93.0 で `--only Style/ConditionalAssignment` を指定すると、`-a` と `-A` のどちらでも代入先が `if` の前に移動しました。両方とも `correction.safe: true` と報告されました。Queneau の既定設定では保留しました。
+
+```ruby
+class Choice
+  def self.pick(flag)
+    if flag
+      value = 1
+    else
+      value = 2
+    end
+    Ractor.make_shareable(-> { value }).call
+  end
+end
+
+p Choice.pick(true)
+```
+
+MRI 4.1.0preview2（`30054fe83a`）では、修正前の `Ractor.make_shareable` は `value` が再代入される可能性を示す `Ractor::IsolationError` を送出しました。`value = if flag … end` に変わると `1` が出力されました。いずれも実行する経路で `value` に代入するのは 1 回です。
+
+[コンパイラ](https://github.com/ruby/ruby/blob/30054fe83a/compile.c#L1941)は代入箇所に応じてローカル変数の状態を記録します。`value` の状態は修正前が `lvar_reassigned`、修正後が `lvar_initialized` です。[MRI は Proc が捕捉した変数を共有するときにこの情報を参照します](https://github.com/ruby/ruby/blob/30054fe83a/vm.c#L1609)。
 
 ## 追加検証した 6 例
 

@@ -2,7 +2,7 @@
 
 [日本語](safe-autocorrection.ja.md) · [Queneau](../README.md)
 
-This record covers **48 examples across 31 RuboCop core cops**. We collected the first 34 examples, [six additional examples](#six-additional-examples), two cases involving [interpolation](#interpolation-and-frozen-strings) and [method lookup](#refinements-and-to_s), [three examples of overridden predicates](#overriding-predicates-and-negation), and [three examples of array and hash interpolation](#arrays-of-symbols-and-hashes-in-interpolation). With default settings, Queneau held back 36 edits, accepted 11 and skipped one file. See also [the RSpec and Rails results](extensions.md).
+This record covers **49 examples across 31 RuboCop core cops**. We collected the first 34 examples, [six additional examples](#six-additional-examples), two cases involving [interpolation](#interpolation-and-frozen-strings) and [method lookup](#refinements-and-to_s), [three examples of overridden predicates](#overriding-predicates-and-negation), [three examples of array and hash interpolation](#arrays-of-symbols-and-hashes-in-interpolation), and [one example of sharing a Proc](#sharing-a-proc). With default settings, Queneau held back 37 edits, accepted 11 and skipped one file. See also [the RSpec and Rails results](extensions.md).
 
 We ran `rubocop -a` on **34 examples across 23 cops** on **24 December 2026**. RuboCop reported each correction as safe. In one example, a method modified an array before forwarding its arguments. The next method received `[1]` before the correction and `[1, 2]` afterwards.
 
@@ -130,6 +130,29 @@ Both `rubocop -a --only Lint/LiteralInInterpolation` and `-A` produced the same 
 | `#{{"a" => "b"}}` | `{"a" => "b"}` | `{"a"=>"b"}` |
 
 The first array contains symbols. In the second example this Ruby version prints a symbol key followed by a colon. The replacement text uses a leading colon and `=>`. With a string key, the two spaces surrounding `=>` disappeared. All three results still interpolate `a` and produce mutable strings. Queneau held back all three edits with its defaults.
+
+## Sharing a Proc
+
+On 27 December 2026, both `-a` and `-A` with `--only Style/ConditionalAssignment` moved the assignment outside the branches. RuboCop 1.93.0 reported `correction.safe: true`. Queneau held the edit back with its default settings.
+
+```ruby
+class Choice
+  def self.pick(flag)
+    if flag
+      value = 1
+    else
+      value = 2
+    end
+    Ractor.make_shareable(-> { value }).call
+  end
+end
+
+p Choice.pick(true)
+```
+
+On MRI 4.1.0preview2 (`30054fe83a`), `Ractor.make_shareable` raised `Ractor::IsolationError` saying that `value` may be reassigned. After the edit, `value = if flag … end`, the program printed `1`. Each path still assigns `value` once.
+
+The [compiler](https://github.com/ruby/ruby/blob/30054fe83a/compile.c#L1941) records the assignment sites in the local variable state. In the original method it marks `value` as `lvar_reassigned`. In the edited method it records `lvar_initialized`. [MRI consults this state when sharing the captured variable](https://github.com/ruby/ruby/blob/30054fe83a/vm.c#L1609).
 
 ## Six additional examples
 

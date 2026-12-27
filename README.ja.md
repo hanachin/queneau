@@ -40,7 +40,7 @@ RuboCop が一つの式を何回かに分けて直すことがあります。ま
 - 通常の整形で変わる位置情報は比較しません。たとえば、空行の削除で `__LINE__` の値が変わっても修正を採用できます。
 - コードの振る舞いに影響しやすい情報は比較します。たとえば、文字列リテラルを凍結する `# frozen_string_literal: true` が消える修正は保留します。
 
-[RuboCop 1.93.0 で検証した 48 例](doc/safe-autocorrection.ja.md)では、`rubocop -a` の前後で戻り値や例外、ツールの出力が変わった例を、Queneau が採用したものも含めて紹介しています。[RSpec と Rails の検証記録](doc/extensions.ja.md)では、両拡張の `-a` と `-A` の結果を比較しています。
+[RuboCop 1.93.0 で検証した 49 例](doc/safe-autocorrection.ja.md)では、`rubocop -a` の前後で戻り値や例外、ツールの出力が変わった例を、Queneau が採用したものも含めて紹介しています。[RSpec と Rails の検証記録](doc/extensions.ja.md)では、両拡張の `-a` と `-A` の結果を比較しています。
 
 </details>
 

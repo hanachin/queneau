@@ -9,6 +9,21 @@ class VerifierTest < Minitest::Test
     Queneau::Verifier.new(left, 'sample.rb', **).difference(right)
   end
 
+  def test_assignment_sites_affect_whether_a_proc_is_shareable
+    before = <<~RUBY
+      def self.pick(flag)
+        if flag
+          value = 1
+        else
+          value = 2
+        end
+        Ractor.make_shareable(-> { value }).call
+      end
+    RUBY
+    after = before.sub(/if flag.*?end/m, 'value = if flag then 1 else 2 end')
+    assert_equal 'ISeq', difference(before, after)
+  end
+
   def test_interpolation_can_change_symbol_or_key_rendering_even_with_a_dynamic_part
     pairs = [
       ["\"this is \#{a} with \#{{\"a\" => \"b\"}} now\"", %q("this is #{a} with {\"a\"=>\"b\"} now")],
