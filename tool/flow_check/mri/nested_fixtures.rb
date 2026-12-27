@@ -48,8 +48,12 @@ module NestedFixtures
       60
     end
 
+    def token(value)
+      value
+    end
+
     def finish(value)
-      warn "E finish #{value}"
+      warn "E finish #{token(value)}"
       raise 'finish failed' if @test == 'finish'
 
       70
@@ -103,7 +107,7 @@ module NestedFixtures
     end
 
     def exercise
-      "return #{check}"
+      "return #{token(check)}"
     rescue StandardError, Interrupt => e
       "raise #{HandlerFixtures.chain(e)}"
     end

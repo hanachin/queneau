@@ -4,6 +4,7 @@
 static const char *q_unwind;
 static const char *q_point;
 static bool q_nested;
+static bool q_repeat;
 static int q_skip;
 
 static bool
@@ -14,6 +15,7 @@ q_fixture(const rb_control_frame_t *cfp)
         enabled = getenv("QUENEAU_TEST_VM") != NULL;
         q_unwind = getenv("QUENEAU_TEST_UNWIND");
         q_nested = q_unwind && getenv("QUENEAU_TEST_NESTED");
+        q_repeat = q_nested && getenv("QUENEAU_TEST_REPEAT");
     }
     if (!enabled || !cfp || !VM_FRAME_RUBYFRAME_P(cfp)) return false;
     const rb_iseq_t *iseq = CFP_ISEQ(cfp);
@@ -98,6 +100,17 @@ q_enter(const rb_control_frame_t *cfp, const VALUE *pc, const VALUE *base, const
                     (long)(parent->pc - ISEQ_BODY(CFP_ISEQ(parent))->iseq_encoded));
         }
     }
+    if (q_repeat && type == ISEQ_TYPE_BLOCK && !strcmp(name, "getlocal_WC_0") &&
+        pc - ISEQ_BODY(CFP_ISEQ(cfp))->iseq_encoded <= 1) {
+        /* Only the fixed |x, arg| blocks, possibly with one saved local. */
+        unsigned int size = ISEQ_BODY(CFP_ISEQ(cfp))->local_table_size;
+        if (size == 2 || size == 3) {
+            fprintf(stderr, "E entry %ld", (long)(pc - ISEQ_BODY(CFP_ISEQ(cfp))->iseq_encoded));
+            q_value(cfp->ep[-(int)size - 2]);
+            if (size == 3) q_value(cfp->ep[-3]);
+            fputc('\n', stderr);
+        }
+    }
     if (q_unwind) {
         q_point = NULL;
         if (!strcmp(name, "leave")) {
@@ -105,7 +118,7 @@ q_enter(const rb_control_frame_t *cfp, const VALUE *pc, const VALUE *base, const
                 type == ISEQ_TYPE_BLOCK ? "block-leave" : "method-leave";
         }
         else if (type == ISEQ_TYPE_RESCUE && !strcmp(name, "branchunless")) {
-            q_point = "rescue-miss";
+            q_point = pc - ISEQ_BODY(CFP_ISEQ(cfp))->iseq_encoded == 6 ? "rescue-miss" : "rescue-skip";
         }
     }
     q_branch = (type == ISEQ_TYPE_METHOD || type == ISEQ_TYPE_BLOCK) &&

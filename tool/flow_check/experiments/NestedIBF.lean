@@ -27,21 +27,26 @@ def actionAt (op : Label) (normal : String) : Option Action :=
 def inlineCleanup (mid : Nat) (a : Action) :=
   #[plain "putself",invoke mid] ++ a.ops ++ #[plain "pop"]
 
-def layer (a : Image) (i id fid : Nat) : Option Layer := do
-  let rescueOps := labels (← child a i id 4)
-  let action ← actionAt (← rescueOps[6]?) "leave"
-  let handler ← rescueWith a i id action.ops (if action = .value then 13 else 15)
+def cleanupInfo (a : Image) (i fid : Nat) : Option (Ensure × Action) := do
   let ops := labels (← child a i fid 5)
   let mid ← callId a.pool (← ops[1]?)
   let onCleanup ← actionAt (← ops[2]?) "pop"
   guard (ops = inlineCleanup mid onCleanup ++ rethrow)
-  return ⟨handler,action,⟨fid,mid⟩,onCleanup⟩
+  return (⟨fid,mid⟩,onCleanup)
 
-def layers (a : Image) (i : Nat) (raw : Array Nat) : Option (List Layer) := do
+def layer (a : Image) (i id fid : Nat) : Option Layer := do
+  let rescueOps := labels (← child a i id 4)
+  let action ← actionAt (← rescueOps[6]?) "leave"
+  let handler ← rescueWith a i id action.ops (if action = .value then 13 else 15)
+  let (f,onCleanup) ← cleanupInfo a i fid
+  return ⟨handler,action,f,onCleanup⟩
+
+def scanLayers {α : Type} (read : Image → Nat → Nat → Nat → Option α)
+    (a : Image) (i : Nat) (raw : Array Nat) : Option (List α) := do
   guard (raw.size ≥ 30 && (raw.size-12)%18 == 0)
   let mut out := #[]
   for k in [:(raw.size-12)/18] do
-    out := out.push (← layer a i (← raw[18*k]?) (← raw[18*k+12]?))
+    out := out.push (← read a i (← raw[18*k]?) (← raw[18*k+12]?))
   return out.toList
 
 def epilogue (ls : List Layer) : Array Label :=
@@ -65,7 +70,7 @@ def decode (a : Image) (i : Nat) : Option Program := do
   let b ← a.bodies[i]?
   guard (b.frame.optional.isEmpty && b.frame.metadata.extract 0 4 == #[2,1,2,2])
   let (visit,finish) ← caller a i b
-  let ls ← layers a i b.frame.handlers
+  let ls ← scanLayers layer a i b.frame.handlers
   let base := origin ls
   if base == 1 then guard ((labels b)[0]? = some (plain "nop" 256))
   let (body,stop) ← window b 256 (epilogue ls) base

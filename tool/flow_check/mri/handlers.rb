@@ -39,7 +39,7 @@ class LiveHandlers
     { 'rescue' => "rescue #{pc}", 'ensure' => "ensure #{pc + 5}" }.fetch(event, event)
   end
 
-  def self.category(saved, test)
+  def self.category(saved, test, _events)
     return test if test == 'false'
     return 'direct nil' if saved == 'false' && test == 'nil'
 
@@ -55,7 +55,7 @@ class LiveHandlers
     return pairs[pair] = logical if after == 'false'
 
     old = pairs.delete(pair) { abort "missing side #{pair}" }
-    group = category(saved, test)
+    group = category(saved, test, old)
     abort "unexpected divergence #{pair}" if group == 'within premises' && old != logical
 
     totals[group][:pairs] += 1
@@ -85,6 +85,7 @@ class LiveHandlers
   def self.environment(injection)
     { 'QUENEAU_TEST_VM' => '1', 'QUENEAU_TEST_BRANCH_INTERRUPT' => injection.delete_prefix('gate-'),
       'QUENEAU_TEST_UNWIND' => injection, 'QUENEAU_TEST_NESTED' => nil, 'QUENEAU_TEST_SECOND' => nil,
+      'QUENEAU_TEST_REPEAT' => nil,
       'QUENEAU_SNAPSHOT' => nil, 'RUBYOPT' => nil }
   end
 

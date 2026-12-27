@@ -77,7 +77,7 @@ jobs:
       - name: Check proofs and build the executable
         working-directory: tool/flow_check
         run: |
-          lake build flow-check ibf-view vm-trace array-effects string-effects call-contracts composition-check branch-check handler-check nested-check
+          lake build flow-check ibf-view vm-trace array-effects string-effects call-contracts composition-check branch-check handler-check nested-check repeat-check
           lake env lean LinearTests.lean
           lake env lean Axioms.lean > "$RUNNER_TEMP/axioms.txt"
           lake env lean experiments/ArrayEffectsTests.lean >> "$RUNNER_TEMP/axioms.txt"
@@ -88,6 +88,7 @@ jobs:
           lake env lean experiments/BranchTests.lean >> "$RUNNER_TEMP/axioms.txt"
           lake env lean experiments/HandlerTests.lean >> "$RUNNER_TEMP/axioms.txt"
           lake env lean experiments/NestedTests.lean >> "$RUNNER_TEMP/axioms.txt"
+          lake env lean experiments/RepeatTests.lean >> "$RUNNER_TEMP/axioms.txt"
           cat "$RUNNER_TEMP/axioms.txt"
           if grep -q 'sorryAx' "$RUNNER_TEMP/axioms.txt"; then exit 1; fi
       - run: bundle exec ruby test/lean_flow_check.rb
@@ -98,6 +99,7 @@ jobs:
       - run: bundle exec ruby test/lean_branch_check.rb
       - run: bundle exec ruby test/lean_handler_check.rb
       - run: bundle exec ruby test/lean_nested_check.rb
+      - run: bundle exec ruby test/lean_repeat_check.rb
       - run: bundle exec ruby tool/flow_check/exhaustive.rb
       - name: Compare decoded IBF with live MRI structures
         working-directory: tool/flow_check
@@ -112,6 +114,7 @@ jobs:
           ruby mri/branches.rb "$RUNNER_TEMP/probe/miniruby"
           ruby mri/handlers.rb "$RUNNER_TEMP/probe/miniruby"
           ruby mri/nested.rb "$RUNNER_TEMP/probe/miniruby"
+          ruby mri/repeats.rb "$RUNNER_TEMP/probe/miniruby"
           ruby mri/check.rb "$RUNNER_TEMP/probe/miniruby" "$RUNNER_TEMP/probe"/lib/*.rb
           make -C "$RUNNER_TEMP/probe" -j3 ruby enc
           bundle exec ruby mri/check.rb "$RUNNER_TEMP/probe/ruby" --corpus

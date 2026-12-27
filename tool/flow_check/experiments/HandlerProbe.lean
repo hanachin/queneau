@@ -14,6 +14,11 @@ structure World where
   saved : Value := .nil
   count : Nat := 0
   rethrow : Bool := false
+  -- Re-entry tests distinguish a fresh yield from the same live block.
+  visits : Nat := 0
+  attempts : Nat := 0
+  fallbacks : Nat := 0
+  cleanups : Nat := 0
   log : List String := []
 
 def World.note (w : World) (event : String) := {w with log := w.log ++ [event]}
