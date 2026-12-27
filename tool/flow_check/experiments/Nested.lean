@@ -57,11 +57,12 @@ def origin (ls : List Layer) : Nat := if ls.any (·.onCleanup != .value) then 1 
 def relocate (base : Nat) (e : Entry) : Entry :=
   {e with start := base+e.start, stop := base+e.stop, cont := base+e.cont}
 
-def table (ls : List Layer) (n : Nat) : Array Nat :=
-  let base := origin ls
+def tableAt (ls : List Layer) (n base first : Nat) : Array Nat :=
   let stop := base + ls.foldl (fun pc l => l.cont pc) n
   (rowsAt ls n).toArray.flatMap (fun e => (relocate base e).words) ++
-    #[0,11,base,stop,base,0, 0,13,base,stop,stop,0] -- redo and next
+    #[0,11,first,stop,first,0, 0,13,first,stop,stop,0] -- redo and next
+
+def table (ls : List Layer) (n : Nat) := tableAt ls n (origin ls) (origin ls)
 
 def eligible (raising : Bool) (pc : Nat) (e : Entry) : Bool :=
   decide (e.start < pc ∧ pc ≤ e.stop) && match e.target with

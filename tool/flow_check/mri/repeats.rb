@@ -8,11 +8,12 @@ class LiveRepeats < LiveNested
   FIXTURES = 'repeat_fixtures.rb'
   DRIVER = File.expand_path('../.lake/build/bin/repeat-check', __dir__)
   LAWS = (LiveBranches::LAWS + %w[sync-yield:visit]).freeze
-  INJECT = (LiveNested::INJECT + %w[rescue-skip rescue-skip-2 block-leave-2]).freeze
+  INJECT = (LiveNested::INJECT + %w[rescue-skip rescue-skip-2 block-leave-2
+                                    redo-pass redo-pass-2 redo-jump redo-jump-2]).freeze
   PER_RUN = RepeatFixtures::MODES.size * 4 * RepeatFixtures::TESTS.size
 
   def self.category(saved, test, events)
-    return 'within premises' unless events.include?('yield 2')
+    return 'within premises' unless events.any? { |event| event.match?(/\Aentry \d+ [fn]\b/) }
 
     super
   end

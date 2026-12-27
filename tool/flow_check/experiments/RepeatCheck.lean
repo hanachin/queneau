@@ -39,7 +39,7 @@ def visit (test : String) (prev : Option Value) (w : World) : Request World Erro
   else if u.visits >= count then .stop (.ok (.integer 60) u)
   else
     let t := {u with visits := u.visits + 1, attempts := 0, fallbacks := 0,
-                      cleanups := 0, saved := .nil}
+                      cleanups := 0, guards := 0, saved := .nil}
     .yieldTo (t.note s!"yield {t.visits}")
 
 def recovery (ls : List Nested.Layer) (test : String) (mid : Nat) (e : Errors)
@@ -73,9 +73,15 @@ def runtime (t : Ticket) (test inject : String) : Runtime World Errors :=
       recover := recovery ls test
       cleanup := cleanup ls test}}
     visit := fun _ => visit test
+    header := fun _ w =>
+      let n := w.guards + 1
+      let u := {w with guards := n}.note s!"guard {n}"
+      if test == "header" && n == 2 then .exit ["RuntimeError:header"] u
+      else .ok (.bool (n == 1 || n == 3)) u
+    headerPoll := fun v => NestedProbe.poll inject (if v.isSome then "redo-pass" else "redo-jump") [] v
     enter := fun _ w =>
       let saved := if t.plan.gate.saved.isSome then " " ++ token w.saved else ""
-      {w with rethrow := false}.note s!"entry {Nested.origin ls} {token (input test w)}{saved}"
+      {w with rethrow := false}.note s!"entry {t.shape.base} {token (input test w)}{saved}"
     skip := fun e v => NestedProbe.poll inject "rescue-skip" e (some v)
     popJump := fun frame _ =>
       match frame with
@@ -91,10 +97,11 @@ def predict (t : Ticket) (test inject : String) (after : Bool) : List String :=
 
 def samples (t : Ticket) : List Lean.Json :=
   ["zero","once","three","second","repeat","recover","cleanup","finalize","interrupt","between",
-   "false","nil"].flatMap fun test =>
+   "header","false","nil"].flatMap fun test =>
     ["none","gate-1","gate-2","rescue-miss","rescue-leave","method-leave","rescue-pop",
      "ensure-pop","method-pop","block-leave","block-pop","ensure-pop-2","rescue-pop-2",
-     "rescue-skip","rescue-skip-2","block-leave-2"].flatMap fun inject =>
+     "rescue-skip","rescue-skip-2","block-leave-2","redo-pass","redo-pass-2",
+     "redo-jump","redo-jump-2"].flatMap fun inject =>
       [false,true].map fun after =>
         .mkObj [("after",Lean.toJson after),("test",.str test),("inject",.str inject),
                 ("trace",Lean.toJson (predict t test inject after))]
@@ -116,12 +123,13 @@ def main (args : List String) : IO Unit := do
   | some t =>
     let saved := t.plan.gate.saved.isSome
     let ls := t.shape.layout.layers
-    let base := Nested.origin ls
+    let base := t.shape.base
     IO.println (Lean.Json.mkObj [
       ("conditional", .str "Repeat.binary_sound"), ("body", Lean.toJson t.index),
       ("saved", Lean.toJson saved), ("requires_non_false", Lean.toJson true),
       ("requires_nil_poll_agreement",Lean.toJson (!saved)),
       ("requires_sync_yield",.str t.shape.visit), ("requires_each_entry",Lean.toJson true),
+      ("redo_pc",Lean.toJson t.shape.first), ("retry_pc",Lean.toJson base),
       ("actions",Lean.toJson (t.shape.clauses.map RepeatProbe.description)),
       ("cleanup_actions",Lean.toJson (ls.map (·.onCleanup.name))),
       ("stops", Lean.toJson [base+t.left,base+t.right]),

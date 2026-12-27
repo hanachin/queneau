@@ -17,6 +17,7 @@ structure World where
   -- Re-entry tests distinguish a fresh yield from the same live block.
   visits : Nat := 0
   attempts : Nat := 0
+  guards : Nat := 0
   fallbacks : Nat := 0
   cleanups : Nat := 0
   log : List String := []

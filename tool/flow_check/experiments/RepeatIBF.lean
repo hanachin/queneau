@@ -2,8 +2,8 @@ import experiments.Repeat
 import experiments.NestedIBF
 
 /-! Only the verified catch-table layout is accepted. In particular
-    every retry resumes at the same protected entry as this block's
-    redo, although their paths to that entry are different. -/
+    retry resumes at the protected entry. A block redo also reruns
+    the optional guard preceding that entry. -/
 namespace Repeat
 open Site Handlers
 open Flow (Label)
@@ -52,21 +52,38 @@ def clause (a : Image) (i id fid : Nat) : Option Clause := do
     return ⟨⟨h,.value,f,action⟩,some rule⟩
   return ⟨← Nested.layer a i id fid,none⟩
 
+def hasHeader (b : Body) : Bool :=
+  (labels b)[0]? == some (plain "nop" 256) && (labels b)[1]? == some (plain "putself")
+
+-- Removing the prefix only changes the search window. Keep absolute
+-- PCs for validating both the forward branch and the backward jump.
+def stripHeader (b : Body) : Body :=
+  if hasHeader b then {b with code := b.code.extract 5 b.code.size} else b
+
+def readHeader (a : Image) (b : Body) : Option (Option Nat) := do
+  unless hasHeader b do return none
+  let ops := labels b
+  let mid ← callId a.pool (← ops[2]?)
+  guard (ops.extract 0 5 = #[plain "nop" 256,plain "putself",
+    ⟨"send",0,[.call (mid+1) 20 0 [],.word 0]⟩,plain "branchunless",plain "jump"])
+  guard ((← b.code[3]?).dest == some 9 && (← b.code[4]?).dest == some 1)
+  return some mid
+
 def decode (a : Image) (i : Nat) : Option Program := do
   let b ← a.bodies[i]?
   guard (b.frame.optional.isEmpty && b.frame.metadata.extract 0 4 == #[2,1,2,2])
   let (visit,finish) ← Nested.caller a i b
   let cs ← Nested.scanLayers clause a i b.frame.handlers
-  let ls := cs.map (·.layer)
-  let base := Nested.origin ls
-  if base == 1 then guard ((labels b)[0]? = some (plain "nop" 256))
-  let (body,stop) ← window b 256 (Nested.epilogue ls) base
-  guard (b.frame.handlers == Nested.table ls stop)
-  return ⟨body,⟨cs,visit,finish⟩,stop⟩
+  let s : Scope := ⟨cs,visit,finish,← readHeader a b⟩
+  if s.first == 1 then guard ((labels b)[0]? = some (plain "nop" 256))
+  let (body,stop) ← window (stripHeader b) 256 (Nested.epilogue s.layout.layers) s.base
+  guard (b.frame.handlers == s.table stop)
+  return ⟨body,s,stop⟩
 
 def spec : Pair.Spec Scope where
   readBody := decode
-  raw := fun s => Nested.table s.layout.layers
+  raw := Scope.table
+  plan := fun b => hint (stripHeader b)
   allow := fun args s => args.contains ("sync-yield:" ++ s.visit)
 
 abbrev Ticket := Pair.Ticket Scope
@@ -83,9 +100,12 @@ theorem named_call {args l r t} (ok : verify args l r = some t) :
 theorem checked_redo {a x i p} (ok : Pair.Checked spec a x i p) :
     let ls := p.shape.layout.layers
     Nested.lookup ls p.stop (lastPC ls p.stop) false = none ∧
-      redoTarget x.frame.handlers (Nested.origin ls + lastPC ls p.stop) = some (Nested.origin ls) := by
+      redoTarget x.frame.handlers (p.shape.base + lastPC ls p.stop) = some p.shape.first := by
   rw [ok.2.1]
-  exact redo_target _ ok.1
+  have le : p.shape.first ≤ p.shape.base := by
+    unfold Scope.base Scope.first
+    split <;> simp
+  exact redo_target _ le ok.1
 
 theorem binary_sound {args l r t} (ok : verify args l r = some t) :
     ∃ a b u v, Site.read l = .ok (some a) ∧ Site.read r = .ok (some b) ∧

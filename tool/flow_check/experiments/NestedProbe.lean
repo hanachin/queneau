@@ -39,7 +39,7 @@ def poll (inject name : String) (e : Errors) (x : Option Value) (w : World) :
   let seen := w.log.countP (fun s => s == name || s.startsWith (name ++ " "))
   let u := w.note event
   if (inject == name && seen == 0) || (inject == name ++ "-2" && seen == 1) then
-    .error (s!"Interrupt:{name}" :: e,if x.isSome then u else u.note name)
+    .error (s!"Interrupt:{name}" :: e,if name.endsWith "-pop" then u.note name else u)
   else .ok u
 
 def pop (inject : String) (frame : Frame Errors) (why : Reason Errors) (w : World) :=

@@ -29,9 +29,16 @@ structure Scope where
   clauses : List Clause
   visit : String
   finish : Nat
+  header : Option Nat
   deriving DecidableEq
 
 def Scope.layout (s : Scope) : Nested.Scope := ⟨s.clauses.map (·.layer),s.visit,s.finish⟩
+-- With a leading redo guard, the block starts at the guard and the
+-- rescue ranges start after it. retry resumes at the latter PC.
+def Scope.first (s : Scope) := if s.header.isSome then 1 else Nested.origin s.layout.layers
+def Scope.base (s : Scope) := if s.header.isSome then 9 else s.first
+def Scope.table (s : Scope) (n : Nat) := Nested.tableAt s.layout.layers n s.base s.first
+
 abbrev Program := Handlers.Protected Scope
 
 -- A new yield installs block arguments and locals. Restarts keep the
@@ -52,6 +59,8 @@ structure Runtime (W E : Type) where
   vm : Nested.Runtime W E
   visit : String → Option Value → W → Request W E
   enter : Option Restart → W → W
+  header : Nat → W → Outcome W E
+  headerPoll : Option Value → W → Except (E × W) W
   skip : E → Value → W → Except (E × W) W
   popJump : Nested.Frame E → Restart → W → Except (E × W) W
 
@@ -70,6 +79,13 @@ theorem retry_target (l : Layer) (ls : List Layer) (n : Nat) :
     restartLookup .retry (l::ls) n (n+1) = some ⟨.retry,n,n+1,0,0⟩ := by
   simp [restartLookup,Nested.rowsAt]
 
+-- Even when a leading guard moves the protected start, the retry
+-- row restores that start with an empty stack.
+theorem retry_relocated (l : Layer) (ls : List Layer) (n base : Nat) :
+    (restartLookup .retry (l::ls) n (n+1)).map (Nested.relocate base) =
+      some ⟨.retry,base+n,base+(n+1),base,0⟩ := by
+  simp [retry_target,Nested.relocate]
+
 theorem redo_cleanup (l : Layer) (ls : List Layer) (n : Nat) :
     restartLookup .redo (l::ls) n (n+1) = some ⟨.cleanup l.cleanup,0,n+1,l.cont n,1⟩ := by
   simp [restartLookup,Nested.rowsAt]
@@ -84,10 +100,10 @@ def redoTarget (raw : Array Nat) (pc : Nat) : Option Nat := do
 
 def lastPC (ls : List Layer) (n : Nat) := ls.foldl (fun pc l => l.cont pc) n
 
-open Nested (lookup table origin past_cleanup) in
-theorem redo_target (ls : List Layer) {n : Nat} (pos : 0 < n) :
+open Nested (lookup tableAt past_cleanup) in
+theorem redo_target (ls : List Layer) {n first base : Nat} (le : first ≤ base) (pos : 0 < n) :
     lookup ls n (lastPC ls n) false = none ∧
-    redoTarget (table ls n) (origin ls + lastPC ls n) = some (origin ls) := by
+    redoTarget (tableAt ls n base first) (base + lastPC ls n) = some first := by
   have hit (layers : List Layer) (m : Nat) :
       m ≤ lastPC layers m ∧ lookup layers m (lastPC layers m) false = none := by
     induction layers generalizing m with
@@ -99,13 +115,21 @@ theorem redo_target (ls : List Layer) {n : Nat} (pos : 0 < n) :
   obtain ⟨h,eq⟩ := hit ls n
   have h' := Nat.lt_of_lt_of_le pos h
   refine ⟨eq,?_⟩
-  unfold lastPC at h'
-  simp [redoTarget,table,guard,lastPC,h']
+  have range : first < base + lastPC ls n := by omega
+  unfold lastPC at range
+  simp [redoTarget,tableAt,guard,lastPC,range]
 
 def popJump (frame : Nested.Frame E) (k : Restart) (w : W) : Pending W E :=
   match r.popJump frame k w with
   | .ok u => .jump k u
   | .error (e,u) => .out (.exit (.raised e) u)
+
+-- An interrupt can replace either restart while the rescue still
+-- owns the active exception. No re-entry occurs on this edge.
+theorem interrupted_restart (k : Restart) (e d : E) (w u : W)
+    (stop : r.popJump (.rescue e) k w = .error (d,u)) :
+    popJump r (.rescue e) k w = .out (.exit (.raised d) u) := by
+  simp [popJump,stop]
 
 def rescueExit (e : E) (out : Outcome W E) : Pending W E :=
   match out with
@@ -269,13 +293,48 @@ theorem protect_joined (s : Scope) {x y : Composition.State W E} (same : Branche
   cases o <;> simp [Composition.push,protect,Nested.lift,unwind_eq r s.clauses li hi,
     unwind_eq r s.clauses lj hj]
 
+inductive Start (W E : Type) where
+  | body (w : W)
+  | resolved (s : State W E)
+
+-- The optional header is outside every rescue/ensure. A false guard
+-- takes branchunless with the guard value still on the stack at the
+-- poll. A true guard takes an unconditional backward jump with no value.
+def start (s : Scope) (k : Option Restart) (w : W) : Start W E :=
+  match s.header with
+  | none => .body w
+  | some mid =>
+    if k == some .retry then .body w else
+    let fail := fun e t => Start.resolved (.done (Nested.resume r.vm s.layout (.exit (.raised e) t)))
+    match r.header mid w with
+    | .exit e t => fail e t
+    | .ok v t =>
+      match r.headerPoll (if v.truth then none else some v) t with
+      | .error (e,u) => fail e u
+      | .ok u => if v.truth then .resolved (.entry (some .redo) u) else .body u
+
+theorem retry_skips_header (s : Scope) (w : W) :
+    start r s (some .retry) w = .body w := by
+  unfold start
+  cases s.header <;> rfl
+
+theorem interrupted_jump (s : Scope) (mid : Nat) (w u z : W) (v : Value) (e : E)
+    (has : s.header = some mid) (yes : v.truth = true)
+    (call : r.header mid w = .ok v u) (stop : r.headerPoll none u = .error (e,z)) :
+    start r s (some .redo) w =
+      .resolved (.done (Nested.resume r.vm s.layout (.exit (.raised e) z))) := by
+  simp [start,has,call,yes,stop]
+
 variable (env : Branches.Env W E)
 
 -- Use the protected end as the representative PC, justified by
 -- protect_joined for any two positions in the respective regions.
 def step (pg : Program) : State W E → Option (State W E)
   | .done out => some (.done out)
-  | .entry k w => protect r pg.shape pg.stop pg.stop (Handlers.runBody env pg.body (r.enter k w))
+  | .entry k w =>
+    match start r pg.shape k w with
+    | .resolved t => some t
+    | .body u => protect r pg.shape pg.stop pg.stop (Handlers.runBody env pg.body (r.enter k u))
 
 -- A finite observation, not a termination test. A still-active entry
 -- carries the complete world into the next round. none means invalid.
@@ -287,7 +346,8 @@ def code (p : Branches.Plan) (s : Scope) (stop : Nat) (changed : Bool) : Program
   ⟨Handlers.region p changed,s,stop⟩
 
 def Requires (pg : Program) (p : Branches.Plan) (w : W) : Prop :=
-  ∀ i k u, run r env pg w i = some (.entry k u) → Branches.Requires env p (r.enter k u)
+  ∀ i k u, run r env pg w i = some (.entry k u) →
+    ∀ v, start r pg.shape k u = .body v → Branches.Requires env p (r.enter k v)
 
 def Agreement (a b : Program) (w : W) : Prop :=
   ∀ i, ∃ state, run r env a w i = some state ∧ run r env b w i = some state
@@ -304,8 +364,12 @@ theorem all_rounds (p : Branches.Plan) (s : Scope) (w : W) {n m : Nat}
     cases o with
     | done out => exact ⟨.done out,rfl,rfl⟩
     | entry k u =>
-      exact protect_joined r s (Handlers.body_join env p _ (ready i k u l))
-        ln (Nat.le_refl _) lm (Nat.le_refl _)
+      simp only [step,code]
+      cases hs : start r s k u with
+      | resolved t => exact ⟨t,rfl,rfl⟩
+      | body v =>
+        exact protect_joined r s (Handlers.body_join env p _ (ready i k u l v hs))
+          ln (Nat.le_refl _) lm (Nat.le_refl _)
 
 def Terminates (p : Program) (w : W) (out : Outcome W E) :=
   ∃ i, run r env p w i = some (.done out)

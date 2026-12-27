@@ -101,6 +101,7 @@ structure Spec (S : Type) where
   readBody : Image → Nat → Option (Protected S)
   raw : S → Nat → Array Nat
   allow : List String → S → Bool
+  plan : Body → Option Branches.Plan := hint
 
 variable {S : Type}
 
@@ -135,7 +136,7 @@ def certify (args : List String) (a b : Image) : Option {t : Ticket S // Covered
   let i := (a.bodies.zip b.bodies).findIdx (fun (x,y) => decide (x ≠ y))
   match hx : a.bodies[i]?, hy : b.bodies[i]? with
   | some x, some y =>
-    let p ← hint x
+    let p ← spec.plan x
     let l ← spec.readBody a i
     let r ← spec.readBody b i
     let t : Ticket S := ⟨i,p,l.shape,l.stop,r.stop⟩
@@ -170,7 +171,7 @@ theorem images {args l r t} (ok : verify spec args l r = some t) :
 end Pair
 
 abbrev Ticket := Pair.Ticket Shape
-def spec : Pair.Spec Shape := ⟨decode,table,fun _ _ => true⟩
+def spec : Pair.Spec Shape := ⟨decode,table,(fun _ _ => true),hint⟩
 abbrev verify := Pair.verify spec
 abbrev Covered := Pair.Covered spec
 

@@ -10,14 +10,16 @@ module RepeatFixtures
     'thenretry' => 'recover; retry', 'thenredo' => 'recover; redo',
     'ifretry' => 'retry if recover', 'ifredo' => 'redo if recover',
     'outerretry' => 'redo if recover', 'outerredo' => 'retry if recover',
+    'headerretry' => 'retry if recover', 'headerredo' => 'redo if recover',
     'cancel' => 'redo if recover', 'next' => 'next recover',
     'break' => 'break recover', 'return' => 'return recover', 'value' => 'recover'
   }.freeze
-  TESTS = %w[zero once three second repeat recover cleanup finalize interrupt between false nil].freeze
+  TESTS = %w[zero once three second repeat recover cleanup finalize interrupt between header false nil].freeze
 
   def self.source(mode, saved, after)
     cleanup = mode == 'cancel' ? 'break' : 'value'
     source = NestedFixtures.source('value', 2, saved, after, cleanup).sub('recover', MODES.fetch(mode))
+    return source.sub('    begin', "    redo if repeat?\n    begin") if mode.start_with?('header')
     return source.sub('fallback', 'retry if fallback') if mode == 'outerretry'
     return source.sub('fallback', 'redo if fallback') if mode == 'outerredo'
 
@@ -30,13 +32,21 @@ module RepeatFixtures
       visits = { 'zero' => 0, 'once' => 1, 'three' => 3 }.fetch(@test, 2)
       1.upto(visits) do |index|
         @index = index
-        @calls = @fallbacks = @cleanups = 0
+        @calls = @fallbacks = @cleanups = @guards = 0
         warn "E yield #{index}"
         value = yield argument, 'value'
         warn "E received #{token(value)}"
         raise 'between failed' if @test == 'between'
       end
       60
+    end
+
+    def repeat?
+      @guards += 1
+      warn "E guard #{@guards}"
+      raise 'header failed' if @test == 'header' && @guards == 2
+
+      @guards == 1 || @guards == 3
     end
 
     def ok?

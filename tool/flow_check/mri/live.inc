@@ -100,12 +100,13 @@ q_enter(const rb_control_frame_t *cfp, const VALUE *pc, const VALUE *base, const
                     (long)(parent->pc - ISEQ_BODY(CFP_ISEQ(parent))->iseq_encoded));
         }
     }
+    long offset = (long)(pc - ISEQ_BODY(CFP_ISEQ(cfp))->iseq_encoded);
     if (q_repeat && type == ISEQ_TYPE_BLOCK && !strcmp(name, "getlocal_WC_0") &&
-        pc - ISEQ_BODY(CFP_ISEQ(cfp))->iseq_encoded <= 1) {
+        (offset <= 1 || offset == 9)) {
         /* Only the fixed |x, arg| blocks, possibly with one saved local. */
         unsigned int size = ISEQ_BODY(CFP_ISEQ(cfp))->local_table_size;
         if (size == 2 || size == 3) {
-            fprintf(stderr, "E entry %ld", (long)(pc - ISEQ_BODY(CFP_ISEQ(cfp))->iseq_encoded));
+            fprintf(stderr, "E entry %ld", offset);
             q_value(cfp->ep[-(int)size - 2]);
             if (size == 3) q_value(cfp->ep[-3]);
             fputc('\n', stderr);
@@ -118,10 +119,14 @@ q_enter(const rb_control_frame_t *cfp, const VALUE *pc, const VALUE *base, const
                 type == ISEQ_TYPE_BLOCK ? "block-leave" : "method-leave";
         }
         else if (type == ISEQ_TYPE_RESCUE && !strcmp(name, "branchunless")) {
-            q_point = pc - ISEQ_BODY(CFP_ISEQ(cfp))->iseq_encoded == 6 ? "rescue-miss" : "rescue-skip";
+            q_point = offset == 6 ? "rescue-miss" : "rescue-skip";
+        }
+        else if (q_repeat && type == ISEQ_TYPE_BLOCK) {
+            if (offset == 5 && !strcmp(name, "branchunless")) q_point = "redo-pass";
+            if (offset == 7 && !strcmp(name, "jump")) q_point = "redo-jump";
         }
     }
-    q_branch = (type == ISEQ_TYPE_METHOD || type == ISEQ_TYPE_BLOCK) &&
+    q_branch = !q_point && (type == ISEQ_TYPE_METHOD || type == ISEQ_TYPE_BLOCK) &&
         (!strcmp(name, "branchunless") || !strcmp(name, "branchnil") || !strcmp(name, "branchif"));
     fprintf(stderr, "I %ld %s", (long)(pc - ISEQ_BODY(CFP_ISEQ(cfp))->iseq_encoded), name);
     for (const VALUE *p = cfp->sp; p > base;) q_value(*--p);
