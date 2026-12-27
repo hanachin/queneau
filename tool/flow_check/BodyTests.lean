@@ -1375,4 +1375,63 @@ private def check (a := original) (b := result) (w := plan) (before := [2,6]) (a
 
 end ChoiceTests
 
+namespace AnswerTests
+
+private def values := pool ++ #[⟨242,#[20],ByteArray.empty⟩,⟨243,#[0],ByteArray.empty⟩]
+private def yes := word "putobject" pool.size
+private def no := word "putobject" (pool.size+1)
+private def decls := [Elision.name,"boolean:n"]
+private def policy (args := decls) : Jumps.Policy := ⟨4096,args,values⟩
+private def start : Array Op := #[⟨plain "putself",0,none⟩,⟨invoke 28 0 0,1,none⟩]
+private def castBody (t f : Label) (join := false) : Body :=
+  ⟨#[],{frame 0 0 0 with handlers := #[],optional := .empty},start ++
+    (if join then #[⟨plain "branchunless",4,some 10⟩,⟨t,6,none⟩,⟨plain "jump",8,some 12⟩,
+        ⟨f,10,none⟩,⟨plain "leave",12,none⟩]
+      else #[⟨plain "branchunless",4,some 9⟩,⟨t,6,none⟩,⟨plain "leave",8,none⟩,
+        ⟨f,9,none⟩,⟨plain "leave",11,none⟩]),
+      if join then 13 else 12⟩
+private def old := castBody yes no
+private def short : Body := {old with code := start.push ⟨plain "leave",4,none⟩,size := 5}
+private def inverse : Body := {old with code := start ++ #[
+  ⟨Predicate.Unary.negate.call,4,none⟩,⟨plain "leave",7,none⟩],size := 8}
+private def choose (a b : Body) (args := decls) := (Elision.discover (policy args) a b).getD []
+private def plan := choose old short
+private def accepts (a := old) (b := short) (w := plan) (args := decls) (marks := [4]) :=
+  Elision.check (policy args) a b w marks []
+private def replace (a : Body) (i : Nat) (op : Op) := {a with code := a.code.setIfInBounds i op}
+
+#guard accepts old
+#guard !accepts old short plan [Elision.name,"truthy:n"]
+#guard !accepts old short plan [Elision.name,"boolean:n/1"]
+#guard !accepts old short plan ["boolean:n"]
+#guard !accepts old short plan decls []
+#guard !accepts (castBody no yes)
+#guard !accepts (castBody yes yes)
+#guard !accepts (castBody no no)
+#guard !accepts (castBody yes (plain "putnil"))
+#guard !accepts (replace old 1 ⟨invoke 16 1 0,1,none⟩)
+#guard !accepts (replace old 2 ⟨plain "branchunless",4,some 8⟩)
+#guard !accepts (replace old 2 ⟨plain "branchif",4,some 9⟩)
+#guard !accepts (replace old 4 ⟨plain "pop",8,none⟩)
+#guard !accepts (replace old 6 ⟨plain "pop",11,none⟩)
+#guard !accepts old (replace short 1 ⟨invoke 16 1 0,1,none⟩)
+#guard !accepts old short (⟨6,1,.same⟩ :: plan)
+private def joined := castBody yes no true
+private def allArgs := Jumps.name :: decls
+private def merged := choose joined short allArgs
+#guard accepts joined short merged allArgs [4,8]
+#guard !accepts joined short merged allArgs [4]
+#guard !accepts joined short merged decls [4,8]
+#guard !accepts (replace joined 4 ⟨plain "jump",8,some 4⟩) short merged allArgs [4,8]
+#guard Elision.due joined true merged [4,8] == [8,4]
+private def negative := castBody no yes
+private def invert := [Elision.name,"boolean-negation"]
+private def opposite := choose negative inverse invert
+#guard accepts negative inverse opposite invert
+#guard !accepts negative inverse opposite decls
+#guard !accepts old inverse opposite invert
+#guard !accepts negative (replace inverse 2 ⟨Predicate.Unary.nilTest.call,4,none⟩) opposite invert
+
+end AnswerTests
+
 end BodyTests

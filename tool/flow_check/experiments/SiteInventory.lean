@@ -134,9 +134,13 @@ private def obligation (args : List String) (a : Image) (i : Nat) (x y : Body) (
     | .skip c u v =>
       pure (u,v,c.used,some c.name,(skipClause c).toList)
     | .pick q _ _ _ u v => do
-      let needed ← Exec.Repeat.required args p x q
-      let subject := (q.names p x).bind List.getLast?
-      pure (u,v,Reads.mode,subject,needed.eraseDups)
+      let needed ← q.required args p x
+      let subject := match q with
+        | .read r => (r.names p x).bind List.getLast?
+        | .literal src _ => some src.condition
+      pure (u,v,q.mode,subject,needed.eraseDups)
+    | .cast c u v =>
+      pure (u,v,c.rule.mode,some c.rule.condition,[c.rule.condition])
     | .read c _ _ u v => do
       let declaration ← c.contract p x
       let needed := if c.pureOK args p x then declaration.required c.post args
@@ -378,7 +382,10 @@ private def earlier (args : List String) (a : Image) (i : Nat) : PreviousDemand 
      ("postcondition",toJson (skipClause c)),
      ("left",toJson (c.left.map Predicate.Jump.name)),("right",toJson (c.right.map Predicate.Jump.name))]
   | .inr (.inr other) => previous a i other
-  | .inr (.inl (.again q)) =>
+  | .inr (.inl (.boolean src)) | .inr (.inl (.again (.literal src _))) =>
+    [("contract",.str "exact-boolean"),("requires",toJson [src.condition]),
+     ("postcondition",.str "true or false on normal return")]
+  | .inr (.inl (.again (.read q))) =>
     [("contract",.str "replay-on-truthy-arm"),("direct",toJson (Exec.Repeat.direct q)),
      ("requires",toJson (Exec.Repeat.required args a.pool (Exec.atIndex a i) q)),
      ("postcondition",Json.null)]
@@ -532,9 +539,9 @@ private def omittedPoll (b : Body) (left : Bool) (plan : Exec.Plan) (pc : Nat) :
     guard (!starts.isEmpty)
     pure (Exec.Elision.mode,Exec.Elision.name,← op.dest,starts.map (·.x))
   else do
-    guard (!left)
-    pure (Exec.Jumps.mode,Exec.Jumps.name,← Exec.Jumps.forward b pc op,
-      (plan.filter (·.y == pc)).map (·.x))
+    let starts := plan.filter (fun t => if left then Exec.Elision.extra t == some pc else t.y == pc)
+    guard (!starts.isEmpty)
+    pure (Exec.Jumps.mode,Exec.Jumps.name,← Exec.Jumps.forward b pc op,starts.map (·.x))
   let side := if left then "before" else "after"
   return (rule,Json.mkObj [("origins",toJson origins),(side,toJson [pc,Exec.nextPC op]),
     ("target",toJson dst),("rule",toJson rule),("opcode",toJson op.label.opcode),

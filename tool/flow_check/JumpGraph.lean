@@ -57,7 +57,8 @@ def families : Part → Nat
   | .read c .. => c.filters.foldl (fun used u => used ||| u.flag) Reads.mode
   | .guard kind .. => kind
   | .skip c .. => c.used
-  | .pick .. => Reads.mode
+  | .pick q .. => q.mode
+  | .cast c .. => c.rule.mode
   | .identity .. => Identity.mode
   | .observed c .. => c.used
   | _ => 0
@@ -68,11 +69,12 @@ def Chart.used (g : Chart) : Nat :=
 def slack : Part → Nat
   | .law _ full .. => full.slack
   | .read c .. => c.slack
-  | .guard .. | .identity .. | .skip .. | .observed .. | .pick .. => 1
+  | .guard .. | .identity .. | .skip .. | .observed .. | .pick .. | .cast .. => 1
   | _ => 0
 
 def stopsAt : Part → Option (Nat × Nat)
   | .pick _ _ _ _ u v => some (u,v)
+  | .cast c u v => some ((if c.join then u else c.afterTrue),v)
   | .law _ _ u v | .read _ _ _ u v | .identity _ u v | .guard _ _ _ u v | .skip _ u v => some (u,v)
   | .observed q i j =>
     let post := if q.consumer.mark == .conditional then 2 else 0
@@ -81,7 +83,10 @@ def stopsAt : Part → Option (Nat × Nat)
 
 def covers (after : Bool) (pc : Nat) (t : Point) :=
   let start := if after then t.y else t.x
-  start == pc || (start < pc && (stopsAt t.part).any fun pair =>
+  let second := match t.part with
+    | .cast c .. => !after && c.otherwise == pc
+    | _ => false
+  start == pc || second || (start < pc && (stopsAt t.part).any fun pair =>
     decide (pc < if after then pair.2 else pair.1))
 
 def validRow (d : Policy) (a b : Body) (g : Chart) (t : Point) : Bool :=

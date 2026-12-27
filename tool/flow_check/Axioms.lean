@@ -167,6 +167,9 @@ import Flow
 #print axioms Site.Exec.Elision.togetherPoll
 #print axioms Site.Exec.Elision.takeUnless
 #print axioms Site.Exec.Elision.Choice.sound
+#print axioms Site.Exec.Answer.exact
+#print axioms Site.Exec.Answer.Rebuild.sound
+#print axioms Site.Exec.Elision.Materialize.sound
 #print axioms Site.Exec.Elision.taken
 #print axioms Site.Exec.Elision.runArm
 #print axioms Site.Exec.Elision.call

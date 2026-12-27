@@ -27,7 +27,10 @@ module Queneau
         @input.binmode.timeout = @output.binmode.timeout = timeout
         probe!
         @extra.each { |flag| flag == STRING_CONVERSION ? probe_string_conversion! : probe_law!(flag) }
-        probe_law!(COMBINED, 'unobserved-branch-polls') if @args.include?('unobserved-branch-polls')
+        if @args.include?('unobserved-branch-polls')
+          probe_law!(COMBINED, 'unobserved-branch-polls')
+          probe_law!(COMBINED, 'boolean-result') if @args.any? { |arg| arg.start_with?('boolean:') }
+        end
       rescue StandardError
         close
         raise
@@ -128,7 +131,7 @@ module Queneau
         before, after, *args = Controls::PAIRS.fetch(law)
         options = generic_instructions?(flag) ? { specialized_instruction: false } : {}
         a, b, c = [before, after, "#{after}; other"].map { |s| Binary.compile(s, 'probe.rb', **options) }
-        paired = [Assumptions::SYNC_YIELD, YIELD_GUARDS].include?(flag) || law == 'unobserved-branch-polls'
+        paired = [Assumptions::SYNC_YIELD, YIELD_GUARDS, COMBINED].include?(flag) && args.size > 1
         if paired && args.any? { |arg| query(a, b, flag, [arg]) }
           raise Error, "Lean checker accepted an incomplete #{law} contract"
         end

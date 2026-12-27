@@ -86,6 +86,29 @@ value = item || fallback
 
 [計測用の MRI](../tool/flow_check/mri/branch_choices.rb)で、5 形式、12 入力、引数の省略と明示、変更前後、注入なしと 1〜5 回目の割り込み、特殊化の有無の計 **2,880 回**について、分岐の種類、スタック、処理の順序、実行結果を予想と照合しました。代入する形で `0` を返した場合、対応する 2 地点に割り込みを入れると、ともに `before, miss, ensure, caller` の順で `:interrupt` を返しました。`false` を返した場合、2 回目の割り込みを入れると、修正後だけ `fallback` と `after` を実行しました。再評価時に限って別の値を返す場合や、例外を起こす場合も含みます。全 5 ファイルを `--commit=all` と `--verify=all` で確認しました。
 
+## 条件式から真偽値を取り出す場合
+
+`ready? ? true : false` は必ず `true` か `false` を返します。`ready?` という綴りから戻り値の型は決まりません。`nil` が返ると元の式の値は `false`、修正後の値は `nil` です。
+
+```sh
+queneau --diff --assume='boolean:ready?,unobserved-branch-polls'
+```
+
+`boolean:ready?` は、引数もブロックもない `ready?` が正常に返るときの値が `true` か `false` に限られるという前提です。呼び出しの副作用は両方に残ります。途中で例外になった場合は戻り値の条件を使わず、例外が届く先を比較します。`boolean:match?/1` は位置引数が 1 個、`boolean:find?/0/block` は位置引数がなくブロックを付けた呼び出しに適用します。受け手のクラスは限定しません。
+
+| 元の式 | 修正案 | 値に関する条件 |
+| --- | --- | --- |
+| `ready? ? true : false` | `ready?` | `boolean:ready?`。`truthy:ready?` では `0` が返る可能性が残る |
+| `ready? ? true : other` | `ready? \|\| other` | `boolean:ready?` で十分。`nil` ならどちらも `other` に進む。`0` なら元は `true`、修正後は `0` |
+| `ready? ? false : true` | `!ready?` | `boolean-negation`。`ready?` は任意の値を返せる。`!` の再定義で `:called` を返す例では元の `false` と変わった |
+| `x.nil? ? true : false` | `x.nil?` | `nil-comparison` から真偽値だと分かる。戻り値だけを約束する `boolean:nil?` でもよい |
+
+`-a` で `zero?` が `:yes` を返すときの[実行例](safe-autocorrection.ja.md#条件式の戻り値)があります。`boolean:zero?` はこの例では成り立ちません。仮定は実行時の契約で、Queneau はそのメソッドの全実装を検査しません。
+
+[Lean の検査](../tool/flow_check/BranchCast.lean)は、条件の評価、分岐する向き、両側のリテラルの値、合流先、例外処理表を調べます。値を判定する `branchunless` が消える場合は `unobserved-branch-polls` が必要です。`value = ready? ? true : false` のように、真の側から合流先への `jump` も消える場合は `unobserved-forward-jumps` も必要です。メソッド末尾で両側がそのまま `leave` に進む場合は後者を要求しません。
+
+[計測用の MRI での確認](../tool/flow_check/mri/boolean_results.rb)は 5 形式、10 入力、引数の省略と明示、変更前後、注入なしと 1〜5 回目の割り込み、特殊化の有無の計 **2,400 回**です。呼び出しが例外を起こす場合、`retry`、2 箇所の変更、戻り値の前提が成立しない場合も含め、結果と処理順序、確認時のスタックを予想と照合しました。真の値を代入する例で 2 回目の確認に割り込ませると、どちらも `:interrupt` を返しましたが、修正前は `before, miss, ensure, caller`、修正後は `before, miss, after, ensure, caller` の順でした。5 ファイルを一つのコミットにして `--verify=all` で確認し、必要な 4 個の前提を一つずつ外すと保留になることも確かめました。
+
 ## RuboCop 1.93.0 の spec での測定
 
 [本体の修正案](spec-entries.ja.md)のうち `Lint/UselessOr` には `-A` で 70 組、`-a` で 0 組ありました。14 種類のメソッドが各 5 組です。
@@ -98,6 +121,10 @@ value = item || fallback
 
 `Style/RedundantCondition` は `-a` と `-A` に同じ 66 組がありました。`unobserved-branch-polls` だけで採用したのは 0 組、そこに `unobserved-repeat:b` を加えると 16 組です。代わりに 10 個の `pure` 宣言を加えると **28 組**になりました。28 組のうち 25 組は `pure` を `unobserved-repeat` に変えても再現できました。変更したことで呼び出しの順序が変わる式や、真の側に `true` を返す式は、この読み直しの証明には入りません。
 
+`nil-comparison`、`boolean:zero?`、`boolean:empty?`、`boolean:foo?/1` も指定すると `Style/RedundantCondition` は **39 / 66 組**になりました。内訳はそれぞれ 3、5、1、2 組の増分です。
+
+`Style/IfWithBooleanLiteralBranches` の `-A` の 62 組では、`unobserved-branch-polls` に `boolean-negation` を加えると 26 組、比較演算子などの `boolean` 宣言も加えると **52 組**を確認できました。残る 10 組は `&&` または `||` を含む条件式です。`-a` では候補がありませんでした。
+
 これらは候補の種類を調べるために仮定を置いた測定です。標準ライブラリの 347 件とは母集団が異なります。
 
 [spec の抽出](spec-entries.ja.md)で作ったディレクトリを `out`、[計測用にビルドした MRI](forward-jumps.ja.md) のディレクトリを `MRI` とした再現用のコマンドです。
@@ -105,6 +132,7 @@ value = item || fallback
 ```bash
 ruby tool/flow_check/mri/branch_polls.rb "$MRI/miniruby"
 ruby tool/flow_check/mri/branch_choices.rb "$MRI/miniruby"
+ruby tool/flow_check/mri/boolean_results.rb "$MRI/miniruby"
 root=$PWD
 out=$(cd "$out" && pwd)
 tools="$root/tool/cop_audit"
@@ -127,6 +155,14 @@ mkdir -p "$out/branch"
     BUNDLE_GEMFILE="$root/Gemfile" bundle exec ruby "$tools/entry_report.rb" \
       "$flags" example.rb choose.jsonl | jq .summary
   done
+  jq -c 'select(.cop == "Style/IfWithBooleanLiteralBranches")' "${rows[@]}" > boolean.jsonl
+  bits=$(paste -sd, "$tools/boolean-assumptions.txt")
+  for flags in "$poll,boolean-negation" "$poll,boolean-negation,$bits"; do
+    BUNDLE_GEMFILE="$root/Gemfile" bundle exec ruby "$tools/entry_report.rb" \
+      "$flags" example.rb boolean.jsonl | jq .summary
+  done
+  BUNDLE_GEMFILE="$root/Gemfile" bundle exec ruby "$tools/entry_report.rb" \
+    "$poll,$extra,pure:foo,pure:[]/1,nil-comparison,$bits" example.rb choose.jsonl | jq .summary
   base="$(paste -sd, "$tools/spec-assumptions.txt"),pure:baz,non-false:baz,non-nil:one/0/block"
   base="$base,pure:[]/1,truthy:[]/1,array-index,pure:arr,literal-interpolation,unobserved-forward-jumps"
   base="$base,$(paste -sd, "$tools/result-assumptions.txt"),$(paste -sd, "$tools/navigation-assumptions.txt")"
@@ -134,5 +170,7 @@ mkdir -p "$out/branch"
     "$base,$branch" example.rb "${rows[@]}" | jq .summary
   BUNDLE_GEMFILE="$root/Gemfile" bundle exec ruby "$tools/entry_report.rb" \
     "$base,$branch,$extra" example.rb "${rows[@]}" | jq .summary
+  BUNDLE_GEMFILE="$root/Gemfile" bundle exec ruby "$tools/entry_report.rb" \
+    "$base,$branch,$extra,$bits" example.rb "${rows[@]}" | jq .summary
 )
 ```

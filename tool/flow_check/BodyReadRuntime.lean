@@ -114,7 +114,7 @@ theorem conditions {d : Nat → Interface args H} {base : Host H} {initial : Pro
     refine ⟨trivial,?_⟩
     change (install a d base).router.allow _ i (plain "leave" e)
     simp [install,Router.allow,ok]
-  | guard | law | identity | pick => contradiction
+  | guard | law | identity | pick | cast => contradiction
   | observed c u v =>
     simp only [covered,Bool.and_eq_true] at ok
     refine ⟨⟨operators ok.1.2,?_⟩,observe ok.2⟩

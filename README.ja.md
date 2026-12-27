@@ -40,7 +40,7 @@ RuboCop が一つの式を何回かに分けて直すことがあります。ま
 - 通常の整形で変わる位置情報は比較しません。たとえば、空行の削除で `__LINE__` の値が変わっても修正を採用できます。
 - コードの振る舞いに影響しやすい情報は比較します。たとえば、文字列リテラルを凍結する `# frozen_string_literal: true` が消える修正は保留します。
 
-[RuboCop 1.93.0 で検証した 54 例](doc/safe-autocorrection.ja.md)では、`rubocop -a` の前後で戻り値や例外、ツールの出力が変わった例を、Queneau が採用したものも含めて紹介しています。[RSpec と Rails の検証記録](doc/extensions.ja.md)では、両拡張の `-a` と `-A` の結果を比較しています。
+[RuboCop 1.93.0 で検証した 56 例](doc/safe-autocorrection.ja.md)では、`rubocop -a` の前後で戻り値や例外、ツールの出力が変わった例を、Queneau が採用したものも含めて紹介しています。[RSpec と Rails の検証記録](doc/extensions.ja.md)では、両拡張の `-a` と `-A` の結果を比較しています。
 
 </details>
 
@@ -298,8 +298,9 @@ queneau --assume=string-concatenation,utf8:path --diff
 | [`pure:source,non-false:source`](doc/repeated-reads.ja.md) | `source` を続けて呼んでも副作用がなく同じ値を返し、その値は `false` ではない。`nil` は許す | `source && source.run` → `source&.run` |
 | [`pure:[]/1,truthy:[]/1`](doc/repeated-reads.ja.md#引数を含む呼び出しを読み直す場合) | 引数一つの `[]` に副作用がなく、何度読んでも同じ値を返し、`nil` と `false` を返さない | `x[k].run if x[k]` → `x[k]&.run` |
 | [`unobserved-branch-polls`](doc/branch-polls.ja.md#真偽の両方があり得る場合) | 片側だけの割り込み確認は作用せず、対応する確認時に値のコピーを観測しない。例の `x` はローカル変数 | `x ? x : fallback` → `x \|\| fallback` |
+| [`boolean:ready?,unobserved-branch-polls`](doc/branch-polls.ja.md#条件式から真偽値を取り出す場合) | `ready?` が正常に返す値は `true` か `false`。消える分岐の割り込み確認は状態を変えず、回数を観測しない | `ready? ? true : false` → `ready?` |
 | [`truthy:to_s,unobserved-branch-polls`](doc/branch-polls.ja.md) | `to_s` が正常に返す値は真で、消える分岐の割り込み確認は状態を変えず、回数を観測しない | `x.to_s or fallback` → `x.to_s` |
-| [`unobserved-forward-jumps`](doc/forward-jumps.ja.md) | 分岐の合流で追加された前方ジャンプの割り込み確認は状態を変えず、確認回数を観測しない | `if c then $x = 1 else $x = 2 end` → `$x = if c then 1 else 2 end` |
+| [`unobserved-forward-jumps`](doc/forward-jumps.ja.md) | 片側にだけある前方ジャンプの割り込み確認は状態を変えず、確認回数を観測しない | `if c then $x = 1 else $x = 2 end` → `$x = if c then 1 else 2 end` |
 | [`unobserved-repeat:fetch,non-false:fetch`](doc/repeated-reads.ja.md#最初の読み取りで状態が変わる場合) | 初回に状態が変わっても、真と扱われる値が返れば 2 回目も同じ値を返し、追加の作用や内部の割り込み確認を観測しない | `fetch && fetch.succ` → `fetch&.succ` |
 | [`non-nil:local:x,nil-comparison,boolean-negation`](doc/repeated-reads.ja.md#条件にメソッド呼び出しがある場合) | ローカル変数 `x` は `false` でもよいが `nil` にはならず、二つの判定は通常どおりに動作する | `x.to_s if !x.nil?` → `x&.to_s` |
 | `non-false:local:x` | 読み出したローカル変数 `x` は `false` ではない | `x && x.run` → `x&.run` |

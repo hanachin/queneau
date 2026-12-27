@@ -111,6 +111,17 @@ laws="$(paste -sd, "$tool/spec-assumptions.txt"),pure:baz,non-false:baz,non-nil:
 | `-a` | 6,885 | 3,404 | 3,866 | 462 / 462 |
 | `-A` | 10,231 | 3,500 | 4,530 | 1,030 / 1,030 |
 
+## 条件式が真偽値を返す場合の測定
+
+132 個に [14 個の `boolean` 宣言](../tool/cop_audit/boolean-assumptions.txt)を追加し、[分岐の前後でどの値が残るか](branch-polls.ja.md#条件式から真偽値を取り出す場合)を調べました。2026 年 12 月 27 日の測定です。
+
+| モード | 対象 | 前提なし | 146 個 | 増分のうち全入口の条件と選択を再現できた組 |
+| --- | ---: | ---: | ---: | ---: |
+| `-a` | 6,885 | 3,404 | 3,885 | 481 / 481 |
+| `-A` | 10,231 | 3,500 | 4,601 | 1,101 / 1,101 |
+
+前回の採用はすべて残りました。両モードで `Style/RedundantCondition` が 11 組、`Style/RedundantConditional` が 8 組増えました。後者の 4 組には `boolean:==/1`、残りの 4 組には `boolean-negation` を使いました。どちらも[前提の成り立たない Ruby の例](safe-autocorrection.ja.md#演算子の戻り値)があります。`-A` ではさらに `Style/IfWithBooleanLiteralBranches` の 52 組を採用しました。この集計には条件分岐内の `&&` や `||` を新たにたどる検査は含めていません。
+
 ## 別の前提で通る場合
 
 | 一つだけ変更した指定 | RuboCop 本体の採用が維持された組 |

@@ -1,0 +1,14 @@
+boolean:>/1
+boolean:</1
+boolean:<=/1
+boolean:>=/1
+boolean:==/1
+boolean:===/1
+boolean:!=/1
+boolean:do_something?
+boolean:foo?
+boolean:bar?
+boolean:baz?
+boolean:zero?
+boolean:empty?
+boolean:foo?/1

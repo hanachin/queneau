@@ -43,7 +43,7 @@ theorem conditions {d : Nat → Interface H} {base : Host H} {initial : Process 
   cases part with
   | same | endPC => exact ⟨trivial,rfl⟩
   | terminal e => exact ⟨trivial,keep (plain "leave" e) rfl⟩
-  | guard | law | observed | skip | read | pick => contradiction
+  | guard | law | observed | skip | read | pick | cast => contradiction
   | identity c u v =>
     obtain ⟨simple,ok⟩ := Bool.and_eq_true_iff.mp ok
     refine ⟨SameValue.basic simple ⟨protocol (d i) (base.vm i) compatible⟩,?_⟩

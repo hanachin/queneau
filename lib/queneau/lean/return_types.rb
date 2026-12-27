@@ -10,15 +10,29 @@ module Queneau
       def result_types(values)
         results = {}
         values.each do |value|
-          match = RESULT.match(value)
-          next unless match || value.start_with?('integer-order:')
+          name, type = result_type(value)
+          next unless name
 
-          name, type = match ? match.captures : [value.delete_prefix('integer-order:'), 'Integer']
           previous = results[name] ||= type
           raise Error, "conflicting --assume return classes for #{name}" unless previous == type
         end
+        if values.include?('string-conversion') && results['to_s/0'] == :boolean
+          raise Error, 'conflicting --assume string and boolean results for to_s'
+        end
+
         results.each { |name, type| validate_signature(name, type, results) if name.include?('/') }
         results
+      end
+
+      def result_type(value)
+        case value
+        when RESULT then Regexp.last_match.captures
+        when /\Ainteger-order:/ then [value.delete_prefix('integer-order:'), 'Integer']
+        when /\Aboolean:/
+          # The bare boolean spelling means exactly zero arguments.
+          call = value.delete_prefix('boolean:')
+          [call.include?('/') ? call : "#{call}/0", :boolean]
+        end
       end
 
       def validate_signature(name, type, results)

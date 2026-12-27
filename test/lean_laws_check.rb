@@ -25,6 +25,50 @@ class LeanLawsTest < RepoTest
     end
   end
 
+  def test_boolean_return_and_negation_are_different_contracts
+    poll = 'unobserved-branch-polls'
+    inverse = [['x ? false : true', '!x'], ['result ? false : true', '!result']]
+    check_pairs('combined', inverse, [poll, 'boolean-negation'])
+    held(inverse, [poll, 'boolean:result'])
+    positive = [['result ? true : false', 'result'], ['result ? true : value', 'result || value']]
+    check_pairs('combined', positive, [poll, 'boolean:result'])
+    held(positive, ['boolean:result'])
+    %w[boolean-negation non-false:result non-nil:result truthy:result pure:result boolean:result/1].each do |arg|
+      held(positive, [poll, arg])
+    end
+    primitive = [['x.nil? ? true : false', 'x.nil?'], ['x.nil? ? true : value', 'x.nil? || value'],
+                 ['x == nil ? true : false', 'x == nil'], ['x != nil ? true : value', 'x != nil || value']]
+    check_pairs('combined', primitive, [poll, 'nil-comparison'])
+    held(primitive, [poll, 'boolean-negation'])
+  end
+
+  def test_boolean_calls_preserve_arguments_and_blocks
+    laws = %w[unobserved-branch-polls boolean:ready?/1 boolean:match?/0/block boolean:ok?/0/blockarg boolean:</1]
+    examples = ['ready?(x)', 'user.match? { x }', 'ok?(&x)', 'x < 42']
+    check_pairs('combined', examples.map { |x| ["#{x} ? true : false", x] }, laws)
+    held([['ready?(x) ? true : false', 'ready?(user)'],
+          ['ready? ? true : false', 'ready?'],
+          ['user.match? { x } ? true : false', 'user.match? { n }'],
+          ['user.match?(&x) ? true : false', 'user.match?(&x)'],
+          ['ok? { x } ? true : false', 'ok? { x }'],
+          ['x < 42 ? true : false', 'x < 41']], laws)
+  end
+
+  def test_boolean_arms_compose_with_handlers_and_distinct_jump_polls
+    laws = %w[unobserved-branch-polls boolean:ready? unobserved-forward-jumps boolean-negation]
+    pairs = [['value = ready? ? true : false', 'value = ready?'],
+             ['[ready? ? true : false, x ? false : true]', '[ready?, !x]'],
+             ['begin; ready? ? true : false; ensure; cleanup; end', 'begin; ready?; ensure; cleanup; end']]
+    check_pairs('combined', pairs, laws)
+    held(pairs, laws - ['unobserved-forward-jumps'])
+    held([['ready? ? true : true', 'ready?'],
+          ['ready? ? false : false', 'ready?'],
+          ['ready? ? false : true', 'ready?'],
+          ['ready? ? true : false', '!ready?'],
+          ['ready? ? true : other', 'ready? || x'],
+          ['begin; ready? ? true : false; ensure; cleanup; end', 'begin; ready?; ensure; other; end']], laws)
+  end
+
   def test_replaying_one_arm_needs_no_result_restriction
     poll = 'unobserved-branch-polls'
     local = [['x ? x : fallback', 'x || fallback'],

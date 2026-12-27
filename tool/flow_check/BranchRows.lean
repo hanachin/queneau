@@ -65,7 +65,9 @@ def Handled (d : Policy) (a b : Body) (ma mb da db : List Nat) (r : Links) (t : 
      (checkPoint d.mode d.args d.pool a b r t ∨ Jumps.Row a b r [] t.x t.y)) ∨
   (∃ q u v, t.part = .skip q u v ∧ checkCall d.args d.pool a b ma mb da db r t.x t.y u v q) ∨
   (∃ q i j k u v, t.part = .pick q i j k u v ∧ localOnly visible t.part ∧
-     Choice.check d.args d.pool a b ma mb da db r t.x t.y i j k u v q)
+     Choice.check d.args d.pool a b ma mb da db r t.x t.y i j k u v q) ∨
+  (∃ c u v, t.part = .cast c u v ∧ localOnly visible t.part ∧
+     Materialize.check d.args d.pool a b ma da r t.x t.y u v c)
 
 theorem Checked.point {x y : Nat} (c : Checked d a b w ma mb) (h : links w x y) :
     ∃ t ∈ w, t.x = x ∧ t.y = y ∧
@@ -80,7 +82,9 @@ theorem Checked.point {x y : Nat} (c : Checked d a b w ma mb) (h : links w x y) 
     split at ok
     · exact .inl ⟨_,_,_,by assumption,ok⟩
     · obtain ⟨safe,checked⟩ := Bool.and_eq_true_iff.mp ok
-      exact .inr ⟨_,_,_,_,_,_,by assumption,safe,checked⟩
+      exact .inr (.inl ⟨_,_,_,_,_,_,by assumption,safe,checked⟩)
+    · obtain ⟨safe,checked⟩ := Bool.and_eq_true_iff.mp ok
+      exact .inr (.inr ⟨_,_,_,by assumption,safe,checked⟩)
     · contradiction
   · simp only [ordinary,Bool.and_eq_true,Bool.not_eq_true',Bool.or_eq_true] at ok
     exact .inl ⟨ok.1.1.1,ok.1.1.2,ok.1.2,ok.2.imp_right fun h => row_ok h.2⟩

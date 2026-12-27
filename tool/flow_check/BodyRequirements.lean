@@ -335,19 +335,22 @@ def predicates : Scheme Predicate.Change where
     · contradiction
 
 inductive ReadInput where
-  | again (q : Reads.Receiver)
+  | again (q : Answer.Rebuild)
+  | boolean (src : Answer.Source)
   | operation (q : Reads.Change)
   | variable (q : Reads.Change) (slot : Nat) (source : Binding.Variable)
 
 def reads : Scheme ReadInput where
   inspect _ a root i pc
     | .pick q .. => some (.again q)
+    | .cast c .. => some (.boolean c.rule)
     | .read c .. => match Replay.contextSlot c with
       | none => some (.operation c)
       | some n => (Binding.variableAt a root i n pc).map (ReadInput.variable c n)
     | _ => none
   requires args a host s x i
-    | .again q => Repeat.Premise args a.pool (atIndex a i) (host.vm i) q
+    | .again q => q.Premise args a.pool (atIndex a i) (host.vm i)
+    | .boolean src => Answer.Returns a.pool (host.vm i) src
     | .operation q => Replay.Rules a.pool (host.vm i) q
     | .variable q n f => Replay.Rules a.pool (host.vm i) q ∧
       f.Holds a host s x i n (Replay.Accept (Replay.contextPost q))
@@ -355,7 +358,9 @@ def reads : Scheme ReadInput where
     intro H args a root i pc part r host s t x ok init seen calls req log
     split at ok
     · cases ok
-      exact Repeat.sound req
+      exact Answer.Rebuild.sound req
+    · cases ok
+      exact req
     · split at ok
       · rename_i absent
         cases ok

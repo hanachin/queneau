@@ -40,7 +40,7 @@ Queneau moves to the next cop when the current one can make no further changes. 
 - Queneau allows differences that are usually incidental to formatting. For example, removing a blank line can change the value of `__LINE__`.
 - Queneau checks details that are likely to affect behavior. For example, it holds back an edit that removes `# frozen_string_literal: true`, which freezes string literals.
 
-[54 examples from RuboCop 1.93.0](doc/safe-autocorrection.md) show how `rubocop -a` affected return values, exceptions and tool output, including changes Queneau accepted. The [RSpec and Rails results](doc/extensions.md) cover both `-a` and `-A` for the two plugins.
+[56 examples from RuboCop 1.93.0](doc/safe-autocorrection.md) show how `rubocop -a` affected return values, exceptions and tool output, including changes Queneau accepted. The [RSpec and Rails results](doc/extensions.md) cover both `-a` and `-A` for the two plugins.
 
 </details>
 
@@ -298,8 +298,9 @@ queneau --assume=string-concatenation,utf8:path --diff
 | [`pure:source,non-false:source`](doc/repeated-reads.ja.md) | Repeating `source` has no effects and returns the same value. The result may be `nil` but cannot be `false` | `source && source.run` → `source&.run` |
 | [`pure:[]/1,truthy:[]/1`](doc/repeated-reads.ja.md#引数を含む呼び出しを読み直す場合) | A one-argument lookup has no side effects, returns the same value each time and never returns `nil` or `false` | `x[k].run if x[k]` → `x[k]&.run` |
 | [`unobserved-branch-polls`](doc/branch-polls.ja.md#真偽の両方があり得る場合) | Unpaired branch polls are silent, and extra copies of the tested value at paired polls are unobserved. Here `x` is a local variable | `x ? x : fallback` → `x \|\| fallback` |
+| [`boolean:ready?,unobserved-branch-polls`](doc/branch-polls.ja.md#条件式から真偽値を取り出す場合) | `ready?` returns exactly `true` or `false` on success. The omitted branch poll has no effect and its count is unobserved | `ready? ? true : false` → `ready?` |
 | [`truthy:to_s,unobserved-branch-polls`](doc/branch-polls.ja.md) | `to_s` returns a truthy value on success. The omitted branch poll delivers no interrupt, leaves state unchanged and its count is unobserved | `x.to_s or fallback` → `x.to_s` |
-| [`unobserved-forward-jumps`](doc/forward-jumps.ja.md) | Extra interrupt checks at forward jumps neither deliver interrupts nor change state, and their count is unobserved | `if c then $x = 1 else $x = 2 end` → `$x = if c then 1 else 2 end` |
+| [`unobserved-forward-jumps`](doc/forward-jumps.ja.md) | Unmatched interrupt checks at forward jumps neither deliver interrupts nor change state, and their count is unobserved | `if c then $x = 1 else $x = 2 end` → `$x = if c then 1 else 2 end` |
 | [`unobserved-repeat:fetch,non-false:fetch`](doc/repeated-reads.ja.md#最初の読み取りで状態が変わる場合) | The first call may change state. After a truthy result the repeat returns the same object with no observable effects or internal interrupt checks | `fetch && fetch.succ` → `fetch&.succ` |
 | [`non-nil:local:x,nil-comparison,boolean-negation`](doc/repeated-reads.ja.md#条件にメソッド呼び出しがある場合) | Local `x` may be `false` but cannot be `nil`. Both tests have their ordinary behavior | `x.to_s if !x.nil?` → `x&.to_s` |
 | `non-false:local:x` | Local `x` cannot be `false` at the read | `x && x.run` → `x&.run` |

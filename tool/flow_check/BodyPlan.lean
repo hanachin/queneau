@@ -1,4 +1,5 @@
 import BodySegments
+import BodyAnswers
 
 /-! Untrusted search hints for the whole-body proof. Keep every shared
     load in the instruction stream, especially the argument of a changed
@@ -29,7 +30,8 @@ inductive Part where
   | identity (c : Identity.Change) (u v : Nat)
   -- A repeated value on one arm of a conditional. Record both
   -- test PCs, the end of the replay, and the two interval ends.
-  | pick (q : Reads.Receiver) (i j k u v : Nat)
+  | pick (q : Answer.Rebuild) (i j k u v : Nat)
+  | cast (c : Answer.Cast) (u v : Nat)
 
 structure Point where
   x : Nat

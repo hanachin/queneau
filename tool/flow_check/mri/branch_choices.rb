@@ -33,9 +33,13 @@ class BranchChoices
   def self.definition(kind, side)
     body = FORMS.fetch(kind).gsub("\n", "\n    ")
     body = body.gsub(/(\S+) \? \1 : fallback/, '\1 || fallback') if side == 1
+    wrap(kind, body)
+  end
+
+  def self.wrap(kind, body)
     finish = EXIT unless kind == :tail
     <<~RUBY
-      class BranchChoices
+      class #{name}
         def probe(option = 0)
           before? || fallback
           #{body}
@@ -137,9 +141,9 @@ class BranchChoices
 
   def self.run
     options = ENV['QUENEAU_TEST_SPECIALIZED'] ? {} : { specialized_instruction: false }
-    FORMS.keys.product([0, 1]).each do |kind, side|
+    self::FORMS.keys.product([0, 1]).each do |kind, side|
       RubyVM::InstructionSequence.compile_prism(definition(kind, side), PATH, PATH, 1, **options).eval
-      [false, true].product(INPUTS).each do |explicit, input|
+      [false, true].product(self::INPUTS).each do |explicit, input|
         warn "S #{kind} #{side + (explicit ? 2 : 0)} #{input}"
         warn "R #{new(input).sample(explicit)}"
       end
@@ -238,13 +242,13 @@ class BranchChoices
   end
 
   def self.check(rows, inject)
-    FORMS.keys.product([0, 1, 2, 3], INPUTS).each do |key|
+    self::FORMS.keys.product([0, 1, 2, 3], self::INPUTS).each do |key|
       form, side, input = key
-      expected = Expected.new(form, side % 2, input, inject).result
+      expected = self::Expected.new(form, side % 2, input, inject).result
       actual = rows.fetch(key)
       next if actual == expected
 
-      abort "branch replay #{key.inspect} #{inject}: expected #{expected.inspect}, got #{actual.inspect}"
+      abort "#{name} #{key.inspect} #{inject}: expected #{expected.inspect}, got #{actual.inspect}"
     end
   end
 end

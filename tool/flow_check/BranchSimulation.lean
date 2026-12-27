@@ -108,7 +108,7 @@ theorem simulation (h : Matched m args a b maps ma mb)
   have hb := lift (mask := mb) b host i r fun pc mem =>
     Bool.or_eq_true_iff.mpr (.inl (cut.facts.2.2.1 pc mem))
   rcases valid with ⟨off,off',protectedSteps,checked | other⟩ | ⟨c,u,v,part,code⟩ |
-    ⟨q,p,p',endRead,u,v,part,safe,code⟩
+    ⟨q,p,p',endRead,u,v,part,safe,code⟩ | ⟨c,u,v,part,safe,code⟩
   · cases Exec.point (rt := service host i) (s := s) (log := log) cut.frames.closed
         checked pre (both pass protectedSteps) with
     | missing hx hy => exact regular h.connections rest off off' (.inr ⟨hx,hy⟩)
@@ -137,6 +137,11 @@ theorem simulation (h : Matched m args a b maps ma mb)
   · rw [part] at pre pass safe
     exact Choice.sound h.connections (ca i) (cb i) qa.tests qb.tests rest before after code ha hb
       pre (both pass safe)
+  · rw [part] at pre pass safe
+    have idle : Materialize.QuietJump a host ma x i (obligations a true maps ma i) := by
+      intro pc r s log seen marked
+      exact (qa i seen marked).2
+    exact Materialize.sound h.connections ca qa.tests idle rest before code ha hb pre (both pass safe)
 
 -- Even before assuming silence, the mask can hide at most one poll
 -- with the exact live stack. It cannot hide a call, throw, return or

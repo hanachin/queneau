@@ -47,7 +47,8 @@ theorem local_sound {vm : Runtime H} {full : Rule} (h : Local p vm s log full) :
 def Need (args : List String) (p : Pool) (vm : Runtime H) (s : State H) (log : History) :
     Part → Prop
   | .law _ full _ _ => Local p vm s log full
-  | .pick q .. => Repeat.Same p vm s log q
+  | .pick q .. => q.Same p vm s log
+  | .cast c .. => Answer.Returns p vm c.rule
   | .read c .. => Replay.Ready p vm c s
   | .identity c _ _ => SameValue.Ready args p vm s c
   | .skip c _ _ => Skip.need p vm c
@@ -73,7 +74,7 @@ def sharedPrefix : Rule → Nat
 def checkUsing (left right : Nat → Option Op) (m : Nat) (args : List String) (p : Pool) (a b : Body) (r : Links)
     (t : Point) : Bool :=
   match t.part with
-  | .pick .. => false -- depends on explicitly projected observations
+  | .pick .. | .cast .. => false -- depends on explicitly projected observations
   | .terminal e => Terminal.check a b r t.x t.y e
   | .endPC => t.x == a.size && t.y == b.size && (left t.x).isNone && (right t.y).isNone
   | .same =>
@@ -101,7 +102,7 @@ def Permitted (m : Nat) (args : List String) (p : Pool) (a : Body) (t : Point) :
   match t.part with
   | .law first full u _ => full.mode ∈ modes m args ∧ authorized args p a full ∧
       straight a (active a u) t.x first (setup full).toList
-  | .pick .. => False
+  | .pick .. | .cast .. => False
   | .read c .. => c.permitted m args p a
   | .identity c _ _ => c.permitted m args p
   | .skip c _ _ => c.permitted m args p
@@ -128,6 +129,7 @@ theorem permitted {t : Point} {r : Links} (ok : checkPoint m args p a b r t) :
   · exact ok.1
   · exact ok.1
   · contradiction
+  · contradiction
 
 -- Only common instructions can switch to an explicit method frame.
 -- Reject a routing policy at a visit if it would intercept a primitive
@@ -135,7 +137,8 @@ theorem permitted {t : Point} {r : Links} (ok : checkPoint m args p a b r t) :
 def localOnly (allow : Label → Bool) : Part → Bool
   | .law _ full _ _ => (core full).old.toList.all allow && (core full).new.toList.all allow
   | .terminal e => allow (plain "leave" e)
-  | .pick q .. => (Repeat.first q).all allow && (Repeat.again q).all allow
+  | .pick q .. => q.first.all allow && q.again.all allow
+  | .cast c .. => c.replacement.all allow && allow c.positive && allow c.negative
   | .read c .. => Replay.permits allow c
   | .identity c _ _ => SameValue.permit allow c
   | .skip c _ _ => Skip.permits allow c
@@ -169,6 +172,7 @@ theorem point {allow : Label → Bool} {t : Point} {r : Links} (closed : Closed 
   · exact .localSteps (Skip.sound closed ok.1 ok.2 pass need s log)
   · exact .localSteps (Pred.sound closed ok.1 ok.2 pass need s log)
   · exact .localSteps (SameValue.sound closed ok.1 ok.2 pass need log)
+  · contradiction
   · contradiction
 
 def validate (m : Nat) (args : List String) (p : Pool) (a b : Body) (plan : Plan) :=

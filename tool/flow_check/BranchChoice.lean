@@ -24,16 +24,16 @@ def shape (a b : Body) (ma mb da db : List Nat) (r : Links) (i j k u v : Nat) :=
       (Pred.target b (j+1) .ifTrue).any fun dst => r old v && exitOK a b ma db r j k u dst
 
 def check (args : List String) (p : Pool) (a b : Body) (ma mb da db : List Nat) (r : Links)
-    (x y i j k u v : Nat) (q : Reads.Receiver) :=
-  (Repeat.required args p a q).isSome &&
-  (straight a (active a i) i x (Repeat.first q) &&
-   straight b (active b j) j y (Repeat.first q) &&
+    (x y i j k u v : Nat) (q : Answer.Rebuild) :=
+  (q.required args p a).isSome &&
+  (straight a (active a i) i x q.first &&
+   straight b (active b j) j y q.first &&
    rowCheck r (active a i) (active b j)) &&
-  straight a (active a k) k (i+2) (Repeat.again q) && shape a b ma mb da db r i j k u v
+  straight a (active a k) k (i+2) q.again && shape a b ma mb da db r i j k u v
 
 variable {H : Type} {a b : Image} {f x y i j k u v : Nat} {host : Host H} {maps : Maps}
   {s : State H} {log : History} {init last : Process H} {ma mb : Masks}
-  {da db : List Nat} {l r : List (Saved H)} {args : List String} {q : Reads.Receiver}
+  {da db : List Nat} {l r : List (Saved H)} {args : List String} {q : Answer.Rebuild}
 
 def TogetherLater (a b : Image) (host : Host H) (maps : Maps) (ma mb : Masks) (x y : Process H) :=
   ∃ n m, Together maps (walk (projected a host ma) n x) (walk (projected b host mb) m y)
@@ -113,13 +113,13 @@ theorem sound (connected : Connections a b maps)
     (valid : check args a.pool (atIndex a f) (atIndex b f) (ma f) (mb f) da db
       (links (maps f)) x y i j k u v q)
     (ha : LocalPath a host ma f l) (hb : LocalPath b host mb f r)
-    (pre : Repeat.Same a.pool (host.vm f) s log q)
+    (pre : q.Same a.pool (host.vm f) s log)
     (pass : localOnly (fun op => host.router.allow a.pool f op && visible op) (.pick q i j k u v)) :
     Next a b host maps ma mb (here f l x s log) (here f r y s log) := by
   simp only [check,Bool.and_eq_true] at valid
   obtain ⟨⟨⟨_,⟨⟨xs,ys⟩,rows⟩⟩,again⟩,ok⟩ := valid
   obtain ⟨allow,repeatOK⟩ := Bool.and_eq_true_iff.mp pass
-  have nonempty : Repeat.first q ≠ [] := by simp [Repeat.first]
+  have nonempty : q.first ≠ [] := q.nonempty
   obtain ⟨n,hn,one⟩ := following a.pool (service host f) xs allow s log
   obtain ⟨m,hm,two⟩ := following a.pool (service host f) ys allow s log
   have lhs := one.embed ha
@@ -130,7 +130,7 @@ theorem sound (connected : Connections a b maps)
       (resume _ _ (along a.pool (host.vm f) _ _)) at lhs
   change walk _ m (here f r y s log) = Process.mk f r
       (resume _ _ (along a.pool (host.vm f) _ _)) at rhs
-  cases done : along a.pool (host.vm f) (Repeat.first q) (.live s log) with
+  cases done : along a.pool (host.vm f) q.first (.live s log) with
   | stop out hist =>
     refine ⟨n,m,hn nonempty,hm nonempty,?_⟩
     rw [lhs,rhs,done]

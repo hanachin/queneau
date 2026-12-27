@@ -1,4 +1,4 @@
-import BranchChoice
+import BranchCast
 
 /-! Propose and recheck intervals in the actual bodies. Each retained
     instruction and external entry must still have a linked partner.
@@ -8,7 +8,7 @@ namespace Site.Exec.Elision
 open Flow Jumps
 
 def fork : Part → Bool
-  | .pick .. => true
+  | .pick .. | .cast .. => true
   | .skip c .. => takenShape c
   | _ => false
 
@@ -23,6 +23,7 @@ def marker (a : Body) (left : Bool) (t : Point) : Option Nat := do
     guard (takenShape c && selected c == left)
     return position a (nextPC (retainedAt c (if left then t.x else t.y)))
   | .pick _ i j .. => return if left then i else j+1
+  | .cast c .. => if left then some c.test else none
   | _ => none
 
 def aligned (left : Bool) (t : Point) : Option Nat := do
@@ -30,15 +31,21 @@ def aligned (left : Bool) (t : Point) : Option Nat := do
   guard (k != u)
   return if left then k else j+1
 
+def extra (t : Point) : Option Nat :=
+  match t.part with
+  | .cast c .. => if c.join then some c.afterTrue else none
+  | _ => none
+
 def marks (a : Body) (left : Bool) (w : Plan) :=
-  w.flatMap fun t => (marker a left t).toList ++ (if left then (aligned left t).toList else [])
+  w.flatMap fun t => (marker a left t).toList ++ (if left then
+    (aligned left t).toList ++ (extra t).toList else [])
 
 def single (a : Body) (left : Bool) (t : Point) : Option Nat := do
   guard (left || (aligned left t).isNone)
   marker a left t
 
 def due (a : Body) (left : Bool) (w : Plan) (mask : List Nat) :=
-  (if left then [] else mask.filter (fun pc => !isTest a pc)) ++ w.filterMap (single a left)
+  (if left then w.filterMap extra else mask.filter (fun pc => !isTest a pc)) ++ w.filterMap (single a left)
 
 def leftMark (a : Body) (pc : Nat) :=
   isTest a pc || ((fetch a pc).bind (forward a pc)).isSome
@@ -54,6 +61,8 @@ def row (d : Policy) (a b : Body) (ma mb da db : List Nat) (r : Links) (t : Poin
     | .skip c u v => checkCall d.args d.pool a b ma mb da db r t.x t.y u v c
     | .pick q i j k u v => localOnly visible t.part &&
         Choice.check d.args d.pool a b ma mb da db r t.x t.y i j k u v q
+    | .cast c u v => localOnly visible t.part &&
+        Materialize.check d.args d.pool a b ma da r t.x t.y u v c
     | _ => false
   else ordinary d a b ma mb r t
 
@@ -133,13 +142,64 @@ private def pick (d : Policy) (a b : Body) (testsAt : Std.HashMap Nat Nat) :
   let (u,whereTo) ← if ending.label.opcode == "jump" then
     some (nextPC ending,← forward a k ending)
     else some (k,k)
+  let part := Part.pick (.read q) i.pc j.pc k u (j.pc+4)
+  return (⟨x.pc,y.pc,part⟩,[(whereTo,← after.dest),(← i.dest,j.pc+4)])
+
+-- A predicate name alone supplies no information. Prefer the weaker
+-- result contract when the user has attached it to this exact call.
+private def source (d : Policy) (a : Body) (ix : Nat) : Option Answer.Source := do
+  let op ← a.code[ix]?
+  if let some key := d.args.findSome? (fun arg => match arg.splitOn ":" with
+    | ["boolean",n] => if ReturnLaw.matchesCall d.pool n op.label then some n else none
+    | _ => none) then return .send op.label key
+  let heads : List Predicate.Unary := [.negate,.nilTest,.eqNil,.neNil,.caseNil]
+  return .operator (← heads.find? fun u => (Answer.Source.operator u).allowed d.args d.pool &&
+    Reads.matchesAt a ix u.code)
+
+private def castAt (d : Policy) (a b : Body) : Suggest := fun x ix y iy => do
+  let src ← if x.label.opcode == "branchunless" then some none else some <$> source d a ix
+  let length := ((src.map Answer.Source.code).getD []).length
+  let test := ix+length
+  let op ← a.code[test]?
+  guard (decide (op.label = plain "branchunless"))
+  let yes ← a.code[test+1]?
+  let endTrue ← a.code[test+2]?
+  let no ← a.code[test+3]?
+  let join := endTrue.label.opcode == "jump"
+  let c : Answer.Cast := ⟨src,yes.label,no.label,op.pc,← op.dest,join⟩
+  guard (c.rule.allowed d.args d.pool && Reads.matchesAt b iy c.replacement)
+  guard (decide (Methods.constant d.pool c.positive = some (.bool (!c.invert)) ∧
+    Methods.constant d.pool c.negative = some (.bool c.invert)))
+  let dst ← if join then forward a endTrue.pc endTrue else some endTrue.pc
+  let v ← pcAt b (iy+c.replacement.length)
+  return (⟨x.pc,y.pc,.cast c c.afterFalse v⟩,[(dst,v),(c.afterFalse,v)])
+
+private def constantArm (d : Policy) (a b : Body) : Suggest := fun x ix y iy => do
+  let src ← source d a ix
+  let test := ix+src.code.length
+  let i ← a.code[test]?
+  let j ← b.code[iy+src.code.length]?
+  guard (decide (i.label = plain "branchunless" ∧ j.label = plain "dup"))
+  guard (Reads.matchesAt b iy src.code)
+  let after ← b.code[iy+src.code.length+1]?
+  guard (decide (after.label = plain "branchif"))
+  let load ← a.code[test+1]?
+  let q := Answer.Rebuild.literal src load.label
+  guard (q.required d.args d.pool a).isSome
+  let ending ← a.code[test+2]?
+  let k := ending.pc
+  let (u,whereTo) ← if ending.label.opcode == "jump" then
+    some (nextPC ending,← forward a k ending)
+    else some (k,k)
   let part := Part.pick q i.pc j.pc k u (j.pc+4)
   return (⟨x.pc,y.pc,part⟩,[(whereTo,← after.dest),(← i.dest,j.pc+4)])
 
 def discover (d : Policy) (a b : Body) : Option Plan := do
-  guard (a.code.any (·.label.opcode == "branchif") || b.code.any (·.label.opcode == "branchif"))
+  guard (a.code.any (fun x => tests x.label) || b.code.any (·.label.opcode == "branchif"))
   let offer := pick d a b (index a)
   let chart ← Jumps.traverse d a b fun x ix y iy => do
+    if let some cast := castAt d a b x ix y iy then return cast
+    if let some arm := constantArm d a b x ix y iy then return arm
     if let some choice := offer x ix y iy then return choice
     let (t,u,v) ← replace d a b x y
     return (t,[(u,v)])

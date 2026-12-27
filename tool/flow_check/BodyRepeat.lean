@@ -78,3 +78,44 @@ theorem sound (ok : Premise args p a vm q) : Same p vm s log q := by
   exact hit s log
 
 end Site.Exec.Repeat
+
+namespace Site.Exec.Answer.Rebuild
+open Flow Flow.Machine
+variable {H : Type} {p : Pool} {vm : Runtime H} {args : List String}
+  {a : Body} {r : Rebuild} {s : State H} {log : History}
+
+def required (r : Rebuild) (args : List String) (p : Pool) (a : Body) : Option (List String) :=
+  match r with
+  | .read q => Repeat.required args p a q
+  | .literal src l =>
+    if src.allowed args p && decide (Methods.constant p l = some (.bool true)) then
+      some [src.condition]
+    else none
+
+def Premise (r : Rebuild) (args : List String) (p : Pool) (a : Body) (vm : Runtime H) : Prop :=
+  match r with
+  | .read q => Repeat.Premise args p a vm q
+  | .literal src l => src.named p ∧ Methods.constant p l = some (.bool true) ∧ Returns p vm src
+
+def Same (r : Rebuild) (p : Pool) (vm : Runtime H) (s : State H) (log : History) :=
+  ∀ t hist, along p vm r.first (.live s log) = .live t hist →
+    ∃ u v, t = put u v ∧
+      (v.truth → along p vm r.again (.live u hist) = .live t hist)
+
+theorem sound (ok : r.Premise args p a vm) : r.Same p vm s log := by
+  cases r with
+  | read q => exact Repeat.sound (q := q) ok
+  | literal src l =>
+    obtain ⟨auth,const,law⟩ := ok
+    intro t hist done
+    obtain ⟨b,tail,eq⟩ := Answer.exact auth law done
+    let u := {t with stack := tail}
+    have z : t = put u (.bool b) := by simp [u,put,← eq]
+    refine ⟨u,_,z,?_⟩
+    intro yes
+    cases b
+    · contradiction
+    · rw [z]
+      exact Replay.inert const
+
+end Site.Exec.Answer.Rebuild

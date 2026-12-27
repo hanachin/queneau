@@ -89,6 +89,23 @@ class LeanTest < RepoTest
     end
   end
 
+  def test_boolean_results_require_the_exact_call_form
+    forms = %w[boolean:ready? boolean:==/1 boolean:check/1 boolean:test/0/block boolean:test/0/blockarg]
+    assert_equal forms, Queneau::Lean::Assumptions.parse(forms.join(','))
+    assert_equal [32], Queneau::Lean::Assumptions.modes(forms)
+    %w[boolean: boolean:ready?/0 boolean:ready?/01 boolean:local:x boolean:@property
+       boolean:Foo.bar/1 boolean:check/0/kw/x boolean:ready?/block].each do |value|
+      assert_raises(Queneau::Error) { Queneau::Lean::Assumptions.parse(value) }
+    end
+    %w[returns:ready?:String returns:ready?/0:String returns:Foo.ready?/0:String
+       identity:Object:ready?].each do |value|
+      assert_raises(Queneau::Error) { Queneau::Lean::Assumptions.validate([*forms, value]) }
+    end
+    assert_raises(Queneau::Error) { Queneau::Lean::Assumptions.validate(%w[boolean:to_s string-conversion]) }
+    Queneau::Lean::Assumptions.validate([*forms, 'returns:ready?/1:String', 'returns:check/0:String',
+                                         'returns:test:String', 'returns:check/1/kw/foo:Hash'])
+  end
+
   def test_scoped_result_signatures
     forms = %w[returns:Hash.new/1:Hash returns:Array.new/1:Array returns:Hash.new/0/block:Hash
                returns:Hash.[]/0/kw/foo:Hash returns:read/1/block/kw/foo/bar:Thing

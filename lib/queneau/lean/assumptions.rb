@@ -37,7 +37,7 @@ module Queneau
       READ = /\A(?:unobserved-repeat:#{METHOD}|pure:(?:#{EXTERNAL}|#{METHOD}|#{POSITIONAL})|
               (?:non-false|non-nil|truthy):(?:local:[a-z_]\w*|#{EXTERNAL}))\z/x
       PARAMETER = /\A(?:yield-non-false|yield-truthy):(#{METHOD}):[a-z_]\w*\z/
-      ENTRY = /\A(?:(?:non-false|non-nil|truthy):#{CALL}|
+      ENTRY = /\A(?:(?:non-false|non-nil|truthy|boolean):#{CALL}|
                 sync-yield:#{METHOD}|
                 exception:#{OWNER}|
                 (?:number|string|utf8|integer-order):(?:@?#{METHOD}|\[\]|%))\z/x
