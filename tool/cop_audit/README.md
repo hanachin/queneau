@@ -67,6 +67,29 @@ mkdir "$out/replay"
 - `--replay` は Cop と元のソースで重複を除き、同じ入力を `--only` で指定した Cop に `-a` と `-A` で別々に渡します。各行の `safe_mode`、`all_mode` に変更があった場合だけ `before` と `after` を含むオブジェクトが入ります。`same_output` は RuboCop の両モードが生成した文字列の一致です。
 - 初回測定は 12,228 入力でした。Queneau の入力条件で 71 件を除外し、`--only` を使えない `Lint/RedundantCopDisableDirective` の 38 件と `AutocorrectNotice` 未設定の `Style/Copyright` の 8 件は `error` に記録しました。両モードとも変更なしが 1,879 件で、残る 10,232 件が `-A` の分母です。
 
+## 採用した組ごとに前提を取り出す
+
+[`entry_report.rb`](entry_report.rb) は上の `--replay` と同じ設定で `--lean` の採否を比べます。追加で通った組を [ISeq の入口の検査](../flow_check/experiments/site_inventory.rb)に渡し、そこで挙がった前提だけで実際の検査器を再実行します。[測定用の 63 個の前提](spec-assumptions.txt)には、spec の `foo` などに付けた仮の条件が含まれます。
+
+```sh
+(cd "$root/tool/flow_check" && lake build flow-check)
+(
+  cd "$out/replay" || exit 1
+  laws=$(paste -sd, "$tool/spec-assumptions.txt")
+  BUNDLE_GEMFILE="$root/Gemfile" bundle exec ruby "$tool/entry_report.rb" \
+    "$laws" example.rb "$@" > "$out/entries.json" || exit 1
+  jq '.summary' "$out/entries.json"
+  jq -c '.changes[] | select(.alternatives | length > 0) |
+    [.id, .modes, .dependencies, .alternatives]' "$out/entries.json"
+)
+```
+
+`summary` の分母は各モードで修正が出た組です。`changes` は両モードで同じ修正が出た場合に 1 行にまとめ、`modes` に両方を記録します。`dependencies` は採用に使った証明が参照する宣言です。`file_entry` がないとき、その組について全入口の条件は得られていません。`sufficient` は抽出した宣言だけで再度採用されたことを示します。
+
+`trials` は空集合を除く部分集合を試した結果です。空集合の結果は最初の比較で得ています。指定自体が無効な組は `invalid` で区別します。宣言が 9 個以上なら全指定と一つずつ外した場合に限り、`exhaustive` が偽になります。`smaller` には採用できた真部分集合を記録します。別に `truthy` を `non-nil` または `non-false` に、`pure` を `unobserved-repeat` に、`utf8` を `string` に一つずつ置き換え、採用できた指定を `alternatives` に記録します。考え得るすべての宣言から最小の組を探す検査ではありません。
+
+[本体と拡張での測定結果](../../doc/spec-entries.ja.md)には、前提を変えた場合と、同じ組に複数の証明がある場合を記録しています。
+
 ## 拡張の修正を再実行する
 
 [拡張の検証記録](../../doc/extensions.ja.md)では、公式 spec の期待する修正前後と、その元コードを同じ設定で再調査した結果を分けました。`replay.rb` は再調査用です。プロジェクトの設定を読み、指定したパスの標準入力として修正前の文字列を RuboCop の Runner に渡します。各モードは同じ元の文字列から開始し、そのモードでの最終結果を Queneau の Verifier と照合します。抽出した Ruby の断片を実行する処理はありません。
@@ -161,7 +184,16 @@ aliases=$(paste -sd, "$out/pairs")
 )
 ```
 
-出力はモード、修正された入力数、採用数、別名を根拠に採用した数の順です。`--lean` を省くと通常の比較を先に行います。`--replay` を省くと spec 固有の設定で得た修正前後を直接比較します。
+拡張の入口も調べるには上のループで `path` と `kind` を設定した後、同じディレクトリで次のコマンドを使います。
+
+```sh
+laws=$(paste -sd, "$tool/spec-assumptions.txt"),$aliases
+ruby "$tool/entry_report.rb" "$laws" "$path" \
+  "$out/$kind-prism.jsonl" "$out/$kind-whitequark.jsonl" > "$out/$kind-entries.json"
+jq '.summary' "$out/$kind-entries.json"
+```
+
+`assumptions.rb` の集計の出力はモード、修正された入力数、採用数、別名を根拠に採用した数の順です。`--lean` を省くと通常の比較を先に行います。`--replay` を省くと spec 固有の設定で得た修正前後を直接比較します。
 
 ## 同じ修正案で比較条件を変える
 

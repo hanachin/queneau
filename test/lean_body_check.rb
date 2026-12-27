@@ -10,6 +10,7 @@ require_relative '../tool/flow_check/mri/moved'
 require_relative '../tool/flow_check/mri/ordering'
 require_relative '../tool/flow_check/mri/ordered_arguments'
 require_relative '../tool/flow_check/mri/prepared'
+require_relative '../tool/cop_audit/entry_report'
 
 # Exercise the production branch, including IBF compilation from actual
 # RuboCop proposals. The MRI source is read and compiled, never executed.
@@ -17,6 +18,33 @@ class LeanBodyTest < RepoTest
   COP = 'Style/NumericPredicate'
   NUMBER = 'numeric-predicates'
   LAWS = [NUMBER, 'number:n', 'number:@addr', 'number:addr', 'number:prefixlen'].freeze
+
+  def test_entry_report_groups_identical_modes_and_rechecks_dependencies
+    rows = [
+      ['Lint/RedundantTypeConversion', '42.to_i'],
+      ['Style/YodaCondition', '2 == foo(1 == bar)'],
+      ['Style/YodaCondition', '2 == foo(1 == bar)'],
+      ['Style/PreferredHashMethods', 'o.has_value?(o)'],
+      ['Style/SafeNavigation', 'foo && foo.run']
+    ].map.with_index { |(cop, text), id| JSON.generate(id: id, cop: cop, versions: ["#{text}\n"]) }
+    laws = %w[identity:Integer:to_i integer-order:foo integer-order:bar pure:foo truthy:foo non-nil:unrelated]
+    project({ 'specs.jsonl' => rows.join("\n") }) do
+      data = CopAudit::EntryReport.new(laws).run(['specs.jsonl'], 'example.rb')
+      assert_equal 1, data.dig(:summary, :safe_mode, :added)
+      assert_equal 4, data.dig(:summary, :all_mode, :pairs)
+      assert_equal 3, data.dig(:summary, :all_mode, :with_entries)
+      assert_equal 3, data.dig(:summary, :all_mode, :sufficient)
+      literal, nested, repeated = data.fetch(:changes)
+      assert_equal %i[safe_mode all_mode], literal.fetch(:modes)
+      assert_equal ['identity:Integer:to_i'], literal.fetch(:dependencies)
+      assert_equal [:all_mode], nested.fetch(:modes)
+      assert_equal %w[integer-order:foo integer-order:bar], nested.fetch(:dependencies)
+      assert_equal(%w[ISeq ISeq prism_integer_order], nested.fetch(:trials).map { |row| row[:decision] })
+      assert_empty nested.fetch(:smaller)
+      assert_includes repeated.fetch(:alternatives), %w[pure:foo non-false:foo]
+      refute_includes repeated.fetch(:alternatives), %w[pure:foo non-nil:foo]
+    end
+  end
 
   def test_numeric_branches_and_actual_rescue_and_ensure_children
     path = ENV.fetch('IPADDR_SOURCE') { File.join(RbConfig::CONFIG.fetch('rubylibdir'), 'ipaddr.rb') }

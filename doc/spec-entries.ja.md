@@ -1,0 +1,69 @@
+# 修正ごとに使った前提を検査する
+
+[意味論の設計](semantics.ja.md) · [標準ライブラリの測定](semantic-coverage.ja.md) · [実行手順](../tool/cop_audit/README.md#採用した組ごとに前提を取り出す)
+
+RuboCop の spec から採取した入力に、該当する Cop だけをかけ直しました。RuboCop 本体の `-A` で変更のあった 10,232 組のうち、`--lean` が前提なしで採用したのは 3,500 組です。[測定用の前提](../tool/cop_audit/spec-assumptions.txt)を加えると **569 組増えて 4,069 組** になりました。個々のアプリケーションで同じ前提が成り立つかは測定していません。
+
+## 比較する単位
+
+同じ Cop と元のソースの組を 1 回だけ使います。同じ入力に `-a` と `-A` を別々に適用し、元のソースとそれぞれの結果を比較しました。1 組には同時に複数箇所の修正が入ることがあります。標準ライブラリで `-a` を先に実行して残った Unsafe の指摘 347 件とは、分母も数え方も異なります。
+
+| 修正を生成したもの | 変更のあった組 | 前提なし | 前提あり | 追加 |
+| --- | ---: | ---: | ---: | ---: |
+| RuboCop `-a` | 6,885 | 3,404 | 3,675 | 271 |
+| RuboCop `-A` | 10,232 | 3,500 | 4,069 | 569 |
+| Rails `-a` | 652 | 0 | 202 | 202 |
+| Rails `-A` | 1,581 | 0 | 203 | 203 |
+| RSpec `-a` | 401 | 79 | 79 | 0 |
+| RSpec `-A` | 475 | 79 | 79 | 0 |
+
+RuboCop 本体の追加 569 組には、`-a` でも同じ修正が出た 271 組が含まれます。残る 298 組では `-A` だけに変更がありました。
+
+| Cop | 両モード共通 | `-A` だけ |
+| --- | ---: | ---: |
+| `Lint/RedundantTypeConversion` | 255 | 0 |
+| `Style/SafeNavigation` | 0 | 228 |
+| `Style/DoubleNegation` | 0 | 18 |
+| `Lint/RedundantSafeNavigation` | 0 | 16 |
+| `Lint/SafeNavigationConsistency` | 0 | 14 |
+| `Style/YodaCondition` | 0 | 9 |
+| `Style/NonNilCheck` | 7 | 0 |
+| `Style/NilComparison` | 6 | 0 |
+| `Style/RaiseArgs` | 0 | 5 |
+| `Style/SpecialGlobalVars` | 0 | 4 |
+| `Style/SlicingWithRange` | 0 | 3 |
+| `Lint/Void` | 2 | 0 |
+| `Lint/SymbolConversion` | 1 | 0 |
+| `Style/PreferredHashMethods` | 0 | 1 |
+
+Rails の追加分は [Active Support の別名](method-aliases.ja.md) 202 組と、`-A` に限り `Rails/SafeNavigationWithBlank` の 1 組です。後者は `do_something unless foo&.blank?` を `do_something unless foo.blank?` に直す例です。`non-nil:foo` で採用できました。`foo` が `nil` なら、Active Support の通常の `nil.blank?` は `true` を返し、変更前だけ `do_something` が呼ばれます。
+
+## 抽出した宣言だけで足りるか
+
+1. 追加で採用した修正の前後から IBF を作り、[Lean の検査](../tool/flow_check/experiments/SiteInventory.lean)で各変更区間の宣言と入口の条件を列挙します。
+2. その修正で参照した宣言だけを残し、同じソースの組をもう一度 Queneau に渡します。
+3. 指定を減らしても採用できるか調べます。同じ名前で内容を変えた場合も別に記録します。
+
+本体の 569 組には 635 区間ありました。全組で[全入口の条件](entry-conditions.ja.md)を抽出でき、このうち 551 組は [`Uniform.binary`](../tool/flow_check/BodyProtocols.lean) の対象になりました。この定理は、対象の操作が宣言どおりに振る舞う限り、個別の入口の値に条件を置かずに実行の一致を示します。
+
+1 組で使った宣言は 1 個が 127 組、2 個が 382 組、3 個が 55 組、4 個が 3 組、5 個が 2 組でした。重複を除くと 70 通りです。本体 569 組と Rails 203 組はどれも、抽出した宣言だけで再び採用できました。この試行では、その真部分集合で通る組はありませんでした。
+
+たとえば `2 == foo(1 == bar)` を `foo(bar == 1) == 2` に直す修正には、`integer-order:foo` と `integer-order:bar` の両方が必要でした。[入れ子の証明と条件が崩れる例](integer-order.ja.md#入れ子になった比較)を参照できます。
+
+## 別の前提で通る場合
+
+| 一つだけ変更した指定 | RuboCop 本体の採用が維持された組 |
+| --- | ---: |
+| `truthy` → `non-false` | 88 |
+| `truthy` → `non-nil` | 24 |
+| `pure` → `unobserved-repeat` | 43 |
+
+重複を除くと 137 組です。`foo && foo.run` では `foo` が `nil` でもよく、`false` は許せません。`foo&.run` から `&.` を外す場合は `false` でも両方で同じ呼び出しをし、`nil` は許せません。繰り返す呼び出しについても、[最初の呼び出しに作用を許す条件](repeated-reads.ja.md)を別に試しました。
+
+宣言を 116 個から実際に参照した 63 個に元の順序で絞っても、本体の全入力で採否と最初に成功した判定は同じでした。63 個を辞書順にすると採否は同じで、`to_s` の 33 組、グローバル変数の 3 組で最初に成功する判定が変わりました。見つけた宣言は一つの証明に使った条件で、ほかの証明が存在しないことまでは言えません。
+
+## 測定条件
+
+MRI 4.1.0preview2（`30054fe83a`）、Prism 2.1.0、Lean 4.24.0、RuboCop 1.93.0、rubocop-rails 2.38.0、rubocop-rspec 3.11.0 を使用しました。`--lean --sources=iseq,flow,guards` で比較しました。本体は 2 種類のパーサーと `project_index` の記録を合わせた 12,228 入力です。拡張では本体の 63 宣言に [Active Support 8.1.4.1 で照合した別名の 33 宣言](../tool/cop_audit/README.md#公開メソッドの定義を照合する)を加えました。
+
+`foo` の返り値の型やメソッドの作用などは、ルールをどこまで使えるかを調べるための仮定です。検査器が Ruby の実行環境から確認した事実ではありません。実行時の型や副作用について [標準ライブラリで仮定が成り立たなかった例](stdlib-observations.ja.md) もあります。

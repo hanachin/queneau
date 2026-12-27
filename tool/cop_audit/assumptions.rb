@@ -24,10 +24,15 @@ module CopAudit
   # outcome so a lost match cannot disappear into an aggregate delta.
   class Assumptions
     def self.run(files, output, lean: nil, replay: nil, assume: %w[string-conversion])
+      self.open(lean: lean, assume: assume) do |audit|
+        replay ? audit.modes(files, output, replay) : audit.pairs(files, output)
+      end
+    end
+
+    def self.open(lean:, assume:)
       Queneau::VerificationPool.open(1, lean: lean) do |baseline|
         Queneau::VerificationPool.open(1, lean: lean, assume: assume) do |assumed|
-          audit = new(baseline, assumed, lean: lean)
-          replay ? audit.modes(files, output, replay) : audit.pairs(files, output)
+          yield new(baseline, assumed, lean: lean)
         end
       end
     end
@@ -49,17 +54,22 @@ module CopAudit
     end
 
     def modes(files, output, path)
+      each_mode(files, path) { |row, _| output.puts JSON.generate(row) }
+    end
+
+    def each_mode(files, path)
       audit = ModePairs.new(path)
       files.each do |file|
         File.foreach(file) do |line|
           row = audit.replay(JSON.parse(line, symbolize_names: true))
           next unless row
 
+          versions = row.slice(:safe_mode, :all_mode)
           row[:safe_mode] = evaluate(row[:safe_mode], path) if row[:safe_mode]
           if row[:all_mode]
             row[:all_mode] = row[:same_output] ? row[:safe_mode] : evaluate(row[:all_mode], path)
           end
-          output.puts JSON.generate(row)
+          yield row, versions
         end
       end
     end
@@ -77,6 +87,8 @@ module CopAudit
 
       { before: before, after: after }
     end
+
+    public
 
     def decision(pool, pair)
       pool.map([pair]) do |item, worker|

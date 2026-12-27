@@ -35,48 +35,72 @@ class SiteInventory
         files[path] = { matched_by: match }
       end
     end
-    Dir.mktmpdir('site-inventory') { |dir| describe(dir, files) }
-    if require_entries
-      missing = files.reject { |_, row| row[:matched_by] == 'prism_iseq' || row[:file_entry] }
-      raise "incomplete entry analysis: #{missing.keys.join(', ')}" unless missing.empty?
+    self.class.inspect_pairs(@options.assume) do |batch|
+      files.each do |path, row|
+        batch.add(path, row) { |side| @repo.git('cat-file', 'blob', "#{side.zero? ? @base : @tip}:#{path}") }
+      end
     end
+    check_entries!(files) if require_entries
     { before: @repo.tree(@base), after: @repo.tree(@tip), assume: @options.assume, files: files }
   end
 
-  private
+  def check_entries!(files)
+    missing = files.reject { |_, row| row[:matched_by] == 'prism_iseq' || row[:file_entry] }
+    raise "incomplete entry analysis: #{missing.keys.join(', ')}" unless missing.empty?
+  end
+  private :check_entries!
 
-  def describe(dir, files)
-    pairs = []
-    File.open(File.join(dir, 'pairs'), 'w') do |io|
-      files.each do |path, row|
-        mode = KINDS.key(row[:matched_by].delete_prefix('prism_').tr('_', '-'))
-        next unless SITE_MODES.include?(mode)
-
-        names = [@base, @tip].map.with_index { |rev, i| write(dir, rev, path, "#{pairs.size}-#{i}") }
-        io.puts [mode, *names].join(' ')
-        pairs << row
-      end
+  # The development replay and the Git audit must use the same
+  # compiler options and decoder. Keep the original virtual path for
+  # __FILE__ and metadata even when the pairs have no repository.
+  def self.inspect_pairs(assume)
+    Dir.mktmpdir('site-inventory') do |dir|
+      batch = Pairs.new(dir, assume)
+      yield batch
+      batch.finish!
     end
-    results = replay(dir)
-    raise 'incomplete inventory' unless results.size == pairs.size
-
-    pairs.zip(results) { |row, result| row.merge!(result) }
   end
 
-  def write(dir, rev, path, id)
-    source = @repo.git('cat-file', 'blob', "#{rev}:#{path}")
-    image = Queneau::Lean::Binary.compile(source, path, specialized_instruction: false)
-    name = "#{id}.#{image.stamp}"
-    File.binwrite(File.join(dir, name), image.bytes)
-    name
-  end
+  # Match each Lean response to its input in request order.
+  class Pairs
+    def initialize(dir, assume)
+      @dir = dir
+      @assume = assume
+      @rows = []
+      @lines = []
+    end
 
-  def replay(dir)
-    output, status = Open3.capture2('lake', 'env', 'lean', '--run', 'experiments/SiteInventory.lean',
-                                    dir, *@options.assume, chdir: ROOT)
-    raise "inventory failed: #{output}" unless status.success?
+    def add(path, row)
+      mode = KINDS.key(row.fetch(:matched_by).delete_prefix('prism_').tr('_', '-'))
+      return unless SITE_MODES.include?(mode)
 
-    output.lines.map do |line|
+      names = 2.times.map do |side|
+        image = Queneau::Lean::Binary.compile(yield(side), path, specialized_instruction: false)
+        name = "#{@rows.size}-#{side}.#{image.stamp}"
+        File.binwrite(File.join(@dir, name), image.bytes)
+        name
+      end
+      @lines << [mode, *names].join(' ')
+      @rows << row
+    end
+
+    def finish!
+      return if @rows.empty?
+
+      File.write(File.join(@dir, 'pairs'), "#{@lines.join("\n")}\n")
+      output, status = Open3.capture2('lake', 'env', 'lean', '--run', 'experiments/SiteInventory.lean',
+                                      @dir, *@assume, chdir: ROOT)
+      raise "inventory failed: #{output}" unless status.success?
+
+      results = output.lines.map { |line| decode(line) }
+      raise 'incomplete inventory' unless results.size == @rows.size
+
+      @rows.zip(results) { |row, result| row.merge!(result) }
+    end
+
+    private
+
+    def decode(line)
       row = JSON.parse(line, symbolize_names: true)
       row.fetch(:bodies).each do |body|
         body.fetch(:rules).map! { |id| KINDS.fetch(id) }
