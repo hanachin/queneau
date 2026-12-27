@@ -31,7 +31,7 @@ structure Stable (a : Image) (host : Host H) (initial : Process H) (F : Fact H) 
     host.router.allow a.pool i op.label → F i s →
     Holds (F i) (step a.pool (host.vm i) op.label s).2
   pop : ∀ i v s w t, F i s → host.pop i v s = .error (w,t) → F i t
-  handler : ∀ i h, h ∈ rows (atIndex a i) → h.child ≠ 0 → ∀ v s gap, F i s →
+  handler : ∀ i h, h ∈ rows (atIndex a i) → h.child ≠ 0 → childFrame h → ∀ v s gap, F i s →
     F (h.child-1) ⟨[],#[v],s.self,host.capture i (h.child-1) v s⟩ ∧
     Parked host F ⟨i,h.cont,gap,some v,s⟩
   call : ∀ i pc s op q, At a host initial i pc s → fetch (atIndex a i) pc = some op →
@@ -97,7 +97,7 @@ private theorem handler {h : Handler} (proof : Stable a host initial F)
     · rename_i ok
       simp only [Bool.or_eq_true,beq_iff_eq,not_or] at ok
       apply pushed parked
-      exact proof.handler i h member ok.2 v _ (decide (s.stack.length < h.sp))
+      exact proof.handler i h member ok.2 (by assumption) v _ (decide (s.stack.length < h.sp))
         (proof.stack i s (s.stack.drop (s.stack.length - h.sp)) input)
   · rename_i other
     simp only [handle,if_neg other]

@@ -96,7 +96,7 @@ private theorem true_value {v : Value} {xs : List Value} {p : Pool} {rt : Runtim
 
 def TrueValue (v : Value) : Prop := v.truth
 
-private theorem at_test (init : Started a initial) (privacy : Private a host i n)
+theorem at_test (init : Started a initial) (privacy : Private a host i n)
     (cut : checkTest (atIndex a i) (host.router.allow a.pool i) n op)
     (excluded : ¬marks.contains (falsePC op)) :
     Boundary a host initial i n TrueValue marks op := by

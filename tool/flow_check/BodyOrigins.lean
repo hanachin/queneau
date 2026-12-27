@@ -12,6 +12,10 @@ def At (a : Image) (host : Host H) (initial : Process H) (i pc : Nat) (s : State
   ∃ n rest log, Stack.run a host n initial = ⟨i,rest,⟨.pc pc s,log⟩⟩
 
 def entry (b : Body) (pc : Nat) := pc == 0 || (entries b).contains pc
+-- Only rescue and ensure enter a handler ISeq. Other rows can carry
+-- a child reference (e.g. break), but use a continuation in the parent.
+def childFrame (h : Handler) := h.kind == 3 || h.kind == 5
+
 def rows (b : Body) := (table b.frame.handlers.toList).getD []
 
 -- A possible return, even if the callee never returns on this run.
@@ -43,7 +47,7 @@ private def Ready (a : Image) (host : Host H) (P : Predicate H) (rest : List (Sa
 structure Rules (a : Image) (host : Host H) (initial : Process H) (P : Predicate H) : Prop where
   root : ∀ i pc s, initial = start i pc s → entry (atIndex a i) pc → P i pc s
   resume : ∀ i pc s, Owner P i → resumeAt (atIndex a i) (host.router.allow a.pool i) pc → P i pc s
-  child : ∀ i h, Owner P i → h ∈ rows (atIndex a i) → h.child ≠ 0 → ∀ s, P (h.child-1) 0 s
+  child : ∀ i h, Owner P i → h ∈ rows (atIndex a i) → h.child ≠ 0 → childFrame h → ∀ s, P (h.child-1) 0 s
   call : ∀ i pc s op q x, P i pc s → At a host initial i pc s → fetch (atIndex a i) pc = some op →
     ¬host.router.allow a.pool i op.label →
     prepare host.router a.pool (signatures a) i op.label s = some q →
@@ -125,7 +129,7 @@ private theorem handler (rules : Rules a host initial P) {h : Handler} (prior : 
   · split
     · exact ⟨prior,trivial⟩
     · rename_i ok
-      refine ⟨saved prior owner ret,rules.child i h owner member ?_ _⟩
+      refine ⟨saved prior owner ret,rules.child i h owner member ?_ (by assumption) _⟩
       simp only [Bool.or_eq_true,beq_iff_eq,not_or] at ok
       exact ok.2
   · rename_i other
@@ -199,7 +203,7 @@ theorem from_visit {pc : Nat} (startOK : Started a initial) (input : At a host i
   constructor
   · exact fun _ _ _ _ ok => .inl ok
   · exact fun _ _ _ _ ok => .inr (.inl ok)
-  · exact fun _ _ _ _ _ _ => .inl (by simp [entry])
+  · exact fun _ _ _ _ _ _ _ => .inl (by simp [entry])
   · intro _ _ _ _ _ _ _ _ _ _ _ incoming
     exact .inl (Bool.or_eq_true_iff.mpr (.inr (List.contains_iff_mem.mpr (List.mem_of_getElem? incoming))))
   · exact fun _ _ _ _ _ _ seen found allow _ move => taken seen found allow move

@@ -156,6 +156,48 @@ class LeanBodyTest < RepoTest
     end
   end
 
+  def test_alias_receiver_with_entry_and_assignments
+    text = <<~RUBY
+      def read(rest)
+        options = rest.shift unless rest.empty?
+        options ||= {}
+        options.has_key?(:encoding)
+      end
+
+      def rerun(options, retrying)
+        options = options.dup if retrying
+        options.has_key?(:encoding)
+      end
+
+      def other(options)
+        options.fetch(:more).has_key?(:encoding)
+      end
+    RUBY
+    project({ 'aliases.rb' => text }) do
+      cop = 'Style/PreferredHashMethods'
+      batch = Queneau::Inspector.new([cop]).propose('aliases.rb', text, cop)
+      assert_equal 3, batch.pending
+      File.write('aliases.rb', batch.text)
+      git('commit', '-qam', 'key lookup')
+      data = SiteInventory.new(Dir.pwd, 'hash-key-alias').run.fetch(:files)
+      read, rerun, other = data.fetch('aliases.rb').fetch(:bodies)
+      refute other.fetch(:entry)
+      receiver = read.fetch(:entry).fetch(:claims).first
+      assert_equal 'hash-key-alias', receiver.fetch(:contract)
+      assert_equal receiver.fetch(:pc) - 4, receiver.fetch(:receiver_pc)
+      vars = receiver.fetch(:input)
+      assert vars.fetch(:include_entry)
+      assert vars.fetch(:when_truthy)
+      shift, empty = vars.fetch(:assignments)
+      assert_equal 'shift', shift.dig(:source, :subject)
+      assert_equal 'newhash', empty.dig(:source, :operation)
+      retry_vars = rerun.fetch(:entry).fetch(:claims).first.fetch(:input)
+      assert_equal 0, retry_vars.fetch(:argument)
+      refute retry_vars.fetch(:when_truthy)
+      assert_equal 'dup', retry_vars.dig(:assignments, 0, :source, :subject)
+    end
+  end
+
   def test_branch_destination_handler_and_effect_changes_are_held
     edited = FrameFixtures::AFTER
     controls = [edited.sub('if n.positive?', 'unless n.positive?'),

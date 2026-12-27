@@ -49,7 +49,7 @@ def intact (w : Layout) (i : Nat) (op : Op) :=
   ((w.view i).outer.all fun n => notAssigned n op.label)
 
 def linked (w : Layout) (i : Nat) (h : Handler) :=
-  h.child == 0 || (w.scope.contains (h.child-1) &&
+  !childFrame h || h.child == 0 || (w.scope.contains (h.child-1) &&
     (w.view (h.child-1)).here.isEmpty &&
     (w.view (h.child-1)).outer.all fun n => (w.view i).here.contains n)
 
@@ -139,9 +139,9 @@ theorem stable {x : Nat} (cert : check a w) (facts : RuntimeFacts a host parent)
       (Array.mem_toList_iff.mpr (Array.mem_of_find?_eq_some found)))
   · intro j v t z u held pop
     exact carry held (fun n _ => (facts.protect j n).pop _ _ _ _ pop) (facts.pop _ _ _ _ _ pop)
-  · intro j h mem ne v t gap held
+  · intro j h mem ne enters v t gap held
     have link := (cert j held.1).2 h mem
-    simp [linked,ne] at link
+    simp [linked,ne,enters] at link
     constructor
     · refine ⟨link.1.1,?_,?_⟩
       · simp [Formals.Integers,link.1.2]

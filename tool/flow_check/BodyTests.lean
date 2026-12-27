@@ -303,7 +303,7 @@ private def lookupClass (body : Body) (allow := fun _ : Label => true) :=
 private def checks : Image := ⟨pool,#[makeBody]⟩
 private def builds : Plan := [⟨8,8,.law 0 (.exception makeArgs 1) 14 14⟩]
 private def analyze (plan : Plan) :=
-  Stack.Context.values.analyze ["exception:n"] checks (fun _ => plan) 0
+  Stack.Context.all.analyze ["exception:n"] checks (fun _ => plan) 0
 #guard (analyze builds).any (·.length == 1)
 #guard (analyze []).isNone
 #guard (analyze (builds ++ [⟨2,2,.law 2 (.leading load #[] none) 6 6⟩])).isNone
@@ -318,5 +318,18 @@ private def stringInput := Stack.Strings.inspect textPool text
 #guard (stringInput #[load,load] none).isNone
 #guard (stringInput #[load] (some (word "putobject" 0))).isNone -- not a string
 #guard (Stack.Strings.inspect textPool (word "dupstring" pool.size) #[load] none).isNone
+
+-- A break table can mention a block without entering it as a handler.
+private def owner (kind : Nat) : Body :=
+  {missing with frame := {missing.frame with handlers := #[2,kind,0,2,3,0]}}
+private def hasChild (kind : Nat) : Image := ⟨pool,#[owner kind,makeBody]⟩
+#guard (Stack.Origin.rows (owner 9)).length == 1
+#guard Stack.Local.directOnly (hasChild 9) 1
+#guard Stack.Scope.scope (hasChild 9) 0 == [0]
+#guard !Stack.Local.directOnly (hasChild 3) 1
+#guard !Stack.Local.directOnly (hasChild 5) 1
+#guard (Stack.Scope.scope (hasChild 3) 0).contains 1
+#guard (Stack.Scope.scope (hasChild 5) 0).contains 1
+#guard !Stack.Scope.containsHandlers (hasChild 3) [0]
 
 end BodyTests

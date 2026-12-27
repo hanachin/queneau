@@ -10,7 +10,7 @@ open Flow Flow.Machine Origin
 
 def containsHandlers (a : Image) (indices : List Nat) :=
   indices.all fun i => (rows (atIndex a i)).all fun h =>
-    h.child == 0 || indices.contains (h.child-1)
+    !childFrame h || h.child == 0 || indices.contains (h.child-1)
 
 -- Worklist order is immaterial. The verifier below always checks the
 -- transitive closure, even for cyclic, incomplete or malformed input.
@@ -19,7 +19,7 @@ def gather (a : Image) : Nat → List Nat → List Nat → List Nat
   | _,[],seen => seen
   | fuel+1,i :: queue,seen =>
     let children := (rows (atIndex a i)).filterMap fun h =>
-      if h.child == 0 || seen.contains (h.child-1) then none else some (h.child-1)
+      if !childFrame h || h.child == 0 || seen.contains (h.child-1) then none else some (h.child-1)
     let fresh := children.eraseDups
     gather a fuel (fresh ++ queue) (fresh ++ seen)
 
@@ -50,10 +50,10 @@ theorem within (init : Started a initial) (root : initial.index ∈ indices)
     rw [eq] at root
     exact root
   · exact fun _ _ _ prior _ => prior.choose_spec.choose_spec
-  · intro k h prior mem ne _
+  · intro k h prior mem ne enters _
     obtain ⟨_,_,owner⟩ := prior
     have ok := List.all_eq_true.mp (List.all_eq_true.mp closed k owner) h mem
-    simpa [ne] using ok
+    simpa [ne,enters] using ok
   · intro k x t op q _ member atX found selected made _
     exact calls k member x t op q atX found selected made
   · exact fun _ _ _ _ _ _ _ _ _ member _ => member

@@ -12,7 +12,8 @@ variable {H : Type} {a : Image} {host : Host H} {root i n x pc : Nat} {s t : Sta
   {property : Value → Prop}
 
 def external (l : Label) : Bool :=
-  ["send","getinstancevariable","getlocal_WC_1","getglobal","opt_getconstant_path"].contains l.opcode
+  ["send","getinstancevariable","getlocal_WC_1","getglobal","opt_getconstant_path"].contains l.opcode ||
+    Facts.creates l
 
 def Output (p : Pool) (vm : Runtime H) (property : Value → Prop) (l : Label) :=
   ∀ s k t, (step p vm l s).2 = .take k t → ∃ v rest, t.stack = v :: rest ∧ property v

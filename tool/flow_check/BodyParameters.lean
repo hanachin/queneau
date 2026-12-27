@@ -10,7 +10,7 @@ open Flow Flow.Machine Origin Source
 variable {H : Type}
 
 def directOnly (a : Image) (i : Nat) :=
-  a.bodies.toList.all fun b => (rows b).all (·.child != i+1)
+  a.bodies.toList.all fun b => (rows b).all fun h => !childFrame h || h.child != i+1
 
 def parameter (a : Image) (i n : Nat) : Option Nat := do
   let b := atIndex a i
@@ -45,7 +45,7 @@ variable {a : Image} {host : Host H} {initial : Process H}
   {i n arg j : Nat} {s : State H} {value : Value → Prop}
 
 theorem no_handler (cert : directOnly a i) {h : Handler} (present : h ∈ rows (atIndex a j))
-    (positive : h.child ≠ 0) : h.child-1 ≠ i := by
+    (positive : h.child ≠ 0) (enters : childFrame h) : h.child-1 ≠ i := by
   cases hb : a.bodies[j]? with
   | none =>
     simp [atIndex,hb,rows,missing,table] at present
@@ -53,7 +53,7 @@ theorem no_handler (cert : directOnly a i) {h : Handler} (present : h ∈ rows (
     simp only [atIndex,hb,Option.getD_some] at present
     have all := List.all_eq_true.mp cert b (Array.mem_toList_iff.mpr (Array.mem_of_getElem? hb))
     have ok := List.all_eq_true.mp all h present
-    simp at ok
+    simp [enters] at ok
     omega
 
 theorem supplied_args {l : Label} {q : Request H}
@@ -110,8 +110,8 @@ theorem slot {pc : Nat} (cert : parameter a i n = some arg)
     apply carry held
     rintro rfl
     exact given.privacy.pop _ _ _ _ raised
-  · intro j h mem ne v t gap held
-    refine ⟨fun eq => (no_handler cert.2.2 mem ne eq).elim,?_⟩
+  · intro j h mem ne enters v t gap held
+    refine ⟨fun eq => (no_handler cert.2.2 mem ne enters eq).elim,?_⟩
     intro k u
     apply carry held
     rintro rfl

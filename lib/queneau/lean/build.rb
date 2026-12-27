@@ -24,6 +24,7 @@ module Queneau
                   BodyOperands.lean BodyFactory.lean BodyExceptionSources.lean BodyExceptions.lean
                   BodyExpression.lean BodyStrings.lean BodyStringSources.lean BodyContext.lean
                   BodyBindings.lean BodyRequirements.lean
+                  BodyFallback.lean BodyAliases.lean
                   YieldLaw.lean YieldGuards.lean Wire.lean Main.lean] + CONTEXTS).freeze
 
       module_function

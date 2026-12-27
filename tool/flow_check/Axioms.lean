@@ -97,6 +97,12 @@ import Flow
 #print axioms Site.Exec.Stack.Strings.established
 #print axioms Site.Exec.Stack.Context.Scheme.binary
 #print axioms Site.Exec.Stack.Context.values
+#print axioms Site.Exec.Stack.Fallback.true_at_merge
+#print axioms Site.Exec.Stack.Fallback.resolved
+#print axioms Site.Exec.Stack.Binding.variable_value
+#print axioms Site.Exec.Stack.Aliases.global
+#print axioms Site.Exec.Stack.Aliases.keys
+#print axioms Site.Exec.Stack.Context.all
 #print axioms Site.Exec.Stack.Local.binary
 #print axioms Site.Exec.Stack.Scope.within
 #print axioms Site.Exec.Stack.Scope.focus

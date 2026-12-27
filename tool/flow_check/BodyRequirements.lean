@@ -1,4 +1,4 @@
-import BodyBindings
+import BodyAliases
 import BodyExceptions
 import BodyStringSources
 import BodyArithmetic
@@ -95,7 +95,7 @@ private theorem operation {a : Image} {H : Type} {host : Host H} {i : Nat}
     (initial : Process H) (pc : Nat) : Source.Read a host initial i pc domain l := by
   unfold Source.Read
   split
-  · simp [Binding.external] at external
+  · simp [Binding.external,Facts.creates] at external
   · trivial
   · trivial
   · exact fun s _ _ => gives s
@@ -156,5 +156,7 @@ def guards : Scheme (Option Contracts.Need) where
     · contradiction
 
 def values := exceptions.orElse (strings.orElse (numbers.orElse guards))
+
+def all := Aliases.scheme.orElse values
 
 end Site.Exec.Stack.Context

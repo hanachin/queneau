@@ -144,8 +144,8 @@ theorem through {value : Value → Prop} (init : Started a initial) (seen : At a
     exact input.root x t start allowed flag
   · rintro _ _ _ _ resumed rfl hit
     exact (no_resume cert hit resumed).elim
-  · intro j h _ mem ne _ target
-    exact (no_handler only mem ne target).elim
+  · intro j h _ mem ne enters _ target
+    exact (no_handler only mem ne enters target).elim
   · intro j x t op q dest _ atX load route made incoming eq hit
     exact input.call j x t op q dest atX load route made eq incoming hit
   · rintro _ x t op k u atX found _ ih go rfl hit

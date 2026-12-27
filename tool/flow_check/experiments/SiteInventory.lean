@@ -135,9 +135,19 @@ private def value (a : Image) (i : Nat) : Context.Input → Json
     Json.mkObj [("slot",toJson n),("when_truthy",toJson filtered),
       ("assignments",toJson fromValues),("must_raise",toJson (stops.map Op.pc))]
 
-private def required (a : Image) (i : Nat) :
-    Exceptions.Location ⊕ Context.TextInput ⊕ Context.NumberInput ⊕ Option Contracts.Need →
-    List (String × Json)
+private def variableInput (a : Image) (i n : Nat) : Binding.Variable → Json
+  | .direct r => value a i (.slot n r)
+  | .mixed r =>
+    let sources := r.sources.map fun (pc,src) =>
+      Json.mkObj [("pc",toJson pc),("source",provider a i src)]
+    Json.mkObj [("slot",toJson n),("argument",toJson r.argument),
+      ("include_entry",.bool true),("when_truthy",.bool r.refined),("assignments",toJson sources)]
+
+private abbrev ValueDemand :=
+  Exceptions.Location ⊕ Context.TextInput ⊕ Context.NumberInput ⊕ Option Contracts.Need
+
+private def fromValue (a : Image) (i : Nat) :
+    ValueDemand → List (String × Json)
   | .inl loc => [("contract",.str "exception-construction"),("class",.str loc.name),
     ("lookup_pc",toJson loc.pc),("argc",toJson loc.argc)]
   | .inr (.inl s) => [("contract",.str "string-concatenation"),("input",value a i s.value),
@@ -153,8 +163,14 @@ private def required (a : Image) (i : Nat) :
       | .truthy => "truthy"
     [("contract",.str "returns"),("result",.str result),("input",provider a i (.operation c.label))]
 
+private def required (a : Image) (i : Nat) : Aliases.Demand ⊕ ValueDemand → List (String × Json)
+  | .inl .globals => [("contract",.str "program-name-alias")]
+  | .inl (.keys q) => [("contract",.str "hash-key-alias"),
+    ("receiver_pc",toJson q.pc),("input",variableInput a i q.slot q.source)]
+  | .inr other => fromValue a i other
+
 def summary (args : List String) (a : Image) (maps : Exec.Maps) (root : Nat) : Json := Id.run do
-  let some items := Context.values.analyze args a maps root | return .null
+  let some items := Context.all.analyze args a maps root | return .null
   let claims := items.map fun c => Json.mkObj
     ([("body",toJson c.index),("pc",toJson c.pc)] ++ required a c.index c.demand)
   return Json.mkObj [("theorem",.str "Site.Exec.Stack.Context.Scheme.binary"),

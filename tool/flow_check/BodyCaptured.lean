@@ -24,7 +24,7 @@ def propose (a : Image) (maps : Maps) (allow : Allow) (roots : List Nat) : Layou
   let view := fun i =>
     let use := (reads a maps allow i).flatMap Formals.localInputs
     let inner := (rows (atIndex a i)).flatMap fun h =>
-      if h.child == 0 then [] else captures a maps allow (h.child-1)
+      if !childFrame h || h.child == 0 then [] else captures a maps allow (h.child-1)
     View.mk (use ++ inner).eraseDups (captures a maps allow i)
   ⟨indices,view⟩
 
