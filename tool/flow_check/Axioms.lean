@@ -305,6 +305,7 @@ import Flow
 #print axioms Site.Caches.unique_count
 #print axioms Site.Exec.Jumps.changed_counts
 #print axioms Site.Caches.private_slots
+#print axioms Site.Caches.anchor_derived
 #print axioms Site.Caches.lossless
 #print axioms Site.Caches.unique
 #print axioms Site.readFor_recover

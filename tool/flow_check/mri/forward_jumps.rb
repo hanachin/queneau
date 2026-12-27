@@ -9,6 +9,7 @@ class ForwardJumps
   FORMS = {
     local: ['x = ', %w[1 2]],
     field: ['@choice = ', %w[fetch(1) fetch(2)]],
+    case_field: ['@choice = ', %w[fetch(1) fetch(2)]],
     global: ['$choice = ', %w[fetch(1) fetch(2)]],
     triple: ['x = ', %w[fetch(1) fetch(2) fetch(3)]],
     call: ['', %w[fetch(1) fetch(2)]],
@@ -16,9 +17,15 @@ class ForwardJumps
     rescued: ['', %w[fetch(1) fetch(2)]]
   }.freeze
 
+  def self.headings(kind)
+    return ["case flag\nwhen wanted?", 'else'] if kind == :case_field
+
+    FORMS.fetch(kind).last.size == 3 ? ['if flag', 'elsif another?', 'else'] : ['if flag', 'else']
+  end
+
   def self.body(kind, side)
     target, values = FORMS.fetch(kind)
-    keys = values.size == 3 ? ['if flag', 'elsif another?', 'else'] : ['if flag', 'else']
+    keys = headings(kind)
     parts = keys.zip(values).map do |test, value|
       assignment = side.zero? ? target : ''
       tail = side.zero? && target.empty? ? "\n  finish" : ''
@@ -40,6 +47,11 @@ class ForwardJumps
   def initialize(input)
     @events = [:start]
     @input = input
+  end
+
+  def wanted?
+    @events << :wanted
+    true
   end
 
   def another?
@@ -104,6 +116,13 @@ class ForwardJumps
   # In the rescue ISeq it also numbers the forward jump, independently
   # of the dedicated handler-selection probes in live.inc.
   def self.select_path(kind, input, events, poll)
+    if kind == :case_field
+      events << :wanted
+      return 2 unless %i[left failure].include?(input)
+
+      poll.call('tt')
+      return 1
+    end
     return 1 if %i[left failure].include?(input)
 
     poll.call(input == :nil ? 'n' : 'f') unless kind == :rescued
@@ -116,15 +135,20 @@ class ForwardJumps
     3
   end
 
+  def self.extra_jump?(kind, value)
+    # MRI emits the else clause first for case, last for if.
+    kind == :case_field ? value == 2 : value < FORMS.fetch(kind).last.size
+  end
+
   def self.outcome(kind, side, input, events, poll)
     value = select_path(kind, input, events, poll)
     if kind != :local
       events << :"fetch#{value}"
       return :error if input == :failure
     end
-    target, values = FORMS.fetch(kind)
-    poll.call(target.empty? ? 'j' : "j#{value}") if side == 1 && value < values.size
-    return :frozen if input == :frozen && kind == :field
+    target = FORMS.fetch(kind).first
+    poll.call(target.empty? ? 'j' : "j#{value}") if side == 1 && extra_jump?(kind, value)
+    return :frozen if input == :frozen && %i[field case_field].include?(kind)
     return value unless target.empty?
 
     events << :finish
@@ -141,7 +165,7 @@ class ForwardJumps
     value = catch(:stop) { outcome(kind, side, input, events, poll) }
     events << :cleanup if kind == :rescued
     choice = kind == :global && value.is_a?(Integer) ? value : 0
-    field = kind == :field && value.is_a?(Integer) ? value : 0
+    field = %i[field case_field].include?(kind) && value.is_a?(Integer) ? value : 0
     [polls, [value.to_s, choice.to_s, field.to_s, (events << :ensure).join(',')]]
   end
 

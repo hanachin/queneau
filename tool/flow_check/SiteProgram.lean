@@ -204,6 +204,12 @@ def program (ids : Array Nat) (b : IBF.Body) : Option Body := do
 structure Image where
   pool : Pool
   bodies : Array Body
+  -- Recovery data only. The semantic instruction at each private
+  -- cache site is independent of where MRI started numbering it.
+  cacheKeys : Array (Option Nat) := #[]
+  deriving DecidableEq
+
+def rawImage (pool : Pool) (bodies : Array Body) : Image := {pool, bodies}
 
 def buildImage (a : IBF.Raw) (ids : Array Nat) (pool : Pool) : Option Image := do
   let bodies ← a.records.toArray.mapM (program ids)
@@ -211,7 +217,7 @@ def buildImage (a : IBF.Raw) (ids : Array Nat) (pool : Pool) : Option Image := d
     match b.frame.metadata[11]? with
     | some (i+1) => return {b with outer := (← bodies[i]?).frame.locals}
     | _ => return b
-  return ⟨pool, linked⟩
+  return rawImage pool linked
 
 def image (a : IBF.Raw) (extra keys : Pool := #[]) : Option Image := do
   let (ids,pool) ← slots a.literals extra keys

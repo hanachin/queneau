@@ -87,7 +87,7 @@ private def follows (body : Body) (allow := fun _ : Label => true) :=
 
 private def formal : Body :=
   {a with frame := {a.frame with metadata := #[1,1,1,1,0,0,0], handlers := #[]}}
-private def argument (x : Body) := Stack.Local.parameter ⟨pool,#[x]⟩ 0 1
+private def argument (x : Body) := Stack.Local.parameter (rawImage pool #[x]) 0 1
 #guard argument formal == some 0
 #guard argument {formal with code := formal.code.push ⟨word "setlocal_WC_0" 3,19,none⟩} == some 0
 #guard (argument {formal with code := formal.code.push ⟨word "setlocal_WC_0" 4,19,none⟩}).isNone
@@ -106,7 +106,7 @@ private def splitFlow (branch := "jump") (dest := 11) : Body :=
     size := 12}
 
 private def via (x : Body) (allow := fun _ : Label => true) :=
-  Stack.Local.choice ⟨pool,#[x]⟩ 0 1 9 allow
+  Stack.Local.choice (rawImage pool #[x]) 0 1 9 allow
 #guard (argument splitFlow).isNone
 #guard via splitFlow == some 0
 #guard (via (splitFlow "branchif")).isNone
@@ -130,8 +130,8 @@ private def filtered : Body :=
     size := 15}
 
 private def rhs (x : Body) (pc := 12) (allow := fun _ : Label => true) :=
-  Stack.Local.assigned ⟨pool,#[x]⟩ 0 0 pc allow
-private def truth (x : Body) (pc := 12) := Stack.Local.guarded ⟨pool,#[x]⟩ 0 0 pc (fun _ => true)
+  Stack.Local.assigned (rawImage pool #[x]) 0 0 pc allow
+private def truth (x : Body) (pc := 12) := Stack.Local.guarded (rawImage pool #[x]) 0 0 pc (fun _ => true)
 private def replace (idx : Nat) (op : Op) := {filtered with code := filtered.code.setIfInBounds idx op}
 
 #guard rhs filtered && truth filtered
@@ -160,11 +160,11 @@ private def throwing (call := send "raise" 0 20) : Body :=
     size := 17}
 
 #guard !rhs throwing 14
-#guard Stack.Local.assigned ⟨pool,#[throwing]⟩ 0 0 14 (fun _ => true) Stack.Local.raiseHint
+#guard Stack.Local.assigned (rawImage pool #[throwing]) 0 0 14 (fun _ => true) Stack.Local.raiseHint
 #guard (Stack.Local.ending throwing 0 14 Stack.Local.raiseHint).map Op.pc == [10]
-#guard (Stack.Local.strategy ⟨pool,#[throwing (send "new" 0 20)]⟩ 0 0 14 (fun _ => true)).isNone
-#guard (Stack.Local.strategy ⟨pool,#[{throwing with
-  frame := {throwing.frame with handlers := #[1,3,9,13,14,0]}}]⟩ 0 0 14 (fun _ => true)).isNone
+#guard (Stack.Local.strategy (rawImage pool #[throwing (send "new" 0 20)]) 0 0 14 (fun _ => true)).isNone
+#guard (Stack.Local.strategy (rawImage pool #[{throwing with
+  frame := {throwing.frame with handlers := #[1,3,9,13,14,0]}}]) 0 0 14 (fun _ => true)).isNone
 
 -- if s = read; s ... . The branch consumes the other copy.
 private def duplicated : Body :=
@@ -189,7 +189,7 @@ example : ¬Stack.Local.Contract (fun _ => False) true (.bool true) := by
 private def both := {formal with frame := {formal.frame with metadata := #[1,1,2,2,0,0,0]}}
 private def withChild (id : Nat) :=
   {both with frame := {both.frame with handlers := #[id+1,3,0,10,12,0]}}
-private def family (x : Body) : Image := ⟨pool,#[x,withChild 2,both]⟩
+private def family (x : Body) : Image := (rawImage pool #[x,withChild 2,both])
 private def related : Maps := fun i => if i == 1 then [] else plan
 #guard Stack.Formals.slots (family both) related 0 == [0]
 #guard Stack.Formals.check (family both) related 0 [0]
@@ -308,7 +308,7 @@ private def lookupClass (body : Body) (allow := fun _ : Label => true) :=
 
 -- Every claim of every handler is required. A partial analysis cannot
 -- certify an entry. Test the actual compositional checker here.
-private def checks : Image := ⟨pool,#[makeBody]⟩
+private def checks : Image := (rawImage pool #[makeBody])
 private def builds : Plan := [⟨8,8,.law 0 (.exception makeArgs 1) 14 14⟩]
 private def analyze (plan : Plan) :=
   Stack.Context.all.analyze ["exception:n"] checks (fun _ => plan) 0
@@ -396,7 +396,7 @@ private def tailText (arg : Array Label) := Stack.Trailing.check textPool arg te
 -- A break table can mention a block without entering it as a handler.
 private def owner (kind : Nat) : Body :=
   {missing with frame := {missing.frame with handlers := #[2,kind,0,2,3,0]}}
-private def hasChild (kind : Nat) : Image := ⟨pool,#[owner kind,makeBody]⟩
+private def hasChild (kind : Nat) : Image := (rawImage pool #[owner kind,makeBody])
 #guard (Stack.Origin.rows (owner 9)).length == 1
 #guard Stack.Local.directOnly (hasChild 9) 1
 #guard Stack.Scope.scope (hasChild 9) 0 == [0]
@@ -487,7 +487,7 @@ private def probe : Body :=
     frame := {formal.frame with metadata := #[1,2,1,0,1,0,0], optional := optional 3, locals := #[atoms.size]}
     code := #[⟨zero,0,none⟩,⟨word "setlocal_WC_0" 3,1,none⟩,⟨load,3,none⟩,⟨plain "leave",5,none⟩]
     size := 6}
-private def inspect (q : Body) := Binding.inspect ⟨pool,#[q]⟩ 0 0 0 3 true
+private def inspect (q : Body) := Binding.inspect (rawImage pool #[q]) 0 0 0 3 true
 private def startAt (xs : List Value) := bindPositional (signature probe) xs
 private def known (q : Body) :=
   (inspect q).any (Compatibility.binding Compatibility.number)
@@ -553,7 +553,7 @@ private def fixture : Body :=
     ⟨plain "jump",9,some 12⟩,⟨plain "putnil",11,none⟩,
     ⟨callOp,12,none⟩,⟨plain "leave",15,none⟩],16⟩
 
-private def evidence (b : Body) := Delivery.inspect ⟨table,#[b]⟩ 0 0 12 edit
+private def evidence (b : Body) := Delivery.inspect (rawImage table #[b]) 0 0 12 edit
 private def change (i : Nat) (op : Op) := {fixture with code := fixture.code.setIfInBounds i op}
 
 #guard (evidence fixture).any fun r => r.proof.length == 2 && r.proof.all fun e =>
@@ -583,7 +583,7 @@ private def seed : Lineage.Node := ⟨10,.slot 0,{}⟩
 private def body := joined zero one
 private def proof := propose body seed
 private def read (rhs : Body) (nodes : List Lineage.Node) :=
-  Lineage.validate ⟨pool,#[rhs]⟩ 0 0 seed nodes
+  Lineage.validate (rawImage pool #[rhs]) 0 0 seed nodes
 private def good (rhs : Body) :=
   (read rhs proof).any (fun data => Compatibility.binding Compatibility.number (.flow data))
 private def shorter (pc : Nat) := proof.filter (·.pc != pc)
@@ -610,7 +610,7 @@ private def choose (branch : String) (copy : Label := plain "dup") : Body :=
 private def selected : Lineage.Node := ⟨8,.slot 0,{}⟩
 private def viaOr := propose (choose "branchif") selected
 private def branch (q : Body) (nodes : List Lineage.Node) :=
-  Lineage.validate ⟨pool,#[q]⟩ 0 0 selected nodes
+  Lineage.validate (rawImage pool #[q]) 0 0 selected nodes
 private def accepts (name : String) :=
   let q := choose name
   (branch q (propose q selected)).any (fun data =>
@@ -817,10 +817,10 @@ private def packed := Caches.pack cacheUsers
        decide (Caches.pack shared = shared)
 #guard let sparse := {oldField with frame := cacheUsers.frame}
        decide (Caches.pack sparse = sparse)
-#guard !(Caches.project ["pure:@field"] ⟨ivars,#[packed]⟩).isSome
+#guard !(Caches.project ["pure:@field"] (rawImage ivars #[packed])).isSome
 #guard !Caches.enabled ["pure:@@foo","truthy:@foo"]
 #guard Caches.enabled ["pure:@foo"]
-#guard (Caches.project ["pure:@field"] ⟨ivars,#[cacheUsers]⟩).isSome
+#guard (Caches.project ["pure:@field"] (rawImage ivars #[cacheUsers])).isSome
 
 -- The last cache belongs to an ensure compiled before the body.
 private def rotated : Body := {cacheUsers with
@@ -830,11 +830,28 @@ private def rotated : Body := {cacheUsers with
             ⟨⟨"definedivar",8,[.word 1,.word 0,.word 9]⟩,9,none⟩]}
 #guard ((Caches.pack rotated).code.map (Caches.slot ·.label)).all (· == some (Caches.token+1))
 #guard decide (Caches.restore (Caches.pack rotated) = rotated)
-#guard !(Caches.project ["pure:@field"] ⟨ivars,#[Caches.pack rotated]⟩).isSome
+#guard !(Caches.project ["pure:@field"] (rawImage ivars #[Caches.pack rotated])).isSome
 #guard let overlap := {rotated with code := rotated.code.setIfInBounds 1 ⟨cacheB,3,none⟩}
        decide (Caches.pack overlap = overlap)
 #guard let bad := {rotated with code := rotated.code.setIfInBounds 0 ⟨cacheA,0,none⟩}
        decide (Caches.pack bad = bad)
+
+-- A different allocator start can affect several bodies independently.
+-- Losing it or swapping the starts would defeat the inverse.
+private def mixedCaches := rawImage ivars #[cacheUsers,rotated,oldField]
+#guard (Caches.project [Jumps.name] mixedCaches).any fun v =>
+  v.cacheKeys == #[none,some (Caches.token+1),none] &&
+  (v.bodies[1]?).any (fun b => Caches.derived b && (Caches.slots b).all (· == Caches.token)) &&
+  decide (Caches.recover [Jumps.name] v = mixedCaches) &&
+  !decide (Caches.recover [Jumps.name] {v with cacheKeys := #[]} = mixedCaches) &&
+  !decide (Caches.recover [Jumps.name] {v with cacheKeys := v.cacheKeys.swapIfInBounds 0 1} = mixedCaches) &&
+  (Caches.project [Jumps.name] v).isNone
+#guard (Caches.project [Elision.name] mixedCaches).any fun v =>
+  decide (Caches.recover [Elision.name] v = mixedCaches)
+#guard (Caches.project ["pure:@field"] mixedCaches).any fun v =>
+  v.cacheKeys.isEmpty && decide (v.bodies[1]? = some (Caches.pack rotated))
+#guard (Caches.anchor (Caches.withCount (Caches.pack rotated) 3)).isNone
+#guard (Caches.anchor rotated).isNone
 
 -- A change in cache count must be justified independently by
 -- every instruction on both sides. The layout comparison is just
@@ -1072,7 +1089,7 @@ private def nestedBlock (parent : Nat) : Body :=
   {a with frame := {a.frame with metadata :=
     (a.frame.metadata.setIfInBounds 0 2).setIfInBounds 11 parent}}
 
-private def withBlocks (leaf : Body) : Image := ⟨pool,#[a,nestedBlock 1,leaf]⟩
+private def withBlocks (leaf : Body) : Image := (rawImage pool #[a,nestedBlock 1,leaf])
 private def blocks := withBlocks (nestedBlock 2)
 private def kept : Plan := [⟨0,0,.skip ⟨invoke 0 0 2,"n/0/block",.nonNil,[],[.ifNil],false⟩ 3 6⟩]
 #guard Blocks.check blocks blocks 0 kept
@@ -1199,7 +1216,7 @@ private def chain : Body :=
 private def graph := (Jumps.discover left right).getD ⟨[],[]⟩
 private def accepts (b : Body) (g := graph) := Jumps.check left b g
 private def change (i : Nat) (op : Op) := {right with code := right.code.setIfInBounds i op}
-private def image (b : Body) : Image := ⟨pool,#[b]⟩
+private def image (b : Body) : Image := (rawImage pool #[b])
 
 #guard accepts right && graph.extra == [5]
 #guard ((Jumps.discover left chain).map (·.extra)) == some [5,7]

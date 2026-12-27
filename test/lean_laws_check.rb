@@ -161,6 +161,16 @@ class LeanLawsTest < RepoTest
            '@dest = if n; a; else; b; end; @seen = @other']], law)
   end
 
+  def test_case_dispatch_can_number_the_later_write_first
+    law = ['unobserved-forward-jumps']
+    before = 'case n; when "yes"; @dest = a; else; @dest = b; end'
+    after = '@dest = case n; when "yes"; a; else; b; end'
+    check_pairs('unobserved_forward_jumps', [[before, after]], law)
+    held([[before, after]], %w[unobserved-branch-polls pure:@dest])
+    held([[before, after.sub('"yes"', '"no"')], [before, after.sub('@dest', '@other')],
+          [before.sub('@dest', '@other'), after], [before, after.sub('; a;', '; b;')]], law)
+  end
+
   def test_replaying_one_arm_needs_no_result_restriction
     poll = 'unobserved-branch-polls'
     local = [['x ? x : fallback', 'x || fallback'],

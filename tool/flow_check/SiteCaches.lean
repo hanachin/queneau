@@ -64,8 +64,6 @@ private def renumber (pack : Bool) (b : Body) : Body := Id.run do
 def pack (b : Body) := renumber true b
 def restore (b : Body) := renumber false b
 
-def restoreImage (a : Image) : Image := {a with bodies := a.bodies.map restore}
-
 -- The count may change when two instructions in different arms are
 -- represented by a single site at a join. Check it from the actual
 -- instruction list on EACH side. A raw, shared or sparse table cannot
@@ -109,24 +107,53 @@ def enabled (args : List String) : Bool :=
   args.contains Catalog.branchName || args.contains Catalog.forwardName ||
   args.any fun n => n.startsWith "pure:@" && !n.startsWith "pure:@@"
 
+-- Physical instruction order need not be the order in which MRI
+-- allocated the slots. Move a checked nonzero rotation out of the
+-- labels for comparisons across a control-flow rewrite.
+def anchor (b : Body) : Option Nat := do
+  let k ← (slots b).head?
+  guard (k > token && derived b)
+  return k
+
+theorem anchor_derived {b : Body} {k : Nat} (ok : anchor b = some k) :
+    (slots b).head? = some k ∧ token < k ∧ derived b := by
+  simpa [anchor,guard,Option.bind_eq_some_iff] using ok
+
+def relabel (b : Body) (key : Nat) : Body :=
+  {b with code := b.code.map fun op =>
+    if (slot op.label).isSome then {op with label := assign op.label key} else op}
+
+def hide (b : Body) := if (anchor b).isSome then relabel b token else b
+
+def revive (b : Body) (key : Option Nat) : Body :=
+  restore (match key with | some k => relabel b k | none => b)
+
+def restoreImage (a : Image) : Image :=
+  rawImage a.pool (a.bodies.mapIdx fun i b => revive b (a.cacheKeys[i]?.join))
+
+def stage (a : Image) (shift : Bool) : Image :=
+  let packed := a.bodies.map pack
+  if shift then
+    {a with bodies := packed.map hide, cacheKeys := packed.map anchor}
+  else {a with bodies := packed}
+
 def project (args : List String) (a : Image) : Option Image := do
   if !enabled args then return a
+  guard a.cacheKeys.isEmpty
   guard (!a.bodies.any (fun b => b.code.any (fun op => (slot op.label).any (· ≥ token))))
-  let bs := a.bodies.map pack
-  guard (bs.map restore = a.bodies)
-  return {a with bodies := bs}
+  let v := stage a (args.contains Catalog.branchName || args.contains Catalog.forwardName)
+  guard (restoreImage v = a)
+  return v
 
 def recover (args : List String) (v : Image) : Image :=
   if enabled args then restoreImage v else v
 
 theorem lossless {args : List String} {a v : Image} (ok : project args a = some v) :
     recover args v = a := by
-  cases a with
-  | mk p bs =>
-    cases h : enabled args <;> simp [project,guard,h,Option.bind_eq_some_iff] at ok
-    · subst v; simp [recover,h]
-    · obtain ⟨_,eq,rfl⟩ := ok
-      simp [recover,h,restoreImage,eq]
+  cases h : enabled args <;> simp [project,guard,h,Option.bind_eq_some_iff] at ok
+  · subst v; simp [recover,h]
+  · obtain ⟨_,_,eq,rfl⟩ := ok
+    simp [recover,h,eq]
 
 theorem unique {args : List String} {a b v : Image}
     (l : project args a = some v) (r : project args b = some v) : a = b :=
