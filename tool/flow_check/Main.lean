@@ -1,4 +1,5 @@
 import BodyRoutes
+import BodyBatch
 import BodyRequirements
 import BodyFile
 import BodyStandard
@@ -36,15 +37,7 @@ private def readBytes (input : IO.FS.Stream) (size : Nat) : IO ByteArray := do
     buf := buf ++ chunk
   return buf
 
-private def verdict (flags : Nat) (args : List String) (a b : IBF.Input) : String :=
-  let result := match flags with
-    | 16384 => YieldGuards.verify args a b
-    | 8192 => YieldLaw.verify args a b
-    | 64 | 128 | 256 | 512 | 1024 | 2048 | 4096 | 32768 | 65536 | 131072 | 262144 | 524288 | 1048576 | 2097152 | 4194304 => Site.Exec.verify flags args a b
-    | 32 => ReturnLaw.verify args a b
-    | 16 => StringConversion.verify a b
-    | 8 => GuardIBF.verify a b
-    | _ => Images.decideIBF flags a b
+private def describe (flags : Nat) (result : Except String (Option Nat)) : String :=
   match result with
   | .ok (some 0) => "iseq:0"
   | .ok (some n) =>
@@ -74,9 +67,25 @@ private def verdict (flags : Nat) (args : List String) (a b : IBF.Input) : Strin
   | .ok none => "no"
   | .error reason => "error:" ++ reason
 
+private def verdict (flags : Nat) (args : List String) (a b : IBF.Input)
+    (prior : Option Site.Exec.Batch.Saved) : String × Option Site.Exec.Batch.Saved :=
+  let result := match flags with
+    | 64 | 128 | 256 | 512 | 1024 | 2048 | 4096 | 32768 | 65536 | 131072 | 262144
+    | 524288 | 1048576 | 2097152 | 4194304 =>
+      let (answer,next) := Site.Exec.Batch.dispatch flags args prior a b
+      (answer,some next)
+    | 16384 => (YieldGuards.verify args a b,prior)
+    | 8192 => (YieldLaw.verify args a b,prior)
+    | 32 => (ReturnLaw.verify args a b,prior)
+    | 16 => (StringConversion.verify a b,prior)
+    | 8 => (GuardIBF.verify a b,prior)
+    | _ => (Images.decideIBF flags a b,prior)
+  (describe flags result.1,result.2)
+
 private def serve (input output : IO.FS.Stream) : IO Unit := do
   output.putStrLn ("ibf-v1 " ++ String.intercalate " " IBF.names.toList)
   output.flush
+  let mut previous := none
   repeat
     let line ← input.getLine
     if line.isEmpty then break
@@ -88,7 +97,9 @@ private def serve (input output : IO.FS.Stream) : IO Unit := do
        sizeA ≥ 2^32 || sizeB ≥ 2^32 then throw (IO.userError "invalid IBF header")
     let a ← readBytes input sizeA
     let b ← readBytes input sizeB
-    output.putStrLn s!"{id}:{verdict flags args ⟨a,hashA⟩ ⟨b,hashB⟩}"
+    let (response,next) := verdict flags args ⟨a,hashA⟩ ⟨b,hashB⟩ previous
+    previous := next
+    output.putStrLn s!"{id}:{response}"
     output.flush
 
 def main (args : List String) : IO Unit := do

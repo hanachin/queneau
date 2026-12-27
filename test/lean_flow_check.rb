@@ -384,6 +384,34 @@ class LeanImagesTest < RepoTest
     end
   end
 
+  def test_whole_body_reuse_is_keyed_by_both_complete_binaries_and_arguments
+    laws = ['global-alias:$!:$ERROR_INFO', 'program-name-alias']
+    global = Queneau::Lean::Assumptions::MODES.fetch('global-alias')
+    program = Queneau::Lean::Assumptions::MODES.fetch('program-name-alias')
+    a, b = ['$!', '$ERROR_INFO'].map do |name|
+      Queneau::Lean::Binary.compile("def g; 1; end; def f; #{name}; end", 'a.rb', specialized_instruction: false)
+    end
+    with_checker(assume: laws) do
+      assert_equal 1, @checker.send(:query, a, b, global)
+      assert_nil @checker.send(:query, a, b, program)
+      assert_nil @checker.send(:query, a, b, global, [laws.last])
+      assert_equal 1, @checker.send(:query, a, b, global)
+      [a, b].each_with_index do |input, i|
+        corrupted = input.bytes.dup
+        corrupted.setbyte(0, 0)
+        [input.with(bytes: corrupted), input.with(stamp: input.stamp + 1)].each do |invalid|
+          pair = [a, b]
+          pair[i] = invalid
+          2.times do
+            error = assert_raises(Queneau::Error) { @checker.send(:query, *pair, global) }
+            assert_includes error.message, 'rejected IBF'
+          end
+          assert_equal 1, @checker.send(:query, a, b, global)
+        end
+      end
+    end
+  end
+
   def test_keeps_header_bits_and_rejects_invalid_input_even_when_both_sides_are_identical
     with_checker do
       binary = compile('"a unique literal"')
@@ -433,8 +461,8 @@ class LeanImagesTest < RepoTest
 
   private
 
-  def with_checker
-    @checker = Queneau::Lean::Checker.new(FlowCheck::Checker::BINARY)
+  def with_checker(assume: [])
+    @checker = Queneau::Lean::Checker.new(FlowCheck::Checker::BINARY, assume: assume)
     yield
     @checker.finish!
   ensure

@@ -1,4 +1,5 @@
 import BodyRoutes
+import BodyBatch
 import BodyRequirements
 import BodyFile
 import BodyStandard
@@ -109,6 +110,7 @@ import Flow
 #print axioms Site.Exec.Stack.Fallback.resolved
 #print axioms Site.Exec.Stack.Binding.variable_value
 #print axioms Site.Globals.path
+#print axioms Site.Exec.Batch.dispatch_eq
 #print axioms Site.Exec.Stack.Shared.protocol
 #print axioms Site.Exec.Stack.Shared.binary
 #print axioms Site.Exec.Stack.Aliases.global
