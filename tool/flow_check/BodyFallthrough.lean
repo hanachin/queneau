@@ -72,20 +72,36 @@ def need (p : Pool) (vm : Runtime H) (c : Change) :=
   ∀ s t, (step p vm c.call s).2 = .take 0 t →
     ∃ v rest, t.stack = v :: rest ∧ c.given.info.ok v
 
-theorem sound {c : Change} (closed : Closed r a b)
+-- A continuation can have the very same branch label as another
+-- projected instruction in this body. A history-preserving interval
+-- remains valid under every projection of the log.
+def Still (p : Pool) (rt : Services H) (a b : Body) (r : Links)
+    (allow : Label → Bool) (x y : Nat) (s : State H) (log : History) :=
+  ∃ n m u v, 0 < n ∧ 0 < m ∧ Path p rt a allow n ⟨.pc x s,log⟩ u ∧
+    Path p rt b allow m ⟨.pc y s,log⟩ v ∧ Aligned r u v ∧ u.history = log ∧ v.history = log
+
+private theorem noPoll {l : Label} {name : String}
+    (matched : ReturnLaw.matchesCall p name l) :
+    record log (step p rt.vm l s).1 = log := by
+  unfold ReturnLaw.matchesCall at matched
+  split at matched <;> first | contradiction | rfl
+
+theorem unchanged {c : Change} (closed : Closed r a b)
     (auth : c.permitted m args p) (ok : check a b r x y u v c) (pass : permits allow c)
     (law : need p rt.vm c) (s : State H) (log : History) :
-    Hop p rt a b r allow x y s log := by
+    Still p rt a b r allow x y s log := by
   simp only [Change.permitted,Bool.and_eq_true] at auth
   obtain ⟨⟨⟨⟨_,matched⟩,left⟩,right⟩,_⟩ := auth
   simp only [check,Bool.and_eq_true,decide_eq_true_eq] at ok
   obtain ⟨⟨⟨edge,op,op',rows,rows'⟩,aCode⟩,bCode⟩ := ok
   simp only [permits,Bool.and_eq_true] at pass
+  have clear := noPoll (rt := rt) (s := s) (log := log) matched
   cases go : (step p rt.vm c.call s).2 with
   | stop e =>
     refine ⟨1,1,_,_,by decide,by decide,.cons op pass.1.1 .nil,.cons op' pass.1.1 .nil,?_⟩
-    simp only [tick,op,op',go,action,rows,rows']
-    exact .finish (closed _ _ edge) _ _
+    simp only [tick,op,op',go,action,rows,rows',clear]
+    refine ⟨.finish (closed _ _ edge) _ _,?_⟩
+    cases e <;> exact ⟨rfl,rfl⟩
   | take k t =>
     have zero := Pred.first matched go
     subst k
@@ -94,8 +110,15 @@ theorem sound {c : Change} (closed : Closed r a b)
     obtain ⟨l,aPath⟩ := through rt p t hist aCode pass.1.2 left stk h
     obtain ⟨n,bPath⟩ := through rt p t hist bCode pass.2 right stk h
     refine ⟨l+1,n+1,⟨.pc u t,hist⟩,⟨.pc v t,hist⟩,Nat.succ_pos _,Nat.succ_pos _,
-      .cons op pass.1.1 ?_,.cons op' pass.1.1 ?_,.pc edge⟩
+      .cons op pass.1.1 ?_,.cons op' pass.1.1 ?_,.pc edge,clear,clear⟩
     · simpa [tick,op,go,action] using aPath
     · simpa [tick,op',go,action] using bPath
+
+theorem sound {c : Change} (closed : Closed r a b)
+    (auth : c.permitted m args p) (ok : check a b r x y u v c) (pass : permits allow c)
+    (law : need p rt.vm c) (s : State H) (log : History) :
+    Hop p rt a b r allow x y s log := by
+  obtain ⟨n,k,i,j,hn,hk,left,right,paired,_⟩ := unchanged closed auth ok pass law s log
+  exact ⟨n,k,i,j,hn,hk,left,right,paired⟩
 
 end Site.Exec.Skip

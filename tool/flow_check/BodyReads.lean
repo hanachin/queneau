@@ -245,24 +245,33 @@ private theorem end_value (laws : PurePath p vm q)
     dsimp only at found
     exact no v (by rw [found,stk])
 
-theorem unchanged (ready : PurePath p vm q ∧ InputOK q s)
-    (ok : along p vm q.initial (.live s log) = .live t hist) :
-    ∃ v, Accept q.post v ∧ t = put s v ∧ hist = log ∧
-      along p vm q.again (.live s log) = .live t hist := by
-  obtain ⟨f,first,next⟩ := loaded ready.1.stable
-  have path := ok
-  change along _ _ q.calls (scalar p vm q.base.first _) = _ at ok
-  cases go : scalar p vm q.base.first (.live s log) with
+-- The frame and the replay do not depend on the truth value.
+-- Separate this fact from any additional restriction on the result.
+theorem same_read {base : Input} {calls : List Label}
+    (stable : Stable p vm base) (clean : Clean p vm 0 calls)
+    (ok : along p vm (base.first :: calls) (.live s log) = .live t hist) :
+    ∃ v, t = put s v ∧ hist = log ∧
+      along p vm (base.next :: calls) (.live s log) = .live t hist := by
+  obtain ⟨f,first,next⟩ := loaded stable
+  change along _ _ calls (scalar p vm base.first _) = _ at ok
+  cases go : scalar p vm base.first (.live s log) with
   | stop => rw [go,stopped] at ok; contradiction
   | live u h =>
     obtain ⟨w,found,baseEq,history⟩ := (first s log u h).mp go
     subst u h
     rw [go] at ok
-    obtain ⟨v,eq,logEq⟩ := pure_tail ready.1.calls ok
-    refine ⟨v,end_value ready.1 path (by rw [eq];rfl) ready.2,eq,logEq,?_⟩
-    change along _ _ q.calls (scalar p vm q.base.next _) = _
+    obtain ⟨v,eq,logEq⟩ := pure_tail clean ok
+    refine ⟨v,eq,logEq,?_⟩
+    change along _ _ calls (scalar p vm base.next _) = _
     rw [(next s log (put s w) log).mpr ⟨w,found,rfl,rfl⟩]
     exact ok
+
+theorem unchanged (ready : PurePath p vm q ∧ InputOK q s)
+    (ok : along p vm q.initial (.live s log) = .live t hist) :
+    ∃ v, Accept q.post v ∧ t = put s v ∧ hist = log ∧
+      along p vm q.again (.live s log) = .live t hist := by
+  obtain ⟨v,eq,logEq,back⟩ := same_read ready.1.stable ready.1.calls ok
+  exact ⟨v,end_value ready.1 ok (by rw [eq];rfl) ready.2,eq,logEq,back⟩
 
 theorem replay (ready : Ready p vm q s)
     (ok : along p vm q.initial (.live s log) = .live t hist) :

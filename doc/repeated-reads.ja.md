@@ -359,6 +359,30 @@ queneau --diff --assume='pure:id,pure:index/1,pure:fetch/2,truthy:fetch/2'
 
 [照合手順](../tool/cop_audit/README.md#分岐を含む例と-mri-の試験を照合する)では、特殊命令の有無、修正前後、割り込みなし・1 回目・2 回目の組み合わせで 1,656 回の実行を比較します。
 
+### `false` も呼び出しの対象になる場合
+
+```ruby
+item.run unless item.nil?
+item&.run
+```
+
+`item` が引数でこの式が末尾にある場合、`--assume=nil-comparison,unobserved-branch-polls` で判定できます。`nil` ならどちらも `run` を飛ばし、`false` ならどちらも `false.run` を呼びます。後者で `NoMethodError` が起こる場合も比較します。`item.run if item` では `false` のときに呼び出しの有無が変わるので、この指定だけでは保留します。
+
+[条件の解釈](../tool/flow_check/DecisionStep.lean)は `nil?`、`== nil`、`=== nil`、`!= nil`、`!` を扱います。`!` には `boolean-negation` が別に必要です。二項演算では実際にスタック上の右辺が `nil` であることも確認します。各経路を `nil`、`false`、`true`、それ以外に分け、条件の真偽と、後続の呼び出しに渡す元の値を区別します。値を代入する式では [`unobserved-forward-jumps`](forward-jumps.ja.md) が必要になることがあります。
+
+```ruby
+foo.one.two(baz) { |e| e.qux } unless foo.nil?
+foo&.one&.two(baz) { |e| e.qux }
+```
+
+この例では `pure:foo` が必要です。最初の `foo` が `false` でも同じ値を読み直せなければなりません。真のときだけ読み直しを認める `unobserved-repeat:foo` では足りません。さらに `non-nil:one` が必要です。`one` が `nil` を返すと、変更後だけ `baz` の評価と `two` の呼び出しが消えます。`one` が `false` を返したときはどちらも先に進みます。
+
+[指定から命令ごとの前提を導く証明](../tool/flow_check/DecisionContracts.lean)は、読み取りの対象と引数の個数、実際のテスト、呼び出し先を調べます。どの Ruby メソッドがその条件を満たすかは利用者の前提です。`branchnil` が 2 箇所に現れますが、後ろの分岐は `one` の正常な戻り値から通過すると証明できます。[履歴を増やさない区間の証明](../tool/flow_check/BranchSimulation.lean)により、同じ命令が別の位置で割り込みを確認しても、両者を個別に扱えます。
+
+[計測用の MRI](../tool/flow_check/mri/nil_predicates.rb)で、6 形式、13 入力、修正前後、引数の省略と明示、特殊化の有無、割り込みなしと 1〜5 回目への注入の計 **3,744 回**について、各版の予測と実際の履歴を照合しました。途中で例外が起きる入力や `retry`、`ensure` も含みます。`nil` 以外で `nil?` が `true` を返す場合や、判定だけが例外を投げる場合には、変更後だけ呼び出しに進みます。これは `nil-comparison` の条件から外れます。
+
+[同じ 147 個の宣言での測定](spec-entries.ja.md#nil-と-false-の経路を別々に照合した測定)で、`Style/SafeNavigation` の 451 組のうち、読み直しの経路を広げて 324 組から 336 組、`nil` の判定を加えて 444 組、履歴を増やさない区間を割り込み確認の差がある経路とつないで **450 組** を採用しました。残る 1 組は `x.each do` を含む例です。5 件のコメントが元の順で 1、2、5、3、4 と並び替わるため、`pure:x,truthy:x` を指定してもコメントの比較で保留します。
+
 ## 標準ライブラリで強い前提を試す
 
 [単独で検査した 229 件](after-laws.ja.md)のうち、`Style/SafeNavigation` は 21 件です。`s = lstat!; s && s.file?` などの 7 件には `non-false:lstat!` があれば足ります。残り 14 件のうち、次の**測定用の仮定**を加えると 7 件が通りました。`7bfb458` の時点の記録です。

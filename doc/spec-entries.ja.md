@@ -146,6 +146,26 @@ laws="$(paste -sd, "$tool/spec-assumptions.txt"),pure:baz,non-false:baz,non-nil:
 
 前節の採用はすべて残りました。`-A` の増分では 1,183 組が 1 回、32 組が 2 回の比較で完成案を再現しました。新たな 22 組すべてで、捕捉の前提が検査に使われています。捕捉を後から加えられる実行環境では[共有可否が変わります](forward-jumps.ja.md#ファイルの外から変数を捕捉する例)。
 
+## `nil` と `false` の経路を別々に照合した測定
+
+前節と同じ 147 個を使いました。最初に、分岐の前後で同じ値を読み直す経路を扱えるようにしました。次に、[`nil?` などの判定の後で `false` に対してもメソッドを呼ぶ経路](repeated-reads.ja.md#false-も呼び出しの対象になる場合)を加えました。
+
+| モード | 対象 | 前提なし | 読み直しの経路を追加 | `nil` 判定を追加 | 前提なしからの増分のうち全入口の条件と選択を再現できた組 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `-a` | 6,885 | 3,404 | 3,996 | 3,996 | 592 / 592 |
+| `-A` | 10,231 | 3,500 | 4,739 | 4,853 | 1,353 / 1,353 |
+
+前節の採用はすべて残りました。`-A` の 138 組の増分は `Style/SafeNavigation` 126 組、`Style/SoleNestedConditional` 6 組、`Style/OneLineConditional` 3 組、`Lint/SafeNavigationWithEmpty` 2 組、`Style/NestedModifier` 1 組です。うち 114 組は 2 段階目に増えた `Style/SafeNavigation` です。前提なしから増えた 1,353 組では、1,321 組が 1 回、32 組が 2 回の比較で完成案に達しました。抽出した宣言だけですべて再現でき、349 組は別の宣言でも通りました。
+
+拡張では最初と同じ 96 宣言で Rails が `-a` 652 組中 202 組、`-A` 1,581 組中 204 組、RSpec が `-a` 401 組中 79 組、`-A` 475 組中 79 組でした。増えた 1 組は Rails の `-A` の `Rails/SafeNavigationWithBlank` です。
+
+```ruby
+do_something unless foo&.bar&.blank?
+do_something unless foo&.bar.blank?
+```
+
+この例だけで試すと `non-nil:foo,non-nil:bar` の両方が必要です。`foo` が `nil` でも `bar` の戻り値が `nil` でも、変更後だけ `nil.blank?` を評価します。Active Support 8.1.4.1 でこの二つの入力を試すと、どちらも変更前だけ `do_something` を呼びました。`bar` が `false` を返すとどちらも呼ばず、`0` を返すとどちらも呼びました。
+
 ## 別の前提で通る場合
 
 | 一つだけ変更した指定 | RuboCop 本体の採用が維持された組 |

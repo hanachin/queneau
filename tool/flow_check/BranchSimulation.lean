@@ -104,6 +104,40 @@ theorem embedUnmarked (a : Image) (host : Host H) (i : Nat) (rest : List (Saved 
     simp [read] at clear
   exact visibleStep off read allow
 
+-- A path that ends with its original history added no events at
+-- any intermediate PC. It can therefore be embedded for any mask,
+-- even if a different use of the same opcode has a projected poll.
+private theorem extendsLog {p : Pool} {rt : Services H} {a : Body}
+    {allow : Label → Bool} {n : Nat} {u v : Cursor H}
+    (steps : Path p rt a allow n u v) : u.history <:+ v.history := by
+  induction steps with
+  | nil => exact List.suffix_rfl
+  | cons _ _ _ ih => exact (Exec.more _).trans ih
+
+theorem embedStill {n : Nat} {u v : Cursor H} (mask : Masks) (rest : List (Saved H))
+    (steps : Path a.pool (service host i) (atIndex a i) (host.router.allow a.pool i) n u v)
+    (same : v.history = u.history) :
+    walk (projected a host mask) n ⟨i,rest,u⟩ = ⟨i,rest,v⟩ := by
+  induction steps with
+  | nil => rfl
+  | @cons pc s log n v op read pass tail ih =>
+    let z := tick a.pool (service host i) (atIndex a i) ⟨.pc pc s,log⟩
+    have one : log <:+ z.history :=
+      Exec.more (p := a.pool) (rt := service host i) (a := atIndex a i) ⟨.pc pc s,log⟩
+    have two : z.history <:+ v.history := extendsLog tail
+    change v.history = log at same
+    rw [same] at two
+    have steady : z.history = log := two.eq_of_length (Nat.le_antisymm two.length_le one.length_le)
+    have move : projected a host mask ⟨i,rest,⟨.pc pc s,log⟩⟩ = ⟨i,rest,z⟩ := by
+      simp only [projected,Stack.advance,read,pass,if_true]
+      split
+      · change relog ⟨i,rest,z⟩ log = _
+        rw [← steady]
+        rfl
+      · rfl
+    rw [walk,move]
+    exact ih (same.trans steady.symm)
+
 -- Each unmatched forward step strictly consumes the remaining word
 -- range on its side. No cycle can be justified by silent steps only.
 theorem through {d : Policy} {j k : Nat} {l r : List (Saved H)} {s : State H} {log : History}
@@ -169,8 +203,22 @@ theorem simulation (h : Matched m args a b maps ma mb)
   rcases valid with ⟨off,off',protectedSteps,checked | other⟩ | ⟨c,u,v,part,code⟩ |
     ⟨q,p,p',endRead,u,v,part,safe,code⟩ |
     ⟨d,u,v,part,safe,code⟩ | aligned
-  · cases Exec.point (rt := service host i) (s := s) (log := log) cut.frames.closed
-        checked pre (both pass protectedSteps) with
+  · by_cases keep : localOnly (kept (atIndex a i) (atIndex b i) (ma i) (mb i)) t.part
+    case neg =>
+      have unchanged := protectedSteps.resolve_left keep
+      have shape : ∃ c u v, t.part = .skip c u v := by
+        cases chosen : t.part <;> simp [chosen,preservesLog] at unchanged ⊢
+      obtain ⟨c,u,v,found⟩ := shape
+      simp only [checkPoint,checkUsing,found,Bool.and_eq_true,Need,localOnly] at checked pre pass
+      obtain ⟨n,m,_,_,hn,hm,left,right,aligned,one,two⟩ :=
+        Skip.unchanged (rt := service host i) cut.frames.closed checked.1 checked.2 pass pre s log
+      refine ⟨n,m,hn,hm,?_⟩
+      rw [embedStill ma l left one]
+      rw [h.pool] at right
+      rw [embedStill mb r right two]
+      exact ⟨rest,aligned⟩
+    cases Exec.point (rt := service host i) (s := s) (log := log) cut.frames.closed
+        checked pre (both pass keep) with
     | missing hx hy => exact regular h.connections rest off off' (.inr ⟨hx,hy⟩)
     | shared hx hy same dst cont =>
       exact regular h.connections rest off off' (.inl ⟨_,_,hx,hy,same,dst,cont⟩)

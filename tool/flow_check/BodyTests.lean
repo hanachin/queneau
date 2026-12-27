@@ -1712,6 +1712,44 @@ private def member (a : Body) (j : Nat) (flags := 0) := Id.run do
 #guard ((List.range 12).map fun i => Stack.Lineage.fromStack i (word "opt_reverse" 9)) ==
   [8,7,6,5,4,3,2,1,0,9,10,11].map fun j => some (.stack j)
 
+-- The first nil test is taken for nil. The second branchnil has
+-- the same label but never polls given the postcondition on n.
+private def predicateArgs := [Elision.name,"nil-comparison","non-nil:n"]
+private def beforeTests : Body := {old with code := #[
+  ⟨load,0,none⟩,⟨plain "putnil",2,none⟩,⟨Predicate.Unary.eqNil.call,3,none⟩,
+  ⟨plain "branchunless",6,some 10⟩,⟨plain "putnil",8,none⟩,⟨plain "leave",9,none⟩,
+  ⟨load,10,none⟩,⟨invoke 16 0 0,12,none⟩,⟨invoke 16 0 0,15,none⟩,⟨plain "leave",18,none⟩],size := 19}
+private def afterTests : Body := {old with code := #[
+  ⟨load,0,none⟩,⟨plain "dup",2,none⟩,⟨plain "branchnil",3,some 14⟩,
+  ⟨invoke 16 0 0,5,none⟩,⟨plain "dup",8,none⟩,⟨plain "branchnil",9,some 14⟩,
+  ⟨invoke 16 0 0,11,none⟩,⟨plain "leave",14,none⟩],size := 15}
+private def predicatePlan := choose beforeTests afterTests predicateArgs
+private def exactOK (w := predicatePlan) (args := predicateArgs) (a := beforeTests) (b := afterTests) :=
+  replayOK w a b args
+private def mutateRows (f : List Decision.Path → List Decision.Path) := predicatePlan.map fun t =>
+  match t.part with
+  | .decision d i j => {t with part := .decision {d with paths := f d.paths} i j}
+  | _ => t
+
+#guard exactOK predicatePlan
+#guard exactOK (choose afterTests beforeTests predicateArgs) predicateArgs afterTests beforeTests
+#guard Elision.due beforeTests true predicatePlan (Elision.cutMarks beforeTests afterTests true predicatePlan) == [6]
+#guard Elision.due afterTests false predicatePlan (Elision.cutMarks beforeTests afterTests false predicatePlan) == [3]
+#guard !exactOK (mutateRows fun ps => ps.filter fun p => p.input != .bool false)
+#guard !exactOK (mutateRows fun ps => ps.map fun p => if p.input == .bool false then {p with again := none} else p)
+#guard !exactOK predicatePlan predicateArgs.dropLast
+#guard !exactOK predicatePlan [Elision.name,"non-nil:n"]
+#guard !exactOK predicatePlan [Elision.name,"nil-comparison","non-false:n"]
+#guard !exactOK predicatePlan predicateArgs (replace beforeTests 2 ⟨Predicate.Unary.neNil.call,3,none⟩)
+#guard !exactOK predicatePlan predicateArgs beforeTests (replace afterTests 5 ⟨plain "branchunless",9,some 14⟩)
+#guard !exactOK predicatePlan predicateArgs beforeTests (replace afterTests 6 ⟨invoke 16 1 0,11,none⟩)
+#guard Decision.applyTest .eqNil [.nil,.bool false,.other] == some [.bool false,.other]
+#guard Decision.applyTest .neNil [.nil,.bool false,.other] == some [.bool true,.other]
+#guard Decision.applyTest .nilTest [.bool false] == some [.bool false]
+#guard Decision.applyTest .eqNil [.bool false,.other] == none
+#guard Decision.applyTest .caseNil [.nil] == none
+#guard Decision.applyTest .nilTest [] == none
+
 end AnswerTests
 
 end BodyTests

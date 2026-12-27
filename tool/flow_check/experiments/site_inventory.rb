@@ -8,12 +8,15 @@ require_relative '../../../lib/queneau'
 class SiteInventory
   ROOT = File.expand_path('..', __dir__).freeze
   CHECKER = File.join(ROOT, '.lake/build/bin/flow-check').freeze
-  # A single predicate site can require either or both operations,
-  # plus a postcondition on the preceding send.
-  KINDS = Queneau::Lean::Checker::KINDS.merge(
-    0 => 'conditional-paths', # all input values, with branch polls reported separately
-    (32_768 | 65_536) => 'combined', (32 | 32_768) => 'combined',
-    (32 | 65_536) => 'combined', (32 | 32_768 | 65_536) => 'combined'
+  # A sequence of predicates can use one postcondition on the
+  # previous call or a receiver replay. Reject unknown bit patterns.
+  NEGATION, NIL_TEST, RETURN, REPLAY = Queneau::Lean::Assumptions::MODES.fetch_values(
+    'boolean-negation', 'nil-comparison', 'returns', 'repeated-read'
+  )
+  PREDICATES = [NEGATION, NIL_TEST, NEGATION | NIL_TEST].product([RETURN, REPLAY])
+                                                        .to_h { |ops, input| [ops | input, 'combined'] }.freeze
+  KINDS = Queneau::Lean::Checker::KINDS.merge(PREDICATES).merge(
+    0 => 'conditional-paths', (NEGATION | NIL_TEST) => 'combined'
   ).freeze
   SITE_MODES = (Queneau::Lean::Checker::KINDS.keys - [4, 8, 16, 32, Queneau::Lean::Assumptions::SYNC_YIELD,
                                                       Queneau::Lean::Checker::YIELD_GUARDS]).freeze

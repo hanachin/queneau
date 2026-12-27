@@ -178,6 +178,12 @@ import Flow
 #print axioms Site.Exec.Decision.truth
 #print axioms Site.Exec.Decision.Cut.read
 #print axioms Site.Exec.Decision.input
+#print axioms Site.Exec.Replay.declaredReceiver
+#print axioms Site.Exec.Decision.declared
+#print axioms Site.Exec.Skip.unchanged
+#print axioms Site.Exec.Elision.embedStill
+#print axioms Site.Exec.Replay.same_read
+#print axioms Site.Exec.Decision.predicate_step
 #print axioms Site.Exec.Decision.restore_side
 #print axioms Site.Exec.Decision.test_semantics
 #print axioms Site.Exec.Decision.checked_branch

@@ -116,7 +116,7 @@ private def skipClause (c : Fallthrough.Change) : Option String :=
   if c.conversion then some "string-conversion" else returnClause (.returned c.call c.name c.given)
 
 private def decisionTerms (d : Exec.Decision.Cut) :=
-  if d.gate.repeated.isSome then (Exec.Elision.name :: d.required).eraseDups else d.required
+  if d.gate.canReplay then (Exec.Elision.name :: d.required).eraseDups else d.required
 
 private def obligation (args : List String) (a : Image) (i : Nat) (x y : Body) (t : Exec.Point) :
     Option Json := do

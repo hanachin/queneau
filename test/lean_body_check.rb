@@ -25,6 +25,7 @@ require_relative '../tool/flow_check/mri/boolean_paths'
 require_relative '../tool/flow_check/mri/nil_choices'
 require_relative '../tool/flow_check/mri/nil_dispatch'
 require_relative '../tool/flow_check/mri/guarded_dispatch'
+require_relative '../tool/flow_check/mri/nil_predicates'
 require_relative '../tool/flow_check/mri/shared_tail'
 require_relative '../tool/flow_check/mri/optional_inputs'
 require_relative '../tool/flow_check/mri/value_paths'
@@ -1037,6 +1038,39 @@ class LeanBodyTest < RepoTest
       entries = SiteInventory.new(Dir.pwd, laws.join(',')).run(require_entries: true).fetch(:files)
       assert_equal files.keys.sort, entries.keys.sort
       entries.each { |name, file| check_guarded_dispatch(name, file) }
+    end
+  end
+
+  def test_an_exact_nil_check_covers_all_four_receiver_classes_under_rescue
+    sources = NilPredicates::FORMS.to_h { |kind, _| ["#{kind}.rb", NilPredicates.definition(kind, 0)] }
+    project(sources) do
+      verify = ['-j2', "--lean=#{SiteInventory::CHECKER}", '--verify=all', 'HEAD^..HEAD']
+      laws = NilPredicates::LAWS
+      NilPredicates::FORMS.each_key do |kind|
+        File.write("#{kind}.rb", NilPredicates.definition(kind, 1))
+      end
+      git('commit', '-qam', 'use optional sends in nil tests')
+      assert_equal 'verified', cli(*verify, "--assume=#{laws.join(',')}").first.fetch(:event)
+      laws.each do |law|
+        result = cli(*verify, "--assume=#{(laws - [law]).join(',')}", exit_code: 2)
+        assert_includes result, 'verification failed', law
+      end
+      files = SiteInventory.new(Dir.pwd, laws.join(',')).run(require_entries: true).fetch(:files)
+      assert_equal sources.keys.sort, files.keys.sort
+      files.each do |name, file|
+        body = file.fetch(:bodies).find { |part| part.fetch(:label) == 'probe' }
+        assert body.fetch(:handlers)
+        claim = body.dig(:entry, :claims).find { |row| row[:contract] == 'conditional-paths' }
+        expected = %w[nil-comparison unobserved-branch-polls]
+        expected.unshift('boolean-negation') if %w[chain.rb negate.rb].include?(name)
+        assert_equal expected, claim.fetch(:requires).sort
+        assert_nil claim.fetch(:input)
+        absent, *live = claim.fetch(:cases)
+        assert_equal 'nil', absent.fetch(:input)
+        assert_nil absent.fetch(:replay)
+        assert_equal(['false', 'true', 'other truthy value'], live.map { |path| path.fetch(:input) })
+        assert_equal(['before'], live.map { |path| path.dig(:replay, :side) }.uniq)
+      end
     end
   end
 

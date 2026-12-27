@@ -14,7 +14,7 @@ def landing (a : Body) (g : Input) (token : Token) (dest : Option Nat) (z : Spot
   match dest with
   | none => some z
   | some k =>
-    if g.repeated.isSome && token != .nil && z.stack.isEmpty &&
+    if g.canReplay && token != .nil && z.stack.isEmpty &&
         straight a (active a k) k z.pc g.extra then
       some ⟨k,[token]⟩
     else none
@@ -43,10 +43,7 @@ theorem restore_side {z out : Spot} {dest : Option Nat} {token : Token}
       cases ok
       simp only [Bool.and_eq_true,List.isEmpty_iff,bne_iff_ne] at checked
       obtain ⟨⟨⟨someRead,notNil⟩,empty⟩,code⟩ := checked
-      obtain ⟨q,hit⟩ := Option.isSome_iff_exists.mp someRead
-      have back := replay q hit (by intro e; subst w; exact notNil which)
-      have actual : along a.pool (host.vm f) g.extra (.live s log) =
-          .live (put s w) log := by simpa [Input.extra,hit] using back
+      have actual := replay someRead (by intro e; subst w; exact notNil which)
       obtain ⟨n,_,steps⟩ := following a.pool (service host f) code allow s log
       have run := steps.embed ha
       change walk _ n (here f l z.pc s log) = Process.mk f l

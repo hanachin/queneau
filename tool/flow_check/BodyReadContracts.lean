@@ -67,6 +67,29 @@ private theorem externalRequest {l r : Label} {base : String} {prev : List Strin
   obtain ⟨n,h,rfl,rfl⟩ := ok
   exact ⟨h,rfl⟩
 
+private theorem stableBase {src : Input} {name : String} {prev : List String}
+    (runtime : Declarations args p a vm) (request : src.request p a = some (name,prev))
+    (allowed : ∀ n ∈ prev, ("pure:" ++ n) ∈ args) : Stable p vm src := by
+  cases src with
+  | self | «local» => trivial
+  | captured l r =>
+    simp [Input.request,Option.bind_eq_some_iff,guard] at request
+    obtain ⟨addr,before,⟨after,_⟩,_⟩ := request
+    obtain ⟨f,read⟩ := runtime.capture addr
+    exact ⟨f,read _ before,read _ after⟩
+  | external l r =>
+    obtain ⟨key,rfl⟩ := externalRequest request
+    exact runtime.external _ _ _ key (allowed name (by simp))
+
+theorem declaredReceiver {r : Receiver} (allowed : r.permitted args p a)
+    (runtime : Declarations args p a vm) :
+    Stable p vm r.base ∧ Clean p vm 0 r.calls := by
+  simp [Receiver.permitted,Receiver.names,Option.any_eq_true,Option.bind_eq_some_iff,
+    List.all_eq_true] at allowed
+  obtain ⟨_,_,⟨_,prev,request,names,found,rfl⟩,permit⟩ := allowed
+  exact ⟨stableBase runtime request (fun n h => permit n (List.mem_append_left _ h)),
+    (checkedMethods runtime found (fun n h => permit n (List.mem_append_right _ h))).1⟩
+
 private theorem pureDeclared (ok : q.pureOK args p a) (runtime : Declarations args p a vm) :
     PurePath p vm q := by
   simp only [Change.pureOK,Option.any_eq_true] at ok
@@ -82,18 +105,7 @@ private theorem pureDeclared (ok : q.pureOK args p a) (runtime : Declarations ar
   have post : postName q.post (names.getLast?.getD base) args ∈ args :=
     List.contains_iff_mem.mp (declared _ (List.mem_append_right _ (List.mem_singleton_self _)))
   obtain ⟨clean,ending⟩ := checkedMethods runtime found fun n h => pureNames n (List.mem_append_right _ h)
-  refine ⟨?_,clean,?_⟩
-  · cases h : q.base with
-    | self | «local» => trivial
-    | captured l r =>
-      simp [Input.request,h,Option.bind_eq_some_iff,guard] at request
-      obtain ⟨addr,before,⟨after,_⟩,_⟩ := request
-      obtain ⟨f,read⟩ := runtime.capture addr
-      exact ⟨f,read _ before,read _ after⟩
-    | external l r =>
-      rw [h] at request
-      obtain ⟨name,rfl⟩ := externalRequest request
-      exact runtime.external _ _ _ name (pureNames base (by simp))
+  refine ⟨stableBase runtime request (fun n h => pureNames n (List.mem_append_left _ h)),clean,?_⟩
   · intro noSlot
     rcases ending with ⟨_,empty,rfl⟩|⟨l,n,endOp,endName,k⟩
     · simp only [last,empty,List.getLast?_nil,Option.getD_none]

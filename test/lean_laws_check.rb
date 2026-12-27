@@ -832,6 +832,46 @@ class LeanLawsTest < RepoTest
     held(values, %w[unobserved-branch-polls nil-result:other:nil])
   end
 
+  def test_nil_tests_allow_false_receivers_without_a_value_contract
+    laws = %w[unobserved-branch-polls nil-comparison boolean-negation]
+    guards = ['unless x.nil?', 'unless x == nil', 'unless x === nil', 'if x != nil',
+              'if !x.nil?', 'unless !!x.nil?', 'if !(x == nil)', 'if !(x === nil)', 'unless !(x != nil)']
+    pairs = guards.map { |test| ["x.run #{test}", 'x&.run'] }
+    check_pairs('combined', pairs + pairs.map(&:reverse), laws)
+    check_pairs('combined', pairs.take(4), laws.take(2))
+    held pairs.drop(4), laws.take(2)
+    held pairs, laws - ['nil-comparison']
+    held pairs, laws.drop(1)
+    held [
+      ['x.run if x.nil?', 'x&.run'], ['x.run unless x != nil', 'x&.run'],
+      ['x.run unless x == false', 'x&.run'], ['x.run unless x == n', 'x&.run'],
+      ['n.run unless x.nil?', 'x&.run'], ['x.run unless x.nil?', 'x&.stop'],
+      ['x.run unless x.nil?', 'n&.run'], ['x.run unless x.nil?', 'x&.run; nil'],
+      ['x.run unless !x', 'x&.run'], ['x.nil? || x.run', 'x&.run']
+    ], laws
+  end
+
+  def test_replay_on_false_requires_a_repeatable_receiver_for_every_operand
+    laws = %w[unobserved-branch-polls nil-comparison pure:source pure:fetch/1]
+    pair = [['source.fetch(n).run unless source.fetch(n).nil?', 'source.fetch(n)&.run']]
+    check_pairs('combined', pair + pair.map(&:reverse), laws)
+    laws.each { |law| held pair, laws - [law] }
+    held [['source.fetch(n).run unless source.fetch(x).nil?', 'source.fetch(x)&.run']], laws
+    held [['source.run unless source.nil?', 'source&.run']],
+         %w[unobserved-branch-polls nil-comparison unobserved-repeat:source]
+  end
+
+  def test_two_distinct_branchnil_sites_can_have_different_poll_requirements
+    laws = %w[unobserved-branch-polls nil-comparison pure:foo non-nil:one]
+    pair = ['foo.one.two(baz) { |e| e.qux } unless foo.nil?', 'foo&.one&.two(baz) { |e| e.qux }']
+    check_pairs('combined', [pair, pair.reverse], laws)
+    laws.each { |law| held [pair], laws - [law] }
+    held [pair], laws.take(3) + ['non-false:one']
+    held [pair], laws.take(3) + ['non-nil:two']
+    held [pair], laws.take(3) + ['non-nil:one/1']
+    held %w[baz qux one two].map { |part| [pair.first, pair.last.sub(part, 'other')] }, laws
+  end
+
   def test_guarded_dispatch_can_replay_only_the_live_receiver
     laws = %w[unobserved-branch-polls non-false:local:x nil-result:respond_to?/sym/work:false]
     guarded = 'if x && x.respond_to?(:work); log; end'
@@ -1042,6 +1082,14 @@ class LeanLawsTest < RepoTest
     tests = [['x[n].run if !x[n].nil?', 'x[n]&.run']]
     check_pairs('combined', tests, filter)
     filter.each { |law| held(tests, filter - [law]) }
+  end
+
+  def test_only_the_last_safe_navigation_is_removed_after_another_guard
+    pairs = [['do_something unless foo&.bar&.blank?', 'do_something unless foo&.bar.blank?']]
+    laws = %w[non-nil:foo non-nil:bar]
+    check_pairs('return_guards', pairs, laws)
+    laws.each { |law| held(pairs, [law]) }
+    held([['do_something unless foo&.bar&.blank?', 'do_something if foo&.bar.blank?']], laws)
   end
 
   def test_return_conditions_follow_the_number_of_positional_arguments

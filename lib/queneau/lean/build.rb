@@ -50,7 +50,8 @@ module Queneau
                   BranchPaths.lean BranchReturn.lean
                   BranchFork.lean BranchChoice.lean
                   DecisionStep.lean DecisionWalk.lean
-                  DecisionJoint.lean DecisionLanding.lean DecisionSite.lean DecisionSearch.lean
+                  DecisionJoint.lean DecisionLanding.lean DecisionSite.lean
+                  DecisionContracts.lean DecisionSearch.lean
                   BranchPlans.lean BranchRows.lean
                   BranchSimulation.lean BranchDecision.lean BranchEntry.lean
                   JumpSimulation.lean JumpDecision.lean JumpEntry.lean

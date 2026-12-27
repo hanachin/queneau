@@ -108,8 +108,15 @@ def unmarked (a : Body) (mask : List Nat) (op : Label) :=
 def kept (a b : Body) (ma mb : List Nat) (op : Label) :=
   unmarked a ma op && unmarked b mb op
 
+-- These intervals have a proof that even the intermediate history
+-- stays unchanged. No syntactic comparison against other labels is needed.
+def preservesLog : Part → Bool
+  | .skip .. => true
+  | _ => false
+
 def ordinary (d : Policy) (a b : Body) (ma mb : List Nat) (r : Links) (t : Point) :=
-  !ma.contains t.x && !mb.contains t.y && localOnly (kept a b ma mb) t.part &&
+  !ma.contains t.x && !mb.contains t.y &&
+    (localOnly (kept a b ma mb) t.part || preservesLog t.part) &&
     (checkPoint d.mode d.args d.pool a b r t ||
       ((match t.part with | .same => true | _ => false) && Jumps.row a b [] r t))
 

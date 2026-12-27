@@ -305,6 +305,7 @@ queneau --assume=string-concatenation,utf8:path --diff
 | [`closed-captures,unobserved-forward-jumps`](doc/forward-jumps.ja.md#ローカル変数に代入する場合) | Proc の共有時に再代入情報を参照できるのはファイル内で捕捉された変数だけ。片側の前方ジャンプで割り込みが届かず、回数を観測しない | `if c then x = 1 else x = 2 end` → `x = if c then 1 else 2 end` |
 | [`unobserved-forward-jumps`](doc/forward-jumps.ja.md) | 片側にだけある前方ジャンプの割り込み確認は状態を変えず、確認回数を観測しない | `if c then $x = 1 else $x = 2 end` → `$x = if c then 1 else 2 end` |
 | [`unobserved-repeat:fetch,non-false:fetch`](doc/repeated-reads.ja.md#最初の読み取りで状態が変わる場合) | 初回に状態が変わっても、真と扱われる値が返れば 2 回目も同じ値を返し、追加の作用や内部の割り込み確認を観測しない | `fetch && fetch.succ` → `fetch&.succ` |
+| [`nil-comparison,unobserved-branch-polls`](doc/repeated-reads.ja.md#false-も呼び出しの対象になる場合) | `nil?` が副作用なしで通常どおりに動き、割り込み確認の違いを観測しない。`false` ならどちらも `run` を呼ぶ | `x.run unless x.nil?` → `x&.run` |
 | [`non-nil:local:x,nil-comparison,boolean-negation`](doc/repeated-reads.ja.md#条件にメソッド呼び出しがある場合) | ローカル変数 `x` は `false` でもよいが `nil` にはならず、二つの判定は通常どおりに動作する | `x.to_s if !x.nil?` → `x&.to_s` |
 | `non-false:local:x` | 読み出したローカル変数 `x` は `false` ではない | `x && x.run` → `x&.run` |
 | [`nil-comparison`](doc/predicate-observations.ja.md) | `nil?` と `nil` を右辺に置いた比較が、副作用なしで通常の真偽値を返す | `x == nil` → `x.nil?` |

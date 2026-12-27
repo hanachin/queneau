@@ -16,7 +16,7 @@ def valid (args : List String) (p : Pool) (a : Body) (m d : List Nat) (c : Cell)
   | .literal l t =>
     !m.contains c.pc && decide (t ≠ .other ∧ Methods.constant p l = some (t.value .nil))
   | .onNil q => !m.contains c.pc && q.legal args p
-  | .negate => !m.contains c.pc && (Answer.Source.operator .negate).allowed args p
+  | .predicate u => !m.contains c.pc && (Answer.Source.operator u).allowed args p
   | _ => !m.contains c.pc
 
 variable {H : Type} {a : Image} {i pc : Nat} {host : Host H} {mask : Masks}
@@ -50,17 +50,52 @@ private theorem ordinary {l : Label}
     simp only [action,h]
     split <;> rfl
 
-theorem opposite (law : Pred.Standard a.pool (host.vm i) .negate)
-    (w : Value) (x : Token) :
-    scalar a.pool (host.vm i) Predicate.Unary.negate.call (.live (put s (x.value w)) log) =
-      .live (put s (.bool (!x.truth))) log := by
-  have ok : Pred.Rules a.pool (host.vm i) [.negate] := by
+-- Tokens keep both Ruby truth and nil-ness. The right operand of a
+-- binary comparison must be the actual nil value on the VM stack.
+theorem test_value (u : Predicate.Unary) (w : Value) (x : Token) :
+    u.test (x.value w) = u.test (x.value .nil) := by
+  cases u
+  · simp [Predicate.Unary.test,truth]
+  all_goals cases x <;> cases w <;> simp [Predicate.Unary.test,Token.value,Value.truth]
+  all_goals split <;> simp
+
+private theorem calculate {p : Pool} {vm : Runtime H} {u : Predicate.Unary}
+    (law : Pred.Standard p vm u) (w : Value) (x : Token) :
+    scalar p vm u.call (.live (Pred.prepare u (put s (x.value w))) log) =
+      .live (put s (.bool (u.test (x.value .nil)))) log := by
+  have ok : Pred.Rules p vm [u] := by
     intro op h
     rw [List.mem_singleton.mp h]
     exact law
   have eq := Pred.evaluated ok (put s (x.value w)) log
-  simpa [Pred.exit,Predicate.apply,Predicate.Unary.code,Predicate.Unary.binary,
-    Predicate.Unary.test,put,truth,along] using eq
+  have code : along p vm u.code (.live (put s (x.value w)) log) =
+      scalar p vm u.call (.live (Pred.prepare u (put s (x.value w))) log) := by cases u <;> rfl
+  rw [← code,← test_value u w x]
+  simpa [Pred.exit,Predicate.apply,put] using eq
+
+theorem predicate_step {p : Pool} {vm : Runtime H} {u : Predicate.Unary}
+    {w : Value} {xs ys : List Token} (law : Pred.Standard p vm u) (go : applyTest u xs = some ys) :
+    scalar p vm u.call (.live (build s w xs) log) = .live (build s w ys) log := by
+  unfold applyTest at go
+  cases h : u.binary
+  · cases xs with
+    | nil => simp [h] at go
+    | cons x tail =>
+      simp [h] at go
+      subst ys
+      simpa [Pred.prepare,h,build,Token.value] using
+        (calculate (s := build s w tail) (log := log) law w x)
+  · cases xs with
+    | nil => simp [h] at go
+    | cons v xs =>
+      cases v <;> try simp [h] at go
+      cases xs with
+      | nil => contradiction
+      | cons x tail =>
+        simp at go
+        subst ys
+        simpa [Pred.prepare,h,build,Token.value,put] using
+          (calculate (s := build s w tail) (log := log) law w x)
 
 def QuietJump (a : Image) (host : Host H) (mask : Masks) (init : Process H) (i : Nat) (due : List Nat) :=
   ∀ {pc rest s log}, Jumps.Reaches a host mask init (here i rest pc s log) →
@@ -76,7 +111,7 @@ def permit (a : Image) (host : Host H) (i : Nat) (c : Cell) :=
   c.action.localOnly (fun l => host.router.allow a.pool i l && Elision.visible l)
 
 def promise (p : Pool) (vm : Runtime H) (c : Cell) :=
-  (c.action = .negate → Pred.Standard p vm .negate) ∧
+  (∀ u, c.action = .predicate u → Pred.Standard p vm u) ∧
   ∀ q, c.action = .onNil q → q.promise p vm
 
 theorem call_nil {q : NilCall} {vm : Runtime H} {p : Pool} {w : Value} {xs ys : List Token}
@@ -153,12 +188,9 @@ theorem perform {c : Cell} {xs : List Token} {out : Spot} {w : Value}
       cases next
       exact Elision.pop (s := put (build s w tail) (x.value w))
         (v := x.value w) (tail := (build s w tail).stack) control ok.2 ok.1 rfl
-  case negate =>
-    cases xs with
-    | nil => contradiction
-    | cons x tail =>
-      cases next
-      exact ordinary ok.2.1 ok.1 pass.1 (opposite (law.1 rfl) w x)
+  case predicate u =>
+    obtain ⟨stk,go,rfl⟩ := Option.map_eq_some_iff.mp next
+    exact ordinary ok.2.1 ok.1 pass.1 (predicate_step (law.1 u rfl) go)
   case onNil q =>
     obtain ⟨stk,go,rfl⟩ := Option.map_eq_some_iff.mp next
     exact ordinary ok.2.1 ok.1 pass.1 (call_nil (law.2 q rfl) go)

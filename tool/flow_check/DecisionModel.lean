@@ -76,6 +76,7 @@ inductive Input where
   | any
   | load (q : Load)
   | reread (q : Reads.Change) (laws : List String)
+  | stable (r : Reads.Receiver) (laws : List String)
   | boolean (src : Answer.Source)
   | call (op : Label) (name : String) (post : Contracts.Return)
   deriving DecidableEq
@@ -84,6 +85,7 @@ def Input.code : Input → List Label
   | .any => []
   | .load q => q.code
   | .reread q _ => q.initial
+  | .stable r _ => r.base.first :: r.calls
   | .boolean src => src.code
   | .call op .. => [op]
 
@@ -91,10 +93,19 @@ def Input.repeated : Input → Option Reads.Change
   | .reread q _ => some q
   | _ => none
 
-def Input.extra (g : Input) := (g.repeated.map (·.again)).getD []
+def Input.unrestricted : Input → Option Reads.Receiver
+  | .stable r _ => some r
+  | _ => none
+
+def Input.extra : Input → List Label
+  | .reread q _ => q.again
+  | .stable r _ => r.base.next :: r.calls
+  | _ => []
+
+def Input.canReplay (g : Input) := !g.extra.isEmpty
 
 def Input.block : Input → Option Nat
-  | .any | .load _ | .reread .. => none
+  | .any | .load _ | .reread .. | .stable .. => none
   | .boolean src => src.block
   | .call op .. => ReturnLaw.literalBlock op
 
@@ -105,7 +116,7 @@ def clause : Contracts.Return → String
 
 def Input.required : Input → List String
   | .any | .load _ => []
-  | .reread _ laws => laws
+  | .reread _ laws | .stable _ laws => laws
   | .boolean src => [src.condition]
   | .call _ name post => [clause post ++ name]
 
@@ -118,9 +129,16 @@ def repeatLaws (args : List String) (p : Pool) (a : Body) (q : Reads.Change) : O
   if q.pureOK args p a then return c.required q.post args
   return Reads.memoRequired c.result q.post args
 
+-- A pure receiver does not require a result contract when every
+-- possible result is checked, including nil and false separately.
+def stableLaws (args : List String) (p : Pool) (a : Body) (r : Reads.Receiver) : Option (List String) := do
+  guard (r.permitted args p a)
+  return (← r.names p a).map ("pure:" ++ ·)
+
 def Input.legal (args : List String) (p : Pool) (a : Body) : Input → Bool
   | .any | .load _ => true
   | .reread q laws => repeatLaws args p a q == some laws
+  | .stable r laws => stableLaws args p a r == some laws
   | .boolean src => src.allowed args p
   | .call op name post =>
     (Predicate.Source.returned op name post).permitted 4096 args p
@@ -131,13 +149,13 @@ def byResult : Contracts.Return → List Token
   | .truthy => [.bool true,.other]
 
 def Input.cases : Input → List Token
-  | .any | .load _ => all
+  | .any | .load _ | .stable .. => all
   | .boolean _ => [.bool false,.bool true]
   | .reread q _ => byResult q.post
   | .call _ _ post => byResult post
 
 def Input.requires {H : Type} (p : Pool) (vm : Runtime H) : Input → Prop
-  | .any | .load _ | .reread .. => True
+  | .any | .load _ | .reread .. | .stable .. => True
   | .boolean src => Answer.Returns p vm src
   | .call l name post => Pred.Promises p vm (.returned l name post)
 
@@ -150,7 +168,8 @@ variable {H : Type} {p : Pool} {vm : Runtime H} {log hist : History} {s t : Stat
   {args : List String} {g : Input}
 
 inductive Action where
-  | dup | pop | negate
+  | dup | pop
+  | predicate (u : Predicate.Unary)
   | literal (l : Label) (token : Token)
   | onNil (q : NilCall)
   | test (kind : Predicate.Jump) (dest : Nat)
@@ -160,7 +179,7 @@ inductive Action where
 def Action.label : Action → Label
   | .dup => plain "dup"
   | .pop => plain "pop"
-  | .negate => Predicate.Unary.negate.call
+  | .predicate u => u.call
   | .literal l _ => l
   | .onNil q => q.label
   | .test kind _ => plain kind.name
@@ -172,7 +191,7 @@ def Action.dest : Action → Option Nat
 
 def Action.localOnly (allow : Label → Bool) (a : Action) :=
   match a with
-  | .literal .. | .negate | .onNil _ => allow a.label
+  | .literal .. | .predicate _ | .onNil _ => allow a.label
   | _ => true
 
 def Action.isPoll : Action → Bool
@@ -180,7 +199,7 @@ def Action.isPoll : Action → Bool
   | _ => false
 
 def Action.rule : Action → Option String
-  | .negate => some Predicate.Unary.negate.assumption
+  | .predicate u => some u.assumption
   | .onNil q => some q.rule
   | _ => none
 
@@ -212,12 +231,21 @@ def Cell.op (c : Cell) : Op := ⟨c.action.label,c.pc,c.action.dest⟩
 
 -- A script cannot touch the stack below the chosen input, even
 -- when the surrounding expression is a call with pending arguments.
+def applyTest (u : Predicate.Unary) (xs : List Token) : Option (List Token) := do
+  let args ← if u.binary then
+      match xs with
+      | .nil :: rest => some rest
+      | _ => none
+    else some xs
+  let t :: tail := args | none
+  return .bool (u.test (t.value .nil)) :: tail
+
 def Cell.move (c : Cell) (xs : List Token) : Option Spot :=
   let next := nextPC c.op
   match c.action, xs with
   | .dup, t::rest => some ⟨next,t::t::rest⟩
   | .pop, _::rest => some ⟨next,rest⟩
-  | .negate, t::rest => some ⟨next,.bool (!t.truth)::rest⟩
+  | .predicate u, _ => (applyTest u xs).map fun stk => ⟨next,stk⟩
   | .literal _ t, _ => some ⟨next,t::xs⟩
   | .onNil q, _ => (q.invoke xs).map fun stk => ⟨next,stk⟩
   | .test kind dest, t::rest => some ⟨if t.takes kind then dest else next,rest⟩
@@ -253,17 +281,19 @@ def Cut.used (d : Cut) := d.cells true ++ d.cells false
 def Cut.labelsOK (allow : Label → Bool) (d : Cut) :=
   (d.gate.code.all allow && d.gate.extra.all allow) && d.used.all fun c => c.action.localOnly allow
 def Cut.required (d : Cut) := (d.gate.required ++ d.used.filterMap (·.action.rule)).eraseDups
-def Cut.negates (d : Cut) := d.used.any (·.action == .negate)
+def Cut.negates (d : Cut) := d.used.any (·.action == .predicate .negate)
 def Cut.requires (p : Pool) (vm : Runtime H) (d : Cut) :=
-  d.gate.requires p vm ∧ (d.negates → Pred.Standard p vm .negate) ∧
+  d.gate.requires p vm ∧ (∀ c ∈ d.used, ∀ u, c.action = .predicate u → Pred.Standard p vm u) ∧
     ∀ c ∈ d.used, ∀ q, c.action = .onNil q → q.promise p vm
 def Cut.mode (d : Cut) :=
   let base := match d.gate with
     | .any | .load _ => 0
-    | .reread .. => Reads.mode
+    | .reread .. | .stable .. => Reads.mode
     | .boolean src => src.mode
     | .call .. => 32
-  if d.negates then base ||| Predicate.Unary.negate.flag else base
+  d.used.foldl (fun m c => match c.action with
+    | .predicate u => m ||| u.flag
+    | _ => m) base
 def Cut.polls (left : Bool) (d : Cut) :=
   let paired := d.paths.filterMap fun path => path.joint.map fun z => if left then z.x else z.y
   (((d.cells left).filter (·.action.isPoll) |>.map (·.pc)) ++ paired).eraseDups

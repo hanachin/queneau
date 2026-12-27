@@ -114,7 +114,7 @@ theorem sound (connected : Connections a b maps)
     change walk _ _ _ = here f l i t hist at lhs
     change walk _ _ _ = here f r j t hist at rhs
     have laws := pre.1.1
-    rcases input legal laws.1 (Cut.read pre) done with ⟨raw,none⟩ | ⟨w,tail,stk,kind,replay⟩
+    rcases input legal laws.1 (Cut.read pre) pre.1.2.2 done with ⟨raw,none⟩ | ⟨w,tail,stk,kind,replay⟩
     · simp only [raw,ne_eq,not_true_eq_false,decide_false,Bool.false_or,Bool.and_eq_true] at empty
       refine ⟨n+1,m+1,Nat.succ_pos _,Nat.succ_pos _,?_⟩
       rw [walk_add,walk_add,lhs,rhs,walk,walk,walk,walk,empty_head (fa.controls f) pass laws empty.1 none]

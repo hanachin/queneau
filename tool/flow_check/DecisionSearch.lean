@@ -39,9 +39,11 @@ private def decodeAction (d : Policy) (a : Body) (pc : Nat) (op : Op) : Option A
       guard (Jumps.enabled d.args)
       return .jump (← forward a pc op)
     | _ => do
-      if op.label = Predicate.Unary.negate.call then
-        guard ((Answer.Source.operator .negate).allowed d.args d.pool)
-        return .negate
+      if call op.label then
+        let ops : List Predicate.Unary := [.negate,.nilTest,.eqNil,.neNil,.caseNil]
+        let u ← ops.find? (·.call == op.label)
+        guard ((Answer.Source.operator u).allowed d.args d.pool)
+        return .predicate u
       let tok := classify (← Methods.constant d.pool op.label)
       guard (tok != .other)
       return .literal op.label tok
@@ -237,23 +239,50 @@ private def nilOffer (d : Policy) (a b : Body) (ix iy : Nat) : Option (Point × 
   guard (d.args.any (·.startsWith "nil-result:"))
   (optional d a b ix iy g false).orElse fun _ => optional d b a iy ix g true
 
--- Search for the first test of a receiver. Both sides must start
--- with the same producer. The body checker, not this scan, proves the
--- reload using the post-state of that producer on the truthy path.
-private def prefixAt (d : Policy) (a b : Body) (ix iy : Nat) : Option (Reads.Change × Nat × Bool) := do
+-- Find a shared receiver. A difference may be a test of the value
+-- itself or a sequence of checked predicates ending in a branch.
+private def sharedReceiver (d : Policy) (a b : Body) (ix iy : Nat) : Option Nat := do
   let mut n := 1
   for _ in [ix+1:a.code.size] do
-    let head ← a.code[ix+n]?
-    if head.label == plain "branchunless" || head.label == plain "dup" then break
-    guard ((Reads.pushArg d.pool head.label || (Reads.positional d.pool head.label).isSome) &&
-      (b.code[iy+n]?).any (·.label == head.label))
+    let x ← a.code[ix+n]?
+    if x.label == plain "dup" || !(b.code[iy+n]?).any (·.label == x.label) then break
+    guard (Reads.pushArg d.pool x.label || (Reads.positional d.pool x.label).isSome)
     n := n+1
-  let copied := (a.code[ix+n]?).any (·.label == plain "dup")
-  let edit ← Reads.search d.args d.pool a (if copied then ix+n+1 else ix+n)
-  guard (edit.start == ix && edit.change.filters.isEmpty && edit.change.initial.length == n)
-  let q := {edit.change with consumed := false,excludeNil := false,trailer := [],allowFalse := false}
-  guard (Reads.matchesAt b iy q.initial)
-  return (q,n,copied)
+  let u := ix+n
+  let test := if (a.code[u]?).any (·.label == plain "dup") then u+1
+    else (Predicate.scan a.code (a.code.size-u) u).2
+  guard ((a.code[test]?).any (tests ·.label) && Reads.startOf d.pool a u false == some ix)
+  return n
+
+-- The first point that has consumed the receiver is the candidate
+-- reload. The branch may have taken either edge. Its test and target
+-- are checked again for each concrete class of input.
+private def consumedAt (d : Policy) (a : Body) (pc : Nat) (input : Token) : Option Trail :=
+  (options d a pc input false).find? fun t => t.ending.stack.isEmpty
+
+private def replayGate (d : Policy) (a : Body) (ix n : Nat) :
+    Option (Input × Nat × List (Token × List Cell)) := do
+  let first ← a.code[ix]?
+  let test ← a.code[ix+n]?
+  let live ← consumedAt d a test.pc (.bool true)
+  let pc := live.ending.pc
+  let k := a.code.findIdx (·.pc == pc)
+  let base := Reads.input first.label (← a.code[k]?).label
+  let calls := ((a.code.extract (ix+1) (ix+n)).map Op.label).toList
+  let r : Reads.Receiver := ⟨base,calls⟩
+  guard (Reads.matchesAt a k (r.base.next :: calls))
+  let stop := (← a.code[k+n]?).pc
+  let other ← consumedAt d a test.pc .other
+  guard (other.ending.pc == pc)
+  let yes := [(Token.bool true,live.cells.reverse),(Token.other,other.cells.reverse)]
+  -- Prefer a proof covering false. The memoized-read contract only
+  -- promises a replay on truthy inputs. Never apply it to false.
+  if let some neg := consumedAt d a test.pc (.bool false) then
+    if neg.ending.pc == pc then
+      if let some laws := stableLaws d.args d.pool a r then
+        return (.stable r laws,stop,(.bool false,neg.cells.reverse)::yes)
+  let q : Reads.Change := ⟨base,calls,[],false,false,[],false,[]⟩
+  return (.reread q (← repeatLaws d.args d.pool a q),stop,yes)
 
 -- The surviving test need not have an aligned fallthrough on a
 -- known nil. Link just the selected successor. The ordinary send
@@ -275,21 +304,11 @@ private def exitOnNil (d : Policy) (a b : Body) (i j : Nat) (result : Token)
 
 private def guarded (d : Policy) (a b : Body) (ix iy : Nat) (swap : Bool) :
     Option (Point × Relation) := do
-  let (q,n,copied) ← prefixAt d a b ix iy
-  let laws ← repeatLaws d.args d.pool a q
-  let u := ix+n
+  let n ← sharedReceiver d a b ix iy
+  let (g,stop,values) ← replayGate d a ix n
   let v := iy+n
-  let first ← a.code[u]?
+  let first ← a.code[ix+n]?
   let peer ← b.code[v]?
-  let test ← a.code[if copied then u+1 else u]?
-  guard (test.label == plain "branchunless")
-  let again := if copied then u+3 else u+1
-  guard (Reads.matchesAt a again q.again)
-  let continued ← a.code[again+q.again.length]?
-  let dest ← test.dest
-  let load : List Cell := if copied then
-      [⟨first.pc,.dup⟩,⟨test.pc,.test .ifFalse dest⟩,⟨nextPC test,.pop⟩]
-    else [⟨test.pc,.test .ifFalse dest⟩]
   let (branches,after,result,live,callPC) ←
     if Reads.matchesAt b v [plain "dup",plain "branchnil"] then do
       let guardOp ← b.code[v+1]?
@@ -300,18 +319,17 @@ private def guarded (d : Policy) (a b : Body) (ix iy : Nat) (swap : Bool) :
       let (calls,send,next) ← sendAt d b v
       pure (calls,next,send.output,[],peer.pc)
   let (nilPath,l,r) ← exitOnNil d a b first.pc after result branches
-  let positive := [Token.bool true,.other].map fun t =>
-    Path.mk t load live none (some (true,continued.pc))
+  let positive := values.map fun (t,steps) =>
+    Path.mk t steps live none (some (true,stop))
   let paths := nilPath :: positive
-  let links := [(l,r),(continued.pc,callPC)]
+  let links := [(l,r),(stop,callPC)]
   let (x,y) := ((← a.code[ix]?).pc,(← b.code[iy]?).pc)
-  let g := Input.reread q laws
   if swap then
     return (⟨y,x,.decision ⟨g,paths.map Path.flip⟩ peer.pc first.pc⟩,links.map Prod.swap)
   return (⟨x,y,.decision ⟨g,paths⟩ first.pc peer.pc⟩,links)
 
 private def readOffer (d : Policy) (a b : Body) (ix iy : Nat) : Option (Point × Relation) := do
-  guard (Reads.enabled d.args)
+  guard (d.args.contains "nil-comparison" || Reads.enabled d.args)
   (guarded d a b ix iy false).orElse fun _ => guarded d b a iy ix true
 
 def offer (d : Policy) (a b : Body) : Suggest := fun x ix y iy => do

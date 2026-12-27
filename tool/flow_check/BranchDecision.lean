@@ -1,4 +1,5 @@
 import BranchSimulation
+import DecisionContracts
 import BodyCompatibility
 
 /-! Only a failed earlier comparison may request this additional
