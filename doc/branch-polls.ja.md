@@ -271,5 +271,7 @@ mkdir -p "$out/branch"
     "$base,$branch,$extra" example.rb "${rows[@]}" | jq .summary
   BUNDLE_GEMFILE="$root/Gemfile" bundle exec ruby "$tools/entry_report.rb" \
     "$base,$branch,$extra,$bits" example.rb "${rows[@]}" | jq .summary
+  BUNDLE_GEMFILE="$root/Gemfile" bundle exec ruby "$tools/entry_report.rb" \
+    "$base,$branch,$extra,$bits,closed-captures" example.rb "${rows[@]}" | jq .summary
 )
 ```
