@@ -42,6 +42,30 @@ theorem truth (w : Value) (t : Token) : (t.value w).truth = t.truth := by
     · assumption
     · rfl
 
+-- A nil guard skips the send for nil only. The opaque input always
+-- denotes the original truthy value, so it cannot take that edge.
+def Token.takes (t : Token) : Predicate.Jump → Bool
+  | .ifTrue => t.truth
+  | .ifFalse => !t.truth
+  | .ifNil => decide (t = .nil)
+
+theorem test_semantics (w : Value) (x : Token) (kind : Predicate.Jump) :
+    branch kind.name (x.value w) = x.takes kind := by
+  cases kind with
+  | ifTrue => exact truth w x
+  | ifFalse => exact congrArg Bool.not (truth w x)
+  | ifNil =>
+    cases x with
+    | nil => rfl
+    | bool b => rfl
+    | other =>
+      have yes := truth w .other
+      have ne : Token.other.value w ≠ .nil := by
+        intro eq
+        rw [eq] at yes
+        contradiction
+      simp [branch,Predicate.Jump.name,ne,Token.takes]
+
 def all := [Token.nil,.bool false,.bool true,.other]
 
 inductive Input where
@@ -126,7 +150,7 @@ theorem input (ok : g.legal args p) (law : g.requires p vm)
 inductive Action where
   | dup | pop | negate
   | literal (l : Label) (token : Token)
-  | test (polarity : Bool) (dest : Nat)
+  | test (kind : Predicate.Jump) (dest : Nat)
   | jump (dest : Nat)
   deriving DecidableEq
 
@@ -135,7 +159,7 @@ def Action.label : Action → Label
   | .pop => plain "pop"
   | .negate => Predicate.Unary.negate.call
   | .literal l _ => l
-  | .test pos _ => plain (if pos then "branchif" else "branchunless")
+  | .test kind _ => plain kind.name
   | .jump _ => plain "jump"
 
 def Action.dest : Action → Option Nat
@@ -176,7 +200,7 @@ def Cell.move (c : Cell) (xs : List Token) : Option Spot :=
   | .pop, _::rest => some ⟨next,rest⟩
   | .negate, t::rest => some ⟨next,.bool (!t.truth)::rest⟩
   | .literal _ t, _ => some ⟨next,t::xs⟩
-  | .test polarity dest, t::rest => some ⟨if t.truth == polarity then dest else next,rest⟩
+  | .test kind dest, t::rest => some ⟨if t.takes kind then dest else next,rest⟩
   | .jump dest, _ => some ⟨dest,xs⟩
   | _, _ => none
 

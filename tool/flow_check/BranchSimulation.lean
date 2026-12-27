@@ -177,7 +177,7 @@ theorem testOnly {pc : Nat} (ca : ControlsAt a host i) (test : isTest (atIndex a
   apply localMark read
   apply ca
   change (terminal l || _) = true
-  rcases of_decide_eq_true test with rfl | rfl <;> rfl
+  rcases of_decide_eq_true test with rfl | rfl | rfl <;> rfl
 
 theorem jumpOnly {pc : Nat} {op : Op} {dst : Nat} (control : ControlsAt b host i)
     (read : fetch (atIndex b i) pc = some op)

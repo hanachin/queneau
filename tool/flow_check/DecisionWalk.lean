@@ -11,6 +11,23 @@ def follow : List Cell → Spot → Option Spot
   | c::cs, z =>
     if c.pc == z.pc then (c.move z.stack).bind (follow cs) else none
 
+-- At a shared PC the paths on one side may reach a branch with
+-- different inputs. Only a path taking the edge can owe a check.
+def polls : List Cell → List Token → List Nat
+  | [], _ => []
+  | c::cs, xs =>
+    let rest := match c.move xs with
+      | none => []
+      | some n => polls cs n.stack
+    if c.taken xs then c.pc :: rest else rest
+
+def Cut.takenPolls (left : Bool) (d : Cut) : List Nat :=
+  (d.paths.flatMap fun path => Decision.polls (path.side left) [path.input]).eraseDups
+
+def verified (args : List String) (p : Pool) (a : Body) (m d : List Nat)
+    (cs : List Cell) (xs : List Token) :=
+  cs.all (valid args p a m d) && (polls cs xs).all d.contains
+
 def realize {H : Type} (i : Nat) (rest : List (Saved H)) (s : State H)
     (w : Value) (log : History) (z : Spot) :=
   here i rest z.pc (build s w z.stack) log
@@ -22,7 +39,7 @@ variable {H : Type} {a : Image} {i pc : Nat} {host : Host H} {mask : Masks}
 
 theorem follow_sound (frame : Frame a host mask init i due)
     (seen : Jumps.Reaches a host mask init (realize i rest s w log z))
-    (ok : cs.all (valid args a.pool (atIndex a i) (mask i) due))
+    (ok : verified args a.pool (atIndex a i) (mask i) due cs z.stack)
     (pass : ∀ c ∈ cs, permit a host i c)
     (law : ∀ c ∈ cs, promise a.pool (host.vm i) c)
     (done : follow cs z = some target) :
@@ -37,17 +54,20 @@ theorem follow_sound (frame : Frame a host mask init i due)
     split at done
     · rename_i same
       obtain ⟨n,move,next⟩ := Option.bind_eq_some_iff.mp done
-      simp only [List.all_cons,Bool.and_eq_true] at ok
-      obtain ⟨first,more⟩ := ok
+      simp only [verified,List.all_cons,Bool.and_eq_true] at ok
+      obtain ⟨⟨first,more⟩,owed⟩ := ok
+      have needed : (c.taken z.stack → due.contains c.pc) ∧
+          (polls cs n.stack).all due.contains := by
+        cases h : c.taken z.stack <;> simp [polls,h,move] at owed ⊢ <;> exact owed
       obtain ⟨p,stk⟩ := z
       change (c.pc == p) = true at same
       have eq := beq_iff_eq.mp same
       subst p
       have one : projected a host mask (realize i rest s w log ⟨c.pc,stk⟩) =
           realize i rest s w log n :=
-        perform frame seen first (pass c List.mem_cons_self) (law c List.mem_cons_self) move
+        perform frame seen first needed.1 (pass c List.mem_cons_self) (law c List.mem_cons_self) move
       rw [List.length_cons,walk,one]
-      exact ih (seen.after one) more (fun x h => pass x (List.mem_cons_of_mem c h))
+      exact ih (seen.after one) (Bool.and_eq_true_iff.mpr ⟨more,needed.2⟩) (fun x h => pass x (List.mem_cons_of_mem c h))
         (fun x h => law x (List.mem_cons_of_mem c h)) next
     · contradiction
 
@@ -55,17 +75,18 @@ theorem follow_sound (frame : Frame a host mask init i due)
 -- heads the empty stack goes directly to invalid, on both sides.
 def consumes (a : Body) (pc : Nat) :=
   (fetch a pc).any fun op =>
-    decide (op.label = plain "dup" ∨ op.label = plain "branchif" ∨ op.label = plain "branchunless")
+    decide (op.label = plain "dup" ∨ op.label = plain "branchif" ∨ op.label = plain "branchunless" ∨
+      op.label = plain "branchnil")
 
 theorem underflow (ca : ControlsAt a host i)
     (ok : consumes (atIndex a i) pc) (empty : s.stack = []) :
     projected a host mask (here i rest pc s log) = ⟨i,rest,⟨.done .invalid,log⟩⟩ := by
   simp only [consumes,Option.any_eq_true,decide_eq_true_eq] at ok
   obtain ⟨⟨l,p,d⟩,read,shape⟩ := ok
-  change l = _ ∨ l = _ ∨ l = _ at shape
+  change l = _ ∨ l = _ ∨ l = _ ∨ l = _ at shape
   have pass : host.router.allow a.pool i l :=
-    ca l (by rcases shape with rfl | rfl | rfl <;> decide)
-  rcases shape with rfl | rfl | rfl <;> unfold plain at pass <;>
+    ca l (by rcases shape with rfl | rfl | rfl | rfl <;> decide)
+  rcases shape with rfl | rfl | rfl | rfl <;> unfold plain at pass <;>
     simp only [projected,here,relog,Stack.advance,read,pass,if_true,tick,service,step,plain,
       Machine.advance,empty,action,finish,record] <;> split <;> rfl
 

@@ -13,7 +13,7 @@ variable {H : Type} {a : Image} {i p dst : Nat} {host : Host H}
 def here (i : Nat) (rest : List (Saved H)) (p : Nat) (s : State H) (log : History) : Process H :=
   ⟨i,rest,⟨.pc p s,log⟩⟩
 
-def tests (l : Label) := decide (l = plain "branchif" ∨ l = plain "branchunless")
+def tests (l : Label) := decide (l = plain "branchif" ∨ l = plain "branchunless" ∨ l = plain "branchnil")
 
 def isTest (a : Body) (pc : Nat) :=
   (fetch a pc).any fun op =>
@@ -21,8 +21,7 @@ def isTest (a : Body) (pc : Nat) :=
 
 def chosen (a : Body) (pc : Nat) (v : Value) :=
   (fetch a pc).any fun op =>
-    if op.label.opcode == "branchunless" then !v.truth
-    else op.label.opcode == "branchif" && v.truth
+    tests op.label && branch op.label.opcode v
 
 def visible (l : Label) := !tests l && l.opcode != "jump"
 
@@ -35,7 +34,7 @@ def QuietAt (a : Image) (host : Host H) (mask : Masks) (init : Process H) (i : N
       (host.vm i).interrupt {s with stack := tail} = .ok {s with stack := tail}
 
 def ControlsAt (a : Image) (host : Host H) (i : Nat) :=
-  ∀ l, (terminal l || ["dup","pop","branchif","branchunless"].contains l.opcode) → host.router.allow a.pool i l
+  ∀ l, (terminal l || ["dup","pop","branchif","branchunless","branchnil"].contains l.opcode) → host.router.allow a.pool i l
 
 theorem visibleStep {op : Op}
     (off : (mask i).contains p = false)
@@ -72,7 +71,7 @@ theorem taken (control : ControlsAt a host i) (quiet : QuietAt a host mask init 
     (stack : s.stack = v :: tail) (yes : v.truth) :
     projected a host mask (here i rest p s log) = here i rest dst {s with stack := tail} log ∧
       emitted a host (here i rest p s log) = [.poll (v :: tail)] := by
-  have idle := quiet seen solo stack (by simp [chosen,read,plain,yes])
+  have idle := quiet seen solo stack (by simp [chosen,read,plain,tests,branch,yes])
   have pass := control (plain "branchif") (by decide)
   unfold plain at pass
   simp only [projected,omitted,here,marked,emitted,relog,Stack.advance,read,plain,pass,if_true,

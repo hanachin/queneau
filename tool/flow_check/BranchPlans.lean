@@ -30,13 +30,18 @@ def aligned (left : Bool) (t : Point) : Option Nat := do
   guard (k != u)
   return if left then k else j+1
 
-def pathPolls (left : Bool) (t : Point) : List Nat :=
+def pathMarks (left : Bool) (t : Point) : List Nat :=
   match t.part with
   | .decision d .. => d.polls left
   | _ => []
 
+def pathPolls (left : Bool) (t : Point) : List Nat :=
+  match t.part with
+  | .decision d .. => d.takenPolls left
+  | _ => []
+
 def marks (a : Body) (left : Bool) (w : Plan) :=
-  (w.flatMap fun t => (marker a left t).toList ++ pathPolls left t ++ (if left then
+  (w.flatMap fun t => (marker a left t).toList ++ pathMarks left t ++ (if left then
     (aligned left t).toList else [])).eraseDups
 
 def single (a : Body) (left : Bool) (t : Point) : Option Nat := do

@@ -132,6 +132,22 @@ queneau --diff --assume='boolean:ready?,unobserved-branch-polls'
 
 8 ファイルの修正を `--commit=all` にまとめて `--verify=all` で確認し、使用した 7 個の前提を一つずつ除くといずれも保留になりました。
 
+### `&.` で呼び出しを飛ばす場合
+
+`target&.ready?(argument) ? true : fallback` と `target&.ready?(argument) || fallback` を、`--assume=unobserved-branch-polls,boolean:ready?/1` で比較できます。
+
+| `target` の結果 | 両側で起こること |
+| --- | --- |
+| `nil` | `argument` と `ready?` を飛ばし、`fallback` を評価する |
+| `false` | `argument` を評価し、`false` に対して `ready?` を呼ぶ。メソッドがなければ例外になる |
+| `true` またはその他のオブジェクト | `argument` を評価し、その値を引数に `ready?` を呼ぶ |
+
+`boolean:ready?/1` は、呼び出しが正常に戻ったときの値を `true` または `false` に限定します。`nil` が呼び出しを飛ばしてそのまま残る経路にこの前提は使いません。`ready?` が `0` を返した実験では、元の式の値は `true`、修正後は `0` でした。
+
+[Lean のモデル](../tool/flow_check/DecisionModel.lean)では、`branchnil` が選ぶ経路を `branchunless` から区別します。[実行経路の検査](../tool/flow_check/DecisionWalk.lean)では、その経路の入力で実際に飛ぶ分岐だけを、割り込みに関する前提の候補にします。`&.` の判定は両側に残りますが、`nil` ならそこでの割り込み確認も前提に含まれます。代入の右辺では `ready?` が `true` を返したとき、元の `jump` と修正後の `branchif` の割り込みを対応付けられます。`nil` でこの `branchif` を通過する経路は、そこでの割り込みを制限しません。
+
+[計測用の MRI](../tool/flow_check/mri/nil_choices.rb)で、代入、二段の `&.`、メソッド末尾の 3 形式を調べました。11 入力、変更前後、省略可能な引数の有無、特殊化の有無、注入なしと 1〜5 回目の割り込みを合わせて **1,584 回**です。引数の評価と呼び出しでの例外、`retry`、`ensure`、前提に反する値も含めて、経路ごとに結果と副作用を照合しました。
+
 ### 条件の数と括弧の位置を変えた検査
 
 [条件式の生成ツール](../tool/flow_check/experiments/conditional_trees.rb)は、異なるメソッド呼び出しを 2〜6 個順番に並べ、すべての括弧の付け方と `&&`、`||` の組み合わせを作ります。RuboCop の修正件数とは別のテストです。`expr ? true : false` と `expr`、`expr ? false : true` と `!(expr)` をメソッドの末尾、代入の右辺、呼び出しの引数に置きました。
@@ -162,7 +178,7 @@ queneau --diff --assume='boolean:ready?,unobserved-branch-polls'
 
 `Style/RedundantCondition` は `-a` と `-A` に同じ 66 組がありました。`unobserved-branch-polls` だけで採用したのは 0 組、そこに `unobserved-repeat:b` を加えると 18 組です。代わりに 10 個の `pure` 宣言を加えると **33 組**になりました。33 組のうち 29 組は `pure` を `unobserved-repeat` に変えても再現できました。変更したことで呼び出しの順序が変わる式や、真の側に `true` を返す式は、この読み直しの証明には入りません。
 
-`nil-comparison`、`boolean:zero?`、`boolean:empty?`、`boolean:foo?/1` も指定すると `Style/RedundantCondition` は **44 / 66 組**になりました。内訳はそれぞれ 3、5、1、2 組の増分です。
+`nil-comparison`、`boolean:zero?`、`boolean:empty?`、`boolean:foo?/1` も指定すると `Style/RedundantCondition` は **46 / 66 組**になりました。内訳はそれぞれ 3、6、1、3 組の増分です。`zero?` と `foo?` はそれぞれ 1 組ずつ、`&.` で呼び出しを飛ばす経路が含まれます。
 
 [キャッシュの復元](forward-jumps.ja.md#インスタンス変数に代入する場合)で 3 組、[命令を対応付ける探索](../tool/flow_check/JumpGraph.lean)で 2 組増えました。例えば `x = if b then b else return 1 end` と `x = b || (return 1)` では、どちらの命令列にも `return` を実行する `leave` の直後に `putnil` が残ります。通常の実行ではそこに進みません。条件付きループでも入口から飛び越す `putnil; pop; jump` が残る場合があります。探索で残った命令を両側の順番どおりに対応付け、命令の内容、行き先、例外処理をほかの命令と同様に確認します。一方にだけ命令が残ればこの対応付けはできません。
 
@@ -176,6 +192,7 @@ queneau --diff --assume='boolean:ready?,unobserved-branch-polls'
 ruby tool/flow_check/mri/branch_polls.rb "$MRI/miniruby"
 ruby tool/flow_check/mri/branch_choices.rb "$MRI/miniruby"
 ruby tool/flow_check/mri/boolean_results.rb "$MRI/miniruby"
+ruby tool/flow_check/mri/nil_choices.rb "$MRI/miniruby"
 ruby tool/flow_check/mri/boolean_paths.rb "$MRI/miniruby"
 root=$PWD
 out=$(cd "$out" && pwd)

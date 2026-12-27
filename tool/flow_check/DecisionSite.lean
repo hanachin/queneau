@@ -14,7 +14,7 @@ def Path.agrees (r : Links) (i j : Nat) (path : Path) :=
 def Path.check (args : List String) (p : Pool) (a b : Body) (ma mb da db : List Nat)
     (r : Links) (i j : Nat) (g : Input) (path : Path) :=
   (g.code != [] || (!path.left.isEmpty && !path.right.isEmpty)) &&
-  (path.left.all (valid args p a ma da) && path.right.all (valid args p b mb db)) &&
+  (verified args p a ma da path.left [path.input] && verified args p b mb db path.right [path.input]) &&
   path.agrees r i j
 
 def check (args : List String) (p : Pool) (a b : Body) (ma mb da db : List Nat)
@@ -39,7 +39,7 @@ private theorem follow_side {w : Value} {u : Spot} {path : Path} {side : Bool}
     (frame : Frame a host ma init f da)
     (before : Jumps.Reaches a host ma init (here f l i (put s w) log))
     (mem : path ∈ d.paths) (which : path.input = classify w)
-    (ok : (path.side side).all (valid args a.pool (atIndex a f) (ma f) da))
+    (ok : verified args a.pool (atIndex a f) (ma f) da (path.side side) [path.input])
     (pass : d.labelsOK (fun l => host.router.allow a.pool f l && Elision.visible l))
     (law : d.requires a.pool (host.vm f))
     (go : follow (path.side side) ⟨i,[path.input]⟩ = some u) :

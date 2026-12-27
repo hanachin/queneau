@@ -10,7 +10,7 @@ open Flow Flow.Machine Stack Jumps Elision
 def valid (args : List String) (p : Pool) (a : Body) (m d : List Nat) (c : Cell) :=
   decide (fetch a c.pc = some c.op) &&
   match c.action with
-  | .test .. => m.contains c.pc && d.contains c.pc
+  | .test .. => m.contains c.pc
   | .jump dest => Jumps.enabled args && m.contains c.pc && d.contains c.pc &&
       decide (forward a c.pc c.op = some dest)
   | .literal l t =>
@@ -21,6 +21,12 @@ def valid (args : List String) (p : Pool) (a : Body) (m d : List Nat) (c : Cell)
 variable {H : Type} {a : Image} {i pc : Nat} {host : Host H} {mask : Masks}
   {due : List Nat} {init : Process H} {rest : List (Saved H)}
   {s t : State H} {log : History} {args : List String}
+
+def Cell.taken (c : Cell) (xs : List Token) : Bool :=
+  match c.action, xs with
+  | .test kind _, t::_ => t.takes kind
+  | .jump _, _ => true
+  | _, _ => false
 
 def build (s : State H) (w : Value) : List Token → State H
   | [] => s
@@ -71,10 +77,38 @@ def permit (a : Image) (host : Host H) (i : Nat) (c : Cell) :=
 def promise (p : Pool) (vm : Runtime H) (c : Cell) :=
   c.action = .negate → Pred.Standard p vm .negate
 
+-- All three MRI tests pop exactly once. An interrupt check occurs
+-- only on the taken edge, after the pop. This uses the same dynamic
+-- obligation as every other projected decision in the table.
+theorem checked_branch {kind : Predicate.Jump} {v : Value} {dst : Nat}
+    (control : ControlsAt a host i) (quiet : QuietAt a host mask init i due)
+    (seen : Jumps.Reaches a host mask init (here i rest pc (put s v) log))
+    (marked : (mask i).contains pc) (solo : branch kind.name v → due.contains pc)
+    (read : fetch (atIndex a i) pc = some ⟨plain kind.name,pc,some dst⟩) :
+    projected a host mask (here i rest pc (put s v) log) =
+      here i rest (if branch kind.name v then dst else pc+2) s log := by
+  have pass := control (plain kind.name) (by cases kind <;> decide)
+  have idle : branch kind.name v → (host.vm i).interrupt s = .ok s := by
+    intro yes
+    have test : tests (plain kind.name) := by cases kind <;> decide
+    exact quiet (v := v) (s := put s v) (tail := s.stack) seen (solo yes) rfl
+      (by simp [chosen,read,test,show (plain kind.name).opcode = kind.name from rfl,yes])
+  cases h : branch kind.name v with
+  | false =>
+    cases kind <;> simp only [Predicate.Jump.name,plain] at pass h read ⊢ <;>
+      simp only [projected,omitted,here,marked,relog,Stack.advance,read,pass,if_true,
+        tick,service,step,Machine.advance,put,h,Bool.false_eq_true,if_false,action] <;> rfl
+  | true =>
+    have poll := idle h
+    cases kind <;> simp only [Predicate.Jump.name,plain] at pass h read ⊢ <;>
+      simp only [projected,omitted,here,marked,relog,Stack.advance,read,pass,if_true,
+        tick,service,step,Machine.advance,put,h,poll,applyEffect,action] <;> rfl
+
 theorem perform {c : Cell} {xs : List Token} {out : Spot} {w : Value}
     (frame : Frame a host mask init i due)
     (seen : Jumps.Reaches a host mask init (here i rest c.pc (build s w xs) log))
     (ok : valid args a.pool (atIndex a i) (mask i) due c)
+    (required : c.taken xs → due.contains c.pc)
     (pass : permit a host i c) (law : promise a.pool (host.vm i) c)
     (next : c.move xs = some out) :
     projected a host mask (here i rest c.pc (build s w xs) log) =
@@ -109,20 +143,19 @@ theorem perform {c : Cell} {xs : List Token} {out : Spot} {w : Value}
     have value : Methods.constant a.pool l = some (token.value w) := by
       cases token <;> first | exact ok.2.2.2 | exact False.elim (ok.2.2.1 rfl)
     exact ordinary ok.2.1 ok.1 pass.1 (Replay.inert value)
-  case test pos dst =>
+  case test kind dst =>
     cases xs with
     | nil => contradiction
     | cons x tail =>
       cases next
-      obtain ⟨read,marked,solo⟩ := ok
-      let base := build s w tail
-      cases pos <;> cases h : x.truth <;> simp only [Bool.false_eq_true,if_false,if_true,
-        beq_self_eq_true] at read ⊢
-      · exact takeUnless control quiet seen marked solo read ((truth w x).trans h)
-      · exact fallUnless control marked read ((truth w x).trans h)
-      · exact fallIf control marked read ((truth w x).trans h)
-      · exact (taken (v := x.value w) (tail := base.stack) control quiet seen marked solo read rfl
-          ((truth w x).trans h)).1
+      obtain ⟨read,marked⟩ := ok
+      have solo : branch kind.name (x.value w) → due.contains p := by
+        rw [test_semantics]
+        exact required
+      have step := checked_branch (s := build s w tail) (kind := kind) (v := x.value w)
+        control quiet seen marked solo read
+      rw [test_semantics] at step
+      exact step
   case jump dest =>
     cases next
     obtain ⟨read,⟨⟨_,marked⟩,solo⟩,jump⟩ := ok

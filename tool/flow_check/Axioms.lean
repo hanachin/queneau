@@ -172,6 +172,8 @@ import Flow
 #print axioms Site.Exec.Decision.restore
 #print axioms Site.Exec.Decision.truth
 #print axioms Site.Exec.Decision.input
+#print axioms Site.Exec.Decision.test_semantics
+#print axioms Site.Exec.Decision.checked_branch
 #print axioms Site.Exec.Decision.perform
 #print axioms Site.Exec.Decision.follow_sound
 #print axioms Site.Exec.Decision.underflow

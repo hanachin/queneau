@@ -1520,6 +1520,35 @@ private def alter (f : Decision.Path → Decision.Path) :=
 #guard !checkPaths paths chain (replace andThen 4 ⟨plain "dup",7,none⟩)
 #guard !Elision.check (policy) chain andThen paths (Elision.marks chain true paths) []
 
+-- A nil crosses the guard and falls through the branchif. The
+-- non-nil path invokes n and may take it. That second poll is paired
+-- with the old jump and may deliver on both sides.
+private def prefixNil : Array Op := #[⟨load,0,none⟩,⟨plain "dup",2,none⟩,
+  ⟨plain "branchnil",3,some 8⟩,⟨invoke 28 0 0,5,none⟩]
+private def safeOld : Body := {old with code := prefixNil ++ #[
+  ⟨plain "branchunless",8,some 14⟩,⟨yes,10,none⟩,⟨plain "jump",12,some 16⟩,
+  ⟨no,14,none⟩,⟨plain "leave",16,none⟩],size := 17}
+private def safeNew : Body := {old with code := prefixNil ++ #[
+  ⟨plain "dup",8,none⟩,⟨plain "branchif",9,some 14⟩,⟨plain "pop",11,none⟩,
+  ⟨no,12,none⟩,⟨plain "leave",14,none⟩],size := 15}
+private def guardPlan := choose safeOld safeNew
+private def guardOK (a := safeOld) (b := safeNew) (w := guardPlan) :=
+  Elision.check (policy) a b w (Elision.marks a true w) (Elision.marks b false w)
+private def requiredAfter := Elision.due safeNew false guardPlan (Elision.marks safeNew false guardPlan)
+#guard guardOK safeOld
+#guard (Elision.marks safeNew false guardPlan).contains 9
+#guard requiredAfter == [3]
+#guard !(Elision.due safeOld true guardPlan (Elision.marks safeOld true guardPlan)).contains 12
+#guard !guardOK (replace safeOld 2 ⟨plain "branchunless",3,some 8⟩)
+#guard !guardOK safeOld (replace safeNew 2 ⟨plain "branchnil",3,some 12⟩)
+#guard !guardOK safeOld (replace safeNew 2 ⟨plain "branchunless",3,some 8⟩)
+#guard !guardOK safeOld (replace safeNew 5 ⟨plain "branchif",9,some 12⟩)
+#guard !guardOK safeOld (replace safeNew 6 ⟨plain "dup",11,none⟩)
+#guard !Elision.check (policy) safeOld safeNew guardPlan (Elision.marks safeOld true guardPlan) [9]
+#guard Decision.polls [⟨3,.test .ifNil 8⟩] [.nil] == [3]
+#guard Decision.polls [⟨3,.test .ifNil 8⟩] [.bool false] == []
+#guard Decision.polls [⟨3,.test .ifFalse 8⟩] [.bool false] == [3]
+
 end AnswerTests
 
 end BodyTests

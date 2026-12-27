@@ -31,9 +31,10 @@ private def decodeAction (d : Policy) (a : Body) (pc : Nat) (op : Op) : Option A
   match op.label.opcode with
     | "dup" => some Action.dup
     | "pop" => some .pop
-    | "branchif" | "branchunless" => do
+    | "branchif" | "branchunless" | "branchnil" => do
       guard (isTest a pc)
-      return .test (op.label.opcode == "branchif") (← op.dest)
+      let kind ← [Predicate.Jump.ifTrue,.ifFalse,.ifNil].find? fun k => k.name == op.label.opcode
+      return .test kind (← op.dest)
     | "jump" => do
       guard (Jumps.enabled d.args)
       return .jump (← forward a pc op)

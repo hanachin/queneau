@@ -183,6 +183,20 @@ class LeanLawsTest < RepoTest
           [pairs.last.first, 'x = b || 1']], laws)
   end
 
+  def test_nil_is_distinct_from_false_when_a_path_bypasses_a_predicate
+    calls = ['a&.ready?(value)', 'a&.b&.ready?(value)', 'a&.b&.c&.ready?(value)']
+    pairs = calls.map { |s| ["#{s} ? true : other", "#{s} || other"] }
+    poll = 'unobserved-branch-polls'
+    boolean = 'boolean:ready?/1'
+    laws = [poll, boolean]
+    check_pairs('combined', pairs, laws)
+    [[], [poll], [boolean], [poll, 'boolean:ready?'], [poll, 'truthy:ready?/1']].each { |args| held(pairs, args) }
+    held(pairs.flat_map do |before, after|
+      [after.sub('&.', '.'), after.sub('value', 'extra'), after.sub('other', 'changed'),
+       after.sub('ready?', 'test?'), after.sub('||', '&&')].map { |v| [before, v] }
+    end, laws)
+  end
+
   def test_replaying_one_arm_needs_no_result_restriction
     poll = 'unobserved-branch-polls'
     local = [['x ? x : fallback', 'x || fallback'],

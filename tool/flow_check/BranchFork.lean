@@ -38,7 +38,7 @@ theorem takeUnless (control : ControlsAt a host i) (quiet : QuietAt a host mask 
     (no : v.truth = false) :
     projected a host mask (here i rest p (put s v) log) = here i rest dst s log := by
   have idle : (host.vm i).interrupt s = .ok s :=
-    quiet (v := v) (s := put s v) (tail := s.stack) seen solo rfl (by simp [chosen,read,plain,no])
+    quiet (v := v) (s := put s v) (tail := s.stack) seen solo rfl (by simp [chosen,read,plain,tests,branch,no])
   have pass := control (plain "branchunless") (by decide)
   unfold plain at pass
   simp only [projected,omitted,here,marked,relog,Stack.advance,read,plain,pass,if_true,
