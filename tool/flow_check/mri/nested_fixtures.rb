@@ -6,7 +6,7 @@ require_relative 'handler_fixtures'
 # distinguish next from a normal value, or break from a normal visit.
 module NestedFixtures
   ACTIONS = %w[value return break next].freeze
-  MODES = ACTIONS.product([2, 3]).freeze
+  MODES = ACTIONS.product([2, 3], ACTIONS).freeze
   TESTS = %w[nil false yes no error convert recover cleanup fallback cascade finalize visit finish interrupt].freeze
 
   def self.wrap(lines, klass, recover, cleanup)
@@ -14,10 +14,11 @@ module NestedFixtures
      "ensure\n", "  #{cleanup}\n", "end\n"]
   end
 
-  def self.source(action, depth, saved, after)
+  def self.source(action, depth, saved, after, ensure_action = 'value')
     lines = BranchFixtures.source(saved, after, two: false).lines[2...-1].map { |line| line.delete_prefix('  ') }
     recovery = action == 'value' ? 'recover' : "#{action} recover"
-    lines = wrap(lines, 'ArgumentError', recovery, 'cleanup')
+    cleanup = ensure_action == 'value' ? 'cleanup' : "#{ensure_action} cleanup"
+    lines = wrap(lines, 'ArgumentError', recovery, cleanup)
     lines = wrap(lines, 'Exception', 'fallback', 'finalize')
     lines = wrap(lines, 'Exception', 'last_chance', 'complete') if depth == 3
     <<~RUBY_SOURCE
@@ -76,6 +77,8 @@ module NestedFixtures
       observe('cleanup')
       raise 'cleanup failed' if %w[cleanup cascade].include?(@test)
       raise Interrupt, 'cleanup interrupted' if @test == 'interrupt'
+
+      91
     end
 
     def fallback
@@ -109,10 +112,10 @@ end
 
 if $PROGRAM_NAME == __FILE__
   file = '<queneau-vm-test>'
-  NestedFixtures::MODES.product([true, false], [false, true]).each do |(action, depth), saved, after|
-    src = NestedFixtures.source(action, depth, saved, after)
+  NestedFixtures::MODES.product([true, false], [false, true]).each do |(action, depth, ensure_action), saved, after|
+    src = NestedFixtures.source(action, depth, saved, after, ensure_action)
     body = RubyVM::InstructionSequence.compile_prism(src, file, file, 1, specialized_instruction: false)
-    key = ["#{action}#{depth}", saved, after].join('-')
+    key = ["#{action}#{depth}#{ensure_action}", saved, after].join('-')
     path = File.join(ARGV.fetch(0), "#{key}.#{body.source_hash}")
     File.binwrite(path, body.to_binary)
     puts path

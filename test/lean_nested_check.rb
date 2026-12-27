@@ -19,18 +19,20 @@ class LeanNestedTest < Minitest::Test
 
   def test_three_real_edits_under_nested_handlers
     inspector = Queneau::Inspector.new(COPS)
-    NestedFixtures::MODES.product([true, false]).each do |(action, depth), saved|
-      before = NestedFixtures.source(action, depth, saved, false)
+    NestedFixtures::MODES.product([true, false]).each do |(action, depth, ensure_action), saved|
+      before = NestedFixtures.source(action, depth, saved, false, ensure_action)
       after = COPS.reduce(before) do |source, cop|
         batch = inspector.propose('example.rb', source, cop)
         assert_operator batch.pending, :>, 0
         batch.text
       end
-      assert_equal NestedFixtures.source(action, depth, saved, true), after
+      assert_equal NestedFixtures.source(action, depth, saved, true, ensure_action), after
       result = check(before, after)
       assert_equal 'Nested.binary_sound', result.fetch('conditional')
       assert_equal [action] + (['value'] * (depth - 1)), result.fetch('actions')
-      assert_equal saved ? [36, 33] : [30, 29], result.fetch('stops')
+      assert_equal [ensure_action] + (['value'] * (depth - 1)), result.fetch('cleanup_actions')
+      base = ensure_action == 'value' ? 0 : 1
+      assert_equal (saved ? [36, 33] : [30, 29]).map { |pc| pc + base }, result.fetch('stops')
       assert result.fetch('requires_non_false')
       assert_equal !saved, result.fetch('requires_nil_poll_agreement')
       assert_equal 'visit', result.fetch('requires_live_single_yield')
@@ -44,6 +46,17 @@ class LeanNestedTest < Minitest::Test
     # The outer rescue may also transfer to a target.
     both = pair('break', 3).map { |src| src.sub('fallback', 'next fallback') }
     assert_equal %w[break next value], check(*both).fetch('actions')
+  end
+
+  def test_ensure_must_keep_the_same_target
+    before, after = pair('break')
+    NestedFixtures::ACTIONS.permutation(2) do |from, to|
+      left = from == 'value' ? before : before.sub('cleanup', "#{from} cleanup")
+      right = to == 'value' ? after : after.sub('cleanup', "#{to} cleanup")
+      assert_nil check(left, right), "ensure #{from} -> #{to}"
+    end
+    both = [before, after].map { |src| src.sub('cleanup', 'next cleanup').sub('finalize', 'return finalize') }
+    assert_equal %w[next return], check(*both).fetch('cleanup_actions')
   end
 
   def test_changes_in_the_surrounding_context
@@ -68,7 +81,7 @@ class LeanNestedTest < Minitest::Test
 
   def test_unsupported_targets_on_both_sides
     [
-      ['return recover', 'retry'], ['return recover', 'redo'], ['cleanup', 'return cleanup'],
+      ['return recover', 'retry'], ['return recover', 'redo'], ['cleanup', 'return cleanup if ok?'],
       ['visit do', 'lambda do'], ['visit do', 'visit(1) do'], ['finish(result)', 'result']
     ].each do |pattern, replacement|
       assert_nil check(*pair.map { |src| src.sub(pattern, replacement) }), replacement

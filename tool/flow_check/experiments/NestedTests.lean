@@ -3,8 +3,8 @@ import experiments.NestedCheck
 namespace NestedTests
 open Nested NestedProbe Flow.Machine Contexts
 
-def inner (a : Action) : Layer := ⟨⟨4,.named "ArgumentError",33⟩,a,⟨5,26⟩⟩
-def outer : Layer := ⟨⟨6,.named "Exception",37⟩,.value,⟨7,27⟩⟩
+def inner (a : Action) : Layer := ⟨⟨4,.named "ArgumentError",33⟩,a,⟨5,26⟩,.value⟩
+def outer : Layer := ⟨⟨6,.named "Exception",37⟩,.value,⟨7,27⟩,.value⟩
 
 def ticket (a : Action) : Ticket :=
   ⟨2,⟨⟨5,25,some 3⟩,⟨0,0,24,4⟩,none⟩,⟨[inner a,outer],"visit",22⟩,36,33⟩
@@ -61,6 +61,30 @@ def transfer := ["predicate","rescue@0","recover ArgumentError","rescue-pop","en
 #guard (predict (ticket .nxt) "cascade" "none" true).getLast? =
   some "raise RuntimeError:finalize/RuntimeError:fallback/RuntimeError:cleanup/RuntimeError:recover/ArgumentError"
 
+def withCleanup (a b : Action) : Ticket :=
+  let t := ticket a
+  {t with shape := {t.shape with layers := [{inner a with onCleanup := b},outer]}}
+
+-- Inline and child copies both override the previous result. If the
+-- inline send fails, its throw must not run.
+#guard predict (withCleanup .ret .brk) "yes" "none" true =
+  transfer ++ ["block-pop","finish 91","method-leave 70","return 70"]
+#guard predict (withCleanup .brk .ret) "yes" "none" false =
+  transfer ++ ["block-pop","method-pop","return 91"]
+#guard predict (withCleanup .ret .nxt) "yes" "none" false =
+  transfer ++ ["block-leave 91","visit 91","finish 60","method-leave 70","return 70"]
+#guard predict (withCleanup .value .ret) "no" "none" true =
+  ["predicate","gate f","cleanup -","ensure@1","finalize -","ensure-pop","block-pop",
+   "method-pop","return 91"]
+#guard predict (withCleanup .ret .ret) "recover" "none" false =
+  ["predicate","rescue@0","recover ArgumentError","rescue-pop","ensure@0",
+   "cleanup RuntimeError:recover/ArgumentError","ensure-pop","ensure@1","finalize -","ensure-pop",
+   "block-pop","method-pop","return 91"]
+#guard (predict (withCleanup .ret .ret) "cleanup" "none" false).contains "fallback RuntimeError:cleanup"
+
+#print axioms lookup_relocated
+#print axioms overrides_transfer
+#print axioms overrides_value
 #print axioms first_raise
 #print axioms first_control
 #print axioms from_rescue

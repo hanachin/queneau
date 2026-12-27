@@ -65,17 +65,17 @@ def epilogue (s : Shape) : Array Label :=
   (if s.rescue.isSome then #[plain "nop"] else #[]) ++
     ((s.ensure.map fun f => cleanupCode f.mid).getD #[]) ++ #[Branches.leave]
 
-def window (b : Body) (event : Nat) (tail : Array Label) : Option (Region × Nat) := do
+def window (b : Body) (event : Nat) (tail : Array Label) (base : Nat := 0) : Option (Region × Nat) := do
   let ops := labels b
   let i ← ops.findIdx? (fun op => op.opcode == "putself")
   let j ← ops.findIdx? (fun op => op.opcode == "jump")
   guard (i < j)
   let stop := (← b.code[j+2]?).pc
-  guard (0 < stop)
+  guard (base < stop)
   guard ((← b.code[j]?).dest == some stop)
   guard (ops.extract j ops.size = #[plain "jump",plain "putnil"] ++ tail)
-  let gate ← Branches.treeAt event b (← b.code[i]?).pc (← b.code[j+1]?).pc 9 0
-  return ⟨⟨gate,ops.extract i j⟩,stop⟩
+  let gate ← Branches.treeAt event b (← b.code[i]?).pc (← b.code[j+1]?).pc 9 base
+  return ⟨⟨gate,ops.extract i j⟩,stop-base⟩
 
 def decode (a : Image) (index : Nat) : Option Program := do
   let b ← a.bodies[index]?
@@ -86,6 +86,8 @@ def decode (a : Image) (index : Nat) : Option Program := do
   return ⟨body,s,stop⟩
 
 def hint (b : Body) : Option Branches.Plan := do
+  let b := if (labels b)[0]? = some (plain "nop" 256)
+    then {b with code := b.code.extract 1 b.code.size} else b
   let i ← (labels b).findIdx? (fun op => op.opcode == "putself")
   return ⟨← Branches.gateHint b i,← Branches.armHint b i,none⟩
 

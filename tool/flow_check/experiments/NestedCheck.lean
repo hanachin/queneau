@@ -29,7 +29,7 @@ def cleanup (ls : List Layer) (test : String) (mid : Nat) (pending : Option Erro
   let u := {w with rethrow := false}.note (name ++ " " ++ chain e)
   if test == name || (i < 2 && test == "cascade") then .exit (s!"RuntimeError:{name}" :: e) u
   else if i == 0 && test == "interrupt" then .exit ("Interrupt:cleanup" :: e) u
-  else .ok .nil {u with rethrow := pending.isSome}
+  else .ok (.integer 91) {u with rethrow := pending.isSome}
 
 -- At most one injected interrupt per execution, including when two
 -- layers share a checkpoint name. A failed pop is checked again.
@@ -98,11 +98,13 @@ def main (args : List String) : IO Unit := do
   | none => IO.println "null"
   | some t =>
     let saved := t.plan.gate.saved.isSome
+    let base := Nested.origin t.shape.layers
     IO.println (Lean.Json.mkObj [
       ("conditional", .str "Nested.binary_sound"), ("body", Lean.toJson t.index),
       ("saved", Lean.toJson saved), ("requires_non_false", Lean.toJson true),
       ("requires_nil_poll_agreement",Lean.toJson (!saved)),
       ("requires_live_single_yield",.str t.shape.visit),
       ("actions",Lean.toJson (t.shape.layers.map (·.action.name))),
-      ("stops", Lean.toJson [t.left,t.right]),
+      ("cleanup_actions",Lean.toJson (t.shape.layers.map (·.onCleanup.name))),
+      ("stops", Lean.toJson [base+t.left,base+t.right]),
       ("samples", if probe then Lean.toJson (NestedProbe.samples t) else .null)]).compress

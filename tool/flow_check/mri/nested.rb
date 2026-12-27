@@ -11,11 +11,13 @@ class LiveNested < LiveHandlers
   INJECT = (LiveHandlers::INJECT + %w[block-leave block-pop ensure-pop-2 rescue-pop-2]).freeze
   PER_RUN = NestedFixtures::MODES.size * 4 * NestedFixtures::TESTS.size
 
-  def self.handler_pc(event, stop, _result)
+  def self.handler_pc(event, stop, result)
     name, index = event.split('@')
     return event unless index
 
-    pc = stop + (6 * Integer(index)) + (name == 'rescue' ? 1 : 6)
+    count = Integer(index) + (name == 'rescue' ? 0 : 1)
+    widths = result.fetch('cleanup_actions').take(count).sum { |action| action == 'value' ? 6 : 8 }
+    pc = stop + widths + (name == 'rescue' ? 1 : 0)
     "#{name} #{pc}"
   end
 

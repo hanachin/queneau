@@ -14,6 +14,7 @@ structure Layer where
   handler : Rescue
   action : Action
   cleanup : Ensure
+  onCleanup : Action
   deriving DecidableEq
 
 structure Scope where
@@ -40,19 +41,27 @@ def lift : Outcome W E → Result W E
   | .ok v w => .ok v w
   | .exit e w => .exit (.raised e) w
 
-def Layer.shape (l : Layer) : Shape := ⟨some l.handler,some l.cleanup⟩
+-- A throwing inline ensure has one additional two-word instruction.
+def Layer.cont (l : Layer) (n : Nat) := n + 6 + (if l.onCleanup = .value then 0 else 2)
 
--- nop + putself/send/pop, then the next layer begins its epilogue.
 def rowsAt : List Layer → Nat → List Entry
   | [], _ => []
-  | l :: ls, n => rows l.shape n ++ rowsAt ls (n+6)
+  | l :: ls, n =>
+    ⟨.recover l.handler,0,n,n+1,0⟩ :: ⟨.retry,n,n+1,0,0⟩ ::
+      ⟨.cleanup l.cleanup,0,n+1,l.cont n,1⟩ :: rowsAt ls (l.cont n)
 
-def endPC (ls : List Layer) (n : Nat) := n + 6 * ls.length
+-- MRI places a block-entry nop outside all protected regions when
+-- cleanup can transfer. All semantic PCs are relative to that origin.
+def origin (ls : List Layer) : Nat := if ls.any (·.onCleanup != .value) then 1 else 0
+
+def relocate (base : Nat) (e : Entry) : Entry :=
+  {e with start := base+e.start, stop := base+e.stop, cont := base+e.cont}
 
 def table (ls : List Layer) (n : Nat) : Array Nat :=
-  let stop := endPC ls n
-  (rowsAt ls n).toArray.flatMap Entry.words ++
-    #[0,11,0,stop,0,0, 0,13,0,stop,stop,0] -- redo and next
+  let base := origin ls
+  let stop := base + ls.foldl (fun pc l => l.cont pc) n
+  (rowsAt ls n).toArray.flatMap (fun e => (relocate base e).words) ++
+    #[0,11,base,stop,base,0, 0,13,base,stop,stop,0] -- redo and next
 
 def eligible (raising : Bool) (pc : Nat) (e : Entry) : Bool :=
   decide (e.start < pc ∧ pc ≤ e.stop) && match e.target with
@@ -63,25 +72,36 @@ def eligible (raising : Bool) (pc : Nat) (e : Entry) : Bool :=
 def lookup (ls : List Layer) (n pc : Nat) (raising : Bool) :=
   (rowsAt ls n).find? (eligible raising pc)
 
+theorem lookup_relocated (es : List Entry) (base pc : Nat) (raising : Bool) :
+    (es.map (relocate base)).find? (eligible raising (base+pc)) =
+      (es.find? (eligible raising pc)).map (relocate base) := by
+  have same (e : Entry) : eligible raising (base+pc) (relocate base e) = eligible raising pc e := by
+    simp [eligible,relocate]
+  induction es with
+  | nil => rfl
+  | cons e es ih =>
+    simp only [List.map_cons,List.find?_cons,same]
+    split <;> simp [ih]
+
 theorem first_raise (l : Layer) (ls : List Layer) {n pc : Nat} (lo : 0 < pc) (hi : pc ≤ n) :
     lookup (l::ls) n pc true = some ⟨.recover l.handler,0,n,n+1,0⟩ := by
-  simp [lookup,rowsAt,Layer.shape,rows,cleanupRows,eligible,lo,hi]
+  simp [lookup,rowsAt,eligible,lo,hi]
 
 theorem first_control (l : Layer) (ls : List Layer) {n pc : Nat} (lo : 0 < pc) (hi : pc ≤ n) :
-    lookup (l::ls) n pc false = some ⟨.cleanup l.cleanup,0,n+1,n+6,1⟩ := by
+    lookup (l::ls) n pc false = some ⟨.cleanup l.cleanup,0,n+1,l.cont n,1⟩ := by
   have h : pc ≤ n+1 := by omega
-  simp [lookup,rowsAt,Layer.shape,rows,cleanupRows,eligible,lo,h]
+  simp [lookup,rowsAt,eligible,lo,h]
 
 theorem from_rescue (l : Layer) (ls : List Layer) (n : Nat) (raising : Bool) :
-    lookup (l::ls) n (n+1) raising = some ⟨.cleanup l.cleanup,0,n+1,n+6,1⟩ := by
-  simp [lookup,rowsAt,Layer.shape,rows,cleanupRows,eligible]
+    lookup (l::ls) n (n+1) raising = some ⟨.cleanup l.cleanup,0,n+1,l.cont n,1⟩ := by
+  simp [lookup,rowsAt,eligible]
 
 -- Both the inline send's fallthrough and the child's cont are past
 -- the current layer. Dropping its three rows preserves the next lookup.
 theorem past_cleanup (l : Layer) (ls : List Layer) {n pc : Nat} (h : n+1 < pc) (raising : Bool) :
-    lookup (l::ls) n pc raising = lookup ls (n+6) pc raising := by
+    lookup (l::ls) n pc raising = lookup ls (l.cont n) pc raising := by
   have lt : n < pc := by omega
-  simp [lookup,rowsAt,Layer.shape,rows,cleanupRows,eligible,Nat.not_le.mpr h,Nat.not_le.mpr lt]
+  simp [lookup,rowsAt,eligible,Nat.not_le.mpr h,Nat.not_le.mpr lt]
 
 inductive Frame (E : Type) where
   | rescue (active : E)
@@ -122,14 +142,25 @@ def recover (h : Rescue) (a : Action) (e : E) (w : W) : Result W E :=
     let (reason,z) := pop r (.rescue e) why t
     .exit reason z
 
+def redirect (a : Action) (v : Value) : Option (Reason E) :=
+  match a with
+  | .value => none
+  | .ret => some (.ret v)
+  | .brk => some (.brk v)
+  | .nxt => some (.nxt v)
+
 -- A normal result takes the inline copy. All four exceptional transfers
 -- enter the child copy. Only a pending exception supplies a new $!.
-def clean (f : Ensure) : Result W E → Result W E
-  | .ok v u => (lift (r.calls.cleanup f.mid none u)).bind (fun _ => .ok v)
+def clean (f : Ensure) (a : Action) : Result W E → Result W E
+  | .ok v u =>
+    (lift (r.calls.cleanup f.mid none u)).bind fun x w =>
+      match redirect a x with
+      | none => .ok v w
+      | some why => .exit why w
   | .exit why u =>
     let pending := active why
     let (a,t) := match r.calls.cleanup f.mid pending (r.enter (.cleanup f) u) with
-      | .ok _ z => (why,z)
+      | .ok v z => ((redirect a v).getD why,z)
       | .exit e z => (.raised e,z)
     let (b,z) := pop r (.ensure pending) a t
     .exit b z
@@ -137,40 +168,53 @@ def clean (f : Ensure) : Result W E → Result W E
 theorem preserves_transfer (f : Ensure) (why : Reason E) (w u z : W) (v : Value)
     (ok : r.calls.cleanup f.mid (active why) (r.enter (.cleanup f) w) = .ok v u)
     (pass : r.pop (.ensure (active why)) why u = .ok z) :
-    clean r f (.exit why w) = .exit why z := by
-  simp [clean,ok,pop,pass]
+    clean r f .value (.exit why w) = .exit why z := by
+  simp [clean,redirect,ok,pop,pass]
 
-theorem replaces_transfer (f : Ensure) (why : Reason E) (w u z : W) (e : E)
+theorem overrides_transfer (f : Ensure) (a : Action) (old new : Reason E)
+    (w u z : W) (v : Value) (change : redirect a v = some new)
+    (ok : r.calls.cleanup f.mid (active old) (r.enter (.cleanup f) w) = .ok v u)
+    (pass : r.pop (.ensure (active old)) new u = .ok z) :
+    clean r f a (.exit old w) = .exit new z := by
+  simp [clean,ok,change,pop,pass]
+
+theorem overrides_value (f : Ensure) (a : Action) (new : Reason E)
+    (w u : W) (v original : Value) (change : redirect a v = some new)
+    (ok : r.calls.cleanup f.mid none w = .ok v u) :
+    clean r f a (.ok original w) = .exit new u := by
+  simp [clean,ok,change,lift,Outcome.bind]
+
+theorem replaces_transfer (f : Ensure) (a : Action) (why : Reason E) (w u z : W) (e : E)
     (fail : r.calls.cleanup f.mid (active why) (r.enter (.cleanup f) w) = .exit e u)
     (pass : r.pop (.ensure (active why)) (.raised e) u = .ok z) :
-    clean r f (.exit why w) = .exit (.raised e) z := by
+    clean r f a (.exit why w) = .exit (.raised e) z := by
   simp [clean,fail,pop,pass]
 
 theorem interrupted_transfer (f : Ensure) (why : Reason E) (w u z : W) (v : Value) (e : E)
     (ok : r.calls.cleanup f.mid (active why) (r.enter (.cleanup f) w) = .ok v u)
     (stop : r.pop (.ensure (active why)) why u = .error (e,z)) :
-    clean r f (.exit why w) = .exit (.raised e) z := by
-  simp [clean,ok,pop,stop]
+    clean r f .value (.exit why w) = .exit (.raised e) z := by
+  simp [clean,redirect,ok,pop,stop]
 
 def one (l : Layer) : Result W E → Result W E
-  | .exit (.raised e) w => clean r l.cleanup (recover r l.handler l.action e w)
-  | out => clean r l.cleanup out
+  | .exit (.raised e) w => clean r l.cleanup l.onCleanup (recover r l.handler l.action e w)
+  | out => clean r l.cleanup l.onCleanup out
 
 -- Consult the ordered table, including the parent's updated PC when
 -- the rescue does not return normally. Invalid routes are not successes.
 def atPC (l : Layer) (ls : List Layer) (n pc : Nat) : Result W E → Option (Result W E)
-  | .ok v w => some (clean r l.cleanup (.ok v w))
+  | .ok v w => some (clean r l.cleanup l.onCleanup (.ok v w))
   | .exit why w => do
     let row ← lookup (l::ls) n pc (active why).isSome
     match row.target, why with
     | .recover h, .raised e =>
       let out := recover r h l.action e w
       match out with
-      | .ok v u => return clean r l.cleanup (.ok v u)
+      | .ok v u => return clean r l.cleanup l.onCleanup (.ok v u)
       | .exit a u =>
         let f ← outerEnsure (lookup (l::ls) n row.cont (active a).isSome)
-        return clean r f (.exit a u)
-    | .cleanup f, d => return clean r f (.exit d w)
+        return clean r f l.onCleanup (.exit a u)
+    | .cleanup f, d => return clean r f l.onCleanup (.exit d w)
     | _, _ => none
 
 theorem atPC_eq (l : Layer) (ls : List Layer) {n pc : Nat} (lo : 0 < pc) (hi : pc ≤ n)
@@ -184,14 +228,14 @@ theorem atPC_eq (l : Layer) (ls : List Layer) {n pc : Nat} (lo : 0 < pc) (hi : p
       cases h : recover r l.handler l.action e w <;> simp [h,from_rescue,outerEnsure]
     | _ => simp [atPC,active,first_control l ls lo hi,one]
 
--- n+6 is the next layer's inclusive end. An inline cleanup may
+-- l.cont n is the next layer's inclusive end. An inline cleanup may
 -- instead fail at n+5. Both are past the retired rows (past_cleanup)
 -- and satisfy the next layer's atPC_eq, so use a canonical PC here.
 def unwind : List Layer → Nat → Nat → Result W E → Option (Result W E)
   | [], _, _, o => some o
   | l::ls, n, pc, o => do
     let u ← atPC r l ls n pc o
-    unwind ls (n+6) (n+6) u
+    unwind ls (l.cont n) (l.cont n) u
 
 theorem unwind_eq (ls : List Layer) {n pc : Nat} (lo : 0 < pc) (hi : pc ≤ n)
     (o : Result W E) : unwind r ls n pc o = some (ls.foldl (fun u l => one r l u) o) := by
@@ -199,7 +243,7 @@ theorem unwind_eq (ls : List Layer) {n pc : Nat} (lo : 0 < pc) (hi : pc ≤ n)
   | nil => rfl
   | cons l ls ih =>
     simp only [unwind,atPC_eq r l ls lo hi,List.foldl_cons]
-    exact ih (Nat.zero_lt_succ _) (Nat.le_refl _) _
+    exact ih (show 0 < l.cont n by unfold Layer.cont; omega) (Nat.le_refl _) _
 
 -- The yielding call has one ordinary, non-lambda block. There is a
 -- single live return target (the defining method), break target (the

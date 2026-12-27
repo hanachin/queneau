@@ -14,18 +14,28 @@ def Action.name : Action → String
   | .brk => "break"
   | .nxt => "next"
 
+def Action.ops : Action → Array Label
+  | .value => #[]
+  | .ret => #[word "throw" 1]
+  | .brk => #[word "throw" 2]
+  | .nxt => #[word "throw" 32771] -- VM_THROW_NO_ESCAPE_FLAG | TAG_NEXT
+
+def actionAt (op : Label) (normal : String) : Option Action :=
+  if op = plain normal then some .value
+  else [Action.ret,.brk,.nxt].find? fun a => decide (a.ops = #[op])
+
+def inlineCleanup (mid : Nat) (a : Action) :=
+  #[plain "putself",invoke mid] ++ a.ops ++ #[plain "pop"]
+
 def layer (a : Image) (i id fid : Nat) : Option Layer := do
-  let childBody ← child a i id 4
-  let cleanup ← ensureInfo a i fid
-  let op ← (labels childBody)[6]?
-  if op = plain "leave" then return ⟨← rescueInfo a i id,.value,cleanup⟩
-  let ⟨"throw",0,[.word code]⟩ := op | none
-  let action ← match code with
-    | 1 => pure Action.ret
-    | 2 => pure Action.brk
-    | 32771 => pure Action.nxt -- VM_THROW_NO_ESCAPE_FLAG | TAG_NEXT
-    | _ => none
-  return ⟨← rescueWith a i id #[word "throw" code] 15,action,cleanup⟩
+  let rescueOps := labels (← child a i id 4)
+  let action ← actionAt (← rescueOps[6]?) "leave"
+  let handler ← rescueWith a i id action.ops (if action = .value then 13 else 15)
+  let ops := labels (← child a i fid 5)
+  let mid ← callId a.pool (← ops[1]?)
+  let onCleanup ← actionAt (← ops[2]?) "pop"
+  guard (ops = inlineCleanup mid onCleanup ++ rethrow)
+  return ⟨handler,action,⟨fid,mid⟩,onCleanup⟩
 
 def layers (a : Image) (i : Nat) (raw : Array Nat) : Option (List Layer) := do
   guard (raw.size ≥ 30 && (raw.size-12)%18 == 0)
@@ -35,7 +45,7 @@ def layers (a : Image) (i : Nat) (raw : Array Nat) : Option (List Layer) := do
   return out.toList
 
 def epilogue (ls : List Layer) : Array Label :=
-  ls.toArray.flatMap (fun l => #[plain "nop"] ++ cleanupCode l.cleanup.mid) ++ #[plain "leave" 512]
+  ls.toArray.flatMap (fun l => #[plain "nop"] ++ inlineCleanup l.cleanup.mid l.onCleanup) ++ #[plain "leave" 512]
 
 def caller (a : Image) (i : Nat) (b : Body) : Option (String × Nat) := do
   let some (p+1) := b.frame.metadata[11]? | none
@@ -56,7 +66,9 @@ def decode (a : Image) (i : Nat) : Option Program := do
   guard (b.frame.optional.isEmpty && b.frame.metadata.extract 0 4 == #[2,1,2,2])
   let (visit,finish) ← caller a i b
   let ls ← layers a i b.frame.handlers
-  let (body,stop) ← window b 256 (epilogue ls)
+  let base := origin ls
+  if base == 1 then guard ((labels b)[0]? = some (plain "nop" 256))
+  let (body,stop) ← window b 256 (epilogue ls) base
   guard (b.frame.handlers == table ls stop)
   return ⟨body,⟨ls,visit,finish⟩,stop⟩
 
