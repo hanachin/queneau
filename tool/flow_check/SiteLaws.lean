@@ -332,7 +332,7 @@ private def advance (mode : Nat) (args : List String) (p : Pool) (hints : List H
     (slack : Nat) (a b : Body) : Option (Step mode args p slack a b) := do
   let some e := search mode args p a b | do
     if mode == Reads.mode || mode == 4096 then
-      if let some e := Reads.search a (firstDiff a b) then
+      if let some e := Reads.search args p a (firstDiff a b) then
         if ok : e.check mode args p a b then
           match h : e.left a, k : e.right b with
           | some x, some y => return ⟨.read e,max slack e.change.slack,x,y,.read e ok h k⟩

@@ -31,6 +31,19 @@ class LeanLawsTest < RepoTest
     ], %w[pure:foo non-false:foo pure:bar non-false:bar]
   end
 
+  def test_the_nil_edges_can_rejoin_different_places_only_if_both_are_dead
+    pairs = [['foo && foo.bar && bar', 'foo&.bar && bar'],
+             ['foo && foo.bar && record(x)', 'foo&.bar && record(x)']]
+    check_pairs('repeated_read', pairs, %w[pure:foo truthy:foo])
+    held pairs, %w[pure:foo non-false:foo]
+    held pairs, %w[pure:foo non-false:foo truthy:bar]
+    held [
+      ['foo && foo.bar && record(x)', 'foo&.bar && record(n)'],
+      ['foo && foo.bar && bar', 'foo&.bar || bar'],
+      ['foo && foo.bar && bar', 'foo&.other && bar']
+    ], %w[pure:foo truthy:foo]
+  end
+
   def test_a_consumed_condition_needs_a_truthy_receiver
     locals = [['x.run if x', 'x&.run'], ['if x; x.run; end', 'x&.run'], ['x ? x.run : nil', 'x&.run'],
               ['x && x.run; record', 'x&.run; record'], ['x && x.foo; x.run if x', 'x&.foo; x&.run']]

@@ -461,7 +461,7 @@ private def once (exit : Nat := 8) : Body :=
     ⟨send "to_s" 0,5,none⟩,⟨plain "leave",8,none⟩],9⟩
 
 private def repeatPlan : Plan :=
-  [⟨0,0,.read ⟨.local 0 0,[],[],false⟩ 3 3 8 5⟩,⟨8,5,.same⟩,⟨11,8,.same⟩,⟨12,9,.endPC⟩]
+  [⟨0,0,.read ⟨.local 0 0,[],[],false,false⟩ 3 3 8 5⟩,⟨8,5,.same⟩,⟨11,8,.same⟩,⟨12,9,.endPC⟩]
 
 private def readLaw := ["non-false:local:n"]
 #guard Exec.validate Reads.mode readLaw pool (twice) (once) repeatPlan
@@ -483,10 +483,18 @@ private def statement : Body :=
     ⟨plain "leave",11,none⟩],12⟩
 
 private def statementPlan : Plan :=
-  [⟨0,0,.read ⟨.local 0 0,[],[],true⟩ 2 3 6 5⟩,⟨6,5,.same⟩,
+  [⟨0,0,.read ⟨.local 0 0,[],[],true,false⟩ 2 3 6 5⟩,⟨6,5,.same⟩,
    ⟨9,8,.terminal 0⟩,⟨12,9,.endPC⟩]
 
 private def trueRead := ["truthy:local:n"]
+-- Separate nil targets are sound only when both edges are dead.
+private def separatePlan : Plan :=
+  ⟨0,0,.read ⟨.local 0 0,[],[],false,true⟩ 3 3 8 5⟩ :: repeatPlan.tail
+#guard Exec.validate Reads.mode trueRead pool (twice) (once 5) separatePlan
+#guard !Exec.validate Reads.mode trueRead pool (twice) (once 5) repeatPlan
+#guard !Exec.validate Reads.mode readLaw pool (twice) (once 5) separatePlan
+#guard !Exec.validate Reads.mode trueRead pool (twice flag) (once 5) separatePlan
+
 #guard Exec.validate Reads.mode trueRead pool statement (once) statementPlan
 #guard !Exec.validate Reads.mode readLaw pool statement (once) statementPlan
 #guard !Exec.validate Reads.mode trueRead pool

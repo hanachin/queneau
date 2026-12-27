@@ -86,7 +86,9 @@ queneau --diff --assume=pure:source,non-false:source,non-nil:one
 | `x && x.touch; :last` | `x&.touch; :last` | 元は割り込み確認時のスタックに `nil` が 1 個、変更後は 2 個 |
 | `if x; x.touch; end` | `x&.touch` | 同じくスタック上の `nil` が 1 個から 2 個になる |
 
-`x.run if x` の場合、`truthy:local:x` が成り立つと、割り込み確認の違いが出る側には進みません。メソッドの末尾では、変更前の命令に `leave`、`putnil`、`leave` が並ぶことがあります。[最初の `leave` の実行](../tool/flow_check/BodyTerminal.lean)を両側で対応付け、割り込みが届いた場合の例外処理表も照合します。残る `nil` を返す経路は、ほかの分岐や引数の初期化などから入れないことを確かめてから取り除きます。`run` の呼び出しは引き続き検査するので、`x&.other` に変えると保留になります。
+最初の例では、同じ値をスタックに積んでいても、`nil` の場合に飛ぶ先が異なります。`truthy:local:x` の下では、両方の分岐でその行き先に進まないと証明できます。`touch` の戻り値による次の分岐と `:last` は両側で照合します。
+
+`x.run if x` の場合も、`truthy:local:x` が成り立つと、割り込み確認の違いが出る側には進みません。メソッドの末尾では、変更前の命令に `leave`、`putnil`、`leave` が並ぶことがあります。[最初の `leave` の実行](../tool/flow_check/BodyTerminal.lean)を両側で対応付け、割り込みが届いた場合の例外処理表も照合します。残る `nil` を返す経路は、ほかの分岐や引数の初期化などから入れないことを確かめてから取り除きます。`run` の呼び出しは引き続き検査するので、`x&.other` に変えると保留になります。
 
 [計測用 MRI](../tool/flow_check/mri/reads.rb) で[固定した入力](../tool/flow_check/mri/read_fixtures.rb)を 150 回実行しました。割り込みを入れない場合と、分岐時の 1 回目または 2 回目に `Interrupt` を送出させた場合を照合しました。最初の例で 2 回目に送出させると、変更後だけ `rescue Interrupt` に入り、両側で `ensure` が実行されました。途中の `one` が記録を残してから例外を投げた場合も両側で同じ記録が残りました。`one` が `nil` を返すと、`non-nil:one` を満たさないため、実際に例外の有無が変わりました。OS のシグナルの到着時刻を再現した実験ではありません。
 

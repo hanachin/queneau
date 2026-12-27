@@ -87,7 +87,12 @@ structure Change where
   calls : List Label
   trailer : List Predicate.Jump
   consumed : Bool
+  -- With a copy on the stack the nil exit can either be linked to
+  -- its counterpart, or ruled out by the declared result condition.
+  excludeNil : Bool
   deriving DecidableEq
+
+def Change.strong (q : Change) := q.consumed || q.excludeNil
 
 def Change.initial (q : Change) := q.base.first :: q.calls
 def Change.again (q : Change) := q.base.next :: q.calls
@@ -145,10 +150,10 @@ def memoRequired (name : String) (strong : Bool) (args : List String) :=
   ["unobserved-repeat:" ++ name,postName strong name args]
 
 def Change.pureOK (q : Change) (args : List String) (p : Pool) (a : Body) :=
-  (q.contract p a).any fun c => (c.required q.consumed args).all args.contains
+  (q.contract p a).any fun c => (c.required q.strong args).all args.contains
 
 def Change.memoOK (q : Change) (args : List String) (p : Pool) :=
-  (q.memoName p).any fun name => (memoRequired name q.consumed args).all args.contains
+  (q.memoName p).any fun name => (memoRequired name q.strong args).all args.contains
 
 def Change.permitted (q : Change) (m : Nat) (args : List String) (p : Pool) (a : Body) :=
   (m == mode || m == 4096 && enabled args) && (q.pureOK args p a || q.memoOK args p)
@@ -166,16 +171,16 @@ def Edit.check (e : Edit) (m : Nat) (args : List String) (p : Pool) (a b : Body)
 
 def Edit.left (e : Edit) (a : Body) : Option Body := do
   let q := e.change
-  let mark := if q.consumed then Marker.fallthrough else .testAt q.before.length
+  let mark := if q.strong then Marker.fallthrough else .testAt q.before.length
   let b ← collapse a e.start (e.start+q.old.length) mark
   match q.base.cache with
   | none => return b
   | some n => return {b with frame := {b.frame with metadata := b.frame.metadata.setIfInBounds 16 n}}
 
 def Edit.right (e : Edit) (b : Body) :=
-  collapse b e.start (e.start+e.change.new.length) (if e.change.consumed then .fallthrough else .conditional)
+  collapse b e.start (e.start+e.change.new.length) (if e.change.strong then .fallthrough else .conditional)
 
-def search (a : Body) (j : Nat) : Option Edit := do
+def search (args : List String) (p : Pool) (a : Body) (j : Nat) : Option Edit := do
   guard (1 ≤ j && decide ((← a.code[j]?).label = plain "branchunless"))
   let copied := decide ((← a.code[j-1]?).label = plain "dup")
   let endInput := if copied then j-1 else j
@@ -188,7 +193,9 @@ def search (a : Body) (j : Nat) : Option Edit := do
   let again := if copied then j+2 else j+1
   let origin := input (← a.code[start]?).label (← a.code[again]?).label
   let calls := ((a.code.extract (start+1) endInput).map Op.label).toList
-  return ⟨start,⟨origin,calls,Fallthrough.scan a (again+1+calls.length),!copied⟩⟩
+  let q : Change := ⟨origin,calls,Fallthrough.scan a (again+1+calls.length),!copied,false⟩
+  let excludeNil := copied && (q.contract p a).any (fun c => args.contains ("truthy:" ++ c.result))
+  return ⟨start,{q with excludeNil}⟩
 
 end Reads
 

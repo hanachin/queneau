@@ -17,7 +17,7 @@ def check (a b : Body) (r : Links) (x y i j u v : Nat) (q : Change) :=
     decide (active a (i+2) = active a u) &&
     (straight a (active a u) (q.afterRead u) (i+2) q.rest &&
      Skip.checkPath a u (q.afterRead u) q.trailer && Fallthrough.passes .truthy q.trailer) &&
-    (Pred.target a i .ifFalse).any fun l => (Pred.target b j .ifNil).any (fun k => q.consumed || r l k)
+    (Pred.target a i .ifFalse).any fun l => (Pred.target b j .ifNil).any (fun k => q.strong || r l k)
 
 def permits (allow : Label → Bool) (q : Change) :=
   q.before.all allow && (q.rest.all allow && Skip.letsThrough allow q.trailer) && allow (plain "branchunless") && allow (plain "branchnil")
@@ -124,9 +124,10 @@ theorem sound (closed : Closed r a b) (ok : check a b r x y i j u v q) (pass : p
     simp only [resume,Pred.jump_tick lOp,Pred.jump_tick rOp] at old new
     by_cases nil : v = .nil
     · subst v
-      have kept : q.consumed = false := Bool.eq_false_iff.mpr (fun h => strong h rfl)
+      have weak : q.strong = false := Bool.eq_false_iff.mpr (fun h => strong h rfl)
+      have kept : q.consumed = false := (Bool.or_eq_false_iff.mp weak).1
       simp only [retained,kept,Bool.false_eq_true,if_false] at old
-      simp only [kept,Bool.false_or] at edge
+      simp only [weak,Bool.false_or] at edge
       exact ⟨n+1,m+1,_,_,Nat.succ_pos _,Nat.succ_pos _,old,new,jump current log edge (by rw [activeEq];exact rows) rt⟩
     · obtain ⟨oldEnd,newEnd⟩ := cont q (a := a) (b := b) (i := i) (j := j) (l := l) (k := k) nf nil current log rt
       rw [oldEnd] at old

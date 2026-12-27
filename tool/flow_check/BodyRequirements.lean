@@ -195,7 +195,7 @@ def reads : Scheme ReadInput where
   requires _ a host s i
     | .operation q => Replay.Rules a.pool (host.vm i) q
     | .variable q n f => Replay.Rules a.pool (host.vm i) q ∧
-      f.Holds a host s i n (Replay.Accept q.consumed)
+      f.Holds a host s i n (Replay.Accept q.strong)
   sound := by
     intro H args a root i pc part r host s t x ok init seen calls req log
     split at ok

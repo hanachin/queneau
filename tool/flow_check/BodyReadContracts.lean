@@ -60,7 +60,7 @@ private theorem pureDeclared (ok : q.pureOK args p a) (runtime : Declarations ar
     apply List.contains_iff_mem.mp
     apply declared
     exact List.mem_append_left _ (List.mem_map.mpr ⟨n,h,rfl⟩)
-  have post : postName q.consumed (names.getLast?.getD base) args ∈ args :=
+  have post : postName q.strong (names.getLast?.getD base) args ∈ args :=
     List.contains_iff_mem.mp (declared _ (List.mem_append_right _ (List.mem_singleton_self _)))
   obtain ⟨all,ending⟩ := methods found
   refine ⟨?_,?_,?_⟩

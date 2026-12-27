@@ -116,8 +116,8 @@ private def obligation (args : List String) (a : Image) (i : Nat) (x y : Body) (
       pure (u,v,32,some c.name,(returnClause (.returned c.call c.name c.given)).toList)
     | .read c _ _ u v => do
       let declaration ← c.contract p x
-      let needed := if c.pureOK args p x then declaration.required c.consumed args
-        else Reads.memoRequired declaration.result c.consumed args
+      let needed := if c.pureOK args p x then declaration.required c.strong args
+        else Reads.memoRequired declaration.result c.strong args
       pure (u,v,Reads.mode,some declaration.result,needed)
     | .observed c u v =>
       let post := if c.consumer.mark == .conditional then 2 else 0
@@ -256,7 +256,7 @@ private def required (args : List String) (a : Image) (i : Nat) : Demand → Lis
     let stable := q.pureOK args a.pool (Exec.atIndex a i)
     [("contract",.str "repeated-read"),("input",source),
      ("non_false",toJson (c.map Reads.Contract.result)),
-     ("requires_truthy",toJson q.consumed),
+     ("requires_truthy",toJson q.strong),
      ("unobserved_repeat",if stable then .null else toJson (q.memoName a.pool)),
      ("pure",toJson (if stable then (c.map Reads.Contract.pureReads).getD [] else []))]
 
