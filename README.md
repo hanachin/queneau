@@ -310,7 +310,7 @@ queneau --assume=string-concatenation,utf8:path --diff
 
 Assumptions can be combined within a single method, including [changes on both sides of a branch (Japanese)](doc/forward-jumps.ja.md#同じメソッド内で別の修正と組み合わせる場合). Both `--commit=all` and `--verify=all` compare the original files directly with the final versions. [Verifying 234 standard library corrections in one commit (Japanese)](doc/aliases-and-slices.ja.md#234-件を-1-コミットで検証) · [What Lean proves across multiple edits (Japanese)](doc/whole-iseq.ja.md)
 
-A named assumption applies to every matching use across the selected files. Queneau cannot check runtime types or [changes introduced by refinements](doc/safe-autocorrection.md#refinements-and-to_s).
+A named assumption applies to every matching use across the selected files. Queneau holds a fix when it can [detect a conflicting literal (Japanese)](doc/entry-conditions.ja.md#定数と前提が矛盾する場合), such as a `false` default that reaches a use declared `non-false`. Queneau cannot check runtime types or [changes introduced by refinements](doc/safe-autocorrection.md#refinements-and-to_s).
 
 This works with or without `--lean` and uses the same Lake build on first use. `--verify` uses only the assumptions supplied on its own command line. [Named assumptions and standard library results (Japanese)](doc/assumption-laws.ja.md) · [Aliases and slices (Japanese)](doc/aliases-and-slices.ja.md) · [Examples where assumptions fail (Japanese)](doc/stdlib-observations.ja.md) · [`to_s` results (Japanese)](doc/assumptions.ja.md#string-conversion)
 

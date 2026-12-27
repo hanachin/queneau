@@ -128,16 +128,16 @@ def variableAt (a : Image) (root i n pc : Nat) : Option Variable :=
   | some r => some (.direct r)
   | none => (Fallback.inspect a root i n pc).map Variable.mixed
 
-def Variable.Holds {H : Type} (a : Image) (host : Host H) (s : State H) (i n : Nat)
+def Variable.Holds {H : Type} (a : Image) (host : Host H) (s : State H) (x i n : Nat)
     (property : Value → Prop) : Variable → Prop
-  | .direct r => Binding.Holds a host s i n property r
+  | .direct r => Binding.Holds a host s x i n property r
   | .mixed r => Fallback.Holds a host s i n property r
 
 theorem variable_value {a : Image} {H : Type} {host : Host H} {s t : State H}
     {root x i n pc : Nat} {property : Value → Prop} {r : Variable}
     (cert : variableAt a root i n pc = some r)
     (init : Started a (start root x s)) (seen : At a host (start root x s) i pc t)
-    (calls : Scope.Opaque a host) (data : Variable.Holds a host s i n property r) :
+    (calls : Scope.Opaque a host) (data : Variable.Holds a host s x i n property r) :
     Local.Has property t n := by
   unfold variableAt at cert
   split at cert

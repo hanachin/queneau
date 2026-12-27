@@ -16,7 +16,7 @@ def exceptions : Scheme Exceptions.Location where
     | .law _ (.exception load argc) _ _ =>
       Exceptions.identify args a.pool (atIndex a i) (fun _ => true) pc load argc
     | _ => none
-  requires args a host _ i _ := Nonempty (Exceptions.Registry args a host i)
+  requires args a host _ _ i _ := Nonempty (Exceptions.Registry args a host i)
   sound := by
     intro H args a root i pc part r host s t x ok init seen calls req log
     split at ok
@@ -30,9 +30,9 @@ inductive Input where
   | operation (op : Label)
   deriving DecidableEq
 
-def Input.Holds {H : Type} (a : Image) (host : Host H) (s : State H) (i : Nat)
+def Input.Holds {H : Type} (a : Image) (host : Host H) (s : State H) (x i : Nat)
     (property : Value → Prop) : Input → Prop
-  | .slot n r => Binding.Holds a host s i n property r
+  | .slot n r => Binding.Holds a host s x i n property r
   | .operation l => Binding.Output a.pool (host.vm i) property l
 
 def producerInput (a : Image) (root i pc : Nat) : Operands.Producer → Option Input
@@ -45,9 +45,9 @@ structure TextInput where
   copy : Option (Label × Array Label)
   deriving DecidableEq
 
-def textHolds {H : Type} (a : Image) (host : Host H) (s : State H) (i : Nat)
+def textHolds {H : Type} (a : Image) (host : Host H) (s : State H) (x i : Nat)
     (d : Text.Strings H) : Input → Prop
-  | .slot n r => Binding.Holds a host s i n (Strings.Ordinary d) r
+  | .slot n r => Binding.Holds a host s x i n (Strings.Ordinary d) r
   | .operation op => Operands.Produces a.pool (host.vm i) op (Strings.Readable d)
 
 def copyHolds {H : Type} (p : Pool) (vm : Runtime H) (d : Text.Strings H) :
@@ -62,9 +62,9 @@ def strings : Scheme TextInput where
                 else Strings.inspect a.pool l xs w)
       return ⟨← producerInput a root i pc src,w,if l.opcode = "dupstring" then some (l,xs) else none⟩
     | _ => none
-  requires _ a host s i r :=
+  requires _ a host s x i r :=
     ∃ d, Strings.Standard d a.pool (host.vm i) ∧ Text.Finish d r.tail ∧
-      textHolds a host s i d r.value ∧ copyHolds a.pool (host.vm i) d r.copy
+      textHolds a host s x i d r.value ∧ copyHolds a.pool (host.vm i) d r.copy
   sound := by
     intro H args a root i pc part r host s t x ok init seen calls req log
     split at ok
@@ -98,17 +98,17 @@ def laterInput (a : Image) (root i pc : Nat) (xs : Array Label) (w : Option Labe
   let some n ← Trailing.last xs w | return none
   return some (n,← Binding.inspect a root i n pc true)
 
-def laterHolds {H : Type} (a : Image) (host : Host H) (s : State H) (i : Nat) (d : Text.Strings H) :
+def laterHolds {H : Type} (a : Image) (host : Host H) (s : State H) (x i : Nat) (d : Text.Strings H) :
     Option (Nat × Binding.Requirement) → Prop
   | none => True
-  | some (n,r) => Text.Temporary d ∧ Binding.Holds a host s i n (Strings.Ordinary d) r
+  | some (n,r) => Text.Temporary d ∧ Binding.Holds a host s x i n (Strings.Ordinary d) r
 
 private theorem later {a : Image} {host : Host H} {s t : State H} {d : Text.Strings H}
     {root i pc x : Nat} {xs : Array Label} {w : Option Label}
     {r : Option (Nat × Binding.Requirement)}
     (cert : laterInput a root i pc xs w = some r)
     (init : Started a (start root x s)) (seen : At a host (start root x s) i pc t)
-    (calls : Scope.Opaque a host) (typed : laterHolds a host s i d r)
+    (calls : Scope.Opaque a host) (typed : laterHolds a host s x i d r)
     (u : State H) (run : Operands.Evaluation a.pool (host.vm i) (Moved.empty t) xs.toList.reverse u) :
     Trailing.Later d {u with stack := t.stack} w := by
   unfold laterInput Trailing.last at cert
@@ -134,10 +134,10 @@ def trailing : Scheme Suffix where
       let src ← Trailing.check a.pool xs l
       return ⟨← producerInput a root i pc src,xs,l,← laterInput a root i pc xs w⟩
     | _ => none
-  requires _ a host s i r :=
+  requires _ a host s x i r :=
     ∃ d, Strings.Standard d a.pool (host.vm i) ∧ Moved.Allowed a.pool (host.vm i) r.expression ∧
-      Trailing.copy d a.pool (host.vm i) r.literal ∧ textHolds a host s i d r.value ∧
-      laterHolds a host s i d r.following
+      Trailing.copy d a.pool (host.vm i) r.literal ∧ textHolds a host s x i d r.value ∧
+      laterHolds a host s x i d r.following
   sound := by
     intro H args a root i pc part r host s t x ok init seen calls req log
     split at ok
@@ -167,10 +167,10 @@ def integerSource (a : Image) (root i pc : Nat) (w : Substitution Exchange.Chang
   guard safe
   return [⟨← producerInput a root i pc src,w.change,w.front⟩]
 
-def IntegerInput.Holds {H : Type} (a : Image) (host : Host H) (s : State H) (i : Nat)
+def IntegerInput.Holds {H : Type} (a : Image) (host : Host H) (s : State H) (x i : Nat)
     (r : IntegerInput) :=
   Moved.Allowed a.pool (host.vm i) r.change.expression ∧
-    r.value.Holds a host s i Integers.integer
+    r.value.Holds a host s x i Integers.integer
 
 -- Each inner expression sees the state left by the unchanged prefix
 -- of *its own* substitution. A prefix that stopped needs no operand.
@@ -180,7 +180,7 @@ private theorem integerStep {a : Image} {host : Host H} {s t : State H}
     (init : Started a (start root x s)) (seen : At a host (start root x s) i pc t)
     (calls : Scope.Opaque a host) (size : Operands.Primitives a.pool (host.vm i))
     (ops : Integers.comparisons a.pool (host.vm i))
-    (req : ∀ r ∈ inputs, r.Holds a host s i) (log : History) :
+    (req : ∀ r ∈ inputs, r.Holds a host s x i) (log : History) :
     ExchangeReady (scalar a.pool (host.vm i)) w.change
       (Site.run (scalar a.pool (host.vm i)) w.front (.live t log)) := by
   cases out : Site.run (scalar a.pool (host.vm i)) w.front (.live t log) with
@@ -221,9 +221,9 @@ def integers : Scheme (List IntegerInput) where
       guard (Series.links Exchange.Change.emit g.before g.after g.changes)
       collect (integerSource a root i pc) g.changes
     | _ => none
-  requires _ a host s i inputs :=
+  requires _ a host s x i inputs :=
     Operands.Primitives a.pool (host.vm i) ∧ Integers.comparisons a.pool (host.vm i) ∧
-      ∀ r ∈ inputs, r.Holds a host s i
+      ∀ r ∈ inputs, r.Holds a host s x i
   sound := by
     intro H args a root i pc part r host s t x ok init seen calls req log
     split at ok
@@ -249,9 +249,9 @@ def numeric (a : Image) (root i pc : Nat) : Source.Requirement → Option Number
     return ⟨.slot n (← Binding.inspect a root i n pc true),true,t⟩
   | _ => none
 
-def numberHolds {H : Type} (a : Image) (host : Host H) (s : State H) (i : Nat) (r : NumberInput) :=
+def numberHolds {H : Type} (a : Image) (host : Host H) (s : State H) (x i : Nat) (r : NumberInput) :=
   ∃ domain, Source.Standard a.pool (host.vm i) domain r.reversed r.test ∧
-    r.value.Holds a host s i (Source.IsNumber domain)
+    r.value.Holds a host s x i (Source.IsNumber domain)
 
 private theorem operation {a : Image} {H : Type} {host : Host H} {i : Nat}
     {domain : Nat → Prop} {l : Label} (external : Binding.external l)
@@ -267,7 +267,7 @@ private theorem operation {a : Image} {H : Type} {host : Host H} {i : Nat}
 def numbers : Scheme NumberInput where
   inspect _ a root i pc part :=
     numeric a root i pc (Source.infer (atIndex a i) (fun _ => true) pc part)
-  requires _ a host s i := numberHolds a host s i
+  requires _ a host s x i := numberHolds a host s x i
   sound := by
     intro H args a root i pc part r host s t x ok init seen calls req log
     obtain ⟨domain,ops,typed⟩ := req
@@ -304,7 +304,7 @@ def guards : Scheme (Option Contracts.Need) where
   inspect args a _ _ _
     | .guard _ g h _ _ => (Guard.proveGraphs args a.pool g h).map (·.need)
     | _ => none
-  requires _ a host _ i r := Contract a host i r
+  requires _ a host _ _ i r := Contract a host i r
   sound := by
     intro H args a root i pc part r host s t x ok _ _ _ req log
     split at ok
@@ -325,7 +325,7 @@ def predicates : Scheme Predicate.Change where
   inspect _ _ _ _ _
     | .observed c _ _ => some c
     | _ => none
-  requires _ a host _ i c := Pred.Requires a.pool (host.vm i) c
+  requires _ a host _ _ i c := Pred.Requires a.pool (host.vm i) c
   sound := by
     intro H args a root i pc part r host s t x ok _ _ _ req log
     split at ok
@@ -343,10 +343,10 @@ def reads : Scheme ReadInput where
       | none => some (.operation c)
       | some n => (Binding.variableAt a root i n pc).map (ReadInput.variable c n)
     | _ => none
-  requires _ a host s i
+  requires _ a host s x i
     | .operation q => Replay.Rules a.pool (host.vm i) q
     | .variable q n f => Replay.Rules a.pool (host.vm i) q ∧
-      f.Holds a host s i n (Replay.Accept (Replay.contextPost q))
+      f.Holds a host s x i n (Replay.Accept (Replay.contextPost q))
   sound := by
     intro H args a root i pc part r host s t x ok init seen calls req log
     split at ok
@@ -375,7 +375,7 @@ def skipped : Scheme Fallthrough.Change where
   inspect _ _ _ _ _
     | .skip c _ _ => some c
     | _ => none
-  requires _ a host _ i c := Skip.need a.pool (host.vm i) c
+  requires _ a host _ _ i c := Skip.need a.pool (host.vm i) c
   sound := by
     intro H args a root i pc part r host s t x ok _ _ _ req log
     split at ok
@@ -389,7 +389,7 @@ def identities : Scheme Identity.Change where
   inspect _ _ _ _ _
     | .identity c _ _ => some c
     | _ => none
-  requires args a host _ i _ := Nonempty (SameValue.Protocol args a.pool (host.vm i))
+  requires args a host _ _ i _ := Nonempty (SameValue.Protocol args a.pool (host.vm i))
   sound := by
     intro H args a root i pc part r host s t x ok _ _ _ req log
     split at ok

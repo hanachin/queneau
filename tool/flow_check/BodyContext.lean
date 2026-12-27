@@ -9,11 +9,13 @@ open Flow Flow.Machine Origin
 
 structure Scheme (α : Type) where
   inspect : List String → Image → Nat → Nat → Nat → Part → Option α
-  requires : {H : Type} → List String → Image → Host H → State H → Nat → α → Prop
+  -- The start PC distinguishes omitted positional arguments from
+  -- explicit nil arguments, even with identical initial locals.
+  requires : {H : Type} → List String → Image → Host H → State H → Nat → Nat → α → Prop
   sound : ∀ {H : Type} {args a root i pc part r} {host : Host H} {s t : State H} {x : Nat},
     inspect args a root i pc part = some r →
     Started a (start root x s) → At a host (start root x s) i pc t →
-    Scope.Opaque a host → requires args a host s i r →
+    Scope.Opaque a host → requires args a host s x i r →
     ∀ log, Need args a.pool (host.vm i) t log part
 
 variable {α β H : Type}
@@ -23,9 +25,9 @@ def Scheme.orElse (f : Scheme α) (g : Scheme β) : Scheme (α ⊕ β) where
     match f.inspect args a root i pc part with
     | some r => some (.inl r)
     | none => (g.inspect args a root i pc part).map Sum.inr
-  requires args a host s i
-    | .inl r => f.requires args a host s i r
-    | .inr r => g.requires args a host s i r
+  requires args a host s x i
+    | .inl r => f.requires args a host s x i r
+    | .inr r => g.requires args a host s x i r
   sound := by
     intro H args a root i pc part r host s t x ok init seen calls req
     split at ok
@@ -78,8 +80,8 @@ def Scheme.analyze (f : Scheme α) (args : List String) (a : Image) (maps : Maps
   if (maps root).isEmpty then none else f.gather args a maps root
 
 def Scheme.Holds (f : Scheme α) (args : List String) (a : Image) (host : Host H)
-    (s : State H) (claims : List (Claim α)) :=
-  ∀ c ∈ claims, f.requires args a host s c.index c.demand
+    (s : State H) (x : Nat) (claims : List (Claim α)) :=
+  ∀ c ∈ claims, f.requires args a host s x c.index c.demand
 
 variable {a : Image} {host : Host H} {s : State H} {args : List String} {maps : Maps}
   {root x : Nat} {claims : List (Claim α)}
@@ -87,7 +89,7 @@ variable {a : Image} {host : Host H} {s : State H} {args : List String} {maps : 
 theorem Scheme.conditions (f : Scheme α)
     (ok : f.gather args a maps root = some claims)
     (init : Started a (start root x s)) (calls : Scope.Opaque a host)
-    (facts : f.Holds args a host s claims) :
+    (facts : f.Holds args a host s x claims) :
     Conditions args a maps host (start root x s) := by
   intro k i rest pc t log run p member eq
   subst pc
@@ -116,7 +118,7 @@ theorem Scheme.gathered (f : Scheme α) {left right : IBF.Input} {m count : Nat}
       ∀ i claims, f.gather args a (plans m args a b) i = some claims →
         ∀ {H : Type} (host : Host H) (x y : Nat) (s : State H),
         ((x = 0 ∧ y = 0) ∨ (x,y) ∈ (entries (atIndex a i)).zip (entries (atIndex b i))) →
-        Scope.Opaque a host → f.Holds args a host s claims →
+        Scope.Opaque a host → f.Holds args a host s x claims →
         Agreement a b host (start i x s) (start i y s) := by
   obtain ⟨a,b,l,_,proof⟩ := Stack.binary ok
   refine ⟨a,b,l,?_⟩
@@ -134,7 +136,7 @@ theorem Scheme.binary (f : Scheme α) {left right : IBF.Input} {m count : Nat}
       ∀ i claims, f.analyze args a (plans m args a b) i = some claims →
         ∀ {H : Type} (host : Host H) (x y : Nat) (s : State H),
         ((x = 0 ∧ y = 0) ∨ (x,y) ∈ (entries (atIndex a i)).zip (entries (atIndex b i))) →
-        Scope.Opaque a host → f.Holds args a host s claims →
+        Scope.Opaque a host → f.Holds args a host s x claims →
         Agreement a b host (start i x s) (start i y s) := by
   obtain ⟨a,b,l,proof⟩ := f.gathered ok
   refine ⟨a,b,l,?_⟩

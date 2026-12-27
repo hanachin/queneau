@@ -1,3 +1,4 @@
+import BodyCompatibility
 import JumpEntry
 import BodyRoutes
 import BodyRequirements
@@ -475,7 +476,43 @@ private def varargs : Body :=
 #guard !Stack.Local.initialized (signature varargs) 7
 #guard !Stack.Local.initialized (signature varargs) 8
 #guard (Dependencies.aliases.required {formal with frame := {formal.frame with
-    metadata := #[1,3,2,1,1,0,0]}} optionalInputs).isNone
+    metadata := #[1,3,2,1,1,0,0]}} optionalInputs) == some [1]
+
+namespace OptionalEntry
+open Stack Stack.Compatibility
+
+private def probe : Body :=
+  {formal with
+    frame := {formal.frame with metadata := #[1,2,1,0,1,0,0], optional := optional 3, locals := #[atoms.size]}
+    code := #[⟨zero,0,none⟩,⟨word "setlocal_WC_0" 3,1,none⟩,⟨load,3,none⟩,⟨plain "leave",5,none⟩]
+    size := 6}
+private def inspect (q : Body) := Binding.inspect ⟨pool,#[q]⟩ 0 0 0 3 true
+private def startAt (xs : List Value) := bindPositional (signature probe) xs
+private def known (q : Body) :=
+  (inspect q).any (Compatibility.binding Compatibility.number)
+
+-- A missing argument and an explicit nil have equal local tables
+-- but select different PCs. Never infer the entry from slot contents.
+#guard startAt [] == some (0,#[.nil])
+#guard startAt [.nil] == some (1,#[.nil])
+#guard startAt [.integer 6] == some (1,#[.integer 6])
+#guard (startAt [.integer 6,.nil]).isNone
+#guard entries probe == [0,3]
+#guard Dependencies.inputAt probe [] 0 == some .nil
+#guard Dependencies.inputAt probe [.nil] 0 == some .nil
+#guard Dependencies.inputAt probe [.integer 6] 0 == some (.integer 6)
+#guard Dependencies.inputAt probe [.integer 6] 1 == none
+#guard inspect probe == some (.joined 0 [3] false [(0,.constant (.integer 0))])
+#guard known probe
+#guard !known {probe with code := probe.code.setIfInBounds 0 ⟨plain "putnil",0,none⟩}
+#guard (inspect {probe with frame := {probe.frame with optional := optional 1}}).isNone
+#guard (inspect {probe with code := probe.code.push ⟨plain "jump",6,some 1⟩}).isNone
+#guard !Compatibility.binding Compatibility.number (.stored false [(2,.constant (.bool false))] [])
+#guard Compatibility.binding Compatibility.number (.stored true [(2,.constant (.bool false))] [])
+#guard !Compatibility.binding Compatibility.number (.joined 0 [3] true [(2,.constant (.bool true))])
+#guard !Compatibility.binding integral (.joined 0 [3] false [(2,.constant (.ref 7))])
+#guard Compatibility.binding Compatibility.number (.joined 0 [3] false [(2,.constant (.ref 7))])
+end OptionalEntry
 
 -- Change the hidden jump, the class or the argument height while
 -- reusing a valid certificate. The label of the send alone cannot suffice.

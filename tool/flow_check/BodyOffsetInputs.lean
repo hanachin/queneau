@@ -25,9 +25,9 @@ def inspect (a : Image) (root i pc : Nat) (r : Reads.Receiver) : Option Input :=
 variable {H : Type} {a : Image} {host : Host H} {s t : State H}
   {root i pc x : Nat} {log hist : History} {p : Pool} {vm : Runtime H}
 
-def Input.Holds (a : Image) (host : Host H) (s : State H) (i : Nat) (prop : Value → Prop) : Input → Prop
+def Input.Holds (a : Image) (host : Host H) (s : State H) (x i : Nat) (prop : Value → Prop) : Input → Prop
   | .subject owner site => ∀ x t, At a host (start owner x s) i site t → prop t.self
-  | .source data => data.Holds a host s i prop
+  | .source data => data.Holds a host s x i prop
 
 private theorem succeeded {l : Label} (ok : scalar p vm l (.live s log) = .live t hist) :
     ∃ k, (step p vm l s).2 = .take k t := by
@@ -53,7 +53,7 @@ private theorem output {prop : Value → Prop} {v : Value} {l : Label} {ls : Lis
 theorem typed {r : Reads.Receiver} {d : Input} {prop : Value → Prop}
     (found : inspect a root i pc r = some d) (init : Started a (start root x s))
     (seen : At a host (start root x s) i pc t) (calls : Scope.Opaque a host)
-    (supplied : d.Holds a host s i prop)
+    (supplied : d.Holds a host s x i prop)
     (v : Value) (ok : Site.run (scalar a.pool (host.vm i)) r.first (.live t log) = .live (put t v) log) :
     prop v := by
   have done : along a.pool (host.vm i) (r.base.first :: r.calls) (.live t log) = .live (put t v) log := by
@@ -94,9 +94,9 @@ def scheme : Context.Scheme Demand where
       guard (q.valid args a.pool (atIndex a i))
       return ⟨← inspect a root i pc q.receiver,q⟩
     | _ => none
-  requires args a host s i r :=
+  requires args a host s x i r :=
     Replay.Frame.Laws args a.pool (atIndex a i) (host.vm i) ∧
-      ∃ d : Protocol a.pool (host.vm i), r.input.Holds a host s i d.eligible
+      ∃ d : Protocol a.pool (host.vm i), r.input.Holds a host s x i d.eligible
   sound := by
     intro H args a root i pc part r host s t x check init seen calls req log
     split at check

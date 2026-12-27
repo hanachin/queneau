@@ -310,7 +310,7 @@ queneau --assume=string-concatenation,utf8:path --diff
 
 同じメソッドの中で複数の前提を組み合わせられます。[分岐の両側をまとめて直す例](doc/forward-jumps.ja.md#同じメソッド内で別の修正と組み合わせる場合)もあります。`--commit=all` と `--verify=all` は変更前と最終版を直接比較します。[標準ライブラリで 234 件を一括検証した記録](doc/aliases-and-slices.ja.md#234-件を-1-コミットで検証) · [複数の修正を含む命令列で Lean が証明すること](doc/whole-iseq.ja.md)
 
-名前で指定した前提は、対象ファイル内でその名前に一致するすべての該当箇所に及びます。Queneau は実行時の型や [refinement による再定義](doc/safe-autocorrection.ja.md#refinements-と-to_s)を確認しません。
+名前で指定した前提は、対象ファイル内でその名前に一致するすべての該当箇所に及びます。既定値が `false` なのに `non-false` を指定した場合など、[定数と前提の矛盾](doc/entry-conditions.ja.md#定数と前提が矛盾する場合)が分かる修正は保留します。Queneau は実行時の型や [refinement による再定義](doc/safe-autocorrection.ja.md#refinements-と-to_s)を確認しません。
 
 `--lean` を付けずに使えます。初回のビルドには同じ Lake が必要です。`--verify` でも前提を明示します。[指定できる名前と標準ライブラリでの測定結果](doc/assumption-laws.ja.md) · [別名と切り出しの検証](doc/aliases-and-slices.ja.md) · [前提が成り立たない例](doc/stdlib-observations.ja.md) · [`to_s` の検証](doc/assumptions.ja.md#string-conversion)
 

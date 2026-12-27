@@ -27,15 +27,15 @@ variable {H : Type} {a : Image} {host : Host H} {s t : State H} {root x i pc : N
 
 def Integer (v : Value) := ∃ x, v = .integer x
 
-def Demand.Holds (a : Image) (host : Host H) (s : State H) (i : Nat) : Demand → Prop
+def Demand.Holds (a : Image) (host : Host H) (s : State H) (x i : Nat) : Demand → Prop
   | .dynamic r start => ∃ d : Protocol a.pool (host.vm i),
-    Primitives a.pool (host.vm i) ∧ r.source.Holds a host s i d.eligible ∧
-      start.Holds a host s i Integer
-  | .literal r _ => ∃ d : LiteralIndex a.pool (host.vm i), r.source.Holds a host s i d.eligible
+    Primitives a.pool (host.vm i) ∧ r.source.Holds a host s x i d.eligible ∧
+      start.Holds a host s x i Integer
+  | .literal r _ => ∃ d : LiteralIndex a.pool (host.vm i), r.source.Holds a host s x i d.eligible
 
 theorem applicable {q : Demand} (ok : discover a root i pc l = some q)
     (init : Started a (start root x s)) (seen : At a host (start root x s) i pc t)
-    (calls : Scope.Opaque a host) (req : q.Holds a host s i)
+    (calls : Scope.Opaque a host) (req : q.Holds a host s x i)
     (log : History) : Nonempty (SliceProtocol (scalar a.pool (host.vm i)) (.dynamic l) (.live t log)) := by
   simp [discover,guard,Option.bind_eq_some_iff] at ok
   obtain ⟨_,_,r,recv,⟨stop,count⟩,u,offset,rfl⟩ := ok
@@ -55,7 +55,7 @@ theorem applicable {q : Demand} (ok : discover a root i pc l = some q)
 
 theorem literal {q : Demand} {id e : Nat} (ok : constant a root i pc id = some q)
     (init : Started a (start root x s)) (seen : At a host (start root x s) i pc t)
-    (calls : Scope.Opaque a host) (req : q.Holds a host s i)
+    (calls : Scope.Opaque a host) (req : q.Holds a host s x i)
     (log : History) : Nonempty (SliceProtocol (scalar a.pool (host.vm i)) (.literal id e) (.live t log)) := by
   simp [constant,guard,Option.bind_eq_some_iff] at ok
   obtain ⟨r,recv,empty,y,offset,rfl⟩ := ok
@@ -75,7 +75,7 @@ def scheme : Context.Scheme Demand where
     | .law _ (.slice (.dynamic l)) _ _ => discover a root i pc l
     | .law _ (.slice (.literal id _)) _ _ => constant a root i pc id
     | _ => none
-  requires _ a host s i q := q.Holds a host s i
+  requires _ a host s x i q := q.Holds a host s x i
   sound := by
     intro H args a root i pc part q host s t x ok init seen calls req log
     split at ok

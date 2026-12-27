@@ -23,17 +23,17 @@ def Same (keys : List Key) (s t : State H) :=
 
 structure Dependencies (f : Scheme α) where
   slots : α → List Key
-  transfer : ∀ {H : Type} {args a} {host : Host H} {s t : State H} {i r},
-    Same (slots r) s t → f.requires args a host s i r → f.requires args a host t i r
+  transfer : ∀ {H : Type} {args a} {host : Host H} {s t : State H} {x i r},
+    Same (slots r) s t → f.requires args a host s x i r → f.requires args a host t x i r
 
 namespace Dependencies
 
-variable {s t : State H} {f : Scheme α} {g : Scheme β}
+variable {x : Nat} {s t : State H} {f : Scheme α} {g : Scheme β}
 
 def orElse (p : Dependencies f) (q : Dependencies g) : Dependencies (f.orElse g) where
   slots := Sum.elim p.slots q.slots
   transfer := by
-    intro H args a host s t i r same h
+    intro H args a host s t x i r same h
     cases r with
     | inl => exact p.transfer same h
     | inr => exact q.transfer same h
@@ -78,7 +78,7 @@ theorem slot_mem (p : Dependencies f) {cs : List (Claim α)} {n : Nat} :
 
 theorem transfers (p : Dependencies f) {cs : List (Claim α)} {a : Image}
     {args : List String} {host : Host H} (agree : Same (p.keys cs) s t)
-    (facts : f.Holds args a host s cs) : f.Holds args a host t cs := by
+    (facts : f.Holds args a host s x cs) : f.Holds args a host t x cs := by
   intro c mem
   apply p.transfer _ (facts c mem)
   intro n inList
@@ -87,17 +87,18 @@ theorem transfers (p : Dependencies f) {cs : List (Claim α)} {a : Image}
 
 theorem iff (p : Dependencies f) {cs : List (Claim α)} {a : Image}
     {args : List String} {host : Host H} (agree : Same (p.keys cs) s t) :
-    f.Holds args a host s cs ↔ f.Holds args a host t cs :=
+    f.Holds args a host s x cs ↔ f.Holds args a host t x cs :=
   ⟨p.transfers agree,p.transfers (by intro k e; cases k <;> exact Eq.symm (agree _ e))⟩
 
 def providers (sources : List (Nat × Binding.Provider)) : List Key :=
   sources.filterMap fun item => match item.2 with
     | .argument n _ => some (.slot n)
-    | .operation _ => none
+    | .constant _ | .operation _ => none
     | .field .. => some .initial
 
 def binding (n : Nat) : Binding.Requirement → List Key
   | .argument _ => [.slot n]
+  | .joined _ _ _ sources => .slot n :: providers sources
   | .stored _ sources _ => providers sources
 
 def variableSlots (n : Nat) : Binding.Variable → List Key
@@ -126,7 +127,7 @@ private theorem keepSources {sources : List (Nat × Binding.Provider)}
   rintro ⟨pc,source⟩ mem
   have fact := data _ mem
   cases source with
-  | operation => exact fact
+  | constant | operation => exact fact
   | field =>
     have eq : s = t := same .initial (List.mem_filterMap.mpr ⟨_,mem,rfl⟩)
     exact eq ▸ fact
@@ -134,14 +135,17 @@ private theorem keepSources {sources : List (Nat × Binding.Provider)}
     exact ⟨fact.1,keep (same (.slot slot) (List.mem_filterMap.mpr ⟨_,mem,rfl⟩)) fact.2⟩
 
 private theorem keepBinding {r : Binding.Requirement} (same : Same (binding n r) s t)
-    (fact : Binding.Holds a host s i n P r) : Binding.Holds a host t i n P r := by
+    (fact : Binding.Holds a host s x i n P r) : Binding.Holds a host t x i n P r := by
   cases r with
   | argument => exact ⟨fact.1,keep (same (.slot n) List.mem_cons_self) fact.2⟩
+  | joined =>
+    exact ⟨fact.1,fun mem => keep (same (.slot n) List.mem_cons_self) (fact.2.1 mem),
+      keepSources (fun j h => same j (List.mem_cons_of_mem _ h)) fact.2.2⟩
   | stored => exact ⟨fact.1,keepSources same fact.2.1,fact.2.2⟩
 
 private theorem keepVariable {r : Binding.Variable} (same : Same (variableSlots n r) s t)
-    (fact : Binding.Variable.Holds a host s i n P r) :
-    Binding.Variable.Holds a host t i n P r := by
+    (fact : Binding.Variable.Holds a host s x i n P r) :
+    Binding.Variable.Holds a host t x i n P r := by
   cases r with
   | direct => exact keepBinding same fact
   | mixed =>
@@ -149,7 +153,7 @@ private theorem keepVariable {r : Binding.Variable} (same : Same (variableSlots 
       keepSources (fun j h => same j (List.mem_cons_of_mem _ h)) fact.2.2.1,fact.2.2.2⟩
 
 private theorem keepPrepared {r : Prepared.Source} (same : Same (preparedInput r) s t)
-    (fact : r.Holds a host s i P) : r.Holds a host t i P := by
+    (fact : r.Holds a host s x i P) : r.Holds a host t x i P := by
   cases r with
   | slot => exact keepVariable same fact
   | _ => exact fact
@@ -161,7 +165,7 @@ def exceptions : Dependencies Context.exceptions := ⟨fun _ => [],fun _ h => h�
 def numbers : Dependencies Context.numbers where
   slots d := input d.value
   transfer := by
-    intro H args a host s t i d same h
+    intro H args a host s t x i d same h
     obtain ⟨domain,ops,typed⟩ := h
     refine ⟨domain,ops,?_⟩
     cases v : d.value <;> rw [v] at typed
@@ -171,7 +175,7 @@ def numbers : Dependencies Context.numbers where
 def strings : Dependencies Context.strings where
   slots d := input d.value
   transfer := by
-    intro H args a host s t i d same h
+    intro H args a host s t x i d same h
     obtain ⟨data,ops,finish,typed,extra⟩ := h
     refine ⟨data,ops,finish,?_,extra⟩
     cases v : d.value <;> rw [v] at typed
@@ -183,7 +187,7 @@ def ranges : Dependencies Ranges.scheme where
     | .dynamic r arg => preparedInput r.source ++ preparedInput arg
     | .literal r _ => preparedInput r.source
   transfer := by
-    intro H args a host s t i d same h
+    intro H args a host s t x i d same h
     cases d with
     | dynamic r arg =>
       obtain ⟨env,stack,recv,start⟩ := h
@@ -198,7 +202,7 @@ def aliases : Dependencies Aliases.scheme where
     | .globals _ | .method _ => []
     | .keys r => preparedInput r.source
   transfer := by
-    intro H args a host s t i d same h
+    intro H args a host s t x i d same h
     cases d with
     | globals | method => exact h
     | keys r =>
@@ -211,7 +215,7 @@ def reads : Dependencies Context.reads where
     | .operation _ => []
     | .variable _ n f => variableSlots n f
   transfer := by
-    intro H args a host s t i d same h
+    intro H args a host s t x i d same h
     cases d with
     | operation => exact h
     | «variable» => exact ⟨h.1,keepVariable same h.2⟩
@@ -221,13 +225,13 @@ def other : Dependencies Context.other := predicates.orElse (ranges.orElse (alia
 def skipped : Dependencies Context.skipped where
   slots _ := []
   transfer := by
-    intro H args a host s t i d same h
+    intro H args a host s t x i d same h
     exact h
 
 def identities : Dependencies Context.identities where
   slots _ := []
   transfer := by
-    intro H args a host s t i d same h
+    intro H args a host s t x i d same h
     exact h
 
 def laterSlots : Option (Nat × Binding.Requirement) → List Key
@@ -237,7 +241,7 @@ def laterSlots : Option (Nat × Binding.Requirement) → List Key
 def trailing : Dependencies Context.trailing where
   slots d := input d.value ++ laterSlots d.following
   transfer := by
-    intro H args a host s t i d same h
+    intro H args a host s t x i d same h
     obtain ⟨data,ops,stack,cp,typed,extra⟩ := h
     refine ⟨data,ops,stack,cp,?_,?_⟩
     · cases v : d.value <;> rw [v] at typed
@@ -254,7 +258,7 @@ def trailing : Dependencies Context.trailing where
 def integers : Dependencies Context.integers where
   slots claims := claims.flatMap fun d => input d.value
   transfer := by
-    intro H args a host s t i ds same h
+    intro H args a host s t x i ds same h
     obtain ⟨size,ops,inputs⟩ := h
     refine ⟨size,ops,fun d mem => ?_⟩
     obtain ⟨stack,typed⟩ := inputs d mem
@@ -270,7 +274,7 @@ def offsets : Dependencies Indexing.scheme where
     | .subject .. => [.initial]
     | .source data => preparedInput data
   transfer := by
-    intro H args a host s t i d same h
+    intro H args a host s t x i d same h
     obtain ⟨r,q⟩ := d
     obtain ⟨laws,env,typed⟩ := h
     refine ⟨laws,env,?_⟩

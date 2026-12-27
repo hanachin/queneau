@@ -25,6 +25,38 @@ class LeanLawsTest < RepoTest
     end
   end
 
+  def test_input_contracts_conflicting_with_a_known_literal_are_held
+    laws = %w[unobserved-forward-jumps numeric-predicates number:n integer-order:n non-false:local:n]
+    conflicts = [
+      ['n = nil; n > 0', 'n = nil; n.positive?'],
+      ['n = false; n && n.to_s', 'n = false; n&.to_s'],
+      ['n = false; n = true if x; n && n.to_s', 'n = false; n = true if x; n&.to_s'],
+      ['n = false; 0 < n', 'n = false; n > 0'],
+      ['n = nil; n > 0 if x', 'n = nil; n.positive? if x'],
+      ['n = 1; n = nil if x; n > 0', 'n = 1; n = nil if x; n.positive?'],
+      ['n = 1; n = true if x; n > 0 if n', 'n = 1; n = true if x; n.positive? if n'],
+      ['n = false; if x; a; n > 0; else; b; n > 0; end',
+       'n = false; if x; a; else; b; end; n.positive?'],
+      ['n = false if x; n && n.to_s', 'n = false if x; n&.to_s'],
+      ['n = false; if x; a; n && n.to_s; else; b; n && n.to_s; end',
+       'n = false; if x; a; else; b; end; n&.to_s']
+    ]
+    held(conflicts, laws)
+    check_pairs('integer_order', [['n = 3; 0 < n', 'n = 3; n > 0']], laws)
+    valid = [
+      ['n = nil; n > 0 if n', 'n = nil; n.positive? if n'],
+      ['n = 1; n = nil if x; n > 0 if n', 'n = 1; n = nil if x; n.positive? if n'],
+      ['n = nil; n = 2; n > 0', 'n = nil; n = 2; n.positive?']
+    ]
+    check_pairs('numeric_predicates', valid, laws)
+    mixed = [
+      ['n = 1; if x; a; n > 0; else; b; n > 0; end', 'n = 1; if x; a; else; b; end; n.positive?'],
+      ['n = nil; if x; a; n && n.to_s; else; b; n && n.to_s; end',
+       'n = nil; if x; a; else; b; end; n&.to_s']
+    ]
+    check_pairs('combined', mixed, laws)
+  end
+
   # rubocop:disable Lint/InterpolationCheck
   def test_unobserved_forward_jumps_require_matching_both_arms_and_every_other_instruction
     law = ['unobserved-forward-jumps']

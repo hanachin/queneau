@@ -69,7 +69,7 @@ theorem keys {q : Prepared.Receiver} (ok : find a root i pc = some q)
     (calls : Scope.Opaque a host)
     (d : Dictionaries a.pool (host.vm i))
     (stack : Operands.Primitives a.pool (host.vm i))
-    (input : q.source.Holds a host s i d.eligible) (log : History) :
+    (input : q.source.Holds a host s x i d.eligible) (log : History) :
     Nonempty (AliasProtocol (scalar a.pool (host.vm i)) .hashKey (.live t log)) := by
   simp [find,guard,Option.bind_eq_some_iff] at ok
   obtain ⟨found,count⟩ := ok
@@ -95,11 +95,11 @@ def scheme : Context.Scheme Demand where
     | .law _ (.aliasRead .hashKey _) _ _ => (find a root i pc).map Demand.keys
     | .law _ (.aliasRead (.method q) _) _ _ => if q.valid args a.pool then some (.method q) else none
     | _ => none
-  requires args a host s i
+  requires args a host s x i
     | .globals _ => Nonempty (Globals args a.pool (host.vm i))
     | .method _ => Nonempty (Method.Protocol args a.pool (host.vm i))
     | .keys q => ∃ d : Dictionaries a.pool (host.vm i), Operands.Primitives a.pool (host.vm i) ∧
-        q.source.Holds a host s i d.eligible
+        q.source.Holds a host s x i d.eligible
   sound := by
     intro H args a root i pc part r host s t x ok init seen calls req log
     split at ok

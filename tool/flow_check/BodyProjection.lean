@@ -9,7 +9,7 @@ namespace Site.Exec.Stack.Context.Dependencies
 open Flow Flow.Machine
 
 variable {H α : Type} {f : Scheme α} {args : List String} {a : Image} {host : Host H}
-  {s t : State H} {cs : List (Claim α)} {i : Nat}
+  {pc : Nat} {s t : State H} {cs : List (Claim α)} {i : Nat}
 
 private theorem listed {xs ys : List Nat} {g : Nat → Option Nat} (ok : xs.mapM g = some ys)
     {n : Nat} (mem : n ∈ xs) : ∃ j ∈ ys, g n = some j := by
@@ -26,6 +26,14 @@ private theorem listed {xs ys : List Nat} {g : Nat → Option Nat} (ok : xs.mapM
 def Bound (d : Router H) (b : Body) (xs : List Value) (s : State H) :=
   ∃ w pos, bindMethod d (signature b) xs w = some (pos,s.locals,s.world)
 
+def Enters (d : Router H) (b : Body) (xs : List Value) (pc : Nat) (s : State H) :=
+  ∃ w pos, bindMethod d (signature b) xs w = some (pos,s.locals,s.world) ∧ (entries b)[pos]? = some pc
+
+theorem Enters.bound {d : Router H} {b : Body} {xs : List Value} (ok : Enters d b xs pc s) :
+    Bound d b xs s := by
+  obtain ⟨w,pos,made,_⟩ := ok
+  exact ⟨w,pos,made⟩
+
 def fixed (p : Dependencies f) (b : Body) (claims : List (Claim α)) :=
   (p.inputs claims).filter (Local.initialized (signature b))
 
@@ -34,11 +42,11 @@ def supplied (p : Dependencies f) (b : Body) (claims : List (Claim α)) :=
 
 def required (p : Dependencies f) (b : Body) (claims : List (Claim α)) :=
   if p.contextual claims then none else
-    (p.supplied b claims).mapM (Local.ordinal (signature b))
+    (p.supplied b claims).mapM (Local.position (signature b))
 
 theorem simple (p : Dependencies f) {b : Body} {selected : List Nat}
     (ok : p.required b cs = some selected) :
-    Key.initial ∉ p.keys cs ∧ (p.supplied b cs).mapM (Local.ordinal (signature b)) = some selected := by
+    Key.initial ∉ p.keys cs ∧ (p.supplied b cs).mapM (Local.position (signature b)) = some selected := by
   simp only [required,contextual] at ok
   split at ok
   · contradiction
@@ -46,20 +54,20 @@ theorem simple (p : Dependencies f) {b : Body} {selected : List Nat}
 
 def inputAt (b : Body) (xs : List Value) (n : Nat) :=
   if Local.initialized (signature b) n then some Value.nil
-  else (Local.ordinal (signature b) n).bind (xs[·]?)
+  else (Local.position (signature b) n).map (fun j => xs[j]?.getD .nil)
 
 -- Keep the full initial state when any field depends on a reachable
 -- array. Simple certificates do not inspect the additional parameter.
 def Admissible (p : Dependencies f) (args : List String) (a : Image) (host : Host H)
-    (cs : List (Claim α)) (full : Option (State H)) (read : Nat → Option Value) :=
-  ∃ sample, f.Holds args a host sample cs ∧ (∀ n ∈ p.inputs cs, sample.locals[n]? = read n) ∧
+    (pc : Nat) (cs : List (Claim α)) (full : Option (State H)) (read : Nat → Option Value) :=
+  ∃ sample, f.Holds args a host sample pc cs ∧ (∀ n ∈ p.inputs cs, sample.locals[n]? = read n) ∧
     (Key.initial ∈ p.keys cs → full = some sample)
 
 def context (p : Dependencies f) (cs : List (Claim α)) (s : State H) :=
   if p.contextual cs then some s else none
 
 theorem admissible_iff (p : Dependencies f) (s : State H) :
-    p.Admissible args a host cs (p.context cs s) (fun n => s.locals[n]?) ↔ f.Holds args a host s cs := by
+    p.Admissible args a host pc cs (p.context cs s) (fun n => s.locals[n]?) ↔ f.Holds args a host s pc cs := by
   constructor
   · rintro ⟨sample,facts,same,full⟩
     apply p.transfers _ facts
@@ -85,11 +93,11 @@ theorem readBound (p : Dependencies f) {b : Body} {xs : List Value} {d : Router 
   · rename_i other
     have h : n ∈ p.supplied b cs := List.mem_filter.mpr ⟨mem,by simp [other]⟩
     obtain ⟨j,_,here⟩ := listed sel h
-    rw [Local.method_slot here made,here]; rfl
+    rw [Local.method_value here made,here]; rfl
 
 theorem accepts_iff (p : Dependencies f) {xs : List Value} {d : Router H}
     (ok : (p.required (atIndex a i) cs).isSome) (bound : Bound d (atIndex a i) xs s) :
-    p.Admissible args a host cs none (inputAt (atIndex a i) xs) ↔ f.Holds args a host s cs := by
+    p.Admissible args a host pc cs none (inputAt (atIndex a i) xs) ↔ f.Holds args a host s pc cs := by
   have read := p.readBound ok bound
   obtain ⟨_,cols⟩ := Option.isSome_iff_exists.mp ok
   have empty := (p.simple cols).1
@@ -125,10 +133,10 @@ theorem arguments (p : Dependencies f) {b : Body} {selected : List Nat}
       have item : n ∈ p.supplied b cs := List.mem_filter.mpr ⟨mem,by simp [other]⟩
       obtain ⟨j,inList,here⟩ := listed sel item
       rw [here]
-      exact agree j inList
+      simp [agree j inList]
 
 theorem arbitrary (p : Dependencies f) (none : p.keys cs = [])
-    (one : ∃ s, f.Holds args a host s cs) (t : State H) : f.Holds args a host t cs := by
+    (one : ∃ s, f.Holds args a host s pc cs) (t : State H) : f.Holds args a host t pc cs := by
   obtain ⟨s,h⟩ := one
   exact p.transfers (fun _ mem => by simp [none] at mem) h
 
@@ -144,9 +152,9 @@ theorem file (p : Dependencies f) {m : Nat} {x y : IBF.Input} {rows : Rows α}
         ∀ {H : Type} (host : Host H) (pc pc' : Nat) (s : State H),
         ((pc = 0 ∧ pc' = 0) ∨ (pc,pc') ∈ (entries (atIndex a i)).zip (entries (atIndex b i))) →
         Scope.Opaque a host →
-        (p.Admissible args a host cs (p.context cs s) (fun n => s.locals[n]?) ∨
+        (p.Admissible args a host pc cs (p.context cs s) (fun n => s.locals[n]?) ∨
           ∃ xs, (p.required (atIndex a i) cs).isSome ∧
-            Bound host.router (atIndex a i) xs s ∧ p.Admissible args a host cs none (inputAt (atIndex a i) xs)) →
+            Enters host.router (atIndex a i) xs pc s ∧ p.Admissible args a host pc cs none (inputAt (atIndex a i) xs)) →
         Agreement a b host (start i pc s) (start i pc' s) := by
   obtain ⟨a,b,n,l,prod,sz,sz',cert⟩ := f.file ok
   refine ⟨a,b,n,l,prod,sz,sz',?_⟩
@@ -157,6 +165,6 @@ theorem file (p : Dependencies f) {m : Nat} {x y : IBF.Input} {rows : Rows α}
   apply proof host pc pc' s entry calls
   rcases h with direct | ⟨xs,selected,bound,admitted⟩
   · exact (p.admissible_iff s).mp direct
-  · exact (p.accepts_iff selected bound).mp admitted
+  · exact (p.accepts_iff selected bound.bound).mp admitted
 
 end Site.Exec.Stack.Context.Dependencies

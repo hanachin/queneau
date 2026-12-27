@@ -22,16 +22,16 @@ def describe (a : Image) (root i pc : Nat) : Label → Option Source
 variable {H : Type} {a : Image} {host : Host H} {s t : State H} {root x i pc k : Nat}
   {l : Label} {property : Value → Prop}
 
-def Source.Holds (a : Image) (host : Host H) (s : State H) (i : Nat)
+def Source.Holds (a : Image) (host : Host H) (s : State H) (x i : Nat)
     (property : Value → Prop) : Source → Prop
-  | .slot n r => r.Holds a host s i n property
+  | .slot n r => r.Holds a host s x i n property
   | .accepted n calls => Consumer.Holds a host i n property calls
   | .operation op => Binding.Output a.pool (host.vm i) property op
 
 theorem produces {src : Source} {u : State H}
     (ok : describe a root i pc l = some src)
     (init : Started a (start root x s)) (seen : At a host (start root x s) i pc t)
-    (calls : Scope.Opaque a host) (values : src.Holds a host s i property)
+    (calls : Scope.Opaque a host) (values : src.Holds a host s x i property)
     (go : (step a.pool (host.vm i) l t).2 = .take k u) :
     ∃ v xs, u.stack = v :: xs ∧ property v := by
   unfold describe at ok
@@ -87,7 +87,7 @@ def find (a : Image) (root i pc count : Nat) : Option Receiver := do
 
 theorem available {q : Receiver} {count : Nat} (ok : find a root i pc count = some q)
     (init : Started a (start root x s)) (seen : At a host (start root x s) i pc t)
-    (calls : Scope.Opaque a host) (typed : q.source.Holds a host s i property) :
+    (calls : Scope.Opaque a host) (typed : q.source.Holds a host s x i property) :
     ∃ u r rest, Evaluation a.pool (host.vm i) u q.earlier t ∧
       u.stack = r :: rest ∧ property r := by
   simp [find,guard,Option.bind_eq_some_iff] at ok
@@ -104,7 +104,7 @@ theorem available {q : Receiver} {count : Nat} (ok : find a root i pc count = so
 -- even if its original local was reassigned in the meantime.
 theorem preserved {q : Receiver} {count : Nat} (ok : find a root i pc count = some q)
     (init : Started a (start root x s)) (seen : At a host (start root x s) i pc t)
-    (calls : Scope.Opaque a host) (typed : q.source.Holds a host s i property)
+    (calls : Scope.Opaque a host) (typed : q.source.Holds a host s x i property)
     (stack : Primitives a.pool (host.vm i)) (size : height q.earlier = some count) :
     ∃ args r rest, args.length = count ∧ t.stack = args ++ (r :: rest) ∧ property r := by
   obtain ⟨u,r,rest,trace,shape,eligible⟩ := available ok init seen calls typed

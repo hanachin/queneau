@@ -11,7 +11,7 @@ def scheme : Context.Scheme Pieces.Change where
       guard (q.valid args a.pool)
       return q
     | _ => none
-  requires _ a host _ i q := ∃ d, Laws d a.pool (host.vm i) q
+  requires _ a host _ _ i q := ∃ d, Laws d a.pool (host.vm i) q
   sound := by
     intro H args a root i pc part r host s t x check init seen calls req log
     split at check

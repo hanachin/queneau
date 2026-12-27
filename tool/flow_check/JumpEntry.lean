@@ -69,7 +69,7 @@ theorem file (ok : audit f m args left right = .ok (some reports)) :
       ∀ i, i < a.bodies.size → ∃ cs, reports[i]? = some cs ∧
         ∀ {H : Type} (host : Host H) (x y : Nat) (s : State H),
         ((x = 0 ∧ y = 0) ∨ (x,y) ∈ (entries (atIndex a i)).zip (entries (atIndex b i))) →
-        Scope.Opaque a host → f.Holds args a host s cs →
+        Scope.Opaque a host → f.Holds args a host s x cs →
         Quiet host (sites b (mask m args a b) i) →
         Agreement a b host (mask m args a b) (start i x s) (start i y s) := by
   obtain ⟨a,b,n,l,prod,bounds,inv⟩ := report ok
@@ -105,9 +105,9 @@ theorem projection (p : Dependencies f) (ok : audit f m args left right = .ok (s
         ∀ {H : Type} (host : Host H) (x y : Nat) (s : State H),
         ((x = 0 ∧ y = 0) ∨ (x,y) ∈ (entries (atIndex a i)).zip (entries (atIndex b i))) →
         Scope.Opaque a host →
-        (p.Admissible args a host cs (p.context cs s) (fun n => s.locals[n]?) ∨
+        (p.Admissible args a host x cs (p.context cs s) (fun n => s.locals[n]?) ∨
           ∃ xs, (p.required (atIndex a i) cs).isSome ∧
-            Bound host.router (atIndex a i) xs s ∧ p.Admissible args a host cs none (inputAt (atIndex a i) xs)) →
+            Enters host.router (atIndex a i) xs x s ∧ p.Admissible args a host x cs none (inputAt (atIndex a i) xs)) →
         Quiet host (sites b (mask m args a b) i) →
         Agreement a b host (mask m args a b) (start i x s) (start i y s) := by
   obtain ⟨a,b,n,l,prod,sz,sz',cert⟩ := file ok
@@ -119,6 +119,6 @@ theorem projection (p : Dependencies f) (ok : audit f m args left right = .ok (s
   apply proof host x y s ent calls
   rcases h with direct | ⟨xs,selected,bound,admitted⟩
   · exact (p.admissible_iff s).mp direct
-  · exact (p.accepts_iff selected bound).mp admitted
+  · exact (p.accepts_iff selected bound.bound).mp admitted
 
 end Site.Exec.Jumps

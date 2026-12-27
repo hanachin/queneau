@@ -1,3 +1,4 @@
+import BodyCompatibility
 import BodyRoutes
 import BodyBatch
 import JumpEntry
@@ -90,6 +91,13 @@ import Flow
 #print axioms Site.Exec.Stack.Local.bind_slot
 #print axioms Site.Exec.Stack.Local.rest_slot
 #print axioms Site.Exec.Stack.Local.method_slot
+#print axioms Site.Exec.Stack.Local.method_value
+#print axioms Site.Exec.Stack.Binding.constant_step
+#print axioms Site.Exec.Stack.Binding.from_joint
+#print axioms Site.Exec.Stack.Compatibility.Screen.contradiction
+#print axioms Site.Exec.Stack.Compatibility.conflict
+#print axioms Site.Exec.Stack.Compatibility.dispatch_sound
+#print axioms Site.Exec.Stack.Context.Dependencies.Enters.bound
 #print axioms Site.Exec.Stack.Local.step_keeps
 #print axioms Site.Exec.Stack.Local.slot
 #print axioms Site.Exec.Stack.Origin.invariant

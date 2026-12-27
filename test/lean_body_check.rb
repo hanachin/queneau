@@ -16,6 +16,7 @@ require_relative '../tool/flow_check/mri/retained_call'
 require_relative '../tool/flow_check/mri/array_offsets'
 require_relative '../tool/flow_check/mri/interpolation'
 require_relative '../tool/flow_check/mri/forward_jumps'
+require_relative '../tool/flow_check/mri/optional_inputs'
 require_relative '../tool/flow_check/mri/indexed_reads'
 require_relative '../tool/flow_check/mri/lexical_reads'
 require_relative '../tool/cop_audit/entry_report'
@@ -658,13 +659,50 @@ class LeanBodyTest < RepoTest
     end
   end
 
+  def test_optional_arguments_only_require_the_supplied_slots_at_their_actual_entries
+    sources = OptionalInputs::FORMS.keys.to_h { |kind| ["#{kind}.rb", OptionalInputs.definition(kind, 0)] }
+    project(sources) do
+      opts = ['-j2', "--lean=#{SiteInventory::CHECKER}", '--only=Style/NumericPredicate,Style/SafeNavigation']
+      args = "#{NUMBER},number:n,non-false:local:n"
+      assert_empty cli(*opts, '--diff')
+      cli(*opts, "--assume=#{args}", '--commit=all')
+      sources.each_key do |name|
+        kind = File.basename(name, '.rb').to_sym
+        side = OptionalInputs::HELD.include?(kind) ? 0 : 1
+        assert_equal OptionalInputs.definition(kind, side), File.read(name), kind.to_s
+      end
+      verify = ['-j2', "--lean=#{SiteInventory::CHECKER}", '--verify=all', "--assume=#{args}", 'HEAD^..HEAD']
+      assert_equal 'verified', cli(*verify).first.fetch(:event)
+      files = SiteInventory.new(Dir.pwd, args).run(require_entries: true).fetch(:files)
+      inputs = files.transform_values do |row|
+        row.fetch(:bodies).find { |b| b.fetch(:label) == 'probe' }.fetch(:entry).fetch(:claims).first.fetch(:input)
+      end
+      zero = inputs.fetch('zero.rb')
+      assert_equal [3], zero.fetch(:entry_pcs)
+      assert_equal 0, zero.fetch(:argument)
+      assert_equal 0, zero.dig(:assignments, 0, :source, :literal)
+      assert_equal [4, 10], inputs.dig('rest.rb', :entry_pcs)
+      assert_equal 1, inputs.dig('conditional.rb', :argument)
+      assignments = inputs.dig('conditional.rb', :assignments)
+      assert_equal(%w[initial update], assignments.map { |o| o.dig(:source, :subject) })
+      assert inputs.dig('guarded.rb', :when_truthy)
+      assert_nil inputs.dig('maybe.rb', :assignments, 0, :source).fetch(:literal)
+      refute inputs.fetch('overwritten.rb').key?(:argument)
+      assert_equal 2, inputs.dig('overwritten.rb', :assignments, 0, :source, :literal)
+
+      OptionalInputs::HELD.each { |kind| File.write("#{kind}.rb", OptionalInputs.definition(kind, 1)) }
+      git('commit', '-qam', 'force incompatible proposals')
+      assert_includes cli(*verify, exit_code: 2), 'verification failed'
+    end
+  end
+
   def test_unobserved_forward_jumps_across_methods_handlers_and_optional_entries
     law = ForwardJumps::LAW
     args = "#{law},#{NUMBER},number:n"
     sources = ForwardJumps::FORMS.keys.to_h { |kind| ["#{kind}.rb", ForwardJumps.definition(kind, 0)] }
     sources['mixed.rb'] = "#{sources.fetch('local.rb')}\ndef measure(n)\n  n > 0\nend\n"
     sources['condition.rb'] = sources.fetch('local.rb').sub('flag', 'n').sub('if flag', 'if n > 0')
-    sources['shared.rb'] = sources.fetch('call.rb').sub('flag, x', 'flag, n, x').gsub('finish', 'n > 0')
+    sources['shared.rb'] = sources.fetch('call.rb').sub('flag, x', 'flag, n').gsub('finish', 'n > 0')
     sources['capture.rb'] = <<~RUBY
       def self.pick(flag)
         if flag
@@ -687,7 +725,7 @@ class LeanBodyTest < RepoTest
       assert_equal "#{ForwardJumps.definition(:local, 1)}\ndef measure(n)\n  n.positive?\nend\n", File.read('mixed.rb')
       assert_equal ForwardJumps.definition(:local, 1).sub('flag', 'n').sub('if flag', 'if n.positive?'),
                    File.read('condition.rb')
-      assert_equal ForwardJumps.definition(:call, 1).sub('flag, x', 'flag, n, x').sub('finish', 'n.positive?'),
+      assert_equal ForwardJumps.definition(:call, 1).sub('flag, x', 'flag, n').sub('finish', 'n.positive?'),
                    File.read('shared.rb')
       assert_equal sources.fetch('capture.rb'), File.read('capture.rb')
       verify = [*flags, '--verify=all', 'HEAD^..HEAD']

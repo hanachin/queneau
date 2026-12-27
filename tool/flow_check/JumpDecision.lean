@@ -149,24 +149,34 @@ theorem binary (ok : verify m args left right = .ok (some n)) :
 
 -- Do not change the theorem used by a successful check with an
 -- unprojected history. The new fallback is only tried on a miss.
+-- Keep the route in the decision, so a later check of literal
+-- assumptions can consult exactly the plans used by the proof.
+def tagged (r : Except String (Option Nat) × Option Batch.Saved) :=
+  (r.1,r.2,true)
+
 def dispatch (m : Nat) (args : List String) (prior : Option Batch.Saved)
-    (left right : IBF.Input) : Except String (Option Nat) × Option Batch.Saved :=
-  if m == mode then cached m args prior left right
+    (left right : IBF.Input) : Except String (Option Nat) × Option Batch.Saved × Bool :=
+  if m == mode then tagged (cached m args prior left right)
   else
     let (answer,next) := Batch.dispatch m args prior left right
     match answer with
     | .ok none =>
-      if m == 4096 && enabled args then cached m args (some next) left right
-      else (answer,some next)
-    | _ => (answer,some next)
+      if m == 4096 && enabled args then tagged (cached m args (some next) left right)
+      else (answer,some next,false)
+    | _ => (answer,some next,false)
 
 theorem dispatch_sound {prior : Option Batch.Saved}
     (ok : (dispatch m args prior left right).1 = .ok (some n)) :
-    Exec.verify m args left right = .ok (some n) ∨ verify m args left right = .ok (some n) := by
-  unfold dispatch at ok
+    if (dispatch m args prior left right).2.2 then verify m args left right = .ok (some n)
+    else Exec.verify m args left right = .ok (some n) := by
+  unfold dispatch at ok ⊢
   split at ok
-  · exact .inr (by rw [cached_eq] at ok; exact ok)
-  generalize job : Batch.dispatch m args prior left right = saved at ok
+  · rename_i direct
+    simp only [direct,if_true,tagged,cached_eq] at ok ⊢
+    exact ok
+  rename_i combined
+  rw [if_neg combined]
+  generalize job : Batch.dispatch m args prior left right = saved at ok ⊢
   obtain ⟨answer,next⟩ := saved
   have eq := Batch.dispatch_eq m args prior left right
   rw [job] at eq
@@ -175,11 +185,13 @@ theorem dispatch_sound {prior : Option Batch.Saved}
   | error => contradiction
   | ok option =>
     cases option with
-    | some => exact .inl ok
+    | some => exact ok
     | none =>
-      simp only at ok
+      simp only at ok ⊢
       split at ok
-      · exact .inr (by rw [cached_eq] at ok; exact ok)
-      · exact .inl ok
+      · rename_i fallback
+        simp only [fallback,if_true,tagged,cached_eq] at ok ⊢
+        exact ok
+      · simp at ok
 
 end Site.Exec.Jumps

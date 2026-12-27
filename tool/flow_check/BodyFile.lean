@@ -76,7 +76,7 @@ theorem Scheme.file (f : Scheme α) (ok : f.audit m args left right = .ok (some 
       ∀ i, i < a.bodies.size → ∃ cs, rows[i]? = some cs ∧
         ∀ {H : Type} (host : Host H) (x y : Nat) (s : State H),
         ((x = 0 ∧ y = 0) ∨ (x,y) ∈ (entries (atIndex a i)).zip (entries (atIndex b i))) →
-        Scope.Opaque a host → f.Holds args a host s cs →
+        Scope.Opaque a host → f.Holds args a host s x cs →
         Agreement a b host (start i x s) (start i y s) := by
   obtain ⟨a,b,n,l,v,same,report⟩ := decoded f ok
   obtain ⟨a',b',l',proof⟩ := f.gathered v

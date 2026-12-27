@@ -204,6 +204,11 @@ private def readArray (a : Image) (i pc : Nat) : Option Json := do
     ("theorem",.str "Site.Exec.Stack.Unpack.Model.provides")]
 
 private def provider (a : Image) (i : Nat) : Binding.Provider → Json
+  | .constant v => Json.mkObj [("literal",match v with
+    | .nil => Json.null
+    | .bool b => toJson b
+    | .integer x => toJson x
+    | .ref id => Json.mkObj [("pool",toJson id)])]
   | .argument n k => Json.mkObj [("slot",toJson n),("argument",toJson k)]
   | .field root r =>
     let post := r.form.flags ≥ 2
@@ -219,6 +224,12 @@ private def provider (a : Image) (i : Nat) : Binding.Provider → Json
 private def value (a : Image) (i : Nat) : Context.Input → Json
   | .operation op => provider a i (.operation op)
   | .slot n (.argument k) => provider a i (.argument n k)
+  | .slot n (.joined k entries filtered sources) =>
+    let fromValues := sources.map fun (pc,src) =>
+      Json.mkObj [("pc",toJson pc),("source",provider a i src)]
+    Json.mkObj [("slot",toJson n),("argument",toJson k),
+      ("entry_pcs",toJson entries.eraseDups),("when_truthy",toJson filtered),
+      ("include_entry",toJson !entries.isEmpty),("assignments",toJson fromValues)]
   | .slot n (.stored filtered sources stops) =>
     let fromValues := sources.map fun (pc,src) =>
       Json.mkObj [("pc",toJson pc),("source",provider a i src)]
