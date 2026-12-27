@@ -93,7 +93,8 @@ theorem conditions {a b : Image} {maps : Maps} {initial : Process H}
   | skip c _ _ =>
     have auth : c.permitted m args a.pool := valid
     simp only [only,Bool.and_eq_true,List.isEmpty_iff] at mode
-    simp [Fallthrough.Change.permitted,mode.2] at auth
+    have off : "string-conversion" ∉ args := by simpa using mode.1.2.1
+    simp [Fallthrough.Change.permitted,mode.2,off] at auth
   | read c _ _ _ _ =>
     have auth : c.permitted m args a.pool _ := valid
     have disabled : Reads.enabled args = false := by

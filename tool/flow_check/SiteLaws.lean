@@ -269,8 +269,6 @@ def Rule.mark : Rule → Marker
 
 -- The same proof of a guarded region is usable on its own or
 -- alongside other families. Recheck the selected kind in the plan.
-def Guard.conversionMode := 1048576
-
 def Guard.allowed (m kind : Nat) :=
   m == 4096 || (m == Fallthrough.mode && kind == 32) || (m == conversionMode && kind == 16)
 
@@ -312,7 +310,7 @@ inductive Hint where
 
 def Hint.mode : Hint → Nat
   | .edit e => e.rule.mode
-  | .skip _ => 32
+  | .skip e => e.change.used
   | .terminal _ => 0
   | .read _ => Reads.mode
   | .observed e => e.change.used
@@ -350,8 +348,8 @@ private def advance (mode : Nat) (args : List String) (p : Pool) (hints : List H
             match h : e.left a, k : e.right b with
             | some x, some y => return ⟨.terminal e,slack,x,y,.terminal e ok h k⟩
             | _,_ => none
-    if mode == Fallthrough.mode || mode == 4096 then
-      if let some e := Fallthrough.search args p a b (firstDiff a b) then
+    if mode == Fallthrough.mode || mode == Guard.conversionMode || mode == 4096 then
+      if let some e := Fallthrough.search mode args p a b (firstDiff a b) then
         if ok : e.check mode args p a b then
           match h : e.left a, k : e.right b with
           | some x, some y => return ⟨.skip e,max slack 1,x,y,.skip e ok h k⟩

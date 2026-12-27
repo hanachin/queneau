@@ -20,7 +20,7 @@ def install (a : Image) (d : Nat → Interface args H) (base : Host H) : Host H 
 
 def covered (args : List String) (p : Pool) : Part → Bool
   | .read c .. => (Replay.slot c).isNone && Replay.permits (builtin args p) c
-  | .skip c .. => decide (Reads.callName p c.call = some c.name) && Skip.permits (builtin args p) c
+  | .skip c .. => (!c.conversion && decide (Reads.callName p c.call = some c.name)) && Skip.permits (builtin args p) c
   | .same | .endPC | .terminal _ => true
   | _ => false
 
@@ -73,10 +73,11 @@ theorem conditions {d : Nat → Interface args H} {base : Host H} {initial : Pro
   | skip c u v =>
     have auth : c.permitted m args a.pool := permission
     simp only [Fallthrough.Change.permitted,Bool.and_eq_true,decide_eq_true_eq] at auth
-    obtain ⟨named,pass⟩ := Bool.and_eq_true_iff.mp ok
+    simp only [covered,Bool.and_eq_true,Bool.not_eq_true',decide_eq_true_eq] at ok
+    obtain ⟨⟨normal,named⟩,pass⟩ := ok
     refine ⟨?_,always pass⟩
     intro j t stepOK
-    exact returned (d i) (of_decide_eq_true named) auth.1.1.1.1.2 stepOK
+    exact returned (d i) named (by simpa [normal] using auth.1.1.1.1.2) stepOK
 
 theorem binary {x y : IBF.Input} {count : Nat} (ok : verify m args x y = .ok (some count)) :
     ∃ a b, Site.readFor args x = .ok (some a) ∧ Site.readFor args y = .ok (some b) ∧

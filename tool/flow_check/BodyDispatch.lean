@@ -174,7 +174,7 @@ theorem conditions {a b : Image} {maps : Maps} {initial : Process H}
     | _ => simp [Rule.mode] at mode
   | skip c _ _ =>
     have auth : c.permitted 131072 args a.pool := valid
-    simp [Fallthrough.Change.permitted,Fallthrough.mode] at auth
+    simp [Fallthrough.Change.permitted,Fallthrough.mode,Guard.conversionMode] at auth
   | read c _ _ _ _ =>
     have auth : c.permitted 131072 args a.pool _ := valid
     simp [Reads.Change.permitted,Reads.mode] at auth

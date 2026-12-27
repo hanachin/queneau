@@ -147,6 +147,19 @@ class StringConversionTest < RepoTest
     end
   end
 
+  def test_effectful_arguments_are_compared_after_the_result_guard
+    Queneau::VerificationPool.open(1, assume: %w[string-conversion]) do |pool|
+      [
+        ['foo.to_s&.respond_to?(:class)', 'foo.to_s.respond_to?(:class)'],
+        ['begin; x.to_s&.include?(read); ensure; close; end', 'begin; x.to_s.include?(read); ensure; close; end']
+      ].each do |before, after|
+        assert_equal PROOF, decision(pool, before, after).matched_by
+        assert_equal 'ISeq', decision(pool, before, after.sub(/:class|read/, 'other')).reason
+      end
+      assert_equal 'ISeq', decision(pool, 'x.to_s(16)&.include?(read)', 'x.to_s(16).include?(read)').reason
+    end
+  end
+
   def test_using_blocks_conversion_even_when_guarded_regions_are_combined
     args = %w[string-conversion program-name-alias]
     Queneau::VerificationPool.open(1, assume: args) do |pool|

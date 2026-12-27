@@ -65,6 +65,10 @@ def guarded : Part → Bool
   | .guard .. => true
   | _ => false
 
+def usesConversion : Part → Bool
+  | .skip c .. => c.conversion
+  | t => guarded t
+
 def globalRead : Part → Bool
   | .law _ (.aliasRead (.programName _) _) _ _ => true
   | _ => false
@@ -90,7 +94,7 @@ structure Protocol (args : List String) (p : Pool) (a : Body) (vm : Runtime H)
   globals : w.any (fun q => globalRead q.part) → Nonempty (Aliases.Globals p vm)
   methods : w.any (fun q => methodCall q.part) → Nonempty (Method.Protocol args p vm)
   allocations : w.any (fun q => guarded q.part) → Facts.Allocations p vm
-  conversion : w.any (fun q => guarded q.part) → "string-conversion" ∈ args →
+  conversion : w.any (fun q => usesConversion q.part) → "string-conversion" ∈ args →
     StringConversion.Returns p vm ∧ ∃ exact, StringConversion.Identity p vm exact
   primitives : w.all fun q => localOnly allow q.part
 
@@ -118,7 +122,16 @@ theorem point (pair : Pair m args p a b plan) (rules : Protocol args p a vm allo
   | skip c _ _ =>
     have auth : c.permitted m args p := permission
     simp only [Fallthrough.Change.permitted,Bool.and_eq_true,decide_eq_true_eq] at auth
-    exact fun s t => rules.returns _ _ auth.1.1.1.1.2 c.call s t auth.1.1.1.2
+    have source := auth.1.1.1.1.2
+    split at source
+    · rename_i usingConv
+      have selected : plan.any (fun q => usesConversion q.part) := List.any_eq_true.mpr ⟨_,mem,usingConv⟩
+      obtain ⟨on,call⟩ := Bool.and_eq_true_iff.mp source
+      have law := (rules.conversion selected (List.contains_iff_mem.mp on)).1
+      intro u v step
+      obtain ⟨id,tail,top⟩ := law.returns _ _ _ call step
+      exact ⟨_,_,top,by cases c.given <;> simp [Contracts.Return.info,Facts.Info.ok]⟩
+    · exact fun s t => rules.returns _ _ (of_decide_eq_true source) c.call s t auth.1.1.1.2
   | read c i j u v =>
     refine ⟨Replay.declared permission (rules.reads (List.any_eq_true.mpr ⟨_,mem,rfl⟩)),?_⟩
     have absent : Replay.slot c = none := Option.isNone_iff_eq_none.mp uniform
@@ -128,7 +141,8 @@ theorem point (pair : Pair m args p a b plan) (rules : Protocol args p a vm allo
   | observed c _ _ => exact Pred.required permission rules.operators rules.returns
   | guard =>
     have registered : plan.any (fun q => guarded q.part) := List.any_eq_true.mpr ⟨_,mem,rfl⟩
-    exact guardNeed uniform (rules.allocations registered) rules.returns (rules.conversion registered)
+    have uses : plan.any (fun q => usesConversion q.part) := List.any_eq_true.mpr ⟨_,mem,rfl⟩
+    exact guardNeed uniform (rules.allocations registered) rules.returns (rules.conversion uses)
   | law _ q _ _ =>
     cases q <;> try contradiction
     rename_i target _

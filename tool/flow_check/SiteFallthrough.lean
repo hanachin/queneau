@@ -4,6 +4,8 @@ import SiteMethods
     The destination then need not exist on the other side. No incoming
     edge may enter a deleted test. The word-PC proof rechecks every dup
     and every branch, without assuming that the search succeeded. -/
+def Site.Guard.conversionMode := 1048576
+
 namespace Site.Fallthrough
 open Flow Predicate Contracts
 
@@ -37,12 +39,19 @@ structure Change where
   given : Return
   left : List Jump
   right : List Jump
+  conversion : Bool
+
+-- A retained to_s is a separate source of non-nil evidence. Its
+-- normal result need not be an exact String for this inference.
+def Change.used (c : Change) := if c.conversion then 16 else 32
 
 def Change.old (c : Change) := c.call :: c.left.flatMap test
 def Change.new (c : Change) := c.call :: c.right.flatMap test
 
 def Change.permitted (c : Change) (m : Nat) (args : List String) (p : Pool) :=
-  (m == mode || m == 4096) && decide ((c.name,c.given) ∈ args.filterMap ReturnLaw.parse) &&
+  (m == 4096 || (m == mode && !c.conversion) || (m == Guard.conversionMode && c.conversion)) &&
+    (if c.conversion then args.contains "string-conversion" && StringConversion.conversion p c.call
+     else decide ((c.name,c.given) ∈ args.filterMap ReturnLaw.parse)) &&
     ReturnLaw.matchesCall p c.name c.call && passes c.given c.left && passes c.given c.right &&
     decide (c.left ≠ c.right)
 
@@ -58,14 +67,17 @@ def Edit.check (e : Edit) (m : Nat) (args : List String) (p : Pool) (a b : Body)
 def Edit.left (e : Edit) (a : Body) := collapse a e.start (e.start+e.change.old.length) .fallthrough
 def Edit.right (e : Edit) (b : Body) := collapse b e.start (e.start+e.change.new.length) .fallthrough
 
-def search (args : List String) (p : Pool) (a b : Body) (i : Nat) : Option Edit := do
+def search (m : Nat) (args : List String) (p : Pool) (a b : Body) (i : Nat) : Option Edit := do
   guard (0 < i)
   let l := (← a.code[i-1]?).label
   let left := scan a i
   let right := scan b i
   guard (left ≠ right)
-  let (name,r) ← (args.filterMap ReturnLaw.parse).find? (fun (name,r) =>
-    ReturnLaw.matchesCall p name l && passes r left && passes r right)
-  return ⟨i-1,l,name,r,left,right⟩
+  if m != Guard.conversionMode then
+    if let some (name,r) := (args.filterMap ReturnLaw.parse).find? (fun (name,r) =>
+        ReturnLaw.matchesCall p name l && passes r left && passes r right) then
+      return ⟨i-1,l,name,r,left,right,false⟩
+  guard (m != mode && args.contains "string-conversion" && StringConversion.conversion p l)
+  return ⟨i-1,l,"to_s",.truthy,left,right,true⟩
 
 end Site.Fallthrough

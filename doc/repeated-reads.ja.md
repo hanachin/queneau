@@ -150,4 +150,6 @@ extra='unobserved-repeat:lstat,unobserved-repeat:lstat!,truthy:lstat,truthy:lsta
 
 元の Unsafe 347 件のうち、[同じ条件で追加前に通った 233 件](semantic-coverage.ja.md)と合わせて 240 件です。RuboCop の再集計では 112 件から 106 件に減りました。別の指摘と重複して消えた 2 件に加えて、変更後の `now&.respond_to?(:getlocal)` に `Lint/RedundantSafeNavigation` が 1 件新しく出るため、単純な引き算とは一致しません。
 
+[キャッシュ番号を復元する検査](../tool/flow_check/SiteCaches.lean)を加えた `09a54a3` でも同じ測定を行いました。`optparse.rb` の `@short.each` がさらに 2 件通り、追加採用は 14 件中 9 件になりました。18 ファイルの `--commit=all` と `--verify=all` に成功し、元の 347 件中 242 件に対応、再集計の残りは 104 件です。出力の Git tree は `318d9fe929287d5b190ef993daa74a06e2c080b4` でした。
+
 **実際の呼び出しではこの仮定が崩れます。** 例えば `Time.parse` は `now` に `nil` を受け取れます。`lstat!` も失敗時には `nil` を返すことがあり、メモ化されていても 2 回目に割り込み確認が入る場合があります。[実行例と前提が崩れる理由](stdlib-observations.ja.md)に詳しく記録しています。

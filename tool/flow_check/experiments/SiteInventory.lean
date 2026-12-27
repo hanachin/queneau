@@ -102,6 +102,9 @@ private def witness (args : List String) (valid : List String → Bool) :=
     let less := keep.erase arg
     if valid less then less else keep) args
 
+private def skipClause (c : Fallthrough.Change) : Option String :=
+  if c.conversion then some "string-conversion" else returnClause (.returned c.call c.name c.given)
+
 private def obligation (args : List String) (a : Image) (i : Nat) (x y : Body) (t : Exec.Point) :
     Option Json := do
   let p := a.pool
@@ -113,7 +116,7 @@ private def obligation (args : List String) (a : Image) (i : Nat) (x y : Body) (
         | _ => name rule :: args.filter fun arg => !authorized (args.erase arg) p x rule
       pure (u,v,rule.mode,subject p x rule,contracts)
     | .skip c u v =>
-      pure (u,v,32,some c.name,(returnClause (.returned c.call c.name c.given)).toList)
+      pure (u,v,c.used,some c.name,(skipClause c).toList)
     | .read c _ _ u v => do
       let declaration ← c.contract p x
       let needed := if c.pureOK args p x then declaration.required c.strong args
@@ -246,7 +249,7 @@ private abbrev Demand := Fallthrough.Change ⊕ Context.ReadInput ⊕ Other
 private def required (args : List String) (a : Image) (i : Nat) : Demand → List (String × Json)
   | .inl c =>
     [("contract",.str "return-guards"),
-     ("postcondition",toJson (returnClause (.returned c.call c.name c.given))),
+     ("postcondition",toJson (skipClause c)),
      ("left",toJson (c.left.map Predicate.Jump.name)),("right",toJson (c.right.map Predicate.Jump.name))]
   | .inr (.inr other) => previous a i other
   | .inr (.inl item) =>
