@@ -1,4 +1,4 @@
-import SiteReads
+import SiteSignatures
 
 /-! A retained producer followed by any number of operations on its
     value. Only an ordinary zero-argument send with a declared identity
@@ -20,24 +20,52 @@ def usable (type : String) :=
   identifier type && !["NilClass","FalseClass","TrueClass"].contains type
 
 def identityPair (s : String) : Option Contract := do
+  guard (s.startsWith "identity:")
   let ["identity",k,n] := s.splitOn ":" | none
   guard (usable k && identifier n)
   return ⟨k,n⟩
 
 def resultPair (s : String) : Option Contract := do
-  let ["returns",n,k] := s.splitOn ":" | none
-  guard (usable k && identifier n)
-  return ⟨k,n⟩
+  guard (s.startsWith "returns:")
+  let "returns" :: fields := s.splitOn ":" | none
+  let k :: rest := fields.reverse | none
+  let name := String.intercalate ":" rest.reverse
+  guard (usable k && !name.isEmpty)
+  return ⟨k,name⟩
 
 def enabled (args : List String) :=
   args.any fun s => (identityPair s).isSome || (resultPair s).isSome
 
 -- A method can be identity on several classes. A global result
 -- declaration for the same name must agree with every such class.
+-- A bare name includes every blockless positional arity. A signature
+-- without an owner includes sends to explicit constant receivers.
+def unqualified (s : String) := (s.splitOn ".").getLast?.getD s
+
+private def overlaps (a b : String) : Bool :=
+  let lhs := a.splitOn "/"
+  let rhs := b.splitOn "/"
+  lhs.length == rhs.length && (lhs.zip rhs).all fun (x,y) =>
+    x == y || (x.splitOn "=").head? == some y || (y.splitOn "=").head? == some x
+
+def includesName (broad narrow : String) :=
+  let full := unqualified narrow
+  overlaps broad narrow || overlaps broad full || ((full.splitOn "/").length ≤ 2 &&
+    some broad == (full.splitOn "/").head?)
+
+private def selector (s : String) := ((unqualified s).splitOn "/").head?
+
 def consistent (args : List String) :=
   let results := args.filterMap resultPair
-  results.all fun c => (results ++ args.filterMap identityPair).all fun d =>
-    c.name != d.name || c.type == d.type
+  let identities := args.filterMap identityPair
+  let all := results ++ identities
+  let subjects := results.map fun d => (selector d.name,d)
+  results.all fun c =>
+    let name := selector c.name
+    let bare := unqualified c.name
+    all.all (fun d => c.name != d.name || c.type == d.type) &&
+    subjects.all (fun d => c.type == d.2.type || name != d.1 || !includesName c.name d.2.name) &&
+    identities.all fun d => bare != d.name ++ "/0" || c.type == d.type
 
 -- Reserve symbols for deleted calls, without merging distinct values
 -- of the receiver. Alias declarations may reserve the same symbols.
@@ -74,12 +102,15 @@ def creates (p : Pool) (l : Label) : Option String := do
 def methodName (p : Pool) (l : Label) : Option String := do
   let ⟨"send",_,[.call (i+1) f _ [],.word 0]⟩ := l | none
   guard ([16,20,28].contains f)
-  sym p i
+  let name ← sym p i
+  guard (component name)
+  return name
 
 inductive Basis where
   | constant (v : Value)
   | created
   | returned (name : String)
+  | dispatch (site : Signature)
   deriving DecidableEq
 
 structure Source where
@@ -87,16 +118,38 @@ structure Source where
   basis : Basis
   deriving DecidableEq
 
+def Source.signature (q : Source) : Option Signature :=
+  match q.basis with
+  | .dispatch site => some site
+  | _ => none
+
 def Source.valid (q : Source) (args : List String) (p : Pool) (l : Label) : Bool :=
   match q.basis with
   | .constant v => decide (Methods.constant p l = some v ∧ literal p v = some q.type)
   | .created => decide (creates p l = some q.type)
+  | .dispatch site =>
+    decide (Signature.read p site.owner l = some site.base ∧ site.valid ∧
+      Contract.mk q.type site.name ∈ args.filterMap resultPair)
   | .returned name =>
     decide (methodName p l = some name ∧ Contract.mk q.type name ∈ args.filterMap resultPair)
 
-def source (args : List String) (p : Pool) (l : Label) : Option Source := do
+private def selected (args : List String) (p : Pool) (b : Body) (i : Nat)
+    (site : Signature) : Option Source := do
+  let plain := site.name
+  let base := (plain.splitOn "/kw/").head?.getD plain
+  for c in args.filterMap resultPair do
+    if c.name == plain then return ⟨c.type,.dispatch site⟩
+    if !site.keywords.isEmpty && c.name.startsWith base then
+      if let some exact := site.specialize c.name then
+        if exact.plausible p b i then return ⟨c.type,.dispatch exact⟩
+  none
+
+def source (args : List String) (p : Pool) (b : Body) (i : Nat) (l : Label) : Option Source := do
   if let some v := Methods.constant p l then return ⟨← literal p v,.constant v⟩
   if let some k := creates p l then return ⟨k,.created⟩
+  if args.any (fun s => s.startsWith "returns:" && s.contains '/') then
+    if let some localRule := (Signature.suggest p b i l).bind (selected args p b i) then return localRule
+    if let some general := (Signature.read p none l).bind (selected args p b i) then return general
   let name ← methodName p l
   let c ← (args.filterMap resultPair).find? (·.name == name)
   return ⟨c.type,.returned name⟩
@@ -140,7 +193,7 @@ def Change.new (q : Change) := q.load :: q.right.flatMap Piece.code
 
 def Change.meaningful (q : Change) :=
   match q.info.basis with
-  | .returned _ => true
+  | .returned _ | .dispatch _ => true
   | _ => (q.left ++ q.right).any Piece.isCall
 
 def Change.permitted (q : Change) (m : Nat) (args : List String) (p : Pool) :=
@@ -151,6 +204,7 @@ def Change.permitted (q : Change) (m : Nat) (args : List String) (p : Pool) :=
 def Change.requires (q : Change) : List String :=
   let initial := match q.info.basis with
     | .returned name => ["returns:" ++ name ++ ":" ++ q.info.type]
+    | .dispatch site => ["returns:" ++ site.name ++ ":" ++ q.info.type]
     | _ => []
   let names := (q.left ++ q.right).filterMap fun s => match s with
     | .test _ => none
@@ -198,7 +252,7 @@ def search (args : List String) (p : Pool) (a b : Body) (i : Nat) : Option Edit 
   for _ in [:i] do
     guard (0 < j)
     let load := (← a.code[j-1]?).label
-    if let some info := source args p load then
+    if let some info := source args p a (j-1) load then
       let left := scan args p info.type a j
       let right := scan args p info.type b j
       if left ≠ right then return ⟨j-1,load,info,left,right⟩

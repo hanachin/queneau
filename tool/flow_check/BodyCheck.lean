@@ -47,7 +47,7 @@ def Need (args : List String) (p : Pool) (vm : Runtime H) (s : State H) (log : H
     Part → Prop
   | .law _ full _ _ => Local p vm s log full
   | .read c .. => Replay.Ready p vm c s
-  | .identity _ _ _ => Nonempty (SameValue.Protocol args p vm)
+  | .identity c _ _ => SameValue.Ready args p vm s c
   | .skip c _ _ => Skip.need p vm c
   | .observed c _ _ => Pred.Requires p vm c
   | .guard _ g h _ _ => Region.pre args p vm g h s
@@ -162,8 +162,7 @@ theorem point {allow : Label → Bool} {t : Point} {r : Links} (closed : Closed 
   · exact .localSteps (Replay.sound closed ok.2 pass need log)
   · exact .localSteps (Skip.sound closed ok.1 ok.2 pass need s log)
   · exact .localSteps (Pred.sound closed ok.1 ok.2 pass need s log)
-  · obtain ⟨d⟩ := need
-    exact .localSteps (SameValue.sound closed ok.1 ok.2 pass d s log)
+  · exact .localSteps (SameValue.sound closed ok.1 ok.2 pass need log)
 
 def validate (m : Nat) (args : List String) (p : Pool) (a b : Body) (plan : Plan) :=
   frameCheck a b plan && protectedPCs a b plan &&

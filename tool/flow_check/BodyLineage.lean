@@ -17,6 +17,7 @@ inductive Request where
   | protect (slot : Nat)
   | input (pc slot : Nat) (allowed : Cases)
   | poll (pc depth : Nat)
+  | operands (pc : Nat)
   | output (pc : Nat) (allowed : Cases) (provider : Binding.Provider)
   deriving DecidableEq
 
@@ -25,6 +26,7 @@ def Request.Holds {H : Type} (a : Image) (host : Host H) (s : State H) (x i : Na
   | .protect n => Private a host i n
   | .input pc n g => x = pc → Local.Has (g.Only P) s n
   | .poll _ d => Poll (host.vm i) d
+  | .operands _ => Operands.Primitives a.pool (host.vm i)
   | .output _ g src => Binding.Provides a host s i (g.Only P) src
 
 def Requires {H : Type} (a : Image) (host : Host H) (s : State H) (x i : Nat)
@@ -66,10 +68,11 @@ def head (b : Body) (node : Node) : Option (List Request) := do
     guard (!entry b node.pc)
     return []
 
-def crossing (pc : Nat) (l : Label) (cell : Cell) : List Request :=
-  match pollAt l cell with
-  | none => []
-  | some d => [.poll pc d]
+def crossing (pc : Nat) (l : Label) : Cell → List Request
+  | .slot _ => []
+  | .stack d =>
+    (if checked l then [.poll pc d] else []) ++
+    (if (fromStack d l).isNone then [.operands pc] else [])
 
 def link (a : Image) (i : Nat) (nodes : List Node) (node : Node) (op : Op) :
     Option (List Request) := do
@@ -152,8 +155,11 @@ private theorem frame (own : ∀ j, node.cell = .slot j → Private a host i j)
   cases e : node.cell with
   | slot j => exact own j e
   | stack d =>
-    intro yes
-    exact data (.poll op.pc d) (by simp [crossing,pollAt,e,yes])
+    constructor
+    · intro yes
+      exact data (.poll op.pc d) (by simp [crossing,e,yes])
+    · intro deeper
+      exact data (.operands op.pc) (by simp [crossing,e,deeper])
 
 def Before (nodes : List Node) (P : Value → Prop) (pc : Nat) (s : State H) :=
   ∀ prior ∈ nodes, prior.pc = pc → prior.Holds P s

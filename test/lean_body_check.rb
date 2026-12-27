@@ -18,6 +18,7 @@ require_relative '../tool/flow_check/mri/interpolation'
 require_relative '../tool/flow_check/mri/forward_jumps'
 require_relative '../tool/flow_check/mri/optional_inputs'
 require_relative '../tool/flow_check/mri/value_paths'
+require_relative '../tool/flow_check/mri/dispatch_values'
 require_relative '../tool/flow_check/mri/indexed_reads'
 require_relative '../tool/flow_check/mri/lexical_reads'
 require_relative '../tool/cop_audit/entry_report'
@@ -582,6 +583,77 @@ class LeanBodyTest < RepoTest
       File.write('read.rb', File.read('read.rb').sub('cleanup', 'other'))
       git('commit', '-qam', 'change ensure')
       assert_includes cli(*checks, '--verify=all', 'HEAD~2..HEAD', assume, exit_code: 2), 'verification failed'
+    end
+  end
+
+  def test_recheck_receiver_and_keyword_origins_across_a_whole_file
+    cop = 'Lint/RedundantTypeConversion'
+    before = <<~RUBY
+      def read(flag, text)
+        [Hash.new(flag ? load : other).to_h, ::Hash.new { |k, v| compute(k, v) }&.to_h,
+         Integer(text, exception: true).to_i]
+      rescue ArgumentError
+        []
+      ensure
+        report
+      end
+    RUBY
+    laws = %w[returns:Hash.new/1:Hash returns:::Hash.new/0/block:Hash returns:Integer/1/kw/exception=true:Integer
+              identity:Hash:to_h identity:Integer:to_i]
+    project({ 'read.rb' => before }, config: "#{CONFIG}#{cop}:\n  Enabled: true\n") do
+      opts = ['-j1', "--lean=#{SiteInventory::CHECKER}"]
+      assume = "--assume=#{laws.join(',')}"
+      assert_empty cli('--diff', *opts, "--only=#{cop}")
+      cli('--commit=all', *opts, "--only=#{cop}", assume)
+      after = before.gsub(/&?\.to_h|\.to_i/, '')
+      assert_equal after, File.read('read.rb')
+      assert_includes git('log', '-1', '--format=%B'), 'returns:::Hash.new/0/block:Hash'
+      verify = [*opts, '--verify=all', 'HEAD^..HEAD']
+      assert_equal 'verified', cli(*verify, assume).first.fetch(:event)
+      laws.each do |law|
+        assert_includes cli(*verify, "--assume=#{(laws - [law]).join(',')}", exit_code: 2), 'verification failed'
+      end
+      row = SiteInventory.new(Dir.pwd, laws.join(',')).run(require_entries: true).dig(:files, 'read.rb')
+      assert_equal 'prism_identity', row.fetch(:matched_by)
+      refute row[:typed]
+      claims = row.fetch(:bodies).find { |b| b.fetch(:label) == 'read' }.fetch(:entry).fetch(:claims)
+      assert_equal([%w[Hash], %w[::Hash], nil], claims.map { |r| r.dig(:operands, 0, :paths) })
+      assert_equal true, claims.last.dig(:operands, 0, :value, :literal)
+      assert_equal 1, claims.first.dig(:operands, 0, :depth)
+      refute_empty claims.first.dig(:operands, 0, :preserved_stack_at_polls)
+
+      File.write('read.rb', after.sub('exception: true', 'exception: false'))
+      git('commit', '-qam', 'change a keyword')
+      assert_includes cli(*opts, '--verify=all', 'HEAD~2..HEAD', assume, exit_code: 2), 'verification failed'
+    end
+  end
+
+  def test_context_keeps_actual_keywords_and_receiver_until_dispatch
+    names = DispatchValues::FORMS.keys - DispatchValues::HELD
+    files = names.to_h { |name| ["#{name}.rb", DispatchValues.definition(name, 0)] }
+    project(files) do
+      names.each { |name| File.write("#{name}.rb", DispatchValues.definition(name, 1)) }
+      git('commit', '-qam', 'drop two conversions')
+      args = DispatchValues::LAWS.join(',')
+      checks = ['-j1', "--lean=#{SiteInventory::CHECKER}", "--assume=#{args}", '--verify=all', 'HEAD^..HEAD']
+      assert_equal 'verified', cli(*checks).first.fetch(:event)
+      data = SiteInventory.new(Dir.pwd, args).run(require_entries: true).fetch(:files)
+      claim = data.fetch('choice.rb').fetch(:bodies).find { |b| b.fetch(:label) == 'probe' }
+      owner, keyword = claim.dig(:entry, :claims, 0, :operands)
+      assert_equal 'Receiver', owner.fetch(:owner)
+      assert_equal([3, 1], [owner, keyword].map { |input| input.fetch(:depth) })
+      assert_equal true, keyword.dig(:value, :literal)
+      assert_equal [[7, 2], [13, 3]], owner.fetch(:preserved_stack_at_polls).sort
+      assert_equal [[7, 0], [13, 1]], keyword.fetch(:preserved_stack_at_polls).sort
+      DispatchValues::HELD.each do |name|
+        old, changed = [0, 1].map { |side| DispatchValues.definition(name, side) }
+        File.write('value.rb', old)
+        git('add', 'value.rb')
+        git('commit', '-qm', 'preserve a method that violates a precondition')
+        File.write('value.rb', changed)
+        git('commit', '-qam', 'drop conversion without evidence')
+        assert_includes cli(*checks, exit_code: 2), 'verification failed'
+      end
     end
   end
 

@@ -38,7 +38,8 @@ private theorem same {c d : Contract} (consistent : Identity.consistent args)
     (declared : c ∈ args.filterMap resultPair)
     (other : d ∈ args.filterMap resultPair ++ args.filterMap identityPair)
     (named : c.name = d.name) : c.type = d.type := by
-  have eq := List.all_eq_true.mp (List.all_eq_true.mp consistent c declared) d other
+  have all := List.all_eq_true.mp consistent c declared
+  have eq := List.all_eq_true.mp (Bool.and_eq_true_iff.mp (Bool.and_eq_true_iff.mp all).1).1 d other
   simpa [named] using eq
 
 private theorem preserves {c : Contract} {heap : Heap H}
@@ -49,7 +50,9 @@ private theorem preserves {c : Contract} {heap : Heap H}
   split at hit
   · obtain ⟨other,mem,info⟩ := List.any_eq_true.mp hit
     obtain ⟨name,top⟩ := of_decide_eq_true info
-    have eq : c.name = other.name := by simpa [methodName,name,guard] using named.symm
+    have eq : c.name = other.name := by
+      simp [methodName,name,guard,Option.bind_eq_some_iff] at named
+      exact named.2.symm
     rw [same ok decl (List.mem_append_right _ mem) eq]
     cases h : s.stack with
     | nil => simp [h] at top

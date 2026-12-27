@@ -79,6 +79,7 @@ def methodCall : Part → Bool
 
 def supports (args : List String) (p : Pool) : Part → Bool
   | .read c .. => (Replay.contextSlot c).isNone
+  | .identity c .. => c.info.signature.isNone
   | .guard _ g h _ _ => (Guard.proveGraphs args p g h).isSome
   | .law x q i j => globalRead (.law x q i j) || methodCall (.law x q i j)
   | _ => true
@@ -121,7 +122,7 @@ theorem point (pair : Pair m args p a b plan) (rules : Protocol args p a vm allo
   obtain ⟨x,y,part⟩ := t
   cases part with
   | same | endPC | terminal => trivial
-  | identity => exact rules.identities (List.any_eq_true.mpr ⟨_,mem,rfl⟩)
+  | identity => exact SameValue.basic uniform (rules.identities (List.any_eq_true.mpr ⟨_,mem,rfl⟩))
   | skip c _ _ =>
     have auth : c.permitted m args p := permission
     simp only [Fallthrough.Change.permitted,Bool.and_eq_true,decide_eq_true_eq] at auth

@@ -102,6 +102,19 @@ mkdir "$out/enabled"
 )
 ```
 
+[戻り値の条件も加えた測定](../../doc/spec-entries.ja.md#戻り値の条件を呼び出しごとに絞った測定)は同じ入力と `enabled` ディレクトリを使います。
+
+```sh
+(
+  cd "$out/enabled" || exit 1
+  laws="$(paste -sd, "$tool/spec-assumptions.txt"),pure:baz,non-false:baz,non-nil:one/0/block,pure:[]/1,truthy:[]/1"
+  laws="$laws,array-index,pure:arr,literal-interpolation,unobserved-forward-jumps,$(paste -sd, "$tool/result-assumptions.txt")"
+  BUNDLE_GEMFILE="$root/Gemfile" bundle exec ruby "$tool/entry_report.rb" \
+    "$laws" example.rb "$@" > "$out/results.json" || exit 1
+  jq '.summary' "$out/results.json"
+)
+```
+
 `trials` は空集合を除く部分集合を試した結果です。空集合の結果は最初の比較で得ています。指定自体が無効な組は `invalid` で区別します。宣言が 9 個以上なら全指定と一つずつ外した場合に限り、`exhaustive` が偽になります。`smaller` には採用できた真部分集合を記録します。別に `truthy` を `non-nil` または `non-false` に、`pure` を `unobserved-repeat` に、`utf8` を `string` に一つずつ置き換え、採用できた指定を `alternatives` に記録します。考え得るすべての宣言から最小の組を探す検査ではありません。
 
 [本体と拡張での測定結果](../../doc/spec-entries.ja.md)には、前提を変えた場合と、同じ組に複数の証明がある場合を記録しています。

@@ -92,6 +92,7 @@ import Flow
 #print axioms Site.Exec.Stack.Local.rest_slot
 #print axioms Site.Exec.Stack.Local.method_slot
 #print axioms Site.Exec.Stack.Local.method_value
+#print axioms Site.Exec.Stack.Lineage.deeper
 #print axioms Site.Exec.Stack.Lineage.copied
 #print axioms Site.Exec.Stack.Lineage.covers
 #print axioms Site.Exec.Stack.Lineage.edgeValue
@@ -104,6 +105,13 @@ import Flow
 #print axioms Site.Exec.Stack.Compatibility.Screen.contradiction
 #print axioms Site.Exec.Stack.Compatibility.conflict
 #print axioms Site.Exec.Stack.Compatibility.dispatch_sound
+#print axioms Site.Identity.Signature.exact_size
+#print axioms Site.Exec.Stack.Delivery.justified
+#print axioms Site.Exec.Stack.Delivery.dispatch
+#print axioms Site.Exec.Stack.Delivery.present_all
+#print axioms Site.Exec.Stack.Delivery.operands
+#print axioms Site.Exec.Stack.Delivery.ready
+#print axioms Site.Exec.Stack.Compatibility.named
 #print axioms Site.Exec.Stack.Context.Dependencies.Enters.bound
 #print axioms Site.Exec.Stack.Local.step_keeps
 #print axioms Site.Exec.Stack.Local.slot

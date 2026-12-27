@@ -1,4 +1,5 @@
 import BodyProviders
+import BodyOperands
 
 /-! Follow one value through the VM stack and local slots. Copying a
     value across a taken branch needs a frame property only on normal
@@ -32,12 +33,20 @@ def fromStack (d : Nat) : Label → Option Cell
   | ⟨"branchif",_,[]⟩ | ⟨"branchunless",_,[]⟩ | ⟨"branchnil",_,[]⟩ => some (.stack (d+1))
   | _ => none
 
+-- A value below the inputs of an intervening operation survives
+-- unchanged when that operation returns normally. The number of
+-- intervening results need not equal the number of inputs.
+def underneath (l : Label) (d : Nat) : Option Cell := do
+  let (take,give) ← Operands.effect l
+  guard (give ≤ d)
+  return .stack (take + (d-give))
+
 def fromCell (l : Label) : Cell → Option Cell
   | .slot n =>
     if unwritten n l then some (.slot n)
     else if l = word "setlocal_WC_0" (n+3) l.event then some (.stack 0)
     else none
-  | .stack d => fromStack d l
+  | .stack d => (fromStack d l).orElse (fun _ => underneath l d)
 
 def checked (l : Label) : Bool :=
   ["jump","branchif","branchunless","branchnil"].contains l.opcode
@@ -130,20 +139,32 @@ theorem copiedStack {u : Cell} (relation : fromStack d l = some u)
   · cases relation; exact branch (.inr (.inr rfl)) rfl (safe rfl) go
   · contradiction
 
-def pollAt (l : Label) : Cell → Option Nat
-  | .slot _ => none
-  | .stack j => if checked l then some j else none
+theorem deeper {u : Cell} (relation : underneath l d = some u)
+    (facts : Operands.Primitives p vm) (go : (step p vm l s).2 = .take k t) :
+    t.stack[d]? = u.get s := by
+  simp [underneath,guard,Option.bind_eq_some_iff] at relation
+  obtain ⟨take,give,shape,bound,rfl⟩ := relation
+  obtain ⟨_,_,values,len,eq⟩ := Operands.delta facts shape go
+  rw [eq,List.getElem?_append_right (by omega),len,List.getElem?_drop]
+  rfl
 
 def Frame (a : Image) (host : Host H) (i : Nat) (l : Label) : Cell → Prop
   | .slot j => Private a host i j
-  | .stack j => checked l → Poll (host.vm i) j
+  | .stack j => (checked l → Poll (host.vm i) j) ∧
+    (fromStack j l = none → Operands.Primitives a.pool (host.vm i))
 
 theorem copied {a : Image} {host : Host H} {i : Nat} {u v : Cell}
     (relation : fromCell l v = some u) (frame : Frame a host i l v)
     (go : (step a.pool (host.vm i) l s).2 = .take k t) :
     v.get t = u.get s := by
   cases v with
-  | stack j => exact copiedStack relation frame go
+  | stack j =>
+    cases e : fromStack j l with
+    | none => exact deeper (by simpa [fromCell,e] using relation) (frame.2 e) go
+    | some cell =>
+      simp [fromCell,e] at relation
+      subst u
+      exact copiedStack e frame.1 go
   | slot j =>
     simp only [fromCell] at relation
     split at relation

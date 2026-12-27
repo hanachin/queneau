@@ -292,6 +292,7 @@ queneau --assume=string-concatenation,utf8:path --diff
 | [`method-alias:Integer:day:days`](doc/extensions.md#declaring-method-aliases) | On an integer literal, both names select the same method and the called name has no effect | `1.days.ago` → `1.day.ago` |
 | [`identity:Integer:to_i`](doc/identity.ja.md) | On an exact `Integer`, `to_i` returns its receiver with no effects, exceptions or interrupt checks | `42.to_i` → `42` |
 | [`returns:to_i:Integer,identity:Integer:to_i`](doc/identity.ja.md) | A successful `to_i` returns an exact `Integer`, so the second call has the property above | `x.to_i.to_i` → `x.to_i` |
+| [`returns:Hash.new/1:Hash,identity:Hash:to_h`](doc/identity.ja.md#戻り値の宣言を絞る) | With one positional argument, `Hash.new` returns an exact `Hash`, and `to_h` returns it unchanged without effects | `Hash.new(0).to_h` → `Hash.new(0)` |
 | [`truthy:local:x`](doc/repeated-reads.ja.md) | The local variable `x` is neither `nil` nor `false` at the guard | `x.run if x` → `x&.run` |
 | [`pure:source,non-false:source`](doc/repeated-reads.ja.md) | Repeating `source` has no effects and returns the same value. The result may be `nil` but cannot be `false` | `source && source.run` → `source&.run` |
 | [`pure:[]/1,truthy:[]/1`](doc/repeated-reads.ja.md#引数を含む呼び出しを読み直す場合) | A one-argument lookup has no side effects, returns the same value each time and never returns `nil` or `false` | `x[k].run if x[k]` → `x[k]&.run` |

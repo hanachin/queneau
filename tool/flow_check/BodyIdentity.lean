@@ -52,17 +52,35 @@ private theorem constant {l : Label} {z : Value} {n : Nat} {t : State H}
     | cases Option.some.inj load; cases go; rfl
     | simp [step,Flow.Machine.advance,load] at go; obtain ⟨rfl,rfl⟩ := go; rfl
 
+-- A scoped call has a postcondition only at its actual dispatch state.
+-- Its selector alone never supplies a global class declaration.
+def Delivery (d : Protocol args p vm) (q : Source) (l : Label) (s : State H) : Prop :=
+  ∀ site, q.signature = some site → Signature.read p site.owner l = some site.base →
+    Contract.mk q.type site.name ∈ args.filterMap resultPair →
+    ∀ n t, (step p vm l s).2 = .take n t → Top p d.heap q.type t
+
+def Ready (args : List String) (p : Pool) (vm : Runtime H) (s : State H) (c : Change) :=
+  ∃ d : Protocol args p vm, Delivery d c.info c.load s
+
+theorem basic {c : Change} (simple : c.info.signature.isNone)
+    (data : Nonempty (Protocol args p vm)) : Ready args p vm s c := by
+  obtain ⟨d⟩ := data
+  exact ⟨d,fun _ hit => by simp [hit] at simple⟩
+
 theorem produced (d : Protocol args p vm) {q : Source} {l : Label}
-    (allowed : q.valid args p l) : Yields p vm d.heap q.type l := by
+    (allowed : q.valid args p l) (s : State H) (delivery : Delivery d q l s) :
+    ∀ n t, (step p vm l s).2 = .take n t → Top p d.heap q.type t := by
   unfold Source.valid at allowed
   split at allowed
   · obtain ⟨load,typed⟩ := of_decide_eq_true allowed
-    intro s n t go
+    intro n t go
     refine ⟨_,_,constant load go,?_⟩
     simp [classOf,typed]
-  · exact d.allocated _ _ (of_decide_eq_true allowed)
+  · exact d.allocated _ _ (of_decide_eq_true allowed) s
+  · obtain ⟨named,_,law⟩ := of_decide_eq_true allowed
+    exact delivery _ (by simp [Source.signature, *]) named law
   · obtain ⟨named,law⟩ := of_decide_eq_true allowed
-    exact d.returned _ _ named law
+    exact d.returned _ _ named law s
 
 def permit (allow : Label → Bool) (q : Change) := q.old.all allow && q.new.all allow
 
@@ -116,8 +134,9 @@ theorem through (d : Protocol args p rt.vm) {k : String} {xs : List Piece}
 
 theorem sound {q : Change} (closed : Closed r a b)
     (auth : q.permitted m args p) (ok : check a b r x y u v q) (pass : permit allow q)
-    (d : Protocol args p rt.vm) (s : State H) (log : History) :
+    (ready : Ready args p rt.vm s q) (log : History) :
     Hop p rt a b r allow x y s log := by
+  obtain ⟨d,delivery⟩ := ready
   simp only [Change.permitted,Bool.and_eq_true] at auth
   simp only [check,Bool.and_eq_true,decide_eq_true_eq] at ok
   obtain ⟨⟨⟨edge,op,op',rows,rows'⟩,aCode⟩,bCode⟩ := ok
@@ -128,7 +147,7 @@ theorem sound {q : Change} (closed : Closed r a b)
     simp only [tick,op,op',go,action,rows,rows']
     exact .finish (closed _ _ edge) _ _
   | take n t =>
-    have top := produced d auth.1.1.2 s n t go
+    have top := produced d auth.1.1.2 s delivery n t go
     let hist := record log (step p rt.vm q.load s).1
     obtain ⟨i,left⟩ := through d aCode pass.1.2 auth.1.2 top hist
     obtain ⟨j,right⟩ := through d bCode pass.2.2 auth.2 top hist

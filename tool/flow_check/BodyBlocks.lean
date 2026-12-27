@@ -8,6 +8,7 @@ open Flow
 
 def child : Part → Option Nat
   | .skip c .. => ReturnLaw.literalBlock c.call
+  | .identity c .. => ReturnLaw.literalBlock c.load
   | .observed c .. =>
     match c.source with
     | .returned l .. => ReturnLaw.literalBlock l

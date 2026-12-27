@@ -20,7 +20,7 @@ def install (args : List String) (d : Nat → Interface H) (base : Host H) : Hos
     router := {base.router with selected := fun p i l => !builtin args p l && base.router.selected p i l}}
 
 def coversPart (args : List String) (p : Pool) : Part → Bool
-  | .identity c .. => SameValue.permit (builtin args p) c
+  | .identity c .. => c.info.signature.isNone && SameValue.permit (builtin args p) c
   | .same | .endPC | .terminal _ => true
   | _ => false
 
@@ -45,8 +45,9 @@ theorem conditions {d : Nat → Interface H} {base : Host H} {initial : Process 
   | terminal e => exact ⟨trivial,keep (plain "leave" e) rfl⟩
   | guard | law | observed | skip | read => contradiction
   | identity c u v =>
-    refine ⟨⟨protocol (d i) (base.vm i) compatible⟩,?_⟩
-    simp only [coversPart,localOnly,SameValue.permit,List.all_eq_true,Bool.and_eq_true] at ok ⊢
+    obtain ⟨simple,ok⟩ := Bool.and_eq_true_iff.mp ok
+    refine ⟨SameValue.basic simple ⟨protocol (d i) (base.vm i) compatible⟩,?_⟩
+    simp only [localOnly,SameValue.permit,List.all_eq_true,Bool.and_eq_true] at ok ⊢
     exact ⟨fun l h => keep l (ok.1 l h),fun l h => keep l (ok.2 l h)⟩
 
 theorem binary {x y : IBF.Input} {count : Nat} (ok : verify m args x y = .ok (some count)) :

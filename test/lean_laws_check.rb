@@ -286,6 +286,62 @@ class LeanLawsTest < RepoTest
           %w[x.convert.to_a n.convert], %w[x.convert.to_a.size x.convert]], multi)
   end
 
+  def test_result_can_require_the_actual_constant_receiver_and_block
+    laws = %w[returns:Hash.new/1:Hash returns:Hash.new/0/block:Hash returns:Hash.[]/0/kw/foo:Hash
+              identity:Hash:to_h]
+    plain = ['Hash.new(x)', 'Hash.new { |k, v| build(k, v) }', 'Hash[foo: bar]',
+             'Hash.new(x ? 1 : 2)', 'Hash.new(x.b(c(1)))', 'Hash.new(Hash.new(x))', 'Hash.new { work }']
+    wrong = ['::Hash.new(x)', 'Other::Hash.new(x)', 'Foo.new(x)', 'Hash.new(x, y)', 'Hash.new(*args)',
+             'Hash[bar: foo]', 'Hash.new(x) { val }', 'Hash.new(x) { h[:f] }', '(ok ? Foo : Hash).new(x)',
+             'Hash.new(x: foo)', 'Hash.new()', 'Hash.new(x, &blk)', 'Hash.new(**kw)', 'Hash.new(&blk)']
+    check_dispatch(laws, 'to_h', plain, wrong)
+    root = %w[returns:::Hash.new/1:Hash identity:Hash:to_h]
+    check_dispatch(root, 'to_h', ['::Hash.new(x)'], ['Hash.new(x)', 'Other::Hash.new(x)'])
+    held([['Hash.new { one }.to_h', 'Hash.new { two }'], ['Hash.new { one }.to_h', 'Hash.new { one }.dup'],
+          ['Hash.new(work).to_h', 'Hash.new(other)'], ['Hash.new { one }.to_h', 'Hash.new'],
+          ['Hash.new { work { a } }.to_h', 'Hash.new { work { b } }']], laws)
+  end
+
+  def test_result_signature_distinguishes_paths_even_when_the_same_call_is_reached
+    laws = %w[returns:Foo::Box.make/1:Array returns:::App::Box.make/1:Array identity:Array:to_a]
+    good = ['Foo::Box.make(x)', '::App::Box.make(x)', 'Foo::Box.make(y ? 1 : 2)',
+            '(c ? Foo::Box : Foo::Box).make(x)']
+    bad = ['::Hash.new(x)', '::App::Hash.new(x)', 'Factory.make(x)', '::Foo::Box.make(x)',
+           'App::Box.make(x)', 'Box.make(x)', '(c ? ::Foo::Box : Foo::Box).make(x)',
+           '(c ? Foo::Box : ::App::Box).make(x)']
+    check_dispatch(laws, 'to_a', good, bad)
+  end
+
+  def test_boolean_and_nil_keyword_values_must_be_established_on_every_path
+    laws = %w[returns:Integer/1/kw/exception=true:Integer identity:Integer:to_i]
+    good = ['true', '(c ? true : true)'].map { |value| "Integer('x', exception: #{value})" }
+    bad = ['false', 'nil', 'some', '(c ? true : false)'].map { |value| "Integer('x', exception: #{value})" }
+    check_dispatch(laws, 'to_i', good, bad)
+    strict = %w[returns:Builder.build/0/kw/a=true/b=nil:Array identity:Array:to_a]
+    good = ['Builder.build(a: true, b: nil)', '(c ? Builder : Builder).build(a: true, b: nil)',
+            'Builder.build(a: (x = true), b: nil)']
+    bad = ['Builder.build(a: true, b: false)', 'Builder.build(a: false, b: nil)',
+           '(c ? Builder : Foo).build(a: true, b: nil)', '(c ? Foo : Builder).build(a: true, b: nil)',
+           '(c ? ::Builder : Builder).build(a: true, b: nil)', 'Factory.build(a: true, b: nil)',
+           'Builder.build(a: true, b: nil) { v }', 'Builder.build(a: true, b: $nil)']
+    check_dispatch(strict, 'to_a', good, bad)
+  end
+
+  def test_result_uses_values_retained_under_later_arguments
+    laws = %w[returns:Builder.run/1/kw/a=true/b:Array returns:Builder.make/1/kw/kw:Array
+              returns:Builder.make/1/block/kw/kw:Array returns:Result.make/2:Array
+              returns:Array.new/1:Array returns:Array.[]/3:Array identity:Array:to_a]
+    expressions = ['build(1)', 'x ? 1 : 2', 'false', '(x ? a : b)', 'get(arg)', 'modify(Builder)']
+    good = expressions.map { |arg| "Builder.run(n, a: true, b: #{arg})" } +
+           ['Builder.make(x, kw: y)', 'Builder.make(x, kw: y) { z }', 'Result.make(f(1), g(2))',
+            'Array.new([1, 2, 3])', 'Array[1, 2, 3]']
+    bad = ['Builder.run(n, a: false, b: true)', 'Builder.run(n, a: nil, b: false)',
+           'Builder.run(n, b: false, a: true)', 'Builder.run(n, a: other, b: false)', 'choose.make(x)']
+    check_dispatch(laws, 'to_a', good, bad)
+    check_dispatch(%w[returns:Set.[]/3:Set identity:Set:to_set], 'to_set', ['Set[1, 2, 3]'], ['Set[1, 2]'])
+    check_dispatch(%w[returns:String.new/1:String identity:String:to_s], 'to_s', ['String.new("string")'], [])
+  end
+
   def test_a_producer_can_also_be_an_identity_on_another_known_receiver
     laws = %w[returns:to_i:Integer identity:Integer:to_i]
     check_pairs('identity', [%w[x.to_i(2).to_i x.to_i(2)], %w[x.to_i.to_i.to_i x.to_i],
@@ -1047,6 +1103,15 @@ class LeanLawsTest < RepoTest
     extra << 'number:n' unless excluded == 'numeric-predicates'
     extra << 'string:user' unless excluded == 'string-concatenation'
     extra
+  end
+
+  def check_dispatch(laws, name, eligible, ineligible)
+    pairs = lambda do |expressions|
+      expressions.product(['.', '&.']).map { |expr, op| ["#{expr}#{op}#{name}", expr] }
+    end
+    ok = pairs.call(eligible)
+    check_pairs('identity', ok + ok.map(&:reverse), laws)
+    held(pairs.call(ineligible), laws) unless ineligible.empty?
   end
 
   def check_pairs(law, pairs, args = DECLARED)

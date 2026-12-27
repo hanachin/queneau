@@ -514,6 +514,59 @@ private def known (q : Body) :=
 #guard Compatibility.binding Compatibility.number (.joined 0 [3] false [(2,.constant (.ref 7))])
 end OptionalEntry
 
+namespace Qualified
+open Stack Identity
+
+private def table := atoms ++ #[symbol "Box", symbol "enabled", symbol "x",⟨242,#[20],.empty⟩]
+private def slot := atoms.size
+private def dispatch (n f block : Nat) (ks : List Nat) : Label :=
+  ⟨"send",0,[.call 1 f n ks,.word block]⟩
+private def keys := [slot+1,slot+2]
+private def callOp := dispatch 2 32 0 keys
+private def site : Signature := ⟨some "Box","new",0,["enabled","x"],false,[(1,.yes)]⟩
+private def clause := "returns:Box.new/0/kw/enabled=true/x:Array"
+private def info : Identity.Source := ⟨"Array",.dispatch site⟩
+private def edit : Identity.Change := ⟨callOp,info,[],[.test .ifNil]⟩
+
+#guard edit.permitted Identity.mode [clause] table
+#guard !edit.permitted Identity.mode ["returns:::Box.new/0/kw/enabled=true/x:Array"] table
+#guard site.base.specialize "Box.new/0/kw/enabled=true/x" == some site
+#guard site.name == "Box.new/0/kw/enabled=true/x"
+#guard !{site with fixed := [(2,.yes)]}.valid
+#guard !{site with fixed := [(1,.yes),(1,.no)]}.valid
+#guard !(Signature.read table (some "Box") (dispatch 1 32 0 keys)).isSome
+#guard !(Signature.read table (some "Box") (dispatch 2 32 0 [slot+1,slot+1])).isSome
+#guard [dispatch 2 32 0 keys.reverse, dispatch 3 32 0 keys,
+  dispatch 2 32 1 keys, dispatch 2 36 0 keys, dispatch 2 33 0 keys].all
+    fun l => !info.valid [clause] table l
+#guard !Identity.consistent [clause,"returns:new/0/kw/enabled/x:Hash"]
+#guard Identity.consistent [clause,"returns:new/0/kw/enabled=false/x:Hash"]
+#guard Identity.consistent [clause,"returns:::Box.new/0/kw/enabled=true/x:Hash"]
+
+-- These bodies all use the exact same final send and the same hint.
+-- Only the producing instructions, predecessors or constant table vary.
+private def fixture : Body :=
+  ⟨#[],{formal.frame with optional := .empty, paths := #[2,slot]},#[
+    ⟨word "opt_getconstant_path" 0,0,none⟩,⟨word "putobject" (slot+3),2,none⟩,
+    ⟨flag,4,none⟩,⟨plain "branchunless",6,some 11⟩,⟨zero,8,none⟩,
+    ⟨plain "jump",9,some 12⟩,⟨plain "putnil",11,none⟩,
+    ⟨callOp,12,none⟩,⟨plain "leave",15,none⟩],16⟩
+
+private def evidence (b : Body) := Delivery.inspect ⟨table,#[b]⟩ 0 0 12 edit
+private def change (i : Nat) (op : Op) := {fixture with code := fixture.code.setIfInBounds i op}
+
+#guard (evidence fixture).any fun r => r.proof.length == 2 && r.proof.all fun e =>
+  e.requests.contains (.operands 8) && e.requests.contains (.poll 9 e.target.depth)
+#guard (evidence (change 1 ⟨word "putobject" (atomId nilValue),2,none⟩)).isNone
+#guard (evidence (change 1 ⟨load,2,none⟩)).isNone
+#guard (evidence (change 1 ⟨plain "putnil",2,none⟩)).isNone
+#guard (evidence (change 3 ⟨plain "branchunless",6,some 12⟩)).isNone
+#guard (evidence (change 4 ⟨plain "swap",8,none⟩)).isNone
+#guard (evidence {fixture with frame := {fixture.frame with optional := optional 12}}).isNone
+#guard (evidence {fixture with frame := {fixture.frame with paths := #[3,slot]}}).isNone
+#guard (evidence {fixture with frame := {fixture.frame with paths := #[2,slot+1]}}).isNone
+end Qualified
+
 namespace MergedInput
 open Stack Stack.Lineage
 

@@ -154,7 +154,7 @@ private theorem keepRequests {rs : List Lineage.Request} (same : Same (rs.flatMa
       rw [List.mem_singleton.mp present]
       exact h
     exact keepSources here inS _ List.mem_cons_self
-  | protect | poll => exact h
+  | protect | poll | operands => exact h
 
 private theorem keepBinding {r : Binding.Requirement} (same : Same (binding n r) s t)
     (fact : Binding.Holds a host s x i n P r) : Binding.Holds a host t x i n P r := by

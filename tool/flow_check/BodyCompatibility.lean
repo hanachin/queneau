@@ -191,6 +191,28 @@ theorem conflict {maps : Maps} (fail : compatible args a maps = false) :
   · exact False.elim (miss ⟨j,lt,u,mem,impossible e⟩)
   · rfl
 
+-- A qualified result declaration must be tied to the receiver in
+-- the original IBF. Never fall back to a premise at an arbitrary call
+-- when an argument path or a second incoming edge cannot be explained.
+def supplied (a : Image) (i : Nat) (p : Point) : Bool :=
+  match p.part with
+  | .identity c .. => (Delivery.inspect a i i p.x c).isSome
+  | _ => true
+
+def approved (args : List String) (a : Image) (maps : Maps) :=
+  compatible args a maps &&
+    (List.range a.bodies.size).all fun j => (maps j).all (supplied a j)
+
+theorem named {maps : Maps} (ok : approved args a maps) (bound : i < a.bodies.size)
+    (mem : t ∈ maps i) {c : Identity.Change} {u v : Nat}
+    (kind : t.part = .identity c u v) :
+    ∃ d, Context.identities.inspect args a i i t.x t.part = some d := by
+  have ready := List.all_eq_true.mp
+    (List.all_eq_true.mp (Bool.and_eq_true_iff.mp ok).2 i (List.mem_range.mpr bound)) t mem
+  simp only [supplied,kind,Option.isSome_iff_exists] at ready
+  rw [kind]
+  exact ready
+
 def route (m : Nat) (args : List String) (jump : Bool) (a b : Image) :=
   if jump then Jumps.maps m args a b else plans m args a b
 
@@ -198,7 +220,7 @@ def filter (m : Nat) (args : List String) (jump : Bool)
     (input : Except String (Option (Image × Image))) (count : Nat) :
     Except String (Option Nat) := do
   let some (a,b) ← input | return none
-  if compatible args a (route m args jump a b) then return some count
+  if approved args a (route m args jump a b) then return some count
   return none
 
 def dispatch (m : Nat) (args : List String) (prior : Option Batch.Saved) (left right : IBF.Input) :
@@ -215,7 +237,7 @@ variable {left right : IBF.Input} {m count n : Nat}
 private theorem screened {jump : Bool}
     (ok : filter m args jump (readPair args left right) count = .ok (some n)) :
     count = n ∧ ∃ a b, readPair args left right = .ok (some (a,b)) ∧
-      compatible args a (route m args jump a b) := by
+      approved args a (route m args jump a b) := by
   cases hl : readPair args left right <;>
     simp [filter,hl,bind,Except.bind,pure,Except.pure] at ok
   rename_i pair
@@ -230,8 +252,8 @@ private theorem screened {jump : Bool}
 theorem dispatch_sound {prior : Option Batch.Saved}
     (ok : (dispatch m args prior left right).1 = .ok (some n)) :
     ∃ a b, readPair args left right = .ok (some (a,b)) ∧
-      ((Exec.verify m args left right = .ok (some n) ∧ compatible args a (plans m args a b)) ∨
-       (Jumps.verify m args left right = .ok (some n) ∧ compatible args a (Jumps.maps m args a b))) := by
+      ((Exec.verify m args left right = .ok (some n) ∧ approved args a (plans m args a b)) ∨
+       (Jumps.verify m args left right = .ok (some n) ∧ approved args a (Jumps.maps m args a b))) := by
   unfold dispatch at ok
   generalize e : Jumps.dispatch m args prior left right = result at ok
   obtain ⟨answer,next,jump⟩ := result

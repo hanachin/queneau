@@ -86,6 +86,30 @@ class LeanTest < RepoTest
     end
   end
 
+  def test_scoped_result_signatures
+    forms = %w[returns:Hash.new/1:Hash returns:Array.new/1:Array returns:Hash.new/0/block:Hash
+               returns:Hash.[]/0/kw/foo:Hash returns:read/1/block/kw/foo/bar:Thing
+               returns:::Hash.new/1:Hash returns:Foo::Bar.new/1:Bar returns:::A::B.new/0:Factory
+               returns:load/0:Foo returns:load/1:Bar returns:load/0/block:Bar
+               returns:Integer/1/kw/exception=true:Integer returns:find/0/kw/cache=nil:Foo
+               returns:find/0/kw/cache=true:Bar returns:find/0/kw/cache=false:Foo]
+    assert_equal forms, Queneau::Lean::Assumptions.parse(forms.join(','))
+    assert_equal [2_097_152], Queneau::Lean::Assumptions.modes(forms)
+    %w[returns:foo.new/1:Hash returns:Hash.new:Hash returns:Hash.new/00:Hash
+       returns:Hash.new/1/kw:Hash returns:Hash.new/1/kw/x/x:Hash returns:Hash.new/1/kw/:Hash
+       returns:Hash.new/1/block/block:Hash returns:Hash.new/1/:Hash
+       returns:Foo::bar.new/1:Hash returns:Foo:::Bar.new/1:Hash
+       returns:::Hash.new/1:Hash,returns:new:Array returns:Foo::Bar.new/1:X,returns:Foo::Bar.new/1:Y
+       returns:call/0/kw/name=:Foo returns:read/0/kw/name=foo:Foo returns:foo/1/kw/bar=1:Foo
+       returns:call/0/kw/test=true/test=false:Foo returns:read/0/kw/a=true:X,returns:read/0/kw/a:Y
+       returns:read/0/kw/a/b=false:X,returns:Foo.read/0/kw/a=true/b:Y
+       returns:Hash.new/1:Hash,returns:new:Array returns:new/1:Array,returns:Hash.new/1:Hash
+       returns:Hash.new/1:Hash,returns:Hash.new/1:Array returns:foo/0:X,identity:Y:foo
+       identity:Y:foo,returns:Bar.foo/0:X returns:load:Other,returns:load/2:Foo].each do |list|
+      assert_includes cli("--assume=#{list}", exit_code: 2), '--assume'
+    end
+  end
+
   def test_assumption_syntax_and_dependencies
     %w[returns non-nil: truthy:@field! non-false:a:b exception:MyError number:amount string:arg utf8:name
        sync-yield sync-yield: sync-yield:foo:bar yield-truthy:each:x yield-non-false:visit:x

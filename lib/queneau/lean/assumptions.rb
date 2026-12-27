@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative 'assumption_help'
+require_relative 'return_types'
 
 module Queneau
   module Lean
@@ -23,17 +24,20 @@ module Queneau
       CALL = %r{(?:#{METHOD}|#{POSITIONAL}(?:/block)?|(?:#{METHOD}|\[\])/0/block)}
       TYPE = /(?!(?:NilClass|TrueClass|FalseClass)\b)[A-Z]\w*/
       IDENTITY = /\Aidentity:#{TYPE}:#{METHOD}\z/
-      RESULT = /\Areturns:(#{METHOD}):(#{TYPE})\z/
+      KEY = /[a-zA-Z_]\w*(?:=(?:true|false|nil))?/
+      OWNER = /(?:::)?[A-Z]\w*(?:::[A-Z]\w*)*/
+      SIGNATURE = %r{(?:#{OWNER}\.)?(?:#{METHOD}|\[\])/(?:0|[1-9]\d*)(?:/block)?(?:/kw(?:/#{KEY})+)?}
+      RESULT = /\Areturns:(#{METHOD}|#{SIGNATURE}):(#{TYPE})\z/
       GLOBAL = %r{\$(?:[a-zA-Z_]\w*|-[a-zA-Z0-9_]|[0!@;,/.><$?~*:&`'+"=\\])}
       GLOBAL_ALIAS = /\Aglobal-alias:(#{GLOBAL}):(#{GLOBAL})\z/
       ALIAS = /\Amethod-alias:(?:Integer|Float|String|Array):(#{METHOD}):(#{METHOD})\z/
-      EXTERNAL = /(?:@{1,2}[a-zA-Z_]\w*|\$[a-zA-Z_]\w*|const:(?:::)?[A-Z]\w*(?:::[A-Z]\w*)*)/
+      EXTERNAL = /(?:@{1,2}[a-zA-Z_]\w*|\$[a-zA-Z_]\w*|const:#{OWNER})/
       READ = /\A(?:unobserved-repeat:#{METHOD}|pure:(?:#{EXTERNAL}|#{METHOD}|#{POSITIONAL})|
               (?:non-false|non-nil|truthy):(?:local:[a-z_]\w*|#{EXTERNAL}))\z/x
       PARAMETER = /\A(?:yield-non-false|yield-truthy):(#{METHOD}):[a-z_]\w*\z/
       ENTRY = /\A(?:(?:non-false|non-nil|truthy):#{CALL}|
                 sync-yield:#{METHOD}|
-                exception:(?:::)?[A-Z]\w*(?:::[A-Z]\w*)*|
+                exception:#{OWNER}|
                 (?:number|string|utf8|integer-order):(?:@?#{METHOD}|\[\]|%))\z/x
 
       module_function
@@ -59,28 +63,10 @@ module Queneau
         end
       end
 
-      def result_types(values)
-        results = {}
-        values.each do |value|
-          kind, name, type = value.split(':')
-          next unless %w[returns integer-order].include?(kind)
-
-          type ||= 'Integer'
-          previous = results[name] ||= type
-          raise Error, "conflicting --assume return classes for #{name}" unless previous == type
-        end
-        results
-      end
-
       def validate(values)
         results = result_types(values)
         values.each do |value|
-          if IDENTITY.match?(value)
-            _, type, name = value.split(':')
-            if results[name] && results[name] != type
-              raise Error, "conflicting --assume identity and return class for #{name}"
-            end
-          end
+          validate_identity(value, results) if IDENTITY.match?(value)
           param = PARAMETER.match(value)
           required = param ? "sync-yield:#{param[1]}" : REQUIRES[value.partition(':').first]
           raise Error, "--assume=#{value} requires --assume=#{required}" if required && !values.include?(required)

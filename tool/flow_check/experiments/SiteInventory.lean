@@ -225,7 +225,7 @@ private def onPath (g : Lineage.Cases) : Json :=
   toJson ([(g.absent,"nil"),(g.negative,"false"),(g.positive,"truthy")].filterMap fun (ok,name) =>
     if ok then some name else none)
 
-private def traced (a : Image) (i n : Nat) (rs : List Lineage.Request) : Json :=
+private def traceFields (a : Image) (i : Nat) (rs : List Lineage.Request) : List (String × Json) :=
   let through := rs.filterMap fun r => match r with
     | .input pc slot g => some <| Json.mkObj [("slot",toJson slot), ("pc",toJson pc),
       ("argument",toJson (Local.position (Exec.signature (Exec.atIndex a i)) slot)),
@@ -238,12 +238,29 @@ private def traced (a : Image) (i n : Nat) (rs : List Lineage.Request) : Json :=
   let polls := rs.filterMap fun r => match r with
     | .poll pc d => some (pc,d)
     | _ => none
+  let throughOps := rs.filterMap fun r => match r with
+    | .operands pc => some pc
+    | _ => none
   let privateSlots := rs.filterMap fun r => match r with
     | .protect slot => some slot
     | _ => none
-  Json.mkObj [("slot",toJson n), ("inputs",toJson through), ("assignments",toJson sources),
-    ("preserved_stack_at_polls",toJson polls.eraseDups), ("private_slots",toJson privateSlots.eraseDups),
-    ("theorem",.str "Site.Exec.Stack.Lineage.resolved")]
+  [("inputs",toJson through), ("assignments",toJson sources),
+    ("operand_effects",toJson throughOps.eraseDups),
+    ("preserved_stack_at_polls",toJson polls.eraseDups), ("private_slots",toJson privateSlots.eraseDups)]
+
+private def traced (a : Image) (i n : Nat) (rs : List Lineage.Request) : Json :=
+  Json.mkObj ([("slot",toJson n),("theorem",.str "Site.Exec.Stack.Lineage.resolved")] ++ traceFields a i rs)
+
+private def originAt (a : Image) (i : Nat) (e : Delivery.Evidence) : Json :=
+  let subject := match e.target.test with
+    | .lookup name =>
+      let paths := e.requests.filterMap fun r => match r with
+        | .output _ _ (.operation l) => pathName a.pool (Exec.atIndex a i) l
+        | _ => none
+      [("owner",toJson name), ("paths",toJson paths.eraseDups)]
+    | .exact v => [("value",provider a i (.constant v))]
+  Json.mkObj ([("depth",toJson e.target.depth),("theorem",.str "Site.Exec.Stack.Delivery.dispatch")] ++
+    subject ++ traceFields a i e.requests)
 
 private def value (a : Image) (i : Nat) : Context.Input → Json
   | .operation op => provider a i (.operation op)
@@ -358,7 +375,7 @@ private def earlier (args : List String) (a : Image) (i : Nat) : PreviousDemand 
      ("unobserved_repeat",if stable then .null else toJson (q.memoName a.pool)),
      ("pure",toJson (if stable then (c.map Reads.Contract.pureReads).getD [] else []))]
 
-private abbrev OtherInputs := Context.Suffix ⊕ Identity.Change ⊕ PreviousDemand
+private abbrev OtherInputs := Context.Suffix ⊕ Delivery.Demand ⊕ PreviousDemand
 private abbrev PriorDemand := Indexing.Demand ⊕ List Context.IntegerInput ⊕ OtherInputs
 
 private def otherInputs (args : List String) (a : Image) (i : Nat) : OtherInputs → List (String × Json)
@@ -371,11 +388,13 @@ private def otherInputs (args : List String) (a : Image) (i : Nat) : OtherInputs
       ("copied",.bool (s.literal.opcode == "dupstring")),
       ("protected",toJson (s.expression.map (·.opcode)))]
   | .inr (.inr d) => earlier args a i d
-  | .inr (.inl c) =>
+  | .inr (.inl d) =>
+    let c := d.change
     let fromCall := match c.info.basis with
       | .returned name => some name
+      | .dispatch sig => some sig.name
       | _ => none
-    [("contract",.str "identity"),("class",.str c.info.type),
+    [("contract",.str "identity"),("class",.str c.info.type),("operands",toJson (d.proof.map (originAt a i))),
       ("producer",.str c.load.opcode),("method",toJson fromCall),("requires",toJson c.requires),
       ("left",toJson (c.left.flatMap Identity.Piece.code |>.map (·.opcode))),
       ("right",toJson (c.right.flatMap Identity.Piece.code |>.map (·.opcode)))]

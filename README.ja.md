@@ -292,6 +292,7 @@ queneau --assume=string-concatenation,utf8:path --diff
 | [`method-alias:Integer:day:days`](doc/extensions.ja.md#メソッドの別名を指定する) | 整数リテラルでは両方の名前が同じ実装を呼び、呼び出した名前で動作が変わらない | `1.days.ago` → `1.day.ago` |
 | [`identity:Integer:to_i`](doc/identity.ja.md) | 受け手がちょうど `Integer` なら `to_i` は副作用、例外、割り込み確認なしで自身を返す | `42.to_i` → `42` |
 | [`returns:to_i:Integer,identity:Integer:to_i`](doc/identity.ja.md) | `to_i` が正常に返す値はちょうど `Integer` なので、2 回目の呼び出しに上の条件を使える | `x.to_i.to_i` → `x.to_i` |
+| [`returns:Hash.new/1:Hash,identity:Hash:to_h`](doc/identity.ja.md#戻り値の宣言を絞る) | `Hash.new` に位置引数が一つなら結果はちょうど `Hash` で、`to_h` は何も変えずに自身を返す | `Hash.new(0).to_h` → `Hash.new(0)` |
 | [`truthy:local:x`](doc/repeated-reads.ja.md) | 判定する位置でローカル変数 `x` が `nil` でも `false` でもない | `x.run if x` → `x&.run` |
 | [`pure:source,non-false:source`](doc/repeated-reads.ja.md) | `source` を続けて呼んでも副作用がなく同じ値を返し、その値は `false` ではない。`nil` は許す | `source && source.run` → `source&.run` |
 | [`pure:[]/1,truthy:[]/1`](doc/repeated-reads.ja.md#引数を含む呼び出しを読み直す場合) | 引数一つの `[]` に副作用がなく、何度読んでも同じ値を返し、`nil` と `false` を返さない | `x[k].run if x[k]` → `x[k]&.run` |

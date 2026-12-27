@@ -1,4 +1,5 @@
 import BodyRangeInputs
+import BodyDelivery
 import BodyExceptions
 import BodyTrailing
 import BodyExchange
@@ -385,16 +386,7 @@ def skipped : Scheme Fallthrough.Change where
 
 def other := predicates.orElse (Ranges.scheme.orElse (Aliases.scheme.orElse values))
 
-def identities : Scheme Identity.Change where
-  inspect _ _ _ _ _
-    | .identity c _ _ => some c
-    | _ => none
-  requires args a host _ _ i _ := Nonempty (SameValue.Protocol args a.pool (host.vm i))
-  sound := by
-    intro H args a root i pc part r host s t x ok _ _ _ req log
-    split at ok
-    · exact req
-    · contradiction
+def identities := Delivery.scheme
 
 def ordinary := skipped.orElse (reads.orElse other)
 def previous := Indexing.scheme.orElse (integers.orElse (trailing.orElse (identities.orElse ordinary)))
