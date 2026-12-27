@@ -255,6 +255,7 @@ import Flow
 #print axioms Site.LiteralIndex.same
 #print axioms Site.LiteralIndex.distinct
 #print axioms Site.Catalog.checked
+#print axioms Site.Catalog.separates
 #print axioms Site.readPair_recover
 #print axioms Site.Exec.Stack.Formals.binary
 #print axioms Site.Exec.Stack.Frames.invariant

@@ -93,8 +93,12 @@ def slots (p : Pool) (extra keys : Pool := #[]) : Option (Array Nat × Pool) := 
   let mut seen : Std.HashSet Nat := ∅
   let mut ranges := #[]
   for lit in p do
-    let id := (LiteralIndex.find names lit).orElse fun _ =>
+    let candidate := (LiteralIndex.find names lit).orElse fun _ =>
       compositeSlot p names fixed.size keys lit
+    -- Only the first matching array or range occupies the common
+    -- composite slot. Further copies stay in distinct ordinary slots
+    -- in their original order. Never alias two object references.
+    let id := candidate.filter fun i => i < fixed.size || !seen.contains i
     if let some i := id then
       guard (!seen.contains i)
       seen := seen.insert i

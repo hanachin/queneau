@@ -911,6 +911,21 @@ private def nestedLits : Site.Pool := #[symbol "a",symbol "b",⟨199,#[0,1,0],.e
     !preserves nestedLits (q.setIfInBounds (atoms.size+2) ⟨199,#[atoms.size+1,atoms.size,atoms.size],.empty⟩) ids
 #guard (Site.slots #[symbol "a",symbol "a"] #[symbol "a"]).isNone
 
+-- Equal payloads in distinct IBF slots do not imply the same reference.
+private def copies : Site.Pool := nestedLits ++
+  #[⟨199,#[0,1,0],.empty⟩,⟨199,#[2,2,3],.empty⟩]
+private def manySlots := Site.slots copies #[symbol "b",symbol "a"]
+    #[⟨199,#[atoms.size+1,atoms.size,atoms.size+1],.empty⟩]
+#guard manySlots.any fun (ids,q) =>
+  let m := atoms.size+2
+  ids[2]? == some m && ids[3]? == some (m+1) && q[m]? == q[m+1]? &&
+  q[m+2]? == some ⟨199,#[m,m,m+1],.empty⟩ && LiteralIndex.unique ids &&
+  preserves copies q ids && !LiteralIndex.unique (ids.setIfInBounds 3 m) &&
+  !preserves copies q (ids.setIfInBounds 3 m)
+#guard LiteralIndex.find (LiteralIndex.make copies) ⟨199,#[0,1,0],.empty⟩ == some 2
+#guard LiteralIndex.find (LiteralIndex.make copies) ⟨199,#[0,1,1],.empty⟩ == none
+#guard LiteralIndex.find (LiteralIndex.make copies) ⟨71,#[0,1,0],.empty⟩ == none
+
 #guard Pieces.Elements.quoted [35,123,120,125] == some [34,92,35,123,120,125,34]
 #guard Pieces.Elements.quoted [0] == none
 #guard Pieces.Elements.quoted [127] == none

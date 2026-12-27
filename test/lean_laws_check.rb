@@ -10,6 +10,21 @@ class LeanLawsTest < RepoTest
   DECLARED = (BASE + ALIASES_AND_SLICES + %w[exception:App::Error non-nil:value truthy:ready? number:n number:@offset
                                              string:user utf8:path]).freeze
 
+  def test_repeated_literal_objects_keep_distinct_references_with_an_unrelated_catalog
+    values = ['(1..2)', '(1...2)', '(1..-1)', '[1, 2]', '[:a, :a]']
+    inputs = values.map do |literal|
+      prefix = "[#{literal}, #{literal}, #{literal}, "
+      ["#{prefix}x > 0]", "#{prefix}x.positive?]"]
+    end
+    base = %w[numeric-predicates number:x]
+    check_pairs('numeric_predicates', inputs, base)
+    %w[unobserved-forward-jumps literal-interpolation].each do |law|
+      check_pairs('numeric_predicates', inputs, [*base, law])
+      changed = inputs.map { |before, after| [before, after.sub(/1|:a/, '3')] }
+      held(changed, [*base, law])
+    end
+  end
+
   # rubocop:disable Lint/InterpolationCheck
   def test_unobserved_forward_jumps_require_matching_both_arms_and_every_other_instruction
     law = ['unobserved-forward-jumps']

@@ -60,4 +60,19 @@ theorem checked {layout : Layout} {x : IBF.Raw} {v : Image}
   simp only [preserves,Bool.and_eq_true,beq_iff_eq] at size
   exact ⟨ids,q,image,distinct,size.1,fun _ _ found => preserves_at h found⟩
 
+-- Two occurrences with identical payloads may still denote different
+-- objects. No successful relocation can merge their references.
+theorem separates {layout : Layout} {x : IBF.Raw} {v : Image}
+    (ok : project layout x = some v) :
+    ∃ ids q, buildImage x ids q = some v ∧ ids.size = x.literals.size ∧
+      (∀ i j, i < j → j < ids.size → ids[i]? ≠ ids[j]?) ∧
+      ∀ (i : Nat) (obj : IBF.Literal), x.literals[i]? = some obj →
+        ∃ j obj', ids[i]? = some j ∧ relocate ids obj = some obj' ∧ q[j]? = some obj' := by
+  obtain ⟨ids,q,source,distinct,size,faithful⟩ := checked ok
+  refine ⟨ids,q,source,size,?_,faithful⟩
+  intro i j lt bound
+  have hi := Nat.lt_trans lt bound
+  have ne := List.pairwise_iff_getElem.mp distinct i j (by simpa using hi) (by simpa using bound) lt
+  simpa [Array.getElem?_eq_getElem hi,Array.getElem?_eq_getElem bound] using ne
+
 end Site.Catalog
