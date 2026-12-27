@@ -1,4 +1,4 @@
-import BodyParameters
+import BodyInputs
 import YieldGuards
 import ReturnLaw
 import StringConversion
@@ -80,6 +80,10 @@ import Flow
 #print axioms Site.Exec.Stack.Local.method_slot
 #print axioms Site.Exec.Stack.Local.step_keeps
 #print axioms Site.Exec.Stack.Local.slot
+#print axioms Site.Exec.Stack.Origin.invariant
+#print axioms Site.Exec.Stack.Local.region_slot
+#print axioms Site.Exec.Stack.Local.path_slot
+#print axioms Site.Exec.Stack.Local.choice_slot
 #print axioms Site.Exec.Stack.Local.binary
 #print axioms YieldLaw.gate_ready
 #print axioms YieldLaw.arm_join

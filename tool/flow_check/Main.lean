@@ -1,4 +1,4 @@
-import BodyParameters
+import BodyInputs
 import Wire
 import StringConversion
 import ReturnLaw

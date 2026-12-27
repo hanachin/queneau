@@ -1,4 +1,4 @@
-import BodyParameters
+import BodyInputs
 
 /-! Word-PC and execution controls. Mutate the target *after* the search.
     No malformed example is passed to MRI. -/
@@ -85,6 +85,31 @@ private def argument (x : Body) := Stack.Local.parameter ⟨pool,#[x]⟩ 0 1
 #guard (argument {formal with code := formal.code.push ⟨⟨"setlocal",0,[.word 4,.word 0]⟩,19,none⟩}).isNone
 #guard (argument {formal with frame := {formal.frame with metadata := #[1,2,1,0,1,0,0]}}).isNone
 #guard (argument {formal with frame := {formal.frame with handlers := a.frame.handlers}}).isNone
+
+-- A write on the other arm cannot reach the read at 9. Change just
+-- the jump and it can. A later back edge may carry the value too.
+private def splitFlow (branch := "jump") (dest := 11) : Body :=
+  {formal with
+    frame := {formal.frame with optional := .empty}
+    code := #[⟨flag,0,none⟩,⟨plain "branchunless",2,some 9⟩,
+      ⟨zero,4,none⟩,⟨word "setlocal_WC_0" 4,5,none⟩,
+      ⟨plain branch,7,some dest⟩,⟨flag,9,none⟩,⟨plain "leave",11,none⟩]
+    size := 12}
+
+private def via (x : Body) (allow := fun _ : Label => true) :=
+  Stack.Local.choice ⟨pool,#[x]⟩ 0 1 9 allow
+#guard (argument splitFlow).isNone
+#guard via splitFlow == some 0
+#guard (via (splitFlow "branchif")).isNone
+#guard (via (splitFlow "branchunless")).isNone
+#guard (via (splitFlow "branchnil")).isNone
+#guard (via (splitFlow "jump" 9)).isNone
+#guard (via (splitFlow "jump" 0)).isNone
+#guard (via splitFlow (· != flag)).isNone
+#guard (via {splitFlow with frame := {formal.frame with handlers := #[0,7,0,7,9,0]}}).isNone
+#guard !Stack.Local.closed splitFlow (fun _ => true) 1 9 ∅
+#guard !Stack.Local.closed splitFlow (fun _ => true) 1 9 (Std.HashSet.ofList [9])
+#guard !Stack.Local.closed (splitFlow "jump" 0) (fun _ => true) 1 9 (Std.HashSet.ofList [0,2,9])
 
 -- A real primitive model with a visible counter and a possible exception
 -- at any poll. The rescue body can request a retry at the updated PC.

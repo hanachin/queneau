@@ -1,4 +1,4 @@
-import BodyParameters
+import BodyInputs
 import experiments.CompositionIBF
 import experiments.Observation
 import Lean.Data.Json
@@ -31,7 +31,14 @@ private def name : Rule → String
 -- With no sends routed into other ISeqs, identify the original input
 -- required by this comparison. The theorem is conditional on its type.
 private def origin (a : Image) (i : Nat) (t : Exec.Point) : Json :=
-  let formal := Exec.Stack.Local.parameter a i
+  let info := fun (pc : Nat) (n : Option Nat) =>
+    let arg := n.bind fun k => Exec.Stack.Local.choice a i k pc (fun _ => true)
+    let via := match n,arg with
+      | none,_ => none
+      | some _,none => some "read"
+      | some k,some _ =>
+        some (if (Exec.Stack.Local.parameter a i k).isSome then "formal" else "flow")
+    [("argument",toJson arg), ("via",toJson via)]
   match Exec.Stack.Source.infer (Exec.atIndex a i) (fun _ => true) t.x t.part with
   | .number pc l _ =>
     let (kind,n) := match l with
@@ -40,11 +47,10 @@ private def origin (a : Image) (i : Nat) (t : Exec.Point) : Json :=
       | ⟨"getinstancevariable",_,_⟩ => ("instance",none)
       | ⟨"send",_,_⟩ => ("result",none)
       | _ => ("literal",none)
-    let arg := if kind == "local" then n.bind formal else none
-    Json.mkObj [("kind",.str kind), ("pc",toJson pc), ("slot",toJson n),
-      ("argument",toJson arg), ("reversed",.bool false)]
-  | .reversed k _ => Json.mkObj [("kind",.str "local"), ("pc",toJson t.x), ("slot",toJson k),
-      ("argument",toJson (formal k)), ("reversed",.bool true)]
+    Json.mkObj <| [("kind",.str kind), ("pc",toJson pc), ("slot",toJson n),
+      ("reversed",.bool false)] ++ info pc (if kind == "local" then n else none)
+  | .reversed k _ => Json.mkObj <| [("kind",.str "local"), ("pc",toJson t.x), ("slot",toJson k),
+      ("reversed",.bool true)] ++ info t.x (some k)
   | .site | .none => .null
 
 -- Report which supplied declarations are needed by this specific site,

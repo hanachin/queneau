@@ -18,7 +18,7 @@ module Queneau
                   SiteLaws.lean SiteMeaning.lean BodySteps.lean BodyMachine.lean BodySimulation.lean
                   BodySegments.lean BodyPlan.lean BodyGuard.lean BodyLaws.lean BodyText.lean BodyCheck.lean
                   BodyIndex.lean BodyIBF.lean BodyImage.lean BodyCalls.lean BodyStack.lean BodyOrigins.lean
-                  BodySources.lean BodyLocals.lean BodyParameters.lean
+                  BodySources.lean BodyLocals.lean BodyParameters.lean BodyReach.lean BodyInputs.lean
                   YieldLaw.lean YieldGuards.lean Wire.lean Main.lean] + CONTEXTS).freeze
 
       module_function
