@@ -71,6 +71,29 @@ jq '[.files[].bodies[]?.on_each_visit[] | select(.rule == "numeric-predicates")
     | group_by(.) | map({kind: .[0], count: length})' "$audit/sites.json"
 ```
 
+## 入口の整数だけで済む範囲
+
+[`Site.Exec.Stack.Formals.binary`](../tool/flow_check/BodyFormals.lean) は、対象の ISeq に入る時点の整数の条件と、下記の共通の実行環境の条件から、その入口以降の一致を示します。各比較が実行されるたびに値の型や二つの式の一致を仮定する必要はありません。
+
+- 整数の `==`、`<`、`>`、`zero?`、`negative?`、`positive?` は整数の順序どおりの真偽値を返し、他の状態に作用しません。[整数の証明](../tool/flow_check/BodyArithmetic.lean)は、0 が左右どちらの辺にあっても成り立ちます。参照で表した浮動小数点数や、メソッドを再定義した場合にはこの定理を使っていません。
+- 外部の処理は対象のスロットを保ちます。この検査では通常の呼び出しを両側で共通の実装に任せます。[到達範囲の検査](../tool/flow_check/BodyScope.lean)は、処理を移し得る例外ハンドラを再帰的に調べます。ここでは別の変更を含むハンドラへ入るものは対象外です。
+
+標準ライブラリでは数値判定が変わった **14 本のうち 4 本、計 6 箇所** が該当しました。1 本の入口についての結果です。同じファイルの他のメソッドや、呼び出し元が渡す引数には個別の条件が残ります。
+
+| 入口 | 整数が必要な仮引数 | 比較箇所 |
+| --- | --- | ---: |
+| `IPAddr#set` | 1 番目の `addr` | 2 |
+| `open3.rb` の `pipeline_run` 内のブロック | 2 番目の `i` | 1 |
+| `pp.rb` の `pretty_print` 内のブロック | 1 番目の `i` | 1 |
+| `time.rb` の `apply_offset` | 7 番目の `off` | 2 |
+
+```sh
+jq '.files[].bodies[]? | select(.integer_entry)
+    | [.label, .integer_entry.arguments, .rules]' "$audit/sites.json"
+```
+
+`arguments` は 0 から数えた引数の番号、`slots` は VM が使うローカル変数の位置です。`null` のときは、より一般の条件付きの証明を使います。計測用の Lean 実行モデルが[整数演算と変数保持の条件を満たすこと](../tool/flow_check/experiments/FrameLaw.lean)も確認しています。MRI 自体や標準ライブラリの全呼び出しが条件を満たすという主張は含みません。
+
 ## 別のメソッドに入る場合
 
 同じファイルの中で、呼び出し元と呼び出し先が両方とも変わることがあります。どのメソッドを呼ぶかは、レシーバー、クラスの状態、refinement などで変わります。[メソッド呼び出しのモデル](../tool/flow_check/BodyCalls.lean)では、外部のメソッド探索が選んだ **ISeq の番号** を受け取ります。呼び出し先の結果は仮定しません。

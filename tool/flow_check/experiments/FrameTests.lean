@@ -1,4 +1,11 @@
 import experiments.FrameVisits
+import experiments.FrameLaw
+
+#print axioms FrameCheck.environment
+#print axioms FrameCheck.operations
+#print axioms FrameCheck.private_slot
+#guard FrameCheck.names Site.atoms
+#guard !FrameCheck.names (Site.atoms.setIfInBounds 6 (Site.symbol "positive?"))
 
 #print axioms FrameVisits.conditions
 #print axioms FrameVisits.agreement

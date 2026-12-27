@@ -28,18 +28,23 @@ def From (a : Image) (host : Host H) (initial : Process H) (i pc : Nat) (t : Sta
     ∃ op ∈ b.code, fetch b op.pc = some op ∧ reaches op pc ∧ host.router.allow a.pool i op.label ∧
       ∃ s k, At a host initial i op.pc s ∧ (step a.pool (host.vm i) op.label s).2 = .take k t
 
-private def Ready (a : Image) (host : Host H) (rest : List (Saved H)) :=
-  ∀ f ∈ rest, resumeAt (atIndex a f.index) (host.router.allow a.pool f.index) f.pc
-
 -- A proof rule for arbitrary PC-indexed invariants. Separate entries
 -- keep argument binding, exception entries and resumptions distinct.
 abbrev Predicate (H : Type) := Nat → Nat → State H → Prop
 
+-- Keep a witness for the owner of each suspended frame. Unrelated
+-- methods cannot initiate a handler or re-enter at a continuation.
+def Owner (P : Predicate H) (i : Nat) := ∃ pc s, P i pc s
+
+private def Ready (a : Image) (host : Host H) (P : Predicate H) (rest : List (Saved H)) :=
+  ∀ f ∈ rest, Owner P f.index ∧
+    resumeAt (atIndex a f.index) (host.router.allow a.pool f.index) f.pc
+
 structure Rules (a : Image) (host : Host H) (initial : Process H) (P : Predicate H) : Prop where
   root : ∀ i pc s, initial = start i pc s → entry (atIndex a i) pc → P i pc s
-  resume : ∀ i pc s, resumeAt (atIndex a i) (host.router.allow a.pool i) pc → P i pc s
-  child : ∀ i h, h ∈ rows (atIndex a i) → h.child ≠ 0 → ∀ s, P (h.child-1) 0 s
-  call : ∀ i pc s op q x, At a host initial i pc s → fetch (atIndex a i) pc = some op →
+  resume : ∀ i pc s, Owner P i → resumeAt (atIndex a i) (host.router.allow a.pool i) pc → P i pc s
+  child : ∀ i h, Owner P i → h ∈ rows (atIndex a i) → h.child ≠ 0 → ∀ s, P (h.child-1) 0 s
+  call : ∀ i pc s op q x, P i pc s → At a host initial i pc s → fetch (atIndex a i) pc = some op →
     ¬host.router.allow a.pool i op.label →
     prepare host.router a.pool (signatures a) i op.label s = some q →
     (entries (atIndex a q.target))[q.ordinal]? = some x → P q.target x q.callee
@@ -50,21 +55,21 @@ structure Rules (a : Image) (host : Host H) (initial : Process H) (P : Predicate
 
 private def Proper (a : Image) (P : Predicate H) (i : Nat) : Place H → Prop
   | .pc pc s => P i pc s
-  | .trap hs _ _ => ∀ h ∈ hs, h ∈ rows (atIndex a i)
+  | .trap hs _ _ => Owner P i ∧ ∀ h ∈ hs, h ∈ rows (atIndex a i)
   | .done _ => True
 
 private def Valid (a : Image) (host : Host H) (P : Predicate H) (x : Process H) :=
-  Ready a host x.rest ∧ Proper a P x.index x.top.place
+  Ready a host P x.rest ∧ Proper a P x.index x.top.place
 
 variable {a : Image} {host : Host H} {initial : Process H} {P : Predicate H}
   {i : Nat} {s : State H} {log : History} {rest : List (Saved H)}
 
-private theorem saved {f : Saved H} (prior : Ready a host rest)
-    (pc : resumeAt (atIndex a f.index) (host.router.allow a.pool f.index) f.pc) :
-    Ready a host (f :: rest) := by
+private theorem saved {f : Saved H} (prior : Ready a host P rest)
+    (owner : Owner P f.index) (pc : resumeAt (atIndex a f.index) (host.router.allow a.pool f.index) f.pc) :
+    Ready a host P (f :: rest) := by
   intro x member
   rcases List.mem_cons.mp member with rfl | h
-  · exact pc
+  · exact ⟨owner,pc⟩
   · exact prior x h
 
 theorem active_rows (pc : Nat) (b : Body) :
@@ -90,11 +95,11 @@ private theorem ordinary (rules : Rules a host initial P) {op : Op} {pc : Nat}
   | take k t => exact rules.edge i pc s op k t input found allow prior move
   | stop r =>
     cases r with
-    | raised => exact active_rows _ _
+    | raised => exact ⟨⟨pc,s,prior⟩,active_rows _ _⟩
     | _ => trivial
 
 private theorem send (rules : Rules a host initial P) {op : Op} {x : Nat}
-    (prior : Ready a host rest) (seen : At a host initial i x s)
+    (prior : Ready a host P rest) (now : P i x s) (seen : At a host initial i x s)
     (found : fetch (atIndex a i) x = some op)
     (route : ¬host.router.allow a.pool i op.label) :
     Valid a host P (invoke a host i rest op s log) := by
@@ -105,12 +110,12 @@ private theorem send (rules : Rules a host initial P) {op : Op} {x : Nat}
   split
   · exact ⟨prior,trivial⟩
   rename_i pc incoming
-  refine ⟨saved prior ?_,rules.call i x s op q pc seen found route made incoming⟩
+  refine ⟨saved prior ⟨x,s,now⟩ ?_,rules.call i x s op q pc now seen found route made incoming⟩
   · simp only [resumeAt,Bool.or_eq_true,List.any_eq_true]
     exact .inr ⟨op,Array.mem_toList_iff.mpr (Array.mem_of_find?_eq_some found),by simp [route]⟩
 
-private theorem handler (rules : Rules a host initial P) {h : Handler} (prior : Ready a host rest)
-    (member : h ∈ rows (atIndex a i)) (v : Value) :
+private theorem handler (rules : Rules a host initial P) {h : Handler} (prior : Ready a host P rest)
+    (owner : Owner P i) (member : h ∈ rows (atIndex a i)) (v : Value) :
     Valid a host P (enter a host i rest h v s log) := by
   have ret : resumeAt (atIndex a i) (host.router.allow a.pool i) h.cont := by
     simp only [resumeAt,Bool.or_eq_true,List.any_eq_true]
@@ -120,26 +125,26 @@ private theorem handler (rules : Rules a host initial P) {h : Handler} (prior : 
   · split
     · exact ⟨prior,trivial⟩
     · rename_i ok
-      refine ⟨saved prior ret,rules.child i h member ?_ _⟩
+      refine ⟨saved prior owner ret,rules.child i h owner member ?_ _⟩
       simp only [Bool.or_eq_true,beq_iff_eq,not_or] at ok
       exact ok.2
   · rename_i other
     simp only [handle,if_neg other]
     split
     · exact ⟨prior,trivial⟩
-    · exact ⟨prior,rules.resume _ _ _ ret⟩
+    · exact ⟨prior,rules.resume _ _ _ owner ret⟩
 
-private theorem returned (rules : Rules a host initial P) {f : Saved H} (prior : Ready a host (f :: rest)) (r : Result H) :
+private theorem returned (rules : Rules a host initial P) {f : Saved H} (prior : Ready a host P (f :: rest)) (r : Result H) :
     Valid a host P ⟨f.index,rest,back a host i f r log⟩ := by
   refine ⟨fun x mem => prior x (List.mem_cons_of_mem _ mem),?_⟩
   cases r with
   | invalid => trivial
-  | raised => exact active_rows _ _
+  | raised => exact ⟨(prior f (by simp)).1,active_rows _ _⟩
   | returned =>
     simp only [back]
     split
     · trivial
-    · exact rules.resume _ _ _ (prior f (by simp))
+    · exact rules.resume _ _ _ (prior f (by simp)).1 (prior f (by simp)).2
 
 private theorem preserved (rules : Rules a host initial P) (x : Process H) (reach : ∃ n, Stack.run a host n initial = x)
     (valid : Valid a host P x) : Valid a host P (Stack.advance a host x) := by
@@ -154,7 +159,7 @@ private theorem preserved (rules : Rules a host initial P) (x : Process H) (reac
     rename_i op found
     split
     · exact ⟨prior,ordinary rules current ⟨n,rest,log,here⟩ found (by assumption)⟩
-    · exact send rules prior ⟨n,rest,log,here⟩ found (by assumption)
+    · exact send rules prior current ⟨n,rest,log,here⟩ found (by assumption)
   | trap list v s =>
     simp only [Stack.advance]
     split
@@ -162,7 +167,7 @@ private theorem preserved (rules : Rules a host initial P) (x : Process H) (reac
       · exact ⟨prior,trivial⟩
       · exact ⟨prior,current⟩
     · rename_i h found
-      exact handler rules prior (current h (List.mem_of_find?_eq_some found)) v
+      exact handler rules prior current.1 (current.2 h (List.mem_of_find?_eq_some found)) v
   | done r =>
     cases rest with
     | nil => exact ⟨prior,current⟩
@@ -193,9 +198,9 @@ theorem from_visit {pc : Nat} (startOK : Started a initial) (input : At a host i
   apply invariant (P := From a host initial) startOK _ input
   constructor
   · exact fun _ _ _ _ ok => .inl ok
-  · exact fun _ _ _ ok => .inr (.inl ok)
-  · exact fun _ _ _ _ _ => .inl (by simp [entry])
-  · intro _ _ _ _ _ _ _ _ _ _ incoming
+  · exact fun _ _ _ _ ok => .inr (.inl ok)
+  · exact fun _ _ _ _ _ _ => .inl (by simp [entry])
+  · intro _ _ _ _ _ _ _ _ _ _ _ incoming
     exact .inl (Bool.or_eq_true_iff.mpr (.inr (List.contains_iff_mem.mpr (List.mem_of_getElem? incoming))))
   · exact fun _ _ _ _ _ _ seen found allow _ move => taken seen found allow move
 

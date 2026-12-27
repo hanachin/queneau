@@ -1,4 +1,4 @@
-import BodyInputs
+import BodyFormals
 
 /-! Word-PC and execution controls. Mutate the target *after* the search.
     No malformed example is passed to MRI. -/
@@ -174,6 +174,22 @@ example : Stack.Local.Contract (fun _ => False) true .nil := by
   simp [Stack.Local.Contract,Stack.Local.TrueValue,Value.truth]
 example : ¬Stack.Local.Contract (fun _ => False) true (.bool true) := by
   simp [Stack.Local.Contract,Stack.Local.TrueValue,Value.truth,Stack.Source.IsNumber]
+
+-- A sibling edit outside the handler graph adds no obligation to a
+-- method entry. Any changed descendant, even an indirect one, matters.
+private def both := {formal with frame := {formal.frame with metadata := #[1,1,2,2,0,0,0]}}
+private def withChild (id : Nat) :=
+  {both with frame := {both.frame with handlers := #[id+1,3,0,10,12,0]}}
+private def family (x : Body) : Image := ⟨pool,#[x,withChild 2,both]⟩
+private def related : Maps := fun i => if i == 1 then [] else plan
+#guard Stack.Formals.slots (family both) related 0 == [0]
+#guard Stack.Formals.check (family both) related 0 [0]
+#guard !Stack.Formals.check (family both) related 0 [1]
+#guard !Stack.Formals.check (family formal) related 0 [0]
+#guard !Stack.Scope.containsHandlers (family (withChild 1)) [0,1]
+#guard !Stack.Scope.isolated (family (withChild 1)) related 0
+#guard Stack.Scope.isolated (family (withChild 1)) (fun i => if i == 0 then plan else []) 0
+#guard Stack.Scope.scope (family (withChild 0)) 0 == [0]
 
 -- A real primitive model with a visible counter and a possible exception
 -- at any poll. The rescue body can request a retry at the updated PC.

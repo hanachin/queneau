@@ -1,4 +1,4 @@
-import BodyInputs
+import BodyFormals
 import experiments.CompositionIBF
 import experiments.Observation
 import Lean.Data.Json
@@ -89,6 +89,17 @@ private def obligation (args : List String) (a : Image) (i : Nat) (x y : Body) (
     ("active",toJson ((Exec.active x u).map Exec.Handler.kind)),
     ("resume",toJson (((Exec.active x u).zip (Exec.active y v)).map fun (l,r) => [l.cont,r.cont]))]
 
+-- A whole-entry certificate needs only a typed slot list and common
+-- integer and frame behavior. Never extrapolate it to a sibling ISeq.
+open Exec.Stack.Formals in
+private def integerEntry (m : Nat) (args : List String) (a b : Image) (i : Nat) : Json := Id.run do
+  let maps := Exec.plans m args a b
+  let ns := slots a maps i
+  if !check a maps i ns then return .null
+  let body := Exec.atIndex a i
+  return Json.mkObj [("theorem",.str "Site.Exec.Stack.Formals.binary"),
+    ("slots",toJson ns),("arguments",toJson (ns.map (Exec.Stack.Local.ordinal (Exec.signature body))))]
+
 private def describe (m : Nat) (args : List String) (a b : Image) : Option Json := do
   guard (Exec.check m args a b)
   let mut bodies := #[]
@@ -107,7 +118,7 @@ private def describe (m : Nat) (args : List String) (a b : Image) : Option Json 
       ("index",toJson i), ("label",toJson (label a.pool x)), ("rules",toJson rules),
       ("nested",toJson nested), ("word_pairs",toJson plan.length),
       ("entries",toJson ((Exec.entries x).zip (Exec.entries y))),
-      ("on_each_visit",toJson obligations),
+      ("on_each_visit",toJson obligations), ("integer_entry",integerEntry m args a b i),
       ("branch",.bool (x.code.any (·.dest.isSome))), ("size_changed",.bool (x.size != y.size)),
       ("handlers",.bool (!x.frame.handlers.isEmpty)), ("optional",.bool (!x.frame.optional.isEmpty))]
   let single := (Composition.locate a b).bind (Composition.certifySite args a b)

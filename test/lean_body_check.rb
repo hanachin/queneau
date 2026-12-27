@@ -131,6 +131,10 @@ class LeanBodyTest < RepoTest
 
   def check_ipaddr(bodies)
     assert_equal(%w[unspecified? set mask!], bodies.map { |body| body.fetch(:label) })
+    assert_nil bodies.first.fetch(:integer_entry)
+    assert_equal({ arguments: [0], slots: [1], theorem: 'Site.Exec.Stack.Formals.binary' },
+                 bodies[1].fetch(:integer_entry))
+    assert_nil bodies.last.fetch(:integer_entry)
     bodies.zip(%w[@addr addr prefixlen]).each do |row, name|
       assert row.fetch(:branch)
       assert row.fetch(:size_changed)

@@ -20,6 +20,7 @@ module Queneau
                   BodyIndex.lean BodyIBF.lean BodyImage.lean BodyCalls.lean BodyStack.lean BodyOrigins.lean
                   BodySources.lean BodyLocals.lean BodyParameters.lean BodyReach.lean
                   BodyAssignments.lean BodyTruth.lean BodyInputs.lean
+                  BodyArithmetic.lean BodyScope.lean BodyFormals.lean
                   YieldLaw.lean YieldGuards.lean Wire.lean Main.lean] + CONTEXTS).freeze
 
       module_function

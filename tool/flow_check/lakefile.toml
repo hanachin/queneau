@@ -4,7 +4,7 @@ defaultTargets = ["flow-check"]
 
 [[lean_lib]]
 name = "Flow"
-roots = ["Flow", "Wire", "Images", "Indexed", "Opcodes", "Compact", "IBFReader", "Literals", "IBF", "IBFWriter", "Roundtrip", "Linear", "Machine", "Facts", "GuardFlow", "GuardIBF", "CallContracts", "StringConversion", "SiteProgram", "SiteGuard", "SiteLaws", "SiteMeaning", "BodySteps", "BodyMachine", "BodySimulation", "BodySegments", "BodyPlan", "BodyGuard", "BodyLaws", "BodyText", "BodyCheck", "BodyIndex", "BodyIBF", "BodyImage", "BodyCalls", "BodyStack", "BodyOrigins", "BodySources", "BodyLocals", "BodyParameters", "BodyReach", "BodyAssignments", "BodyTruth", "BodyInputs", "ReturnLaw", "YieldLaw", "YieldGuards"]
+roots = ["Flow", "Wire", "Images", "Indexed", "Opcodes", "Compact", "IBFReader", "Literals", "IBF", "IBFWriter", "Roundtrip", "Linear", "Machine", "Facts", "GuardFlow", "GuardIBF", "CallContracts", "StringConversion", "SiteProgram", "SiteGuard", "SiteLaws", "SiteMeaning", "BodySteps", "BodyMachine", "BodySimulation", "BodySegments", "BodyPlan", "BodyGuard", "BodyLaws", "BodyText", "BodyCheck", "BodyIndex", "BodyIBF", "BodyImage", "BodyCalls", "BodyStack", "BodyOrigins", "BodySources", "BodyLocals", "BodyParameters", "BodyReach", "BodyAssignments", "BodyTruth", "BodyInputs", "BodyArithmetic", "BodyScope", "BodyFormals", "ReturnLaw", "YieldLaw", "YieldGuards"]
 
 [[lean_exe]]
 name = "flow-check"
@@ -20,7 +20,7 @@ root = "Live"
 
 [[lean_lib]]
 name = "experiments"
-roots = ["experiments.FrameVisits", "experiments.ArrayIndex", "experiments.Observation", "experiments.Contexts", "experiments.Composition", "experiments.CompositionIBF", "experiments.Branches", "experiments.BranchIBF", "experiments.Handlers", "experiments.HandlerIBF", "experiments.Nested", "experiments.NestedIBF", "experiments.HandlerProbe", "experiments.NestedProbe", "experiments.Repeat", "experiments.RepeatIBF"]
+roots = ["experiments.FrameVM", "experiments.FrameLaw", "experiments.FrameVisits", "experiments.ArrayIndex", "experiments.Observation", "experiments.Contexts", "experiments.Composition", "experiments.CompositionIBF", "experiments.Branches", "experiments.BranchIBF", "experiments.Handlers", "experiments.HandlerIBF", "experiments.Nested", "experiments.NestedIBF", "experiments.HandlerProbe", "experiments.NestedProbe", "experiments.Repeat", "experiments.RepeatIBF"]
 
 [[lean_exe]]
 name = "array-effects"
