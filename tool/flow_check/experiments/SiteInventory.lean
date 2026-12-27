@@ -128,9 +128,10 @@ private def obligation (args : List String) (a : Image) (i : Nat) (x y : Body) (
       pure (u,v,c.used,some c.name,(skipClause c).toList)
     | .read c _ _ u v => do
       let declaration ← c.contract p x
-      let needed := if c.pureOK args p x then declaration.required c.strong args
-        else Reads.memoRequired declaration.result c.strong args
-      pure (u,v,Reads.mode,some declaration.result,needed)
+      let needed := if c.pureOK args p x then declaration.required c.post args
+        else Reads.memoRequired declaration.result c.post args
+      let operators := (c.filters.map Predicate.Unary.assumption).eraseDups
+      pure (u,v,Reads.mode,some declaration.result,needed ++ operators)
     | .observed c u v =>
       let post := if c.consumer.mark == .conditional then 2 else 0
       let names := ((c.left ++ c.right).map Predicate.Unary.assumption).eraseDups
@@ -299,8 +300,10 @@ private def earlier (args : List String) (a : Image) (i : Nat) : PreviousDemand 
     let c := q.contract a.pool (Exec.atIndex a i)
     let stable := q.pureOK args a.pool (Exec.atIndex a i)
     [("contract",.str "repeated-read"),("input",source),
-     ("non_false",toJson (c.map Reads.Contract.result)),
-     ("requires_truthy",toJson q.strong),
+     ("non_false",if q.allowFalse then .null else toJson (c.map Reads.Contract.result)),
+     ("requires_truthy",toJson (q.strong && !q.allowFalse)),
+     ("postcondition",toJson (c.map fun d => Reads.postName q.post d.result args)),
+     ("filters",toJson (q.filters.map Predicate.Unary.name)),
      ("unobserved_repeat",if stable then .null else toJson (q.memoName a.pool)),
      ("pure",toJson (if stable then (c.map Reads.Contract.pureReads).getD [] else []))]
 

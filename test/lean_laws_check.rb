@@ -88,6 +88,35 @@ class LeanLawsTest < RepoTest
     check_pairs('combined', [['x.as_int.to_i; n > 0', 'x.as_int; n.positive?']], mixed)
   end
 
+  def test_conditional_replays_use_the_observed_predicate_chain_and_its_own_postcondition
+    pair = [['x.run if !x.nil?', 'x&.run']]
+    all = %w[non-nil:local:x nil-comparison boolean-negation]
+    check_pairs('combined', pair, all)
+    all.each { |arg| held pair, all - [arg] }
+    check_pairs('combined', [['x.run if x != nil', 'x&.run']], all - ['boolean-negation'])
+    held pair, %w[nil-comparison boolean-negation non-false:local:x]
+    held [
+      ['x.run unless x.nil?', 'x&.run'], ['x.run if x.nil?', 'x&.run'],
+      ['x.run if !!x', 'x&.run'], ['x.run if x', 'x&.run'],
+      ['x.run if !n.nil?', 'x&.run'], ['n.run if !x.nil?', 'x&.run'],
+      ['x.run if !x.nil?', 'x&.other'], ['x.run if x != 0', 'x&.run'],
+      ['x.run if !x.nil? && check', 'x&.run']
+    ], all
+    check_pairs('combined', [['x.run if !!x', 'x&.run']], %w[truthy:local:x boolean-negation])
+  end
+
+  def test_a_second_read_after_a_non_nil_check_may_run_on_false
+    pair = [['foo.run if !foo.nil?', 'foo&.run']]
+    laws = %w[non-nil:foo pure:foo nil-comparison boolean-negation]
+    check_pairs('combined', pair, laws)
+    laws.each { |law| held pair, laws - [law] }
+    memo = %w[unobserved-repeat:foo nil-comparison boolean-negation]
+    held pair, memo + %w[non-nil:foo]
+    check_pairs('combined', pair, memo + %w[truthy:foo])
+    check_pairs('combined', [['@x.run if !@x.nil?', '@x&.run']],
+                %w[pure:@x non-nil:@x nil-comparison boolean-negation])
+  end
+
   def test_repeated_receiver_needs_a_stable_value_and_a_separate_result_condition
     single = [['foo && foo.fetch(work)', 'foo&.fetch(work)']]
     check_pairs('repeated_read', single, %w[pure:foo non-false:foo])

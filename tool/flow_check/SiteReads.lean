@@ -87,14 +87,35 @@ structure Change where
   -- With a copy on the stack the nil exit can either be linked to
   -- its counterpart, or ruled out by the declared result condition.
   excludeNil : Bool
+  filters : List Predicate.Unary
+  allowFalse : Bool
   deriving DecidableEq
 
 def Change.strong (q : Change) := q.consumed || q.excludeNil
 
+-- Separate the property needed on the value from the property of
+-- its test. A successful !x.nil? tells us nothing about x != false.
+def Change.post (q : Change) : Contracts.Return :=
+  if q.allowFalse then .nonNil else if q.strong then .truthy else .nonFalse
+
+def Change.onFallthrough (q : Change) : Contracts.Return :=
+  if q.allowFalse then .nonNil else .truthy
+
+def Change.legal (q : Change) : Bool :=
+  if q.consumed then
+    (Predicate.apply q.filters (.integer 0)).truth &&
+      (!q.allowFalse || (Predicate.apply q.filters (.bool false)).truth)
+  else q.filters.isEmpty && !q.allowFalse
+
+def Change.authorized (q : Change) (m : Nat) (args : List String) (p : Pool) :=
+  q.legal && q.filters.all fun u => m == 4096 && args.contains u.assumption &&
+    decide (p[atomId (symbol u.name)]? = some (symbol u.name))
+
 def Change.initial (q : Change) := q.base.first :: q.calls
 def Change.again (q : Change) := q.base.next :: q.calls
 def Change.before (q : Change) := q.initial ++ [plain "dup"]
-def Change.tested (q : Change) := if q.consumed then q.initial else q.before
+def Change.operand (q : Change) := if q.consumed then q.initial else q.before
+def Change.tested (q : Change) := q.operand ++ q.filters.flatMap Predicate.Unary.code
 def Change.rest (q : Change) := if q.consumed then q.again else plain "pop" :: q.again
 def Change.old (q : Change) :=
   q.tested ++ plain "branchunless" :: q.rest ++ q.trailer.flatMap Fallthrough.test
@@ -125,16 +146,18 @@ def Change.contract (q : Change) (p : Pool) (b : Body) : Option Contract := do
   guard (!last.isEmpty)
   return ⟨prior ++ names,last⟩
 
--- The fallthrough-only variant has no proof for a nil receiver. In
--- particular non-false is insufficient if the first branch consumes it.
-def postName (strong : Bool) (name : String) (args : List String) :=
-  if !strong && args.contains ("non-false:" ++ name) then "non-false:" ++ name else "truthy:" ++ name
+def postName (need : Contracts.Return) (name : String) (args : List String) :=
+  match need with
+  | .nonNil => "non-nil:" ++ name
+  | .nonFalse => if args.contains ("non-false:" ++ name) then "non-false:" ++ name else "truthy:" ++ name
+  | .truthy => "truthy:" ++ name
 
-def Contract.required (c : Contract) (strong : Bool) (args : List String) :=
-  c.pureReads.map ("pure:" ++ ·) ++ [postName strong c.result args]
+def Contract.required (c : Contract) (need : Contracts.Return) (args : List String) :=
+  c.pureReads.map ("pure:" ++ ·) ++ [postName need c.result args]
 
 def enabled (args : List String) := args.any fun s =>
-  s.startsWith "pure:" || s.startsWith "unobserved-repeat:" || s.startsWith "non-false:local:" || s.startsWith "truthy:local:"
+  s.startsWith "pure:" || s.startsWith "unobserved-repeat:" || s.startsWith "non-false:local:" ||
+  s.startsWith "non-nil:local:" || s.startsWith "truthy:local:"
 
 -- A cache fill can change the world before a second invocation. Only
 -- self can be reloaded here without consulting the modified environment.
@@ -143,17 +166,18 @@ def Change.memoName (q : Change) (p : Pool) : Option String :=
   | .self _,[l] => callName p l
   | _,_ => none
 
-def memoRequired (name : String) (strong : Bool) (args : List String) :=
-  ["unobserved-repeat:" ++ name,postName strong name args]
+def memoRequired (name : String) (need : Contracts.Return) (args : List String) :=
+  ["unobserved-repeat:" ++ name,postName need name args]
 
 def Change.pureOK (q : Change) (args : List String) (p : Pool) (a : Body) :=
-  (q.contract p a).any fun c => (c.required q.strong args).all args.contains
+  (q.contract p a).any fun c => (c.required q.post args).all args.contains
 
 def Change.memoOK (q : Change) (args : List String) (p : Pool) :=
-  (q.memoName p).any fun name => (memoRequired name q.strong args).all args.contains
+  !q.allowFalse && (q.memoName p).any fun name => (memoRequired name q.post args).all args.contains
 
 def Change.permitted (q : Change) (m : Nat) (args : List String) (p : Pool) (a : Body) :=
-  (m == mode || m == 4096 && enabled args) && (q.pureOK args p a || q.memoOK args p)
+  (m == mode || m == 4096 && enabled args) && q.authorized m args p &&
+    (q.pureOK args p a || q.memoOK args p)
 
 structure Edit where
   start : Nat
@@ -180,8 +204,10 @@ def Edit.right (e : Edit) (b : Body) :=
   collapse b e.start (e.start+e.change.new.length) (if e.change.strong then .fallthrough else .conditional)
 
 def search (args : List String) (p : Pool) (a : Body) (j : Nat) : Option Edit := do
-  guard (1 ≤ j && decide ((← a.code[j]?).label = plain "branchunless"))
-  let copied := decide ((← a.code[j-1]?).label = plain "dup")
+  guard (1 ≤ j)
+  let (filters,test) := Predicate.scan a.code (a.code.size-j) j
+  guard (decide ((← a.code[test]?).label = plain "branchunless"))
+  let copied := filters.isEmpty && decide ((← a.code[j-1]?).label = plain "dup")
   let endInput := if copied then j-1 else j
   guard (0 < endInput)
   let mut start := endInput-1
@@ -189,10 +215,13 @@ def search (args : List String) (p : Pool) (a : Body) (j : Nat) : Option Edit :=
     unless (← a.code[start]?).label.opcode == "send" do break
     guard (0 < start)
     start := start-1
-  let again := if copied then j+2 else j+1
+  let again := if copied then test+2 else test+1
   let origin := input (← a.code[start]?).label (← a.code[again]?).label
   let calls := ((a.code.extract (start+1) endInput).map Op.label).toList
-  let q : Change := ⟨origin,calls,Fallthrough.scan a (again+1+calls.length),!copied,false⟩
+  let q : Change := ⟨origin,calls,Fallthrough.scan a (again+1+calls.length),!copied,false,filters,false⟩
+  let guarded := {q with allowFalse := true}
+  if guarded.legal && guarded.pureOK args p a && Fallthrough.passes .nonNil q.trailer then
+    return ⟨start,guarded⟩
   let excludeNil := copied && (q.contract p a).any (fun c => args.contains ("truthy:" ++ c.result))
   return ⟨start,{q with excludeNil}⟩
 

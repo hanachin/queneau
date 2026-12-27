@@ -7,6 +7,8 @@ static bool q_nested;
 static bool q_repeat;
 static bool q_calls;
 static bool q_poll_inputs;
+static bool q_include_jumps;
+static bool q_jump;
 static const VALUE *q_branch_base;
 static int q_skip;
 
@@ -21,6 +23,7 @@ q_fixture(const rb_control_frame_t *cfp)
         q_repeat = q_nested && getenv("QUENEAU_TEST_REPEAT");
         q_calls = q_unwind && getenv("QUENEAU_TEST_CALLS");
         q_poll_inputs = getenv("QUENEAU_TEST_POLL_INPUTS") != NULL;
+        q_include_jumps = getenv("QUENEAU_TEST_JUMPS") != NULL;
     }
     if (!enabled || !cfp || !VM_FRAME_RUBYFRAME_P(cfp)) return false;
     const rb_iseq_t *iseq = CFP_ISEQ(cfp);
@@ -69,7 +72,7 @@ q_poll(const rb_control_frame_t *cfp)
     /* Observe the live SP at CHECK_INTS, before the branch trailer.
      * q_enter just recorded the base in the same fixture frame. */
     if (q_poll_inputs && q_branch) {
-        fputs("Q", stderr);
+        fputs(q_jump ? "Q j" : "Q", stderr);
         for (const VALUE *p = cfp->sp; p > q_branch_base;) q_value(*--p);
         fputc('\n', stderr);
     }
@@ -150,8 +153,12 @@ q_enter(const rb_control_frame_t *cfp, const VALUE *pc, const VALUE *base, const
             if (offset == 7 && !strcmp(name, "jump")) q_point = "redo-jump";
         }
     }
+    /* Forward jumps also execute RUBY_VM_CHECK_INTS. Count them for
+     * clients comparing all branch exits, including the implicit join
+     * before a rescue/ensure epilogue. */
+    q_jump = q_include_jumps && !strcmp(name, "jump");
     q_branch = !q_point && (type == ISEQ_TYPE_METHOD || type == ISEQ_TYPE_BLOCK) &&
-        (!strcmp(name, "branchunless") || !strcmp(name, "branchnil") || !strcmp(name, "branchif"));
+        (q_jump || !strcmp(name, "branchunless") || !strcmp(name, "branchnil") || !strcmp(name, "branchif"));
     if (q_poll_inputs && q_branch) q_branch_base = base;
     fprintf(stderr, "I %ld %s", (long)(pc - ISEQ_BODY(CFP_ISEQ(cfp))->iseq_encoded), name);
     for (const VALUE *p = cfp->sp; p > base;) q_value(*--p);

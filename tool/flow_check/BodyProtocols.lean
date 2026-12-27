@@ -56,7 +56,7 @@ theorem required {c : Change} (ok : c.permitted m args p) (ops : Operators args 
   | returned l name given =>
     rw [h] at auth
     simp only [Source.permitted,Bool.and_eq_true,decide_eq_true_eq] at auth
-    exact calls name given auth.1.2
+    exact fun s t => calls name given auth.1.2 l s t auth.2
 
 end Pred
 namespace Stack.Uniform
@@ -136,7 +136,12 @@ theorem point (pair : Pair m args p a b plan) (rules : Protocol args p a vm allo
       exact ⟨_,_,top,by cases c.given <;> simp [Contracts.Return.info,Facts.Info.ok]⟩
     · exact fun s t => rules.returns _ _ (of_decide_eq_true source) c.call s t auth.1.1.1.2
   | read c i j u v =>
-    refine ⟨Replay.declared permission (rules.reads (List.any_eq_true.mpr ⟨_,mem,rfl⟩)),?_⟩
+    have ops : Pred.Rules p vm c.filters := by
+      have ok : c.permitted m args p a := permission
+      simp only [Reads.Change.permitted,Reads.Change.authorized,Bool.and_eq_true,List.all_eq_true,
+        List.contains_iff_mem] at ok
+      exact fun op h => rules.operators op (ok.1.2.2 op h).1.2
+    refine ⟨Replay.declared permission (rules.reads (List.any_eq_true.mpr ⟨_,mem,rfl⟩)) ops,?_⟩
     have absent : Replay.slot c = none := Option.isNone_iff_eq_none.mp uniform
     intro n someSlot
     rw [absent] at someSlot

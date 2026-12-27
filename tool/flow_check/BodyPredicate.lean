@@ -86,8 +86,11 @@ theorem ignored (laws : Rules p vm us) (s : State H) (log : History) :
     cases us <;> simp [exit,scalar,step,advance,plain,h,record]
   | cons => simp [exit,scalar,step,advance,plain,h,record]
 
+-- The promise concerns only this exact producer, on a successful return.
+-- Equivalent names elsewhere may occur on a different instruction shape.
 def Promises (p : Pool) (vm : Runtime H) : Source → Prop
-  | .returned _ name given => ReturnLaw.Promised p vm name given
+  | .returned l _ given => ∀ s t, (step p vm l s).2 = .take 0 t →
+      ∃ v rest, t.stack = v :: rest ∧ given.info.ok v
   | _ => True
 
 def Requires (p : Pool) (vm : Runtime H) (c : Change) :=
@@ -112,7 +115,7 @@ theorem prepared {src : Source} {m : Nat} {args : List String} {l : Label}
     simp only [Source.permitted,Bool.and_eq_true] at ok
     have eq := first ok.2 go
     subst k
-    obtain ⟨v,rest,stk,h⟩ := law op s t ok.2 go
+    obtain ⟨v,rest,stk,h⟩ := law s t go
     intro x xs read
     have same := List.cons.inj (read.symm.trans stk)
     exact same.1.symm ▸ h

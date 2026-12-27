@@ -65,6 +65,13 @@ class LeanTest < RepoTest
     assert_equal [4_194_304], Queneau::Lean::Assumptions.modes(values)
   end
 
+  def test_non_nil_names_for_reads_preserve_the_method_return_mode
+    reads = %w[non-nil:@field non-nil:@@option non-nil:$job non-nil:const:X non-nil:local:x]
+    assert_equal reads, Queneau::Lean::Assumptions.parse(reads.join(','))
+    assert_equal [262_144], Queneau::Lean::Assumptions.modes(reads)
+    assert_equal [32], Queneau::Lean::Assumptions.modes(['non-nil:x'])
+  end
+
   def test_assumption_syntax_and_dependencies
     %w[returns non-nil: truthy:@field! non-false:a:b exception:MyError number:amount string:arg utf8:name
        sync-yield sync-yield: sync-yield:foo:bar yield-truthy:each:x yield-non-false:visit:x
@@ -73,7 +80,7 @@ class LeanTest < RepoTest
        unobserved-repeat unobserved-repeat: unobserved-repeat:@foo unobserved-repeat:$FOO
        unobserved-repeat:local:x unobserved-repeat:foo:bar
        pure pure: pure:local:x pure:foo:bar pure:@ pure:$ pure:@@1 pure:const:foo pure:const:Foo::
-       repeated-read non-false:local: non-false:local:X truthy:const:bad$x non-nil:@field
+       repeated-read non-false:local: non-false:local:X truthy:const:bad$x non-nil:@field! non-nil:local:X
        identity identity:String identity:integer:to_i identity:NilClass:itself identity:Array:to_a:extra
        returns:to_s returns:to_s:foo returns:to_s:FalseClass returns:to_i:Integer,returns:to_i:Float
        identity:Integer:itself,returns:itself:String returns:itself:String,identity:Integer:itself

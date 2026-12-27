@@ -60,6 +60,46 @@ queneau --diff --assume=unobserved-repeat:fetch,non-false:fetch
 
 **`@cached ||= compute` でも、2 回目の呼び出し内部の割り込み確認は変わります。** [計測用 MRI での実例](stdlib-observations.ja.md#同じ値を返すキャッシュでも割り込みの機会が変わる)では、呼び先を含めて計測すると `rescue Interrupt` に入るかどうかが変わりました。`pure:` についても、呼び出し回数や内部の割り込み確認を観測する場合は仮定が成り立ちません。
 
+## 条件にメソッド呼び出しがある場合
+
+```ruby
+def label(x)
+  x.to_s if !x.nil?
+end
+```
+
+`x&.to_s` との比較では、`false` も両側で `"false"` を返します。読み取る値と、その値を判定するメソッドに別々の前提が必要です。
+
+```sh
+queneau --diff --assume=non-nil:local:x,nil-comparison,boolean-negation
+```
+
+* `nil-comparison` と `boolean-negation` によって `nil?` と `!` が副作用や例外を伴わず通常の真偽値を返すと仮定します。`x != nil` なら `nil-comparison` だけで条件を判定できます。
+* `non-nil:local:x` は、この位置で読み取った `x` が `nil` にならないという前提です。`nil` の場合も返り値は同じですが、分岐が割り込みを確認するとき、変更前のスタックの末尾は `false`、変更後は `nil, nil` です。
+* `source.run if !source.nil?` では、`pure:source,non-nil:source` と上の二つの判定の前提を使えます。`unobserved-repeat:source` が再度の呼び出しを保証するのは真と扱う値に限られるため、こちらを選ぶときには `truthy:source` が必要です。
+
+[条件の評価](../tool/flow_check/BodyPredicate.lean)は、`!`、`nil?`、`== nil`、`=== nil`、`!= nil` を並べた実際の命令を使います。[短絡評価の証明](../tool/flow_check/BodyShortCircuit.lean)では、許した入力ごとに条件が成立し、分岐で割り込み確認が起きず、読み直した値とスタックの残りも一致することを示します。たとえば `!!x` は `false` で成立しないので、`non-nil:local:x` だけでは足りません。
+
+[読み取りと判定を組み合わせたモデル](../tool/flow_check/BodyReadRuntime.lean)は、指定した判定だけに通常の実装を与えます。比較の右辺が `nil` 以外のときは元の実装を呼びます。`pure:nil?` のように同じメソッドに読み取り用の実装を与えると、通常の判定と同じ結果を返す保証がないため、このモデルの定理を適用しません。
+
+### 同じ条件でも割り込みの機会が違う
+
+```ruby
+def label(x)
+  x.to_s if !x.nil?
+rescue Interrupt
+  :interrupt
+ensure
+  record
+end
+```
+
+この例では `x` が通常のオブジェクトでも保留します。試した MRI では、元のコードは `to_s` の直後に `nil` を積む側を飛び越える `jump` を実行しました。前方への `jump` も割り込みを確認します。`x&.to_s` の側にはこの命令がありません。該当するフレームの最初の分岐またはジャンプで割り込みを発生させると、変更前は `:interrupt`、変更後は `to_s` の結果が返りました。両方で `ensure` を実行しました。
+
+`x.to_s unless x.nil?` にも差があります。例外処理がなくても、`x` が `nil` 以外のとき元の分岐はジャンプし、変更後の `branchnil` はジャンプしません。式の真理値が一致しても、この経路の違いは残ります。
+
+[計測用のコード](../tool/flow_check/mri/filters.rb)では、4 種類の条件、例外処理の有無、修正前後、7 種類の入力、割り込み注入の有無、命令の特殊化の有無を組み合わせて **448 回** 実行しました。入力には `nil?` と `!=` を独自に定義したオブジェクトも含めました。この場合は割り込みを入れなくても `to_s` の呼び出しが増える例があります。
+
 ## 途中の呼び出しに `&.` を付ける場合
 
 ```ruby

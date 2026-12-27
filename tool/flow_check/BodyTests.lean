@@ -2,6 +2,7 @@ import BodyRoutes
 import BodyRequirements
 import BodyFile
 import BodyStandard
+import BodyReadRuntime
 import BodyProjection
 import BodySelected
 
@@ -521,7 +522,7 @@ private def once (exit : Nat := 8) : Body :=
 #guard !Guard.allowed 131072 16 && !Guard.allowed 131072 32
 
 private def repeatPlan : Plan :=
-  [⟨0,0,.read ⟨.local 0 0,[],[],false,false⟩ 3 3 8 5⟩,⟨8,5,.same⟩,⟨11,8,.same⟩,⟨12,9,.endPC⟩]
+  [⟨0,0,.read ⟨.local 0 0,[],[],false,false,[],false⟩ 3 3 8 5⟩,⟨8,5,.same⟩,⟨11,8,.same⟩,⟨12,9,.endPC⟩]
 
 private def readLaw := ["non-false:local:n"]
 #guard Exec.validate Reads.mode readLaw pool (twice) (once) repeatPlan
@@ -543,13 +544,50 @@ private def statement : Body :=
     ⟨plain "leave",11,none⟩],12⟩
 
 private def statementPlan : Plan :=
-  [⟨0,0,.read ⟨.local 0 0,[],[],true,false⟩ 2 3 6 5⟩,⟨6,5,.same⟩,
+  [⟨0,0,.read ⟨.local 0 0,[],[],true,false,[],false⟩ 2 3 6 5⟩,⟨6,5,.same⟩,
    ⟨9,8,.terminal 0⟩,⟨12,9,.endPC⟩]
+
+-- A consumed test may return true for false. Check its actual
+-- operators, their pool slots and the particular result condition.
+private def testedRead (op : Label := send "!" 0) : Body :=
+  ⟨#[],{frame 0 0 0 with optional := .empty,handlers := #[]},#[
+    ⟨load,0,none⟩,⟨send "nil?" 0,2,none⟩,⟨op,5,none⟩,
+    ⟨plain "branchunless",8,some 16⟩,⟨load,10,none⟩,⟨send "to_s" 0,12,none⟩,
+    ⟨plain "leave",15,none⟩,⟨plain "putnil",16,none⟩,⟨plain "leave",17,none⟩],18⟩
+
+private def readsIf : Reads.Change :=
+  ⟨.local 0 0,[],[],true,false,[.nilTest,.negate],true⟩
+private def filteredPlan (change : Reads.Change := readsIf) : Plan :=
+  [⟨0,0,.read change 8 3 12 5⟩,⟨12,5,.same⟩,⟨15,8,.terminal 0⟩,⟨18,9,.endPC⟩]
+
+private def tests := ["boolean-negation","nil-comparison"]
+private def nonNilRead := "non-nil:local:n" :: tests
+#guard Stack.Getters.available tests pool .nilTest
+#guard Stack.Getters.available tests pool .negate
+#guard !Stack.Getters.available ["boolean-negation"] pool .nilTest
+#guard !Stack.Getters.available ("pure:nil?" :: tests) pool .nilTest
+#guard !Stack.Getters.available ("unobserved-repeat:nil?" :: tests) pool .nilTest
+#guard !Stack.Getters.available ("non-false:nil?" :: tests) pool .nilTest
+#guard !Stack.Getters.available tests (pool.set! (atomId (symbol "!")) (symbol "nil?")) .negate
+#guard readsIf.legal
+#guard !({readsIf with filters := [.negate,.negate]} : Reads.Change).legal
+#guard !({readsIf with filters := [.nilTest]} : Reads.Change).legal
+#guard !({readsIf with consumed := false} : Reads.Change).legal
+#guard !({readsIf with filters := []} : Reads.Change).legal
+#guard Exec.validate 4096 nonNilRead pool (testedRead) (once) (filteredPlan)
+#guard !Exec.validate 4096 nonNilRead pool (testedRead (send "nil?" 0)) (once) (filteredPlan)
+#guard !Exec.validate 4096 nonNilRead pool (testedRead) (once) (filteredPlan {readsIf with filters := []})
+#guard !Exec.validate Reads.mode nonNilRead pool (testedRead) (once) (filteredPlan)
+#guard !Exec.validate 4096 (nonNilRead.erase "boolean-negation") pool (testedRead) (once) (filteredPlan)
+#guard !Exec.validate 4096 (nonNilRead.erase "nil-comparison") pool (testedRead) (once) (filteredPlan)
+#guard !Exec.validate 4096 (readLaw ++ tests) pool (testedRead) (once) (filteredPlan)
+#guard !Exec.validate 4096 nonNilRead (pool.set! (atomId (symbol "!")) (symbol "nil?"))
+  (testedRead) (once) (filteredPlan)
 
 private def trueRead := ["truthy:local:n"]
 -- Separate nil targets are sound only when both edges are dead.
 private def separatePlan : Plan :=
-  ⟨0,0,.read ⟨.local 0 0,[],[],false,true⟩ 3 3 8 5⟩ :: repeatPlan.tail
+  ⟨0,0,.read ⟨.local 0 0,[],[],false,true,[],false⟩ 3 3 8 5⟩ :: repeatPlan.tail
 #guard Exec.validate Reads.mode trueRead pool (twice) (once 5) separatePlan
 #guard !Exec.validate Reads.mode trueRead pool (twice) (once 5) repeatPlan
 #guard !Exec.validate Reads.mode readLaw pool (twice) (once 5) separatePlan

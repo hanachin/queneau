@@ -242,7 +242,7 @@ def SiteAt.check (e : SiteAt) (m : Nat) (args : List String) (p : Pool) (a b : B
 
 -- Only a search heuristic. A certificate has to replay every original
 -- label, address, exit, primitive and branch again in BodyPredicate.
-private def scan (xs : Array Op) : Nat → Nat → List Unary × Nat
+def scan (xs : Array Op) : Nat → Nat → List Unary × Nat
   | 0,j => ([],j)
   | budget+1,j => Id.run do
     let some l := xs[j]? | return ([],j)

@@ -129,6 +129,7 @@ jobs:
           ruby mri/ordering.rb "$RUNNER_TEMP/probe/miniruby"
           ruby mri/ordered_arguments.rb "$RUNNER_TEMP/probe/miniruby"
           ruby mri/prepared.rb "$RUNNER_TEMP/probe/miniruby"
+          ruby mri/filters.rb "$RUNNER_TEMP/probe/miniruby"
           ruby mri/identity.rb "$RUNNER_TEMP/probe/miniruby"
           ruby mri/reads.rb "$RUNNER_TEMP/probe/miniruby"
           ruby mri/predicates.rb "$RUNNER_TEMP/probe/miniruby"

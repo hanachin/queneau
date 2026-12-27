@@ -124,10 +124,14 @@ import Flow
 #print axioms Site.Exec.Stack.Dispatch.fresh_kind
 #print axioms Site.Exec.Stack.Dispatch.protocol
 #print axioms Site.Exec.Stack.Dispatch.binary
+#print axioms Site.Exec.Replay.falls
+#print axioms Site.Exec.Replay.nil_exit
 #print axioms Site.Exec.Replay.declared
 #print axioms Site.Exec.Replay.Model.declarations
 #print axioms Site.Exec.Replay.Model.memoized
 #print axioms Site.Exec.Replay.Model.returned
+#print axioms Site.Exec.Stack.Getters.tested
+#print axioms Site.Exec.Stack.Getters.conditions
 #print axioms Site.Exec.Stack.Getters.binary
 #print axioms Site.Exec.Terminal.sound
 #print axioms Site.Exec.Skip.through

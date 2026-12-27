@@ -22,11 +22,11 @@ def Pure (p : Pool) (vm : Runtime H) (l : Label) :=
   ∀ s v log t hist, scalar p vm l (.live (put s v) log) = .live t hist →
     ∃ w, t = put s w ∧ hist = log
 
-def Accept (strong : Bool) (v : Value) := v ≠ .bool false ∧ (strong → v ≠ .nil)
+def Accept (need : Contracts.Return) (v : Value) := need.info.ok v
 
-def Post (p : Pool) (vm : Runtime H) (l : Label) (strong : Bool) :=
+def Post (p : Pool) (vm : Runtime H) (l : Label) (need : Contracts.Return) :=
   ∀ s log t hist v rest, scalar p vm l (.live s log) = .live t hist →
-    t.stack = v :: rest → Accept strong v
+    t.stack = v :: rest → Accept need v
 
 def slot (q : Change) : Option Nat :=
   match q.base,q.calls with
@@ -35,25 +35,26 @@ def slot (q : Change) : Option Nat :=
 
 def last (q : Change) := q.calls.getLast?.getD q.base.first
 
--- Only the final operation needs a non-false result. For a local
+-- Only the final result needs to satisfy the chosen return condition. For a local
 -- variable this fact is needed only at entry to this particular site.
 structure PurePath (p : Pool) (vm : Runtime H) (q : Change) : Prop where
   stable : Stable p vm q.base
   calls : ∀ l ∈ q.calls, Pure p vm l
-  final : slot q = none → Post p vm (last q) q.strong
+  final : slot q = none → Post p vm (last q) q.post
 
 -- A successful miss may update the state. The second call is only
 -- required to hit if the first result goes down the truthy arm.
-def Cached (p : Pool) (vm : Runtime H) (l : Label) (strong : Bool) :=
+def Cached (p : Pool) (vm : Runtime H) (l : Label) (need : Contracts.Return) :=
   ∀ s log t hist, scalar p vm l (.live (put s s.self) log) = .live t hist →
-    ∃ (u : State H) (v : Value), Accept strong v ∧ t = put u v ∧ hist = log ∧
+    ∃ (u : State H) (v : Value), Accept need v ∧ t = put u v ∧ hist = log ∧
       (v ≠ .nil → scalar p vm l (.live (put u u.self) log) = .live t hist)
 
 def Rules (p : Pool) (vm : Runtime H) (q : Change) :=
-  PurePath p vm q ∨ ∃ e l, q.base = .self e ∧ q.calls = [l] ∧ Cached p vm l q.strong
+  Pred.Rules p vm q.filters ∧
+    (PurePath p vm q ∨ ∃ e l, q.base = .self e ∧ q.calls = [l] ∧ Cached p vm l q.post)
 
 def InputOK (q : Change) (s : State H) :=
-  ∀ n, slot q = some n → ∀ v, s.locals[n]? = some v → Accept q.strong v
+  ∀ n, slot q = some n → ∀ v, s.locals[n]? = some v → Accept q.post v
 
 def Ready (p : Pool) (vm : Runtime H) (q : Change) (s : State H) :=
   Rules p vm q ∧ InputOK q s
@@ -92,7 +93,7 @@ private theorem pure_tail {ls : List Label} {v : Value}
 private theorem end_value (laws : PurePath p vm q)
     (ok : along p vm q.initial (.live s log) = .live t hist)
     {v : Value} (stk : t.stack = v :: s.stack) (input : InputOK q s) :
-    Accept q.strong v := by
+    Accept q.post v := by
   cases h : slot q with
   | none =>
     have final := laws.final h
@@ -118,7 +119,7 @@ private theorem end_value (laws : PurePath p vm q)
       exact final u h t hist v _ ok stk
   | some n =>
     have no := input n h
-    rcases q with ⟨base,ls,trail,consume,excludeNil⟩
+    rcases q with ⟨base,ls,trail,consume,excludeNil,filters,allowFalse⟩
     cases base <;> cases ls <;> simp [slot] at h
     rename_i i e
     subst n
@@ -129,7 +130,7 @@ private theorem end_value (laws : PurePath p vm q)
 
 private theorem unchanged (ready : PurePath p vm q ∧ InputOK q s)
     (ok : along p vm q.initial (.live s log) = .live t hist) :
-    ∃ v, Accept q.strong v ∧ t = put s v ∧ hist = log ∧
+    ∃ v, Accept q.post v ∧ t = put s v ∧ hist = log ∧
       along p vm q.again (.live s log) = .live t hist := by
   obtain ⟨f,first,next⟩ := loaded ready.1.stable
   have path := ok
@@ -148,9 +149,9 @@ private theorem unchanged (ready : PurePath p vm q ∧ InputOK q s)
 
 theorem replay (ready : Ready p vm q s)
     (ok : along p vm q.initial (.live s log) = .live t hist) :
-    ∃ (u : State H) (v : Value), Accept q.strong v ∧ t = put u v ∧ hist = log ∧
+    ∃ (u : State H) (v : Value), Accept q.post v ∧ t = put u v ∧ hist = log ∧
       (v ≠ .nil → along p vm q.again (.live u log) = .live t hist) := by
-  rcases ready.1 with path|⟨e,l,base,calls,repeatable⟩
+  rcases ready.1.2 with path|⟨e,l,base,calls,repeatable⟩
   · obtain ⟨v,nf,eq,recorded,again⟩ := unchanged ⟨path,ready.2⟩ ok
     exact ⟨s,v,nf,eq,recorded,fun _ => again⟩
   · simp only [Change.initial,base,calls,Input.first] at ok

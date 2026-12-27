@@ -9,15 +9,15 @@ variable {H : Type} {p : Pool} {a : Body} {vm : Runtime H} {q : Change}
   {args : List String} {m : Nat}
 
 structure Declarations (args : List String) (p : Pool) (a : Body) (vm : Runtime H) : Prop where
-  memo : ∀ l name {strong : Bool}, callName p l = some name → ("unobserved-repeat:" ++ name) ∈ args →
-    postName strong name args ∈ args → Cached p vm l strong
+  memo : ∀ l name {need : Contracts.Return}, callName p l = some name → ("unobserved-repeat:" ++ name) ∈ args →
+    postName need name args ∈ args → need ≠ .nonNil → Cached p vm l need
   external : ∀ l r name, externalName p a l r = some name →
     ("pure:" ++ name) ∈ args → Stable p vm (.external l r)
-  externalResult : ∀ l r name {strong : Bool}, externalName p a l r = some name →
-    ("pure:" ++ name) ∈ args → postName strong name args ∈ args → Post p vm l strong
+  externalResult : ∀ l r name {need : Contracts.Return}, externalName p a l r = some name →
+    ("pure:" ++ name) ∈ args → postName need name args ∈ args → Post p vm l need
   method : ∀ l name, callName p l = some name → ("pure:" ++ name) ∈ args → Pure p vm l
-  methodResult : ∀ l name {strong : Bool}, callName p l = some name →
-    ("pure:" ++ name) ∈ args → postName strong name args ∈ args → Post p vm l strong
+  methodResult : ∀ l name {need : Contracts.Return}, callName p l = some name →
+    ("pure:" ++ name) ∈ args → postName need name args ∈ args → Post p vm l need
 
 private theorem methods {ls : List Label} {names : List String}
     (ok : ls.mapM (callName p) = some names) :
@@ -60,7 +60,7 @@ private theorem pureDeclared (ok : q.pureOK args p a) (runtime : Declarations ar
     apply List.contains_iff_mem.mp
     apply declared
     exact List.mem_append_left _ (List.mem_map.mpr ⟨n,h,rfl⟩)
-  have post : postName q.strong (names.getLast?.getD base) args ∈ args :=
+  have post : postName q.post (names.getLast?.getD base) args ∈ args :=
     List.contains_iff_mem.mp (declared _ (List.mem_append_right _ (List.mem_singleton_self _)))
   obtain ⟨all,ending⟩ := methods found
   refine ⟨?_,?_,?_⟩
@@ -91,18 +91,22 @@ private theorem pureDeclared (ok : q.pureOK args p a) (runtime : Declarations ar
       have mem : n ∈ names := List.mem_of_getLast? endName
       exact runtime.methodResult _ _ k (pureNames n (List.mem_append_right _ mem)) post
 
-theorem declared (ok : q.permitted m args p a) (runtime : Declarations args p a vm) :
-    Rules p vm q := by
+theorem declared (ok : q.permitted m args p a) (runtime : Declarations args p a vm)
+    (operators : Pred.Rules p vm q.filters) : Rules p vm q := by
+  refine ⟨operators,?_⟩
   rcases Bool.or_eq_true_iff.mp (Bool.and_eq_true_iff.mp ok).2 with pureRead|memo
   · exact .inl (pureDeclared pureRead runtime)
   · right
     simp only [Change.memoOK,Option.any_eq_true,memoRequired,List.all_cons,Bool.and_eq_true,
       List.contains_iff_mem] at memo
-    obtain ⟨name,found,auth,post,_⟩ := memo
+    obtain ⟨noFalse,name,found,auth,post,_⟩ := memo
     unfold Change.memoName at found
     split at found
     · rename_i e l h k
-      exact ⟨e,l,h,k,runtime.memo l name found auth post⟩
+      have reject : q.post ≠ .nonNil := by
+        cases permit : q.allowFalse <;> cases strength : q.strong <;>
+          simp [Change.post,permit,strength] at noFalse ⊢
+      exact ⟨e,l,h,k,runtime.memo l name found auth post reject⟩
     · contradiction
 
 end Site.Exec.Replay

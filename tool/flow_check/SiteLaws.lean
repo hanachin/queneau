@@ -338,6 +338,12 @@ def Hint.mode : Hint → Nat
   | .observed e => e.change.used
   | .guarded _ k => k
 
+-- One consumed branch may use both the replay rule and several
+-- predicate operators. Count every family in the combined-mode check.
+def Hint.families : Hint → Nat
+  | .read e => e.change.filters.foldl (fun mask u => mask ||| u.flag) Reads.mode
+  | h => h.mode
+
 structure Certificate (P : Prop) where
   used : Nat
   hints : List Hint
@@ -416,7 +422,7 @@ private def collect (mode : Nat) (args : List String) (p : Pool) {P : Prop} :
     if done : equivalent a b slack then some ⟨used,hints.reverse,extend (.last done)⟩
     else match advance mode args p hints slack a b with
       | none => none
-      | some s => collect mode args p fuel (used ||| s.hint.mode) (s.hint :: hints)
+      | some s => collect mode args p fuel (used ||| s.hint.families) (s.hint :: hints)
           s.next s.left s.right (fun h => extend (s.extend h))
 
 def certify (mode : Nat) (args : List String) (p : Pool) (a b : Body) :

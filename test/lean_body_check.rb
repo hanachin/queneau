@@ -10,6 +10,7 @@ require_relative '../tool/flow_check/mri/moved'
 require_relative '../tool/flow_check/mri/ordering'
 require_relative '../tool/flow_check/mri/ordered_arguments'
 require_relative '../tool/flow_check/mri/prepared'
+require_relative '../tool/flow_check/mri/filters'
 require_relative '../tool/cop_audit/entry_report'
 
 # Exercise the production branch, including IBF compilation from actual
@@ -277,6 +278,7 @@ class LeanBodyTest < RepoTest
       file = SiteInventory.new(Dir.pwd, laws.join(',')).run(require_entries: true).dig(:files, 'probe.rb')
       assert_equal 'Site.Exec.Stack.Uniform.binary', file.fetch(:uniform)
       assert_nil file.fetch(:ordinary)
+      assert_equal 'Site.Exec.Stack.Getters.binary', file.fetch(:getters)
       claims = file.fetch(:bodies).find { |r| r[:label] == 'probe' }.dig(:entry, :claims)
       assert_equal laws.last(2), claims.map { |c| c[:postcondition] }.sort
       assert_equal ['call'], claims.map { |c| c[:producer] }.uniq
@@ -314,6 +316,7 @@ class LeanBodyTest < RepoTest
       assert_equal 'prism_combined', row.fetch(:matched_by)
       assert_equal 'Site.Exec.Stack.Uniform.binary', row.fetch(:uniform)
       assert_equal 'Site.Exec.Stack.Standard.binary', row.fetch(:ordinary)
+      assert_equal 'Site.Exec.Stack.Getters.binary', row.fetch(:getters)
       parent = row.fetch(:bodies).find { |item| item.fetch(:label) == 'f' }
       claims = parent.dig(:entry, :claims)
       assert_equal %w[discard value value], claims.map { |c| c.fetch(:use) }.sort
@@ -619,6 +622,51 @@ class LeanBodyTest < RepoTest
       git('commit', '-qam', 'change the effect in ensure')
       failed = [*verify.take(3), 'HEAD~2..HEAD', "--assume=#{laws.join(',')}"]
       assert_includes cli(*failed, exit_code: 2), 'verification failed'
+    end
+  end
+
+  def test_getters_can_perform_predicates_and_replay_a_conditional_receiver
+    source = "def probe\n  source.run if !source.nil?\nend\n"
+    project({ 'probe.rb' => source }) do
+      laws = %w[nil-comparison boolean-negation pure:source non-nil:source]
+      flags = ['-j1', "--lean=#{SiteInventory::CHECKER}"]
+      cli(*flags, '--only=Style/SafeNavigation', '--commit=all', "--assume=#{laws.join(',')}")
+      assert_equal source.sub('source.run if !source.nil?', 'source&.run'), File.read('probe.rb')
+      verify = [*flags, '--verify=all', 'HEAD^..HEAD']
+      assert_equal 'verified', cli(*verify, "--assume=#{laws.join(',')}").first.fetch(:event)
+      result = SiteInventory.new(Dir.pwd, laws.join(',')).run(require_entries: true)
+      assert_equal 'Site.Exec.Stack.Getters.binary', result.dig(:files, 'probe.rb', :getters)
+      collision = SiteInventory.new(Dir.pwd, (laws + %w[pure:nil?]).join(',')).run(require_entries: true)
+      assert_nil collision.fetch(:files).fetch('probe.rb').fetch(:getters)
+    end
+  end
+
+  def test_filter_before_conditional_repeat_respects_a_taken_interrupt_check_and_handlers
+    laws = %w[nil-comparison boolean-negation non-nil:local:x]
+    files = %i[negated reversed].to_h { |kind| ["#{kind}.rb", FilteredRead.definition(kind, 0)] }
+    files['handled.rb'] = FilteredRead.definition(:negated, 0, handled: true)
+    project(files) do
+      flags = ['-j1', "--lean=#{SiteInventory::CHECKER}"]
+      cli(*flags, '--only=Style/SafeNavigation', '--commit=all', "--assume=#{laws.join(',')}")
+      assert_equal FilteredRead.definition(:negated, 1), File.read('negated.rb')
+      assert_equal files['reversed.rb'], File.read('reversed.rb')
+      assert_equal files['handled.rb'], File.read('handled.rb')
+      verify = [*flags, '--verify=all', 'HEAD^..HEAD']
+      assert_equal 'verified', cli(*verify, "--assume=#{laws.join(',')}").first.fetch(:event)
+      laws.each do |law|
+        assert_includes cli(*verify, "--assume=#{(laws - [law]).join(',')}", exit_code: 2), 'verification failed'
+      end
+      report = SiteInventory.new(Dir.pwd, laws.join(',')).run(require_entries: true).fetch(:files)
+      assert_equal ['negated.rb'], report.keys
+      probe = report.fetch('negated.rb').fetch(:bodies).find { |body| body[:label] == 'probe' }
+      refute probe.fetch(:handlers)
+      assert_equal laws.sort, probe.dig(:on_each_visit, 0, :requires).sort
+      condition = probe.dig(:entry, :claims, 0)
+      assert_equal 'non-nil:local:x', condition.fetch(:postcondition)
+      assert_equal %w[nil? !], condition.fetch(:filters)
+      assert_nil condition.fetch(:non_false)
+      refute condition.fetch(:requires_truthy)
+      assert_equal [0], condition.fetch(:entry_slots)
     end
   end
 
