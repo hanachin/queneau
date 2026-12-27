@@ -9,6 +9,15 @@ class VerifierTest < Minitest::Test
     Queneau::Verifier.new(left, 'sample.rb', **).difference(right)
   end
 
+  def test_removing_conversions_can_expose_a_subclass_or_a_non_string_result
+    pairs = [
+      ['module App; class Hash < ::Hash; end; Hash.new(0).to_h; end', '.to_h'],
+      ['module App; class Array < ::Array; end; Array[1, 2].to_a; end', '.to_a'],
+      ['class Item; def inspect = 123; end; Item.new.inspect.to_s', '.to_s']
+    ]
+    pairs.each { |text, call| assert_equal 'ISeq', difference(text, text.sub(call, '')) }
+  end
+
   def test_assignment_sites_affect_whether_a_proc_is_shareable
     before = <<~RUBY
       def self.pick(flag)

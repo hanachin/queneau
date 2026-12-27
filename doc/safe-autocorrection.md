@@ -2,7 +2,7 @@
 
 [日本語](safe-autocorrection.ja.md) · [Queneau](../README.md)
 
-This record covers **49 examples across 31 RuboCop core cops**. We collected the first 34 examples, [six additional examples](#six-additional-examples), two cases involving [interpolation](#interpolation-and-frozen-strings) and [method lookup](#refinements-and-to_s), [three examples of overridden predicates](#overriding-predicates-and-negation), [three examples of array and hash interpolation](#arrays-of-symbols-and-hashes-in-interpolation), and [one example of sharing a Proc](#sharing-a-proc). With default settings, Queneau held back 37 edits, accepted 11 and skipped one file. See also [the RSpec and Rails results](extensions.md).
+This record covers **52 examples across 31 RuboCop core cops**. We collected the first 34 examples, [six additional examples](#six-additional-examples), two cases involving [interpolation](#interpolation-and-frozen-strings) and [method lookup](#refinements-and-to_s), [three examples of overridden predicates](#overriding-predicates-and-negation), [three examples of array and hash interpolation](#arrays-of-symbols-and-hashes-in-interpolation), [one example of sharing a Proc](#sharing-a-proc) and [three involving constant lookup and return types](#constant-lookup-and-return-types). With default settings, Queneau held back 40 edits, accepted 11 and skipped one file. See also [the RSpec and Rails results](extensions.md).
 
 We ran `rubocop -a` on **34 examples across 23 cops** on **24 December 2026**. RuboCop reported each correction as safe. In one example, a method modified an array before forwarding its arguments. The next method received `[1]` before the correction and `[1, 2]` afterwards.
 
@@ -77,6 +77,45 @@ puts 'done'
 The expression `!probe` became `probe`. The original printed `negated` followed by `done`. The corrected version printed only `done`. The return value of `!` was unused, but the call produced output.
 
 Queneau held back all three edits with the defaults and with `--lean` alone. It accepted all three with `--lean --assume=nil-comparison,boolean-negation`. The overrides violate the [assumptions that these operations are pure and return the usual booleans](predicate-observations.ja.md) (Japanese).
+
+## Constant lookup and return types
+
+On 27 December 2026, we ran `rubocop -a --only Lint/RedundantTypeConversion` on each of these three files with the configuration above. RuboCop corrected one offense per file. Queneau held all three edits with its default settings. Each pair had different instruction sequences.
+
+```ruby
+module App
+  class Hash < ::Hash; end
+  def self.table
+    Hash.new(0).to_h
+  end
+end
+p App.table.class
+```
+
+RuboCop removed `.to_h` on line 4. The printed class changed from `Hash` to `App::Hash`. In the body of `App`, the constant `Hash` resolves to the subclass. Calling `to_h` on an instance of that subclass returns a plain hash.
+
+```ruby
+module App
+  class Array < ::Array; end
+  def self.list
+    Array[1, 2].to_a
+  end
+end
+p App.list.class
+```
+
+Removing `.to_a` on line 4 changed the printed class from `Array` to `App::Array`. As in the first example, an explicit root qualifier (`::Array`) would select a different receiver.
+
+```ruby
+class Item
+  def inspect = 123
+end
+p Item.new.inspect.to_s
+```
+
+Removing `.to_s` on line 4 changed the output from `"123"` to `123`. This example deliberately uses an `inspect` implementation that returns an integer, outside the usual convention for that method.
+
+A declaration about a call's return type is a promise about the actual result. A constant path or method name alone cannot establish that promise.
 
 ## Refinements and `to_s`
 

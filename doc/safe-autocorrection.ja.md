@@ -2,7 +2,7 @@
 
 [English](safe-autocorrection.md) · [Queneau](../README.ja.md)
 
-RuboCop 本体の **31 Cop、49 例**を記録しています。12 月 24 日の 34 例に、[12 月 26 日の追加 6 例](#追加検証した-6-例)、[文字列補間](#文字列補間と凍結状態)と[メソッド探索](#refinements-と-to_s)の例、[真偽と nil の判定に関する 3 例](#真偽と-nil-を調べるメソッドを再定義した場合)、[配列とハッシュを補間した 3 例](#シンボルの配列とハッシュを補間する場合)、[Proc を共有する 1 例](#proc-を共有する場合)を加えました。Queneau の既定設定では合計 37 例を保留し、11 例を採用、1 例をスキップしました。拡張の結果は [RSpec と Rails の検証記録](extensions.ja.md)にまとめました。
+RuboCop 本体の **31 Cop、52 例**を記録しています。12 月 24 日の 34 例に、[12 月 26 日の追加 6 例](#追加検証した-6-例)、[文字列補間](#文字列補間と凍結状態)と[メソッド探索](#refinements-と-to_s)の例、[真偽と nil の判定に関する 3 例](#真偽と-nil-を調べるメソッドを再定義した場合)、[配列とハッシュを補間した 3 例](#シンボルの配列とハッシュを補間する場合)、[Proc を共有する 1 例](#proc-を共有する場合)、[定数の参照先と戻り値の型に関する 3 例](#定数の参照先と戻り値の型)を加えました。Queneau の既定設定では合計 40 例を保留し、11 例を採用、1 例をスキップしました。拡張の結果は [RSpec と Rails の検証記録](extensions.ja.md)にまとめました。
 
 **2026 年 12 月 24 日**に、RuboCop が安全な自動修正と判定した **23 種類の Cop の 34 例**で、`rubocop -a` の実行前後を比較しました。たとえば、メソッド内で配列を変更してから引数を転送する例では、転送先が受け取った値が `[1]` から `[1, 2]` に変わりました。
 
@@ -77,6 +77,45 @@ puts 'done'
 `!probe` が `probe` に変わりました。前者では `negated` と `done` がこの順に出力され、後者では `done` だけが出力されました。`!` の返り値は使われていませんが、呼び出しには出力という作用があります。
 
 Queneau は既定設定と `--lean` 単独では 3 件とも保留し、`--lean --assume=nil-comparison,boolean-negation` では 3 件とも採用しました。これらの入力は[比較や否定が通常の真偽値を副作用なしで返すという前提](predicate-observations.ja.md)を満たしていません。
+
+## 定数の参照先と戻り値の型
+
+2026 年 12 月 27 日に、上記の設定で次の 3 ファイルにそれぞれ `rubocop -a --only Lint/RedundantTypeConversion` を実行しました。RuboCop は各ファイルの 1 件を修正しました。Queneau の既定設定では 3 件とも保留し、いずれも命令列に差がありました。
+
+```ruby
+module App
+  class Hash < ::Hash; end
+  def self.table
+    Hash.new(0).to_h
+  end
+end
+p App.table.class
+```
+
+4 行目の `.to_h` が外れ、表示されたクラスが `Hash` から `App::Hash` に変わりました。`App` の中で `Hash` が指すのはサブクラスです。そのインスタンスに `to_h` を呼ぶと、通常の `Hash` が返ります。
+
+```ruby
+module App
+  class Array < ::Array; end
+  def self.list
+    Array[1, 2].to_a
+  end
+end
+p App.list.class
+```
+
+4 行目の `.to_a` が外れ、表示されたクラスが `Array` から `App::Array` に変わりました。最初の例と同様に、`::Array` と書いた場合は別の受け手になります。
+
+```ruby
+class Item
+  def inspect = 123
+end
+p Item.new.inspect.to_s
+```
+
+4 行目の `.to_s` が外れ、出力が `"123"` から `123` に変わりました。差が生じる条件を調べるため、通常の慣習から外れ、整数を返す `inspect` を定義しました。
+
+[戻り値の型についての宣言](identity.ja.md)は、実際に返る値に関する前提です。定数の表記やメソッド名だけで型を決められるとは限りません。
 
 ## Refinements と `to_s`
 
