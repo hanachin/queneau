@@ -9,6 +9,15 @@ class VerifierTest < Minitest::Test
     Queneau::Verifier.new(left, 'sample.rb', **).difference(right)
   end
 
+  def test_truthy_predicate_result_can_differ_from_true
+    before = <<~RUBY
+      probe = Object.new
+      def probe.zero? = :yes
+      p(probe.zero? ? true : 5)
+    RUBY
+    assert_equal 'ISeq', difference(before, before.sub('zero? ? true : 5', 'zero? || 5'))
+  end
+
   def test_conditional_read_can_call_a_method_twice
     before = <<~RUBY
       def value
