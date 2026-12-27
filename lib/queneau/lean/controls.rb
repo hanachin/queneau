@@ -36,6 +36,7 @@ module Queneau
         'boolean-negation' => ['def f(x); !!!x; end', 'def f(x); !x; end', 'boolean-negation'],
         'conversion-guards' => ["'x'.to_s", "'x'", 'string-conversion'],
         'return-guards' => ['source&.work', 'source.work', 'non-nil:source'],
+        'identity' => ['42.to_i', '42', 'identity:Integer:to_i'],
         'repeated-read' => ['def f(x); x && x.f; end', 'def f(x); x&.f; end', 'non-false:local:x'],
         'method-alias' => ['1.days', '1.day', 'method-alias:Integer:day:days'],
         'nil-comparison' => ['def f(x); x == nil; end', 'def f(x); x.nil?; end', 'nil-comparison'],

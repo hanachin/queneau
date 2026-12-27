@@ -123,6 +123,7 @@ jobs:
           ruby mri/bindings.rb "$RUNNER_TEMP/probe/miniruby"
           ruby mri/aliases.rb "$RUNNER_TEMP/probe/miniruby"
           ruby mri/cache.rb "$RUNNER_TEMP/probe/miniruby"
+          ruby mri/identity.rb "$RUNNER_TEMP/probe/miniruby"
           ruby mri/reads.rb "$RUNNER_TEMP/probe/miniruby"
           ruby mri/predicates.rb "$RUNNER_TEMP/probe/miniruby"
           ruby mri/yield_guards.rb "$RUNNER_TEMP/probe/miniruby"

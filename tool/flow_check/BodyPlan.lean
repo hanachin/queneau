@@ -26,6 +26,7 @@ inductive Part where
   | read (c : Reads.Change) (i j u v : Nat)
   | skip (c : Fallthrough.Change) (u v : Nat)
   | observed (c : Predicate.Change) (i j : Nat)
+  | identity (c : Identity.Change) (u v : Nat)
 
 structure Point where
   x : Nat
@@ -56,6 +57,7 @@ private def applyHint (a b : Body) (xs ys : Array Nat) (hint : Hint) :
     | .edit e => (e.start,e.start + e.rule.old.size,e.start + e.rule.new.size)
     | .guarded w _ => (w.start,w.left,w.right)
     | .terminal e => (e.start,e.start+3,e.start+1)
+    | .identity e => (e.start,e.start+e.change.old.length,e.start+e.change.new.length)
     | .skip e => (e.start,e.start+e.change.old.length,e.start+e.change.new.length)
     | .read e => (e.start,e.start+e.change.old.length,e.start+e.change.new.length)
     | .observed e => (e.start,e.start+e.old.length,e.start+e.new.length)
@@ -67,6 +69,7 @@ private def applyHint (a b : Body) (xs ys : Array Nat) (hint : Hint) :
   let stop' ← pcAt b v
   let item ← match hint with
     | .terminal e => pure (EditSpan.mk x y u v (.terminal e.event))
+    | .identity e => pure (EditSpan.mk x y u v (.identity e.change stop stop'))
     | .skip e => pure (EditSpan.mk x y u v (.skip e.change stop stop'))
     | .read e => do
       let first ← pcAt a (← xs[start + e.change.tested.length]?)

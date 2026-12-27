@@ -545,4 +545,36 @@ private def packed := Caches.pack cacheUsers
 #guard Caches.enabled ["pure:@foo"]
 #guard (Caches.project ["pure:@field"] ⟨ivars,#[cacheUsers]⟩).isSome
 
+-- A check of a hand-supplied identity schedule, independent of the
+-- search. The call, its class, the retained value and all entries matter.
+private def sameArgs := ["identity:Integer:itself"]
+private def samePool := atoms ++ Identity.extra sameArgs
+private def selfCall : Identity.Change :=
+  ⟨duration.load,⟨"Integer",.constant (.integer 1)⟩,[.test .ifNil,.invoke ⟨atoms.size,"itself"⟩],[]⟩
+
+private def retained : Body :=
+  {guardedCall false with code := #[⟨duration.load,0,none⟩,⟨plain "leave",1,none⟩],size := 2}
+
+private def identities (q : Identity.Change) : Plan :=
+  [⟨0,0,.identity q 7 1⟩,⟨7,1,.same⟩,⟨8,2,.endPC⟩]
+
+#guard Exec.validate Identity.mode sameArgs samePool (guardedCall false) retained (identities selfCall)
+#guard !Exec.validate Identity.mode [] samePool (guardedCall false) retained (identities selfCall)
+#guard !Exec.validate Identity.mode sameArgs samePool (guardedCall true) retained (identities selfCall)
+#guard !Exec.validate Identity.mode ["identity:String:itself"] samePool (guardedCall false) retained
+  (identities {selfCall with info := ⟨"String",.constant (.integer 1)⟩})
+#guard !Exec.validate Identity.mode sameArgs samePool (guardedCall false) retained
+  (identities {selfCall with info := ⟨"Integer",.constant (.integer 0)⟩})
+#guard !Exec.validate Identity.mode sameArgs samePool (guardedCall false) retained
+  (identities {selfCall with info := ⟨"Integer",.returned "one"⟩})
+#guard !Exec.validate Identity.mode sameArgs samePool (guardedCall false) retained
+  (identities {selfCall with left := [.invoke ⟨atoms.size,"itself"⟩]})
+#guard !Exec.validate Identity.mode sameArgs samePool
+  {guardedCall false with frame := {retained.frame with optional := optional 4}}
+  {retained with frame := {retained.frame with optional := optional 1}} (identities selfCall)
+#guard !Identity.consistent (sameArgs ++ ["returns:itself:Array"])
+#guard Identity.consistent (sameArgs ++ ["returns:itself:Integer"])
+#guard !Identity.consistent ["returns:convert:Array","returns:convert:String"]
+#guard !Stack.Standard.only 4096 sameArgs
+
 end BodyTests

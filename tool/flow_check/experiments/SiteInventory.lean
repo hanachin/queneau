@@ -4,6 +4,7 @@ import BodyFile
 import BodyStandard
 import BodyDispatch
 import BodyReadRuntime
+import BodyIdentityRuntime
 import BodyProjection
 import experiments.CompositionIBF
 import experiments.Observation
@@ -115,6 +116,8 @@ private def obligation (args : List String) (a : Image) (i : Nat) (x y : Body) (
         | .aliasRead (.method q) _ => witness args (q.valid · p)
         | _ => name rule :: args.filter fun arg => !authorized (args.erase arg) p x rule
       pure (u,v,rule.mode,subject p x rule,contracts)
+    | .identity c u v =>
+      pure (u,v,Identity.mode,some c.info.type,c.requires)
     | .skip c u v =>
       pure (u,v,c.used,some c.name,(skipClause c).toList)
     | .read c _ _ u v => do
@@ -244,9 +247,9 @@ private def previous (a : Image) (i : Nat) : Other → List (String × Json)
     ("receiver",operand a i r.receiver),("start",operand a i r.start)]
   | .inr (.inr other) => aliasOrValue a i other
 
-private abbrev Demand := Fallthrough.Change ⊕ Context.ReadInput ⊕ Other
+private abbrev PreviousDemand := Fallthrough.Change ⊕ Context.ReadInput ⊕ Other
 
-private def required (args : List String) (a : Image) (i : Nat) : Demand → List (String × Json)
+private def earlier (args : List String) (a : Image) (i : Nat) : PreviousDemand → List (String × Json)
   | .inl c =>
     [("contract",.str "return-guards"),
      ("postcondition",toJson (skipClause c)),
@@ -263,6 +266,19 @@ private def required (args : List String) (a : Image) (i : Nat) : Demand → Lis
      ("requires_truthy",toJson q.strong),
      ("unobserved_repeat",if stable then .null else toJson (q.memoName a.pool)),
      ("pure",toJson (if stable then (c.map Reads.Contract.pureReads).getD [] else []))]
+
+private abbrev Demand := Identity.Change ⊕ PreviousDemand
+
+private def required (args : List String) (a : Image) (i : Nat) : Demand → List (String × Json)
+  | .inr d => earlier args a i d
+  | .inl c =>
+    let fromCall := match c.info.basis with
+      | .returned name => some name
+      | _ => none
+    [("contract",.str "identity"),("class",.str c.info.type),
+      ("producer",.str c.load.opcode),("method",toJson fromCall),("requires",toJson c.requires),
+      ("left",toJson (c.left.flatMap Identity.Piece.code |>.map (·.opcode))),
+      ("right",toJson (c.right.flatMap Identity.Piece.code |>.map (·.opcode)))]
 
 private def claimsFor (args : List String) (a : Image) (items : List (Context.Claim Demand)) :=
   items.map fun c => Json.mkObj
@@ -352,8 +368,10 @@ private def describe (m : Nat) (args : List String) (a b : Image) : Option Json 
   let single := (Composition.locate a b).bind (Composition.certifySite args a b)
   let uniform := Exec.Stack.Uniform.covers args a (Exec.plans m args a b)
   let ordinary := Exec.Stack.Standard.only m args
+  let typed := Exec.Stack.Typed.covers args a (Exec.plans m args a b)
   let getters := Exec.Stack.Getters.covers args a (Exec.plans m args a b)
   return Json.mkObj [("ordinary",if ordinary then .str "Site.Exec.Stack.Standard.binary" else .null),
+    ("typed",if typed then .str "Site.Exec.Stack.Typed.binary" else .null),
     ("getters",if getters then .str "Site.Exec.Stack.Getters.binary" else .null),
     ("dispatch",if m == 131072 then .str "Site.Exec.Stack.Dispatch.binary" else .null),
     ("uniform",if uniform then .str "Site.Exec.Stack.Uniform.binary" else .null),

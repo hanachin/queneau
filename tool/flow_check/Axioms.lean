@@ -4,6 +4,7 @@ import BodyFile
 import BodyStandard
 import BodyDispatch
 import BodyReadRuntime
+import BodyIdentityRuntime
 import BodyProjection
 import YieldGuards
 import ReturnLaw
@@ -165,6 +166,11 @@ import Flow
 #print axioms Site.Exec.Stack.Arithmetic.sign
 #print axioms Site.Exec.Stack.Arithmetic.standard
 #print axioms Site.Exec.Stack.Formals.conditions
+#print axioms Site.Exec.SameValue.Model.protocol
+#print axioms Site.Exec.Stack.Typed.binary
+#print axioms Site.Exec.SameValue.produced
+#print axioms Site.Exec.SameValue.through
+#print axioms Site.Exec.SameValue.sound
 #print axioms Site.Caches.lossless
 #print axioms Site.Caches.unique
 #print axioms Site.readFor_recover

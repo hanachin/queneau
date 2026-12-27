@@ -17,10 +17,11 @@ module Queneau
                   CallContracts.lean StringConversion.lean ReturnLaw.lean SiteProgram.lean
                   SiteCaches.lean SiteGuard.lean
                   SitePredicates.lean SiteEffects.lean SiteAliases.lean SiteMethods.lean
-                  SiteFallthrough.lean
-                  SiteReads.lean SiteLaws.lean SiteMeaning.lean
+                  SiteFallthrough.lean SiteReads.lean SiteIdentity.lean SiteLaws.lean SiteMeaning.lean
                   BodySimulation.lean BodySegments.lean BodyJoin.lean BodyPredicate.lean BodyBranches.lean
-                  BodyFallthrough.lean
+                  BodyFallthrough.lean BodyIdentity.lean
+                  BodyIdentityVM.lean
+                  BodyIdentityRuntime.lean
                   BodyReads.lean
                   BodyReadContracts.lean
                   BodyReadVM.lean BodyShortCircuit.lean BodyPlan.lean

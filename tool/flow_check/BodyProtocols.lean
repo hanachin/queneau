@@ -89,6 +89,8 @@ structure Protocol (args : List String) (p : Pool) (a : Body) (vm : Runtime H)
     (allow : Label → Bool) (w : Plan) : Prop where
   reads : w.any (fun t => match t.part with | .read .. => true | _ => false) →
     Replay.Declarations args p a vm
+  identities : w.any (fun q => match q.part with | .identity .. => true | _ => false) →
+    Nonempty (SameValue.Protocol args p vm)
   operators : Pred.Operators args p vm
   returns : Pred.Returns args p vm
   globals : w.any (fun q => globalRead q.part) → Nonempty (Aliases.Globals p vm)
@@ -119,6 +121,7 @@ theorem point (pair : Pair m args p a b plan) (rules : Protocol args p a vm allo
   obtain ⟨x,y,part⟩ := t
   cases part with
   | same | endPC | terminal => trivial
+  | identity => exact rules.identities (List.any_eq_true.mpr ⟨_,mem,rfl⟩)
   | skip c _ _ =>
     have auth : c.permitted m args p := permission
     simp only [Fallthrough.Change.permitted,Bool.and_eq_true,decide_eq_true_eq] at auth

@@ -10,6 +10,47 @@ class LeanLawsTest < RepoTest
   DECLARED = (BASE + ALIASES_AND_SLICES + %w[exception:App::Error non-nil:value truthy:ready? number:n number:@offset
                                              string:user utf8:path]).freeze
 
+  def test_identity_tracks_the_exact_receiver_after_a_literal_or_creation
+    laws = %w[identity:Integer:to_i identity:Float:to_f identity:Array:to_a identity:Hash:to_h
+              identity:Rational:to_r identity:Complex:to_c identity:Symbol:to_sym identity:String:to_s]
+    pairs = [%w[42.to_i 42], %w[42.to_i() 42], %w[42&.to_i 42], %w[1.5.to_f 1.5], %w[3r.to_r 3r],
+             %w[3i.to_c 3i], %w[:a.to_sym :a], ["'x'.to_s", "'x'"], %w[[work].to_a [work]],
+             ['{foo: bar}.to_h', '{foo: bar}']]
+    check_pairs('identity', pairs + pairs.map(&:reverse), laws)
+    held([%w[42.to_f 42], ["'42'.to_i", "'42'"], %w[x.to_i x], %w[[work].to_a [other]],
+          ['using Other; 42.to_i', 'using Other; 42']], laws)
+    held([%w[x.convert&.abs x.convert.abs]], laws)
+  end
+
+  def test_a_typed_result_does_not_authorize_removing_the_producer
+    call = %w[returns:convert:Array]
+    identity = %w[identity:Array:to_a]
+    pair = %w[x.convert.to_a x.convert]
+    check_pairs('identity', [%w[x.convert&.run x.convert.run]], call)
+    held([pair], call)
+    held([pair], identity)
+    held([pair], identity + %w[returns:convert:Hash])
+    held([%w[x.convert.to_a x]], call + identity)
+    held([%w[x.to_s.to_s x.to_s]], %w[string-conversion])
+    multi = call + identity + %w[identity:Array:itself]
+    pairs = [pair, %w[x.convert.to_a.itself x.convert], %w[x&.convert&.to_a&.run x&.convert&.run],
+             ['x.convert(work).to_a', 'x.convert(work)']]
+    check_pairs('identity', pairs, multi)
+    held([%w[x.convert.to_a(2) x.convert], %w[x.convert(*x).to_a x.convert(*x)],
+          ['x.convert(a: 1).to_a', 'x.convert(a: 1)'], ['x.convert { y }.to_a', 'x.convert { y }'],
+          ['x.convert.to_a { y }', 'x.convert'], %w[x.convert(1).to_a x.convert(2)],
+          %w[x.convert.to_a n.convert], %w[x.convert.to_a.size x.convert]], multi)
+  end
+
+  def test_a_producer_can_also_be_an_identity_on_another_known_receiver
+    laws = %w[returns:to_i:Integer identity:Integer:to_i]
+    check_pairs('identity', [%w[x.to_i(2).to_i x.to_i(2)], %w[x.to_i.to_i.to_i x.to_i],
+                             %w[x&.to_i&.to_i&.bar x&.to_i&.bar]], laws)
+    held([%w[x.to_i.to_i(2) x.to_i], %w[x.to_i.to_i x]], laws)
+    mixed = %w[returns:as_int:Integer identity:Integer:to_i numeric-predicates number:n]
+    check_pairs('combined', [['x.as_int.to_i; n > 0', 'x.as_int; n.positive?']], mixed)
+  end
+
   def test_repeated_receiver_needs_a_stable_value_and_a_separate_result_condition
     single = [['foo && foo.fetch(work)', 'foo&.fetch(work)']]
     check_pairs('repeated_read', single, %w[pure:foo non-false:foo])

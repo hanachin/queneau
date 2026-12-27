@@ -12,7 +12,7 @@ variable {H : Type} {m : Nat} {args : List String} {p : Pool}
 
 def only (m : Nat) (args : List String) :=
   (m == 32768 || m == 65536 || m == 4096 && (modes m args).isEmpty) &&
-    (!(args.contains "string-conversion") && !(Reads.enabled args)) && (args.filterMap ReturnLaw.parse).isEmpty
+    (!(args.contains "string-conversion") && !(Reads.enabled args || Identity.enabled args)) && (args.filterMap ReturnLaw.parse).isEmpty
 
 private theorem noRule (ok : only m args) (r : Rule) : r.mode ∉ modes m args := by
   simp only [only,Bool.and_eq_true,Bool.or_eq_true,beq_iff_eq,List.isEmpty_iff] at ok
@@ -90,6 +90,14 @@ theorem conditions {a b : Image} {maps : Maps} {initial : Process H}
   | terminal e => exact ⟨trivial,allows (l := plain "leave" e) rfl⟩
   | guard => exact False.elim (noGuard mode valid.2)
   | law _ rule _ _ => exact False.elim (noRule mode rule valid.1)
+  | identity c _ _ =>
+    have auth : c.permitted m args a.pool := valid
+    have off : Identity.enabled args = false := by
+      simp only [only,Bool.and_eq_true,Bool.not_eq_true'] at mode
+      exact (Bool.or_eq_false_iff.mp mode.1.2.2).2
+    simp only [only,Bool.and_eq_true,Bool.or_eq_true,beq_iff_eq] at mode
+    rcases mode.1.1 with (rfl | rfl) | ⟨rfl,_⟩ <;>
+      simp [Identity.Change.permitted,Identity.mode,off] at auth
   | skip c _ _ =>
     have auth : c.permitted m args a.pool := valid
     simp only [only,Bool.and_eq_true,List.isEmpty_iff] at mode
@@ -99,7 +107,7 @@ theorem conditions {a b : Image} {maps : Maps} {initial : Process H}
     have auth : c.permitted m args a.pool _ := valid
     have disabled : Reads.enabled args = false := by
       simp only [only,Bool.and_eq_true,Bool.not_eq_true'] at mode
-      exact mode.1.2.2
+      exact (Bool.or_eq_false_iff.mp mode.1.2.2).1
     simp only [only,Bool.and_eq_true,Bool.or_eq_true,beq_iff_eq] at mode
     rcases mode.1.1 with (rfl | rfl) | ⟨rfl,_⟩ <;>
       simp [Reads.Change.permitted,Reads.mode,disabled] at auth

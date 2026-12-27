@@ -1,4 +1,4 @@
-import SiteReads
+import SiteIdentity
 
 /-! Certificates for contiguous, single-entry replacements. Search uses
     the first differing label as a hint. Validation checks both full
@@ -279,6 +279,9 @@ inductive Corresponds (mode : Nat) (args : List String) (p : Pool) : Nat → Bod
     collapse b e.start (e.start + e.rule.new.size) e.rule.mark = some y →
     Corresponds mode args p (max slack e.rule.slack) x y → Corresponds mode args p slack a b
 
+  | identity {slack a b x y} (e : Identity.Edit) : e.check mode args p a b →
+    e.left a = some x → e.right b = some y →
+    Corresponds mode args p (max slack 1) x y → Corresponds mode args p slack a b
   | skip {slack a b x y} (e : Fallthrough.Edit) : e.check mode args p a b →
     e.left a = some x → e.right b = some y →
     Corresponds mode args p (max slack 1) x y → Corresponds mode args p slack a b
@@ -302,6 +305,7 @@ inductive Corresponds (mode : Nat) (args : List String) (p : Pool) : Nat → Bod
 -- are hints only. The whole-body checker rechecks the original words.
 inductive Hint where
   | edit (e : Edit)
+  | identity (e : Identity.Edit)
   | skip (e : Fallthrough.Edit)
   | terminal (e : ReturnArm.Edit)
   | read (e : Reads.Edit)
@@ -310,6 +314,7 @@ inductive Hint where
 
 def Hint.mode : Hint → Nat
   | .edit e => e.rule.mode
+  | .identity _ => Identity.mode
   | .skip e => e.change.used
   | .terminal _ => 0
   | .read _ => Reads.mode
@@ -336,6 +341,12 @@ private def consumed : Hint → Bool
 private def advance (mode : Nat) (args : List String) (p : Pool) (hints : List Hint)
     (slack : Nat) (a b : Body) : Option (Step mode args p slack a b) := do
   let some e := search mode args p a b | do
+    if mode == Identity.mode || mode == 4096 && Identity.enabled args then
+      if let some e := Identity.search args p a b (firstDiff a b) then
+        if ok : e.check mode args p a b then
+          match h : e.left a, k : e.right b with
+          | some x, some y => return ⟨.identity e,max slack 1,x,y,.identity e ok h k⟩
+          | _,_ => none
     if mode == Reads.mode || mode == 4096 then
       if let some e := Reads.search args p a (firstDiff a b) then
         if ok : e.check mode args p a b then
@@ -419,10 +430,10 @@ def result (mode : Nat) (args : List String) (a b : Image) (i : Fin a.bodies.siz
 -- An unrelated opt-in must not widen the single-family check.
 def familiesOK (m : Nat) (a b : Image) (rows : List (Option Nat)) : Bool :=
   let mask := rows.foldl (fun n x => n ||| x.getD 0) 0
-  -- Apply this veto to proofs which actually rely on the conversion
+  -- Apply this veto to proofs which actually rely on a conversion
   -- contract. Supplying an unused law must not disable another proof.
   (m != 4096 || mask &&& (mask-1) != 0) &&
-    (mask &&& 16 == 0 || !(a.invokes "using" || b.invokes "using"))
+    (mask &&& (16 ||| Identity.mode) == 0 || !(a.invokes "using" || b.invokes "using"))
 
 def check (mode : Nat) (args : List String) (a b : Image) : Bool :=
   decide (a.pool = b.pool ∧ a.bodies.size = b.bodies.size ∧ a.bodies ≠ b.bodies) &&
@@ -448,11 +459,11 @@ theorem evidence {m args a b} (ok : check m args a b) : Evidence m args a b := b
 def read (x : IBF.Input) : Except String (Option Image) := do return image (← IBF.decode x)
 
 def readFor (args : List String) (x : IBF.Input) : Except String (Option Image) := do
-  return (image (← IBF.decode x) (Methods.extra args)).bind (Caches.project args)
+  return (image (← IBF.decode x) (Identity.extra args)).bind (Caches.project args)
 
 theorem readFor_recover {args : List String} {x : IBF.Input} {v : Image}
     (ok : readFor args x = .ok (some v)) :
-    ∃ raw, IBF.decode x = .ok raw ∧ image raw (Methods.extra args) = some (Caches.recover args v) := by
+    ∃ raw, IBF.decode x = .ok raw ∧ image raw (Identity.extra args) = some (Caches.recover args v) := by
   cases h : IBF.decode x <;> simp [readFor,h,bind,Except.bind,pure,Except.pure] at ok
   rename_i raw
   refine ⟨raw,rfl,?_⟩

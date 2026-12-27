@@ -22,13 +22,6 @@ def check (a b : Body) (r : Links) (x y i j u v : Nat) (q : Change) :=
 def permits (allow : Label → Bool) (q : Change) :=
   q.before.all allow && (q.rest.all allow && Skip.letsThrough allow q.trailer) && allow (plain "branchunless") && allow (plain "branchnil")
 
-private theorem append {n m : Nat} {start via finish : Cursor H}
-    (first : Path p rt a allow n start via) (last : Path p rt a allow m via finish) :
-    Path p rt a allow (m+n) start finish := by
-  induction first with
-  | nil => exact last
-  | cons h ok _ ih => exact .cons h ok (ih last)
-
 private theorem twice {q : Change} (vm : Runtime H) (s : State H) (log : History) :
     along p vm q.before (.live s log) =
       scalar p vm (plain "dup") (along p vm q.initial (.live s log)) := by
@@ -135,6 +128,6 @@ theorem sound (closed : Closed r a b) (ok : check a b r x y i j u v q) (pass : p
       obtain ⟨size,path⟩ := rest v (reload nil) suffix.1.1 pass.1.1.2.1
       obtain ⟨k,extra⟩ := Skip.through rt p (put current v) log suffix.1.2 pass.1.1.2.2 suffix.2
         (w := v) (tail := current.stack) rfl ⟨fun _ => nil,fun _ => nf⟩
-      exact ⟨k+size+(n+1),m+1,_,_,by omega,Nat.succ_pos _,append old (append path extra),new,.pc fall⟩
+      exact ⟨k+size+(n+1),m+1,_,_,by omega,Nat.succ_pos _,old.append (path.append extra),new,.pc fall⟩
 
 end Site.Exec.Replay

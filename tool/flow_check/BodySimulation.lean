@@ -84,6 +84,13 @@ inductive Path (p : Pool) (rt : Services H) (a : Body) (allow : Label → Bool) 
 
 variable {T : Type} {move : T → T} {allow : Label → Bool}
 
+theorem Path.append {n m : Nat} {start via finish : Cursor H}
+    (first : Path p rt a allow n start via) (last : Path p rt a allow m via finish) :
+    Path p rt a allow (m+n) start finish := by
+  induction first with
+  | nil => exact last
+  | cons h ok _ ih => exact .cons h ok (ih last)
+
 def Embeds (p : Pool) (rt : Services H) (a : Body) (allow : Label → Bool)
     (move : T → T) (embed : Cursor H → T) :=
   ∀ i s log op, fetch a i = some op → allow op.label →

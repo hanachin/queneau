@@ -63,7 +63,7 @@ theorem conditions {d : Nat → Interface args H} {base : Host H} {initial : Pro
     refine ⟨trivial,?_⟩
     change (install a d base).router.allow _ i (plain "leave" e)
     simp [install,Router.allow,ok]
-  | guard | law | observed => contradiction
+  | guard | law | observed | identity => contradiction
   | read c pc pc' u v =>
     obtain ⟨noSlot,pass⟩ := Bool.and_eq_true_iff.mp ok
     refine ⟨⟨Replay.declared permission (declarations (d i) _ _ _),?_⟩,allow pass⟩

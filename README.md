@@ -282,6 +282,8 @@ queneau --assume=string-concatenation,utf8:path --diff
 | `program-name-alias` | `$0` and `$PROGRAM_NAME` read the same global variable | `File.basename($0)` → `File.basename($PROGRAM_NAME)` |
 | `hash-key-alias` | `has_key?` and `key?` call the same Hash implementation and the method name is unobserved | `h.has_key?(k)` → `h.key?(k)` |
 | [`method-alias:Integer:day:days`](doc/extensions.md#declaring-method-aliases) | On an integer literal, both names select the same method and the called name has no effect | `1.days.ago` → `1.day.ago` |
+| [`identity:Integer:to_i`](doc/identity.ja.md) | On an exact `Integer`, `to_i` returns its receiver with no effects, exceptions or interrupt checks | `42.to_i` → `42` |
+| [`returns:to_i:Integer,identity:Integer:to_i`](doc/identity.ja.md) | A successful `to_i` returns an exact `Integer`, so the second call has the property above | `x.to_i.to_i` → `x.to_i` |
 | [`truthy:local:x`](doc/repeated-reads.ja.md) | The local variable `x` is neither `nil` nor `false` at the guard | `x.run if x` → `x&.run` |
 | [`pure:source,non-false:source`](doc/repeated-reads.ja.md) | Repeating `source` has no effects and returns the same value. The result may be `nil` but cannot be `false` | `source && source.run` → `source&.run` |
 | [`unobserved-repeat:fetch,non-false:fetch`](doc/repeated-reads.ja.md#最初の読み取りで状態が変わる場合) | The first call may change state. Repeating it returns the same value with no observable effects or internal interrupt checks | `fetch && fetch.succ` → `fetch&.succ` |

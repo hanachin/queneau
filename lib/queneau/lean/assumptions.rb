@@ -10,10 +10,13 @@ module Queneau
                 'numeric-predicates' => 128, 'string-concatenation' => 256, 'program-name-alias' => 512,
                 'hash-key-alias' => 1024, 'endless-slice' => 2048, 'sync-yield' => SYNC_YIELD,
                 'boolean-negation' => 32_768, 'nil-comparison' => 65_536,
-                'method-alias' => 131_072, 'repeated-read' => 262_144 }.freeze
+                'method-alias' => 131_072, 'repeated-read' => 262_144, 'identity' => 2_097_152 }.freeze
       REQUIRES = { 'exception' => 'exception-construction', 'number' => 'numeric-predicates',
                    'utf8' => 'string-concatenation', 'string' => 'string-concatenation' }.freeze
       METHOD = /[a-zA-Z_]\w*[!?]?/
+      TYPE = /(?!(?:NilClass|TrueClass|FalseClass)\b)[A-Z]\w*/
+      IDENTITY = /\Aidentity:#{TYPE}:#{METHOD}\z/
+      RESULT = /\Areturns:(#{METHOD}):(#{TYPE})\z/
       ALIAS = /\Amethod-alias:(?:Integer|Float|String|Array):(#{METHOD}):(#{METHOD})\z/
       EXTERNAL = /(?:@{1,2}[a-zA-Z_]\w*|\$[a-zA-Z_]\w*|const:(?:::)?[A-Z]\w*(?:::[A-Z]\w*)*)/
       READ = /\A(?:unobserved-repeat:#{METHOD}|pure:(?:#{EXTERNAL}|#{METHOD})|
@@ -37,6 +40,9 @@ module Queneau
               'nil-comparison: nil?, == nil, === nil and != nil are pure boolean tests for nil',
               'method-alias:CLASS:NAME:NAME: same dispatch independent of the called name',
               '  for Integer, Float, String or Array literal receivers',
+              'identity:CLASS:METHOD: on that exact class, a zero-argument send has no effects or polls',
+              '  and returns its receiver. It cannot raise. TrueClass, FalseClass and NilClass are excluded.',
+              'returns:METHOD:CLASS: a successful blockless positional call returns that exact class',
               'pure:NAME: a repeated read or zero-argument call returns the same value without effects',
               'unobserved-repeat:NAME: after a truthy result, a second call on self returns the same value',
               '  with no further effects. Both read contracts exclude observable polls inside the repeated call.',
@@ -47,6 +53,7 @@ module Queneau
 
       def named?(value)
         ENTRY.match?(value) || PARAMETER.match?(value) || READ.match?(value) ||
+          IDENTITY.match?(value) || RESULT.match?(value) ||
           ALIAS.match(value) { |match| match[1] != match[2] }
       end
 
@@ -55,15 +62,33 @@ module Queneau
         raise Error, 'empty entry in --assume' if values.empty? || values.include?('')
 
         values.each do |value|
-          next if MODES.key?(value) && !%w[returns sync-yield method-alias repeated-read].include?(value)
+          next if MODES.key?(value) && !%w[returns sync-yield method-alias repeated-read identity].include?(value)
           next if named?(value)
 
           raise Error, "unknown --assume entry: #{value}"
         end
       end
 
-      def validate(values)
+      def result_types(values)
+        results = {}
         values.each do |value|
+          next unless (result = RESULT.match(value))
+
+          previous = results[result[1]] ||= result[2]
+          raise Error, "conflicting --assume return classes for #{result[1]}" unless previous == result[2]
+        end
+        results
+      end
+
+      def validate(values)
+        results = result_types(values)
+        values.each do |value|
+          if IDENTITY.match?(value)
+            _, type, name = value.split(':')
+            if results[name] && results[name] != type
+              raise Error, "conflicting --assume identity and return class for #{name}"
+            end
+          end
           param = PARAMETER.match(value)
           required = param ? "sync-yield:#{param[1]}" : REQUIRES[value.partition(':').first]
           raise Error, "--assume=#{value} requires --assume=#{required}" if required && !values.include?(required)
@@ -75,6 +100,7 @@ module Queneau
         values.filter_map do |value|
           next if PARAMETER.match?(value)
           next MODES.fetch('repeated-read') if READ.match?(value)
+          next MODES.fetch('identity') if RESULT.match?(value)
 
           name = value.partition(':').first
           MODES.fetch(name, 32) unless REQUIRES.key?(name)

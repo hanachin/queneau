@@ -311,6 +311,56 @@ class LeanBodyTest < RepoTest
     end
   end
 
+  def test_type_conversion_requires_the_result_and_identity_again_at_verification
+    before = <<~RUBY
+      def read(x)
+        [x.to_i.to_i, [record].to_a]
+      rescue ArgumentError
+        42.to_i
+      ensure
+        cleanup
+      end
+    RUBY
+    laws = %w[returns:to_i:Integer identity:Integer:to_i identity:Array:to_a]
+    checks = ['-j1', "--lean=#{SiteInventory::CHECKER}"]
+    cop = 'Lint/RedundantTypeConversion'
+    project({ 'read.rb' => before }, config: "#{CONFIG}#{cop}:\n  Enabled: true\n") do
+      assume = "--assume=#{laws.join(',')}"
+      assert_empty cli('--diff', *checks, "--only=#{cop}")
+      cli('--commit=all', *checks, "--only=#{cop}", assume)
+      assert_equal before.sub('to_i.to_i', 'to_i').sub('.to_a', '').sub('42.to_i', '42'), File.read('read.rb')
+      verify = [*checks, '--verify=all', 'HEAD^..HEAD']
+      assert_equal 'verified', cli(*verify, assume).first.fetch(:event)
+      laws.each do |law|
+        assert_includes cli(*verify, "--assume=#{(laws - [law]).join(',')}", exit_code: 2), 'verification failed'
+      end
+      row = SiteInventory.new(Dir.pwd, laws.join(',')).run(require_entries: true).dig(:files, 'read.rb')
+      assert_equal 'prism_identity', row.fetch(:matched_by)
+      assert_equal 'Site.Exec.Stack.Typed.binary', row.fetch(:typed)
+      assert_empty row.dig(:file_entry, :input_dependent)
+      needs = row.fetch(:bodies).flat_map { |b| b.fetch(:on_each_visit) }.map { |c| c[:requires] }
+      assert_equal [laws.take(2), [laws.last], [laws[1]]], needs
+      File.write('read.rb', File.read('read.rb').sub('cleanup', 'other'))
+      git('commit', '-qam', 'change ensure')
+      assert_includes cli(*checks, '--verify=all', 'HEAD~2..HEAD', assume, exit_code: 2), 'verification failed'
+    end
+  end
+
+  def test_named_result_can_have_effects_and_the_stack_model_requires_its_declared_type
+    require_relative '../tool/flow_check/mri/identity'
+    old, replacement = IdentityExample::PAIR.map { |expr| IdentityExample.definition(expr) }
+    laws = %w[returns:fetch_value:Array identity:Array:to_a]
+    project({ 'sample.rb' => old }) do
+      File.write('sample.rb', replacement)
+      git('commit', '-qam', 'omit two conversions')
+      row = SiteInventory.new(Dir.pwd, laws.join(',')).run(require_entries: true).dig(:files, 'sample.rb')
+      assert_equal 'Site.Exec.Stack.Typed.binary', row.fetch(:typed)
+      claims = row.fetch(:bodies).flat_map { |b| b.fetch(:on_each_visit) }
+      assert_equal([laws], claims.map { |c| c[:requires] })
+      assert_equal [3, 5], claims.first.fetch(:active)
+    end
+  end
+
   def test_single_family_proofs_cover_multiple_returns_and_handlers
     text = <<~RUBY
       def text(x)

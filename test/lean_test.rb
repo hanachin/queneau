@@ -54,6 +54,10 @@ class LeanTest < RepoTest
        unobserved-repeat:local:x unobserved-repeat:foo:bar
        pure pure: pure:local:x pure:foo:bar pure:@ pure:$ pure:@@1 pure:const:foo pure:const:Foo::
        repeated-read non-false:local: non-false:local:X truthy:const:bad$x non-nil:@field
+       identity identity:String identity:integer:to_i identity:NilClass:itself identity:Array:to_a:extra
+       returns:to_s returns:to_s:foo returns:to_s:FalseClass returns:to_i:Integer,returns:to_i:Float
+       identity:Integer:itself,returns:itself:String returns:itself:String,identity:Integer:itself
+       returns:@foo:String identity:TrueClass:itself identity:Foo:some$thing
        method-alias method-alias:Integer method-alias:Integer:day method-alias:Integer:day:
        method-alias:Integer:day:day method-alias:Numeric:day:days method-alias:Integer:day:days:extra
        method-alias:Array:push:<< method-alias:Integer:day:$name
