@@ -1,4 +1,4 @@
-import BodyIBF
+import BodyParameters
 import experiments.CompositionIBF
 import experiments.Observation
 import Lean.Data.Json
@@ -28,10 +28,30 @@ private def name : Rule → String
   | .aliasRead .hashKey _ => "hash-key-alias"
   | .slice .. => "endless-slice"
 
+-- With no sends routed into other ISeqs, identify the original input
+-- required by this comparison. The theorem is conditional on its type.
+private def origin (a : Image) (i : Nat) (t : Exec.Point) : Json :=
+  let formal := Exec.Stack.Local.parameter a i
+  match Exec.Stack.Source.infer (Exec.atIndex a i) (fun _ => true) t.x t.part with
+  | .number pc l _ =>
+    let (kind,n) := match l with
+      | ⟨"getlocal_WC_0",_,[.word (k+3)]⟩ => ("local",some k)
+      | ⟨"getlocal_WC_1",_,[.word (k+3)]⟩ => ("captured",some k)
+      | ⟨"getinstancevariable",_,_⟩ => ("instance",none)
+      | ⟨"send",_,_⟩ => ("result",none)
+      | _ => ("literal",none)
+    let arg := if kind == "local" then n.bind formal else none
+    Json.mkObj [("kind",.str kind), ("pc",toJson pc), ("slot",toJson n),
+      ("argument",toJson arg), ("reversed",.bool false)]
+  | .reversed k _ => Json.mkObj [("kind",.str "local"), ("pc",toJson t.x), ("slot",toJson k),
+      ("argument",toJson (formal k)), ("reversed",.bool true)]
+  | .site | .none => .null
+
 -- Report which supplied declarations are needed by this specific site,
 -- without attributing unrelated file-wide assumptions to it.
-private def obligation (args : List String) (p : Pool) (x y : Body) (t : Exec.Point) :
+private def obligation (args : List String) (a : Image) (i : Nat) (x y : Body) (t : Exec.Point) :
     Option Json := do
+  let p := a.pool
   let (u,v,mode,source,declared) ← match t.part with
     | .same | .endPC => none
     | .law _ rule u v =>
@@ -43,7 +63,7 @@ private def obligation (args : List String) (p : Pool) (x y : Body) (t : Exec.Po
       let required := args.filter fun arg => (Guard.proveGraphs (args.erase arg) p g h).isNone
       pure (u,v,kind,source,required)
   return Json.mkObj [("before",toJson [t.x,u]), ("after",toJson [t.y,v]),
-    ("rule",toJson mode), ("subject",toJson source), ("requires",toJson declared),
+    ("numeric_source",origin a i t), ("rule",toJson mode), ("subject",toJson source), ("requires",toJson declared),
     ("active",toJson ((Exec.active x u).map Exec.Handler.kind)),
     ("resume",toJson (((Exec.active x u).zip (Exec.active y v)).map fun (l,r) => [l.cont,r.cont]))]
 
@@ -54,9 +74,9 @@ private def describe (m : Nat) (args : List String) (a b : Image) : Option Json 
     if x = y then continue
     let cert ← pair m args a.pool x y
     let plan ← Exec.schedule x y cert.hints
-    guard (Exec.validate m args a.pool x y plan)
+    guard (Exec.Index.validate m args a.pool x y plan)
     let rules := cert.hints.map Hint.mode
-    let obligations := plan.filterMap (obligation args a.pool x y)
+    let obligations := plan.filterMap (obligation args a i x y)
     guard (obligations.length == rules.length)
     let nested := cert.hints.countP fun
       | .edit e => e.rule.old.any (·.opcode == "checked-value")
@@ -70,7 +90,7 @@ private def describe (m : Nat) (args : List String) (a b : Image) : Option Json 
       ("handlers",.bool (!x.frame.handlers.isEmpty)), ("optional",.bool (!x.frame.optional.isEmpty))]
   let single := (Composition.locate a b).bind (Composition.certifySite args a b)
   return Json.mkObj [("bodies",.arr bodies), ("composition",.bool single.isSome),
-    ("conditional",.str "Site.Exec.Stack.binary"),
+    ("conditional",.str "Site.Exec.Stack.binary"), ("sources",.str "Site.Exec.Stack.Local.binary"),
     ("observes",toJson ["outcome","locals","self","stack","world","poll-inputs",
                          "handler-entries","frame-unwind","routed-calls","divergence"])]
 

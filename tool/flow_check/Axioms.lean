@@ -1,4 +1,4 @@
-import BodyStack
+import BodyParameters
 import YieldGuards
 import ReturnLaw
 import StringConversion
@@ -69,6 +69,16 @@ import Flow
 #print axioms Site.Exec.Stack.simulation
 #print axioms Site.Exec.Stack.agreement
 #print axioms Site.Exec.Stack.binary
+#print axioms Site.Exec.Stack.Origin.from_visit
+#print axioms Site.Exec.Stack.Origin.past
+#print axioms Site.Exec.Stack.Source.produced
+#print axioms Site.Exec.Stack.Source.infer_sound
+#print axioms Site.Exec.Stack.Source.binary
+#print axioms Site.Exec.Stack.Local.supplied_args
+#print axioms Site.Exec.Stack.Local.bind_slot
+#print axioms Site.Exec.Stack.Local.step_keeps
+#print axioms Site.Exec.Stack.Local.slot
+#print axioms Site.Exec.Stack.Local.binary
 #print axioms YieldLaw.gate_ready
 #print axioms YieldLaw.arm_join
 #print axioms YieldLaw.body_join

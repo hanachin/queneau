@@ -1,4 +1,4 @@
-import BodyStack
+import BodyParameters
 
 /-! Word-PC and execution controls. Mutate the target *after* the search.
     No malformed example is passed to MRI. -/
@@ -64,6 +64,27 @@ private def change (i v : Nat) :=
 #guard !check b (plan.filter (·.x != 14))
 #guard !check b (plan.map fun t => if t.x == 6 then {t with part := .same} else t)
 #guard !check b (plan.map fun t => if t.x == 6 then {t with y := 13} else t)
+
+-- A linear predecessor is only evidence when there is no second way
+-- into the consumer. In particular table and argument entries count.
+private def follows (body : Body) (allow := fun _ : Label => true) :=
+  Stack.Origin.preceding body allow [load] 6
+#guard follows a
+#guard !follows {a with code := a.code.setIfInBounds 1 ⟨plain "branchunless",2,some 6⟩}
+#guard !follows {a with frame := {a.frame with optional := optional 6}}
+#guard !follows {a with frame := {a.frame with handlers := a.frame.handlers.setIfInBounds 4 6}}
+#guard !follows a (fun l => l != load)
+#guard !Stack.Origin.preceding a (fun _ => true) [flag] 6
+
+private def formal : Body :=
+  {a with frame := {a.frame with metadata := #[1,1,1,1,0,0,0], handlers := #[]}}
+private def argument (x : Body) := Stack.Local.parameter ⟨pool,#[x]⟩ 0 1
+#guard argument formal == some 0
+#guard argument {formal with code := formal.code.push ⟨word "setlocal_WC_0" 3,19,none⟩} == some 0
+#guard (argument {formal with code := formal.code.push ⟨word "setlocal_WC_0" 4,19,none⟩}).isNone
+#guard (argument {formal with code := formal.code.push ⟨⟨"setlocal",0,[.word 4,.word 0]⟩,19,none⟩}).isNone
+#guard (argument {formal with frame := {formal.frame with metadata := #[1,2,1,0,1,0,0]}}).isNone
+#guard (argument {formal with frame := {formal.frame with handlers := a.frame.handlers}}).isNone
 
 -- A real primitive model with a visible counter and a possible exception
 -- at any poll. The rescue body can request a retry at the updated PC.

@@ -75,7 +75,7 @@ def localSlot (get : Bool) (idx : Nat) (s : State H) : Move H :=
       | [] => .stop .invalid
       | x :: rest => .take 0 {s with stack := rest, locals := s.locals.setIfInBounds (idx-3) x}
 
-private def applyEffect (effect : Except (Result H) (State H)) : Move H :=
+def applyEffect (effect : Except (Result H) (State H)) : Move H :=
   match effect with
   | .ok s => .take 0 s
   | .error e => .stop e

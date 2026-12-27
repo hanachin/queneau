@@ -27,6 +27,7 @@ class LeanBodyTest < RepoTest
       report.each_value do |row|
         assert_equal 'prism_numeric_predicates', row.fetch(:matched_by)
         assert_equal 'Site.Exec.Stack.binary', row.fetch(:conditional)
+        assert_equal 'Site.Exec.Stack.Local.binary', row.fetch(:sources)
         assert_includes row.fetch(:observes), 'poll-inputs'
         assert_includes row.fetch(:observes), 'divergence'
       end
@@ -93,6 +94,12 @@ class LeanBodyTest < RepoTest
       assert row.fetch(:branch)
       assert row.fetch(:size_changed)
       first, second = row.fetch(:on_each_visit)
+      [first, second].each do |visit|
+        source = visit.fetch(:numeric_source)
+        assert_equal(name == '@addr' ? 'instance' : 'local', source.fetch(:kind))
+        assert_operator source.fetch(:pc), :<, visit.fetch(:before).first
+        name == 'addr' ? assert_equal(0, source.fetch(:argument)) : assert_nil(source.fetch(:argument))
+      end
       assert_equal [NUMBER, "number:#{name}"], first.fetch(:requires)
       assert_equal first.fetch(:requires), second.fetch(:requires)
       assert_equal first.fetch(:before).first, first.fetch(:after).first
