@@ -1,6 +1,7 @@
 import BodyRoutes
 import BodyRequirements
 import BodyFile
+import BodyStandard
 import YieldGuards
 import ReturnLaw
 import StringConversion
@@ -113,6 +114,14 @@ import Flow
 #print axioms Site.Exec.Pred.evaluated
 #print axioms Site.Exec.Pred.prepared
 #print axioms Site.Exec.Pred.sound
+#print axioms Site.Exec.Pred.standard
+#print axioms Site.Exec.Pred.required
+#print axioms Site.Exec.Stack.Uniform.point
+#print axioms Site.Exec.Stack.Uniform.conditions
+#print axioms Site.Exec.Stack.Uniform.complete
+#print axioms Site.Exec.Stack.Uniform.binary
+#print axioms Site.Exec.Stack.Standard.conditions
+#print axioms Site.Exec.Stack.Standard.binary
 #print axioms Site.Exec.Stack.Context.all
 #print axioms Site.Exec.Stack.Context.Scheme.indexed
 #print axioms Site.Exec.Stack.Context.Scheme.file

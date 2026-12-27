@@ -75,6 +75,14 @@ MRI は条件分岐の片方の経路で割り込みを確認します。確認�
 
 [`Pred.evaluated`](../tool/flow_check/BodyPredicate.lean) は個々の呼び出しの前提から判定列の実行結果を導きます。[`Pred.sound`](../tool/flow_check/BodyBranches.lean) で両側の実際の命令、分岐先、割り込みと例外処理を検査し、[ファイル全体の実行](whole-iseq.ja.md)につなぎます。前提を指定しても、上の表の 2 行目と 3 行目はこの経路で採用されません。
 
+### 繰り返しと複数のメソッド
+
+[`Stack.Standard.binary`](../tool/flow_check/BodyStandard.lean) では、`!`、`nil?`、`== nil`、`=== nil`、`!= nil` の 5 種類に通常の真偽値を返す[具体的な実装](../tool/flow_check/BodyProtocols.lean)を与えました。`boolean-negation` と `nil-comparison` の一方または両方だけで検査が通る場合、残りの実行環境と入口の状態を任意に取っても、対応する実行が一致します。ほかの呼び出しが別の ISeq に入り、再帰したり、例外を送出したりする場合も含みます。Ruby がこれらの演算にどのメソッドを選ぶかはこの証明の外です。
+
+戻り値の宣言を加えた場合には [`Stack.Uniform.binary`](../tool/flow_check/BodyProtocols.lean) を使えます。ファイル内のすべての変更が対応する種類かを `covers` で確認し、実行環境が宣言どおりに振る舞うことを仮定します。判定、戻り値を使う分岐、文字列への変換、`$0` と `$PROGRAM_NAME` の読み出しに対応します。変更区間の内部で呼ぶ処理は共通の実行環境が扱います。別の ISeq を直接呼び出す操作は変更区間の外で扱えます。繰り返しの途中で宣言が成立しなくなる実行は対象外です。ほかの種類の修正が混じる場合は `Uniform.conditions` がその修正分の条件を残します。
+
+[検査結果](../tool/flow_check/experiments/SiteInventory.lean)の `ordinary` と `uniform` に、該当する定理名を記録します。`on_each_visit[].uniform` は個々の変更がこの方法の対象かを示します。いずれも実際の Ruby メソッドの契約を確認したという意味ではありません。
+
 ## RuboCop の spec に対する測定
 
 2026 年 12 月 27 日、MRI 4.1.0preview2、Prism 2.1.0、RuboCop 1.93.0、Lean 4.24.0 での記録です。[公式 spec から抽出した入力](../tool/cop_audit/README.md)を Cop と元のソースで重複除去し、12,228 件を対象にしました。各 Cop の `-a` と `-A` を同じ入力に個別に適用しました。表の分母は各モードで実際に変更があった組数です。`-A` の件数には `-a` の分も含みます。

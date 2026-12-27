@@ -1,6 +1,7 @@
 import BodyRoutes
 import BodyRequirements
 import BodyFile
+import BodyStandard
 
 /-! Word-PC and execution controls. Mutate the target *after* the search.
     No malformed example is passed to MRI. -/
@@ -383,5 +384,13 @@ private def givenWhere (claim : Contracts.Return) (xs ys : List Predicate.Unary)
 #guard !givenWhere .nonFalse [.negate,.negate] [] (.test .ifFalse .ifFalse)
 #guard !givenWhere .truthy [.negate,.negate] [] (.test .ifTrue .ifTrue)
 #guard !(Predicate.Change.mk [.negate,.negate] [] .value (.literal (plain "putnil") .nil)).valid
+
+#guard Stack.Standard.only 4096 ["nil-comparison","boolean-negation"]
+#guard Stack.Standard.only 65536 ["nil-comparison"]
+#guard Stack.Standard.only 32768 ["boolean-negation"]
+#guard !Stack.Standard.only 4096 ["boolean-negation","non-nil:work"]
+#guard !Stack.Standard.only 4096 ["boolean-negation","string-conversion"]
+#guard !Stack.Standard.only 4096 ["boolean-negation","numeric-predicates"]
+#guard !Stack.Standard.only 128 ["nil-comparison"]
 
 end BodyTests

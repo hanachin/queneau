@@ -26,6 +26,8 @@ module Queneau
                   BodyExpression.lean BodyStrings.lean BodyStringSources.lean BodyHidden.lean BodyDuplicate.lean
                   BodyContext.lean BodyFile.lean BodyBindings.lean BodyRequirements.lean BodyRanges.lean
                   BodyConsumers.lean BodyRangeInputs.lean BodyFallback.lean BodyAliases.lean
+                  BodyProtocols.lean
+                  BodyStandard.lean
                   YieldLaw.lean YieldGuards.lean Wire.lean Main.lean] + CONTEXTS).freeze
 
       module_function

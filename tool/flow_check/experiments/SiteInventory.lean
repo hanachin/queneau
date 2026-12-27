@@ -1,6 +1,7 @@
 import BodyCaptured
 import BodyRequirements
 import BodyFile
+import BodyStandard
 import experiments.CompositionIBF
 import experiments.Observation
 import Lean.Data.Json
@@ -111,6 +112,7 @@ private def obligation (args : List String) (a : Image) (i : Nat) (x y : Body) (
       pure (u,v,kind,source,required)
   return Json.mkObj [("before",toJson [t.x,u]), ("after",toJson [t.y,v]),
     ("numeric_source",origin a i t), ("exception_source",factory args a i t),
+    ("uniform",.bool (Exec.Stack.Uniform.supports args a.pool t.part)),
     ("rule",toJson mode), ("subject",toJson source), ("requires",toJson declared),
     ("active",toJson ((Exec.active x u).map Exec.Handler.kind)),
     ("resume",toJson (((Exec.active x u).zip (Exec.active y v)).map fun (l,r) => [l.cont,r.cont]))]
@@ -272,7 +274,11 @@ private def describe (m : Nat) (args : List String) (a b : Image) : Option Json 
       ("branch",.bool (x.code.any (·.dest.isSome))), ("size_changed",.bool (x.size != y.size)),
       ("handlers",.bool (!x.frame.handlers.isEmpty)), ("optional",.bool (!x.frame.optional.isEmpty))]
   let single := (Composition.locate a b).bind (Composition.certifySite args a b)
-  return Json.mkObj [("bodies",.arr bodies), ("composition",.bool single.isSome),
+  let uniform := Exec.Stack.Uniform.covers args a (Exec.plans m args a b)
+  let ordinary := Exec.Stack.Standard.only m args
+  return Json.mkObj [("ordinary",if ordinary then .str "Site.Exec.Stack.Standard.binary" else .null),
+    ("uniform",if uniform then .str "Site.Exec.Stack.Uniform.binary" else .null),
+    ("bodies",.arr bodies), ("composition",.bool single.isSome),
     ("file_entry",ContractsReport.file args a b (Exec.plans m args a b)),
     ("conditional",.str "Site.Exec.Stack.binary"), ("sources",.str "Site.Exec.Stack.Local.binary"),
     ("observes",toJson ["outcome","locals","self","stack","world","poll-inputs",

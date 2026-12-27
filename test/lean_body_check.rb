@@ -153,6 +153,8 @@ class LeanBodyTest < RepoTest
         assert_includes cli(*verify, "--assume=#{(laws - [law]).join(',')}", exit_code: 2), 'verification failed'
       end
       file = SiteInventory.new(Dir.pwd, laws.join(',')).run(require_entries: true).dig(:files, 'probe.rb')
+      assert_equal 'Site.Exec.Stack.Uniform.binary', file.fetch(:uniform)
+      assert_nil file.fetch(:ordinary)
       claims = file.fetch(:bodies).find { |r| r[:label] == 'probe' }.dig(:entry, :claims)
       assert_equal laws.last(2), claims.map { |c| c[:postcondition] }.sort
       assert_equal ['call'], claims.map { |c| c[:producer] }.uniq
@@ -188,6 +190,8 @@ class LeanBodyTest < RepoTest
       result = SiteInventory.new(Dir.pwd, laws.join(',')).run(require_entries: true)
       row = result.fetch(:files).fetch('probe.rb')
       assert_equal 'prism_combined', row.fetch(:matched_by)
+      assert_equal 'Site.Exec.Stack.Uniform.binary', row.fetch(:uniform)
+      assert_equal 'Site.Exec.Stack.Standard.binary', row.fetch(:ordinary)
       parent = row.fetch(:bodies).find { |item| item.fetch(:label) == 'f' }
       claims = parent.dig(:entry, :claims)
       assert_equal %w[discard value value], claims.map { |c| c.fetch(:use) }.sort
