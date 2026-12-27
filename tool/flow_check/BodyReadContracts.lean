@@ -9,6 +9,7 @@ variable {H : Type} {p : Pool} {a : Body} {vm : Runtime H} {q : Change}
   {args : List String} {m : Nat}
 
 structure Declarations (args : List String) (p : Pool) (a : Body) (vm : Runtime H) : Prop where
+  capture : ∀ addr, ∃ f, ∀ l, capture? l = some addr → Loaded p vm l f
   memo : ∀ l name {need : Contracts.Return}, callName p l = some name → ("unobserved-repeat:" ++ name) ∈ args →
     postName need name args ∈ args → need ≠ .nonNil → Cached p vm l need
   external : ∀ l r name, externalName p a l r = some name →
@@ -18,6 +19,16 @@ structure Declarations (args : List String) (p : Pool) (a : Body) (vm : Runtime 
   method : ∀ l name, positional p l = some name → ("pure:" ++ name) ∈ args → Pure p vm l
   methodResult : ∀ l name {need : Contracts.Return}, positional p l = some name →
     ("pure:" ++ name) ∈ args → postName need name args ∈ args → Post p vm l need
+
+private theorem argument {l : Label} (runtime : Declarations args p a vm) (ok : pushArg p l) :
+    Arg p vm l := by
+  rcases Bool.or_eq_true_iff.mp ok with direct | outer
+  · exact basic_arg direct
+  obtain ⟨addr,found⟩ := Option.isSome_iff_exists.mp outer
+  obtain ⟨_,read⟩ := runtime.capture addr
+  intro s log t hist success
+  obtain ⟨v,_,eq,h⟩ := (read _ found _ _ _ _).mp success
+  exact ⟨v,eq,h⟩
 
 private theorem checkedMethods {ls : List Label} {names : List String} {n : Nat}
     (runtime : Declarations args p a vm) (ok : methods p n ls = some names)
@@ -37,7 +48,7 @@ private theorem checkedMethods {ls : List Label} {names : List String} {n : Nat}
     split at ok
     · rename_i push
       obtain ⟨clean,ending⟩ := ih ok auth
-      refine ⟨.arg push clean,.inr ?_⟩
+      refine ⟨.arg (argument runtime push) clean,.inr ?_⟩
       rcases ending with ⟨bad,_⟩|⟨u,name,fin,val,key⟩
       · contradiction
       exact ⟨u,name,by simp [List.getLast?_cons,fin],val,key⟩
@@ -74,6 +85,11 @@ private theorem pureDeclared (ok : q.pureOK args p a) (runtime : Declarations ar
   refine ⟨?_,clean,?_⟩
   · cases h : q.base with
     | self | «local» => trivial
+    | captured l r =>
+      simp [Input.request,h,Option.bind_eq_some_iff,guard] at request
+      obtain ⟨addr,before,⟨after,_⟩,_⟩ := request
+      obtain ⟨f,read⟩ := runtime.capture addr
+      exact ⟨f,read _ before,read _ after⟩
     | external l r =>
       rw [h] at request
       obtain ⟨name,rfl⟩ := externalRequest request
@@ -85,6 +101,10 @@ private theorem pureDeclared (ok : q.pureOK args p a) (runtime : Declarations ar
       | self =>
         simp [Input.request,b] at request
         obtain ⟨rfl,rfl⟩ := request
+        contradiction
+      | captured =>
+        simp [Input.request,b,Option.bind_eq_some_iff,guard] at request
+        obtain ⟨_,_,_,rfl,rfl⟩ := request
         contradiction
       | «local» => simp [slot,empty,b] at noSlot
       | external l r =>

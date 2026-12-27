@@ -29,6 +29,9 @@ structure Cache (args : List String) (H : Type) where
 
 structure Interface (args : List String) (H : Type) where
   cache : Cache args H
+  -- The parent environments live in the current world. Earlier or
+  -- later invocations may have an entirely different set of captures.
+  outer : H → Capture → Option Value
   get : (name : String) → State H → Except (Result H) (Allowed args name)
   send : (name : String) → Label → State H → Except (Result H) (Allowed args name)
   effect : (name : String) → Label → State H → Except (Result H) (State H × Allowed args name)
@@ -76,7 +79,13 @@ def runtime (a : Body) (base : Runtime H) (d : Interface args H) := {base with
       else if declaredReturn args n || args.contains ("unobserved-repeat:" ++ n) then effectful d n l s
       else base.primitive p l s
     | none,some n => if args.contains ("pure:" ++ n) then emit s (d.get n s) else base.primitive p l s
-    | _,_ => base.primitive p l s }
+    | _,_ =>
+      match capture? l with
+      | none => base.primitive p l s
+      | some addr =>
+        match d.outer s.world addr with
+        | some v => .ok (put s v)
+        | none => .error .invalid }
 
 private theorem external {r : Label} (named : externalName p a l r = some name) :
     fieldName p a l = some name ∧ fieldName p a r = some name := by
@@ -94,6 +103,20 @@ private theorem callPrimitive (h : methodName p l = some name) (vm : Runtime H) 
   split at h <;> first | contradiction | rfl
 
 variable (d : Interface args H)
+
+theorem captured {addr : Capture} (h : capture? l = some addr) :
+    Loaded p (runtime a base d) l (fun s => d.outer s.world addr) := by
+  have read : methodName p l = none ∧ fieldName p a l = none ∧
+      ∀ (vm : Runtime H) s, advance p vm l s = (false,applyEffect (vm.primitive p l s)) := by
+    unfold capture? at h
+    split at h <;> first | contradiction | exact ⟨rfl,rfl,fun _ _ => rfl⟩
+  intro s log t hist
+  simp only [scalar,step,read.2.2,runtime,read.1,read.2.1,h]
+  cases found : d.outer s.world addr with
+  | none => simp [applyEffect]
+  | some v =>
+    simp [applyEffect,record]
+    constructor <;> rintro ⟨rfl,rfl⟩ <;> exact ⟨rfl,rfl⟩
 
 private theorem loadedField (h : fieldName p a l = some name)
     (auth : ("pure:" ++ name) ∈ args) :
@@ -212,6 +235,8 @@ theorem memoized (h : callName p l = some name) (auth : ("unobserved-repeat:" ++
 theorem declarations (p : Pool) (a : Body) (base : Runtime H) :
     Declarations args p a (runtime a base d) := by
   constructor
+  · intro addr
+    exact ⟨_, fun _ h => captured d h⟩
   · intro l n need ok h post _
     exact memoized d ok h post
   · intro l r n ok h

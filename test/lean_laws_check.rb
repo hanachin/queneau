@@ -265,6 +265,18 @@ class LeanLawsTest < RepoTest
     ], %w[non-nil:one non-nil:other]
   end
 
+  def test_lexical_addresses_are_preserved_at_each_block_depth
+    laws = %w[pure:[]/1 non-false:[]/1]
+    one = ['outer { x[n] && x[n].run }', 'outer { x[n]&.run }']
+    two = one.map { |source| "outer { #{source} }" }
+    check_pairs('repeated_read', [one, two], laws)
+    held [[one.first, 'outer { x[user]&.run }'], [two.first, 'outer { outer { user[n]&.run } }'],
+          ['outer { x[n] && user[n].run }', one.last],
+          ['outer { |k| outer { x[n] && x[k].run } }', 'outer { |k| outer { x[n]&.run } }'],
+          ['outer { |k| outer { x[k] && x[k].run } }', 'outer { |k| outer { x[n]&.run } }']], laws
+    held [['outer { x && x.run }', 'outer { x&.run }']], %w[non-false:local:x]
+  end
+
   def test_read_postconditions_are_for_the_exact_positional_send
     reads = ['x[1]', 'x[n]', 'x[:name]', 'x[false]', 'x[n].items[2]', 'fetch(n)', 'x.fetch(1, n.id)']
     laws = %w[pure:[]/1 truthy:[]/1 pure:items pure:fetch/1 truthy:fetch/1 pure:fetch/2 truthy:fetch/2 pure:id]

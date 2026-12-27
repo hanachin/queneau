@@ -831,4 +831,20 @@ private def moreArgs := [plain "putself",fixedArg,invoke 20 1 0,invoke 16 1 0]
 #guard (Reads.methods pool 0 [word "setlocal_WC_0" 3,invoke 16 1 0]).isNone
 #guard (Reads.methods pool 0 [word "getlocal_WC_0" 2,invoke 16 1 0]).isNone
 
+private def capturedVar := word "getlocal_WC_1" 5 1
+private def reread := word "getlocal_WC_1" 5
+private def deepVar (level slot : Nat) : Label := ⟨"getlocal",0,[.word slot,.word level]⟩
+private def parentName (l r : Label) := (Reads.input l r).request pool a
+#guard (parentName capturedVar reread).isSome
+#guard (parentName capturedVar (word "getlocal_WC_1" 4)).isNone
+#guard (parentName capturedVar (deepVar 2 5)).isNone
+#guard (parentName capturedVar (word "getlocal_WC_0" 5)).isNone
+#guard (parentName (deepVar 3 7) (deepVar 3 7)).isSome
+#guard (parentName (deepVar 3 7) (deepVar 3 8)).isNone
+#guard (parentName (deepVar 3 7) (deepVar 2 7)).isNone
+#guard (Reads.capture? (deepVar 0 8)).isNone
+#guard (Reads.capture? (deepVar 8 2)).isNone
+#guard (Reads.methods pool 0 [reread,deepVar 2 7,invoke 16 2 0]).isSome
+#guard (Reads.methods pool 0 [word "setlocal_WC_1" 5,invoke 16 1 0]).isNone
+
 end BodyTests

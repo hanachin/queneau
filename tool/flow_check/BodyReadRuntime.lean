@@ -31,10 +31,11 @@ theorem tested {p : Pool} {b : Body} {u : Predicate.Unary} {d : Interface args H
     (ready : available args p u) : Pred.Standard p (runtime b (withPredicates args base) d) u := by
   simp only [available,named,Bool.and_eq_true,Bool.not_eq_true'] at ready
   have field : Reads.fieldName p b u.call = none := by cases u <;> rfl
+  have noCapture : Reads.capture? u.call = none := by cases u <;> rfl
   intro s
   refine Eq.trans ?_ (Pred.standard p base u s)
   cases h : Reads.methodName p u.call with
-  | none => simp [runtime,field,h,withPredicates,ready.1]
+  | none => simp [runtime,field,h,noCapture,withPredicates,ready.1]
   | some n =>
     have clean := ready.2
     simp only [h,Option.any,Bool.or_eq_false_iff] at clean
@@ -44,7 +45,7 @@ theorem tested {p : Pool} {b : Body} {u : Predicate.Unary} {d : Interface args H
 def builtin (args : List String) (p : Pool) (l : Label) :=
   ["getlocal_WC_0","putself","putobject","putnil","getinstancevariable","getclassvariable","getglobal",
    "putobject_INT2FIX_0_","putobject_INT2FIX_1_","opt_getconstant_path","dup","pop","branchif","branchunless","branchnil","leave"].contains l.opcode ||
-  named args p l || operator args p l
+  (Reads.capture? l).isSome || named args p l || operator args p l
 
 def provided (p : Pool) : Predicate.Source → Bool
   | .returned l name _ => decide (Reads.methodName p l = some name)

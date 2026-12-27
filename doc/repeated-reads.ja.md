@@ -323,3 +323,23 @@ laws="$laws,pure:[]/1,truthy:[]/1,pure:const:Etc,pure:getpwnam/1,truthy:getpwnam
 `Etc.getpwnam(user)`、`Etc.getgrnam(group)`、`options[:content_length_proc]` の読み直しが 1 件ずつ減り、元の Unsafe 347 件中 **269 件**が通りました。18 ファイルの出力の Git tree は `93dc09469ded9bd361b9667e4f47f3a1abd8b5f2` でした。重複で消えた 2 件と新規 1 件を含め、再集計時に残った指摘は 77 件です。前提付きの 13 ファイルで変更された 101 本の ISeq に 152 区間がありました。
 
 `options[:progress_proc]` も見た目は似ていますが、ブロックから外側のローカル変数を読む命令があり、この時点では保留しました。これらの数値は、[実際には崩れる場合のある条件](stdlib-observations.ja.md#引数と添字の読み直しで実行回数が変わる)を使って検査器の適用範囲を測ったものです。
+
+### ブロックから外側の変数を読む場合
+
+```ruby
+def probe(tables, key)
+  table = nil
+  twice do |round|
+    table = pick(tables, round)
+    inside { table[key] && table[key].perform }
+  end
+end
+```
+
+`pure:[]/1,non-false:[]/1` の下で、内側を `table[key]&.perform` にする変更を検証できます。`table` の値は `twice` の呼び出し中にも変わります。必要なのは、同じ実行で読み直す区間だけ、外側の環境が保たれることです。
+
+[読み取りの照合](../tool/flow_check/SiteReads.lean)では `getlocal_WC_1` と `getlocal` から参照する環境の深さとスロットを読みます。同じ名前でも位置が異なれば保留します。[`Model.captured`](../tool/flow_check/BodyReadVM.lean) は、現在の状態から環境を引く実装の下で、読み出した値以外の状態と作用が保存されることを示します。外側の値を直接検査する `x && x.run` の `x` に、現在のローカル変数用の `non-false:local:x` は使いません。
+
+[計測用 MRI の試験](../tool/flow_check/mri/lexical_reads.rb)では、一段から三段のブロック、受け手と添字の参照先が異なる場合、各回で異なる値、例外、1 回目と 2 回目の分岐での割り込みを含む 288 回を確認しました。`false` を返す反例では `false` が返る場合と `NoMethodError` になる場合に分かれました。
+
+上の標準ライブラリの測定を同じ前提で再実行すると、`open-uri.rb` の `options[:progress_proc]` も通りました。`--commit=all` と `--verify=all` は 18 ファイルで成功し、Git tree は `980d28c0e675e856b32fe71e32d5b6fd7f5804ae` です。元の 347 件中 **270 件**を採用しました。残る 75 件に新規 1 件を加えて 76 件です。前提付きの 13 ファイルでは変更された 102 本の ISeq に 153 区間があり、変更のない親を含めて 1,579 本の 1,702 組の入口を検査しました。105 本に個別の条件が残ります。

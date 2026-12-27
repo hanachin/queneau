@@ -77,7 +77,7 @@ laws="$(paste -sd, "$tool/spec-assumptions.txt"),pure:baz,non-false:baz,non-nil:
 
 前提なしから増えた 665 組には 743 区間あり、すべてで全入口の条件を抽出できました。どの組も抽出した宣言だけで再検査に通り、その真部分集合では通りませんでした。別の宣言に置き換えて通るものが 227 組ありました。`Uniform.binary` の範囲は 647 組、`Getters.binary` の範囲は 381 組で、後者には [`Style/SafeNavigation` の採用 324 組](repeated-reads.ja.md#保留した分岐に割り込みを入れる)がすべて含まれます。
 
-`NewCops: disable` では最終結果を候補選択から再現できたものが 409 組です。[`pure:[]/1` などの前提が崩れる具体例](stdlib-observations.ja.md#引数と添字の読み直しで実行回数が変わる)も調べました。
+`NewCops: disable` では最終結果を候補選択から再現できたものが 409 組、`enable` では 665 組でした。後者では 658 組が 1 回の採用、7 組が 2 回の採用で一致しました。[`pure:[]/1` などの前提が崩れる具体例](stdlib-observations.ja.md#引数と添字の読み直しで実行回数が変わる)も調べました。
 
 ## 別の前提で通る場合
 

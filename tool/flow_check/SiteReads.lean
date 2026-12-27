@@ -23,27 +23,40 @@ namespace Reads
 
 def mode := 262144
 
+-- A closed-over variable is addressed by lexical distance and slot.
+-- This is independent of the local table in the current invocation.
+structure Capture where
+  levels : Nat
+  slot : Nat
+  deriving DecidableEq
+
+def capture? : Label → Option Capture
+  | ⟨"getlocal_WC_1",_,[.word (n+3)]⟩ => some ⟨1,n⟩
+  | ⟨"getlocal",_,[.word (n+3),.word (d+1)]⟩ => some ⟨d+1,n⟩
+  | _ => none
+
 inductive Input where
   | self (event : Nat)
   | local (slot event : Nat)
+  | captured (first next : Label)
   | external (first next : Label)
   deriving DecidableEq
 
 def Input.first : Input → Label
   | .self e => plain "putself" e
   | .local n e => word "getlocal_WC_0" (n+3) e
-  | .external l _ => l
+  | .captured l _ | .external l _ => l
 
 def Input.next : Input → Label
   | .self _ => plain "putself"
   | .local n _ => word "getlocal_WC_0" (n+3)
-  | .external _ l => l
+  | .captured _ l | .external _ l => l
 
 def input (old again : Label) : Input :=
   match old with
   | ⟨"putself",e,[]⟩ => .self e
   | ⟨"getlocal_WC_0",e,[.word (n+3)]⟩ => .local n e
-  | l => .external l again
+  | l => if (capture? l).isSome then .captured l again else .external l again
 
 def Input.cache : Input → Option Nat
   | .external _ ⟨"getinstancevariable",_,[_,.word i]⟩ => some i
@@ -93,10 +106,12 @@ def callName (p : Pool) (l : Label) : Option String := do
   guard (arity l == 0)
   positional p l
 
-def pushArg (p : Pool) (l : Label) : Bool :=
+def simpleArg (p : Pool) (l : Label) : Bool :=
   match l with
   | ⟨"putself",_,[]⟩ | ⟨"getlocal_WC_0",_,[.word (_+3)]⟩ => true
   | _ => (Methods.constant p l).isSome
+
+def pushArg (p : Pool) (l : Label) := simpleArg p l || (capture? l).isSome
 
 -- Height above the initial receiver. Each successful send consumes its
 -- own receiver and arguments and produces one result. A nonzero final
@@ -203,6 +218,11 @@ def Input.request (i : Input) (p : Pool) (b : Body) : Option (String × List Str
     guard (n < b.frame.locals.size)
     let id ← b.frame.locals[b.frame.locals.size-1-n]?
     pure ("local:" ++ (← sym p id),[])
+  | .captured a c => do
+    let addr ← capture? a
+    guard (decide (capture? c = some addr ∧ c = {a with event := 0}))
+    -- No final value condition can be inferred from its name alone.
+    pure ("",[])
   | .external a c => do
     let name ← externalName p b a c
     pure (name,[name])

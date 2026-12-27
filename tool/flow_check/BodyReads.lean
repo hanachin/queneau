@@ -15,7 +15,7 @@ def Loaded (p : Pool) (vm : Runtime H) (l : Label) (f : State H → Option Value
 
 def Stable (p : Pool) (vm : Runtime H) : Input → Prop
   | .self _ | .local .. => True
-  | .external a b => ∃ f, Loaded p vm a f ∧ Loaded p vm b f
+  | .external a b | .captured a b => ∃ f, Loaded p vm a f ∧ Loaded p vm b f
 
 -- A read may consume a receiver and any number of arguments. Its
 -- successful execution replaces just those operands with one result.
@@ -25,9 +25,13 @@ def Pure (p : Pool) (vm : Runtime H) (l : Label) :=
   ∀ s log t hist, scalar p vm l (.live s log) = .live t hist →
     ∃ w, t = put (consumed s (arity l)) w ∧ hist = log
 
+def Arg (p : Pool) (vm : Runtime H) (l : Label) :=
+  ∀ s log t hist, scalar p vm l (.live s log) = .live t hist →
+    ∃ v, t = put s v ∧ hist = log
+
 inductive Clean (p : Pool) (vm : Runtime H) : Nat → List Label → Prop
   | done : Clean p vm 0 []
-  | arg {n l rest} : pushArg p l → Clean p vm (n+1) rest → Clean p vm n (l :: rest)
+  | arg {n l rest} : Arg p vm l → Clean p vm (n+1) rest → Clean p vm n (l :: rest)
   | call {n l rest} : arity l ≤ n → Pure p vm l → Clean p vm (n-arity l) rest →
       Clean p vm n (l :: rest)
 
@@ -136,7 +140,7 @@ private theorem local_load {n e : Nat} :
 theorem loaded {base : Input} (ok : Stable p vm base) :
     ∃ f, Loaded p vm base.first f ∧ Loaded p vm base.next f := by
   cases base with
-  | external => exact ok
+  | external | captured => exact ok
   | «local» n e => exact ⟨_,local_load,local_load⟩
   | self e =>
     refine ⟨fun s => some s.self,?_,?_⟩ <;> intro s log t hist <;>
@@ -149,10 +153,9 @@ private theorem inert {v : Value} (found : Methods.constant p l = some v) :
   split at found <;> first | contradiction | cases Option.some.inj found; rfl |
     simp [scalar,step,Flow.Machine.advance,found,record,put]
 
-private theorem push_arg (ok : pushArg p l)
-    (success : scalar p vm l (.live s log) = .live t hist) :
-    ∃ v, t = put s v ∧ hist = log := by
-  unfold pushArg at ok
+theorem basic_arg (ok : simpleArg p l) : Arg p vm l := by
+  intro s log t hist success
+  unfold simpleArg at ok
   split at ok
   · cases success
     exact ⟨_,rfl,rfl⟩
@@ -184,7 +187,7 @@ theorem balanced {n : Nat} {ls : List Label} (clean : Clean p vm n ls) (live : n
     cases go : scalar p vm l (.live s log) with
     | stop => rw [go,stopped] at ok; contradiction
     | live u h' =>
-      obtain ⟨w,rfl,rfl⟩ := push_arg h go
+      obtain ⟨w,rfl,rfl⟩ := h _ _ _ _ go
       rw [go] at ok
       simpa [consumed,put] using ih (s := put s w) (by simp [put,live]) ok
   | @call n l rest bound h _ ih =>

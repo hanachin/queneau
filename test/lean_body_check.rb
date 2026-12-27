@@ -14,6 +14,7 @@ require_relative '../tool/flow_check/mri/filters'
 require_relative '../tool/flow_check/mri/read_chain'
 require_relative '../tool/flow_check/mri/retained_call'
 require_relative '../tool/flow_check/mri/indexed_reads'
+require_relative '../tool/flow_check/mri/lexical_reads'
 require_relative '../tool/cop_audit/entry_report'
 
 # Exercise the production branch, including IBF compilation from actual
@@ -631,6 +632,26 @@ class LeanBodyTest < RepoTest
       git('commit', '-qam', 'change the effect in ensure')
       failed = [*verify.take(3), 'HEAD~2..HEAD', "--assume=#{laws.join(',')}"]
       assert_includes cli(*failed, exit_code: 2), 'verification failed'
+    end
+  end
+
+  def test_captured_reads_follow_the_current_binding_on_every_block_entry
+    args = LexicalReads::LAWS.join(',')
+    sources = LexicalReads::FORMS.keys.to_h { |kind| ["#{kind}.rb", LexicalReads.definition(kind, 0)] }
+    project(sources) do
+      flags = ['-j2', "--lean=#{SiteInventory::CHECKER}"]
+      cli(*flags, '--only=Style/SafeNavigation', "--assume=#{args}", '--commit=all')
+      LexicalReads::FORMS.each_key do |kind|
+        assert_equal LexicalReads.definition(kind, 1), File.read("#{kind}.rb")
+      end
+      verify = [*flags, '--verify=all', 'HEAD^..HEAD']
+      assert_equal 'verified', cli(*verify, "--assume=#{args}").first.fetch(:event)
+      LexicalReads::LAWS.each do |law|
+        assert_includes cli(*verify, "--assume=#{law}", exit_code: 2), 'verification failed'
+      end
+      files = SiteInventory.new(Dir.pwd, args).run(require_entries: true).fetch(:files)
+      assert_equal sources.keys.sort, files.keys.sort
+      files.each_value { |file| assert_equal 'Site.Exec.Stack.Getters.binary', file.fetch(:getters) }
     end
   end
 
