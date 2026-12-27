@@ -24,6 +24,7 @@ module Queneau
     # Rejected alternatives share a verifier. An accepted edit invalidates
     # both the source ranges and the reference for the next comparison.
     def select(path, original, cop, worker: VerificationPool::Local)
+      propose = ->(text) { @inspector.propose(path, text, cop) }
       seen = Set[original]
       versions = [original]
       attempts = 0
@@ -31,10 +32,10 @@ module Queneau
       unsafe = false
       matched_by = nil
       loop do
-        batch = @inspector.propose(path, versions.last, cop)
-        unsafe ||= batch.unsafe
-        verifier = worker.verifier(versions.last, path, **@verification) if batch.pending.positive?
-        picked, comparison, start = pick(batch, verifier, start) do |candidate|
+        batch = propose.call(versions.last)
+        verifier = prepare(worker, batch, versions.last, path)
+        picked, comparison, start = pick(batch, verifier, start, seen, propose) do |candidate, risky|
+          unsafe ||= risky
           attempts += 1
           check_candidate!(candidate, seen, attempts, path, cop)
         end
@@ -48,21 +49,59 @@ module Queneau
 
     private
 
+    def prepare(worker, batch, original, path)
+      worker.verifier(original, path, **@verification) if batch.pending.positive?
+    end
+
     def check_candidate!(candidate, seen, attempts, path, cop)
       raise Error, "#{path} #{cop} exceeded --max-attempts #{@max_attempts}" if attempts > @max_attempts
       raise Error, "#{path} #{cop} correction cycle" if seen.include?(candidate)
     end
 
-    def pick(batch, verifier, start)
+    def pick(batch, verifier, start, seen, propose)
       rejection = nil
       candidates(batch, start) do |candidate, index|
-        yield candidate
+        yield candidate, batch.unsafe
         comparison = verifier.compare(candidate)
         return [candidate, comparison, index] unless comparison.reason
 
         rejection ||= comparison
       end
+      if comparable?(rejection)
+        follow(propose, batch, seen) do |proposal|
+          yield proposal.text, proposal.unsafe
+          comparison = verifier.compare(proposal.text)
+          return [proposal.text, comparison, 0] unless comparison.reason
+
+          break unless comparable?(comparison)
+        end
+      end
       [nil, rejection]
+    end
+
+    def comparable?(comparison)
+      %w[ISeq AST flow guards].include?(comparison&.reason)
+    end
+
+    # One pass may leave a partially rewritten expression. Only after all
+    # immediate edits fail can the inspector discard its original ranges.
+    # Keep the same verifier until it accepts a complete proposal.
+    def follow(propose, batch, seen)
+      tried = Set[batch.text]
+      loop do
+        batch = next_batch(propose, batch.text)
+        break unless batch
+        break if batch.pending.zero? || seen.include?(batch.text) || !tried.add?(batch.text)
+
+        yield batch
+      end
+    end
+
+    def next_batch(propose, text)
+      propose.call(text)
+    rescue Unsupported
+      # RuboCop may be unable to parse a proposal accepted by MRI's parser.
+      nil
     end
 
     # Always try the whole batch. After an individual edit, resume at its

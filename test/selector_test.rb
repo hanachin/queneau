@@ -13,6 +13,8 @@ class SelectorTest < RepoTest
     order = []
     inspector = Object.new
     inspector.define_singleton_method(:propose) do |_path, text, _cop|
+      next Queneau::Inspector::Batch.new(text, 0, false, nil) if text == 'p 99'
+
       edits = proposals.fetch(text)
       indices = []
       order << indices
@@ -28,6 +30,51 @@ class SelectorTest < RepoTest
     assert_equal 12, result.attempts
     assert_equal 2, result.pending
     assert_equal 'partial', result.status
+  end
+
+  def staged_inspector(proposals)
+    inspector = Object.new
+    inspector.define_singleton_method(:propose) do |_path, text, _cop|
+      candidate, unsafe = proposals[text]
+      raise candidate if candidate.is_a?(Exception)
+
+      Queneau::Inspector::Batch.new(candidate || text, candidate ? 1 : 0, unsafe || false, nil)
+    end
+    inspector
+  end
+
+  def test_only_verified_versions_can_advance_the_reference
+    inspector = staged_inspector('p 1' => ['p 2'], 'p 2' => ['p 3', true], 'p 3' => ['p  1'])
+    result = Queneau::Selector.new(inspector, 3).select('f.rb', 'p 1', 'Test/Series')
+    assert_equal ['p 1', 'p  1'], result.versions
+    assert_equal 3, result.attempts
+    assert_equal 'matched', result.status
+    assert result.unsafe
+    assert_equal 'prism_ast', result.matched_by
+    error = assert_raises(Queneau::Error) do
+      Queneau::Selector.new(inspector, 2).select('f.rb', 'p 1', 'Test/Series')
+    end
+    assert_includes error.message, 'max-attempts'
+  end
+
+  def test_an_unverified_series_cannot_match_against_an_intermediate
+    inspector = staged_inspector('p 1' => ['p 2'], 'p 2' => ['p  2'], 'p  2' => ['p 2'])
+    result = Queneau::Selector.new(inspector, 2).select('f.rb', 'p 1', 'Test/Series')
+    assert_equal ['p 1'], result.versions
+    assert_equal 2, result.attempts
+    assert_equal 'held', result.status
+    assert_equal 'ISeq', result.reason
+    assert_equal 1, result.pending
+  end
+
+  def test_reparsing_a_held_proposal_may_fail_without_changing_the_input
+    [Queneau::Unsupported.new('syntax error'), 'p 1'].each do |refused|
+      inspector = staged_inspector('p 1' => ['p 2'], 'p 2' => [refused])
+      result = Queneau::Selector.new(inspector, 1).select('f.rb', 'p 1', 'Test/Series')
+      assert_equal ['p 1'], result.versions
+      assert_equal 1, result.attempts
+      assert_equal 'held', result.status
+    end
   end
 
   def test_repeated_edits_by_one_cop_can_switch_between_ast_and_bytecode
