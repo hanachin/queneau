@@ -23,7 +23,7 @@ theorem located {kind : Jump} (ok : target a i kind = some u) :
   simp [target,Option.bind_eq_some_iff,guard] at ok
   exact ok.1
 
-private theorem snoc {n : Nat} {start finish : Cursor H} {pc : Nat} {op : Op}
+theorem snoc {n : Nat} {start finish : Cursor H} {pc : Nat} {op : Op}
     (prior : Path p rt a allow n start finish)
     (atPC : finish = ⟨.pc pc s,log⟩)
     (read : fetch a pc = some op) (pass : allow op.label) :

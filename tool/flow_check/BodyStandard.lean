@@ -12,7 +12,7 @@ variable {H : Type} {m : Nat} {args : List String} {p : Pool}
 
 def only (m : Nat) (args : List String) :=
   (m == 32768 || m == 65536 || m == 4096 && (modes m args).isEmpty) &&
-    !(args.contains "string-conversion") && (args.filterMap ReturnLaw.parse).isEmpty
+    (!(args.contains "string-conversion") && !(Reads.enabled args)) && (args.filterMap ReturnLaw.parse).isEmpty
 
 private theorem noRule (ok : only m args) (r : Rule) : r.mode ∉ modes m args := by
   simp only [only,Bool.and_eq_true,Bool.or_eq_true,beq_iff_eq,List.isEmpty_iff] at ok
@@ -26,7 +26,7 @@ private theorem noRule (ok : only m args) (r : Rule) : r.mode ∉ modes m args :
 private theorem noGuard (ok : only m args) {g h : Graph} {k : Nat} :
     ¬Guard.Agrees args p g h k := by
   simp only [only,Bool.and_eq_true,Bool.not_eq_true',List.isEmpty_iff] at ok
-  have no : "string-conversion" ∉ args := by simpa using ok.1.2
+  have no : "string-conversion" ∉ args := by simpa using ok.1.2.1
   rintro ⟨need,proof⟩
   cases need with
   | none => exact no proof.2.1
@@ -89,6 +89,14 @@ theorem conditions {a b : Image} {maps : Maps} {initial : Process H}
   | same | endPC => exact ⟨trivial,rfl⟩
   | guard => exact False.elim (noGuard mode valid.2)
   | law _ rule _ _ => exact False.elim (noRule mode rule valid.1)
+  | read c _ _ _ _ =>
+    have auth : c.permitted m args a.pool _ := valid
+    have disabled : Reads.enabled args = false := by
+      simp only [only,Bool.and_eq_true,Bool.not_eq_true'] at mode
+      exact mode.1.2.2
+    simp only [only,Bool.and_eq_true,Bool.or_eq_true,beq_iff_eq] at mode
+    rcases mode.1.1 with (rfl | rfl) | ⟨rfl,_⟩ <;>
+      simp [Reads.Change.permitted,Reads.mode,disabled] at auth
   | observed c _ _ =>
     have auth : c.permitted m args a.pool := valid
     have noReturns : args.filterMap ReturnLaw.parse = [] := by

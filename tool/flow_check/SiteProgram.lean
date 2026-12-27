@@ -203,7 +203,13 @@ structure Context where
 
 inductive Marker where
   | site | value | guarded | conditional
+  | testAt (offset : Nat)
   deriving DecidableEq
+
+def Marker.branch (start stop : Nat) : Marker → Option Nat
+  | .conditional => some (stop-1)
+  | .testAt k => some (start+k)
+  | _ => none
 
 def context (b : Body) (start stop : Nat) (mark : Marker) : Option Context := do
   guard (start < stop && stop ≤ b.code.size)
@@ -214,7 +220,7 @@ def context (b : Body) (start stop : Nat) (mark : Marker) : Option Context := do
     guard (item.label.opcode != "opt_case_dispatch")
     if start ≤ i && i < stop then
       guard (item.dest.isNone || (mark == .guarded && item.dest == some s.stop) ||
-        (mark == .conditional && i+1 == stop))
+        (mark.branch start stop == some i))
     else
       let dst ← item.dest.mapM s.map
       kept := kept.push {item with pc := ← s.map item.pc, dest := dst}
@@ -224,10 +230,10 @@ def collapse (b : Body) (start stop : Nat) (mark : Marker := .site) : Option Bod
   let c ← context b start stop mark
   let name := if mark == .value then "checked-value" else "checked-site"
   let first := (← b.code[start]?).pc
-  let dest ← if mark == .conditional then do
-      let s : Span := ⟨first,(b.code[stop]?.map Op.pc).getD b.size⟩
-      pure (some (← s.map (← (← b.code[stop-1]?).dest)))
-    else pure none
+  let dest ← (mark.branch start stop).mapM fun i => do
+    guard (start ≤ i && i < stop)
+    let s : Span := ⟨first,(b.code[stop]?.map Op.pc).getD b.size⟩
+    s.map (← (← b.code[i]?).dest)
   let op : Op := ⟨⟨name,0,[]⟩,first,dest⟩
   return ⟨b.outer,c.frame,c.before.push op ++ c.after,c.size⟩
 

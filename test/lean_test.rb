@@ -46,10 +46,12 @@ class LeanTest < RepoTest
   end
 
   def test_assumption_syntax_and_dependencies
-    %w[returns non-nil: truthy:@field non-false:a:b exception:MyError number:amount string:arg utf8:name
+    %w[returns non-nil: truthy:@field! non-false:a:b exception:MyError number:amount string:arg utf8:name
        sync-yield sync-yield: sync-yield:foo:bar yield-truthy:each:x yield-non-false:visit:x
        sync-yield:each,yield-non-false:visit:x sync-yield:each,yield-truthy:each:@name
        sync-yield:each,yield-truthy:each:x! sync-yield:each,yield-non-false:each:
+       pure pure: pure:local:x pure:foo:bar pure:@ pure:$ pure:@@1 pure:const:foo pure:const:Foo::
+       repeated-read non-false:local: non-false:local:X truthy:const:bad$x non-nil:@field
        method-alias method-alias:Integer method-alias:Integer:day method-alias:Integer:day:
        method-alias:Integer:day:day method-alias:Numeric:day:days method-alias:Integer:day:days:extra
        method-alias:Array:push:<< method-alias:Integer:day:$name

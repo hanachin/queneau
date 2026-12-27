@@ -1,0 +1,100 @@
+import BodyReads
+
+/-! A short-circuit exit can rejoin any corresponding outer PCs.
+    Keep both targets and the original operand stack on a taken edge.
+    Only the fallthrough repeats the producer. The remainder of the
+    method, including calls with blocks, is checked by the common plan. -/
+namespace Site.Exec.Replay
+open Flow Flow.Machine Site.Reads
+variable {H : Type} {a b : Body} {r : Links} {p : Pool} {rt : Services H}
+  {x y i j u v : Nat} {q : Change} {s : State H} {log : History} {allow : Label → Bool}
+
+def check (a b : Body) (r : Links) (x y i j u v : Nat) (q : Change) :=
+  r u v && v == j+2 &&
+    straight a (active a u) i x q.before &&
+    straight b (active b v) j y q.before &&
+    decide (active a (i+2) = active a u) &&
+    straight a (active a u) u (i+2) q.rest &&
+    (Pred.target a i .ifFalse).any fun l => (Pred.target b j .ifNil).any (r l)
+
+def permits (allow : Label → Bool) (q : Change) :=
+  q.before.all allow && q.rest.all allow && allow (plain "branchunless") && allow (plain "branchnil")
+
+private theorem append {n m : Nat} {start via finish : Cursor H}
+    (first : Path p rt a allow n start via) (last : Path p rt a allow m via finish) :
+    Path p rt a allow (m+n) start finish := by
+  induction first with
+  | nil => exact last
+  | cons h ok _ ih => exact .cons h ok (ih last)
+
+private theorem twice {q : Change} (vm : Runtime H) (s : State H) (log : History) :
+    along p vm q.before (.live s log) =
+      scalar p vm (plain "dup") (along p vm q.initial (.live s log)) := by
+  simp [Change.before,along]
+
+private theorem rest {q : Change} (value : Value)
+    (reload : along p rt.vm q.again (.live s log) = .live (put s value) log)
+    (code : straight a (active a u) u (i+2) q.rest) (allowed : q.rest.all allow) :
+    ∃ n, Path p rt a allow n ⟨.pc (i+2) (put s value),log⟩ ⟨.pc u (put s value),log⟩ := by
+  obtain ⟨n,_,path⟩ := following p rt code allowed (put s value) log
+  have pop : scalar p rt.vm (plain "pop") (.live (put s value) log) = .live s log := by cases s; rfl
+  change Path _ _ _ _ _ _ (resume _ _ (along _ _ q.again (scalar _ _ (plain "pop") _))) at path
+  rw [pop,reload] at path
+  exact ⟨n,path⟩
+
+private theorem jump {l k : Nat} (s : State H) (log : History) (edge : r l k)
+    (rows : Rows r (active a (i+2)) (active b (j+2))) (rt : Services H) :
+    Aligned r
+      (Pred.decideEdge rt a i l (Predicate.observe (.test .ifFalse)) (put (put s .nil) .nil) log)
+      (Pred.decideEdge rt b j k (Predicate.observe (.test .ifNil)) (put (put s .nil) .nil) log) := by
+  simp [Pred.decideEdge,Predicate.observe,Predicate.Jump.name,branch,Value.truth,put]
+  split
+  · exact .pc edge
+  · exact .finish rows _ _
+
+private theorem cont {l k : Nat} {value : Value} (nf : value ≠ .bool false) (nn : value ≠ .nil)
+    (s : State H) (log : History) (rt : Services H) :
+    Pred.decideEdge rt a i l (Predicate.observe (.test .ifFalse)) (put (put s value) value) log =
+      ⟨.pc (i+2) (put s value),log⟩ ∧
+    Pred.decideEdge rt b j k (Predicate.observe (.test .ifNil)) (put (put s value) value) log =
+      ⟨.pc (j+2) (put s value),log⟩ := by
+  have truth : value.truth := by cases value <;> simp_all [Value.truth]
+  simp [Pred.decideEdge,Predicate.observe,Predicate.Jump.name,branch,truth,nn,put]
+
+theorem sound (closed : Closed r a b) (ok : check a b r x y i j u v q) (pass : permits allow q)
+    (ready : Ready p rt.vm q s) (log : History) :
+    Hop p rt a b r allow x y s log := by
+  simp only [check,Bool.and_eq_true,beq_iff_eq,decide_eq_true_eq,Option.any_eq_true] at ok
+  simp only [permits,Bool.and_eq_true] at pass
+  obtain ⟨⟨⟨⟨⟨⟨fall,endPC⟩,left⟩,right⟩,activeEq⟩,suffix⟩,l,lt,k,kt,edge⟩ := ok
+  subst v
+  have rows := closed _ _ fall
+  obtain ⟨n,hn,aPath⟩ := following p rt left pass.1.1.1 s log
+  obtain ⟨m,hm,bPath⟩ := following p rt right pass.1.1.1 s log
+  rw [twice] at aPath bPath
+  cases done : along p rt.vm q.initial (.live s log) with
+  | stop e h =>
+    have ne : q.before ≠ [] := by simp [Change.before]
+    rw [done] at aPath bPath
+    exact ⟨n,m,_,_,hn ne,hm ne,aPath,bPath,.finish rows _ _⟩
+  | live t h =>
+    obtain ⟨v,nf,eq,hist,reload⟩ := replay ready done
+    subst t h
+    have copied : scalar p rt.vm (plain "dup") (.live (put s v) log) =
+        .live (put (put s v) v) log := rfl
+    rw [done,copied] at aPath bPath
+    have lOp := Pred.located lt
+    have rOp := Pred.located kt
+    have old := Pred.snoc aPath rfl lOp pass.1.2
+    have new := Pred.snoc bPath rfl rOp pass.2
+    simp only [resume,Pred.jump_tick lOp,Pred.jump_tick rOp] at old new
+    by_cases nil : v = .nil
+    · subst v
+      exact ⟨n+1,m+1,_,_,Nat.succ_pos _,Nat.succ_pos _,old,new,jump s log edge (by rw [activeEq];exact rows) rt⟩
+    · obtain ⟨oldEnd,newEnd⟩ := cont (a := a) (b := b) (i := i) (j := j) (l := l) (k := k) nf nil s log rt
+      rw [oldEnd] at old
+      rw [newEnd] at new
+      obtain ⟨size,path⟩ := rest v reload suffix pass.1.1.2
+      exact ⟨size+(n+1),m+1,_,_,by omega,Nat.succ_pos _,append old path,new,.pc fall⟩
+
+end Site.Exec.Replay

@@ -1,4 +1,4 @@
-import SiteMethods
+import SiteReads
 
 /-! Certificates for contiguous, single-entry replacements. Search uses
     the first differing label as a hint. Validation checks both full
@@ -6,20 +6,8 @@ import SiteMethods
 namespace Site
 open Flow
 
-def sym (p : Pool) (i : Nat) : Option String := do
-  let v ← p[i]?
-  guard (v.tag == 84 && v.fields == #[2,1])
-  String.fromUTF8? v.bytes
-
 def convert : Array Label :=
   #[plain "dup", ⟨"objtostring",0,[(send "to_s" 0 20).operands.headD (.word 0)]⟩, plain "anytostring"]
-
-def pathName (p : Pool) (f : Body) (l : Label) : Option String := do
-  let ⟨"opt_getconstant_path",_,[.word i]⟩ := l | none
-  let (root,parts) ← (← paths f.frame.paths)[i]?
-  let names ← parts.mapM (sym p)
-  guard (!names.isEmpty && names.all (fun n => !n.isEmpty && !n.contains ':'))
-  return (if root == 1 then "::" else "") ++ String.intercalate "::" names.toList
 
 def builtin (name : String) : Bool :=
   ["ArgumentError","StandardError","NotImplementedError","RuntimeError","TypeError",
@@ -286,6 +274,9 @@ inductive Corresponds (mode : Nat) (args : List String) (p : Pool) : Nat → Bod
     collapse b e.start (e.start + e.rule.new.size) e.rule.mark = some y →
     Corresponds mode args p (max slack e.rule.slack) x y → Corresponds mode args p slack a b
 
+  | read {slack a b x y} (e : Reads.Edit) : e.check mode args p a b →
+    e.left a = some x → e.right b = some y →
+    Corresponds mode args p slack x y → Corresponds mode args p slack a b
   | observed {slack a b x y} (e : Predicate.SiteAt) : e.check mode args p a b →
     collapse a e.start (e.start + e.old.length) e.change.consumer.mark = some x →
     collapse b e.start (e.start + e.new.length) e.change.consumer.mark = some y →
@@ -300,11 +291,13 @@ inductive Corresponds (mode : Nat) (args : List String) (p : Pool) : Nat → Bod
 -- are hints only. The whole-body checker rechecks the original words.
 inductive Hint where
   | edit (e : Edit)
+  | read (e : Reads.Edit)
   | observed (e : Predicate.SiteAt)
   | guarded (region : Guard.Region) (kind : Nat)
 
 def Hint.mode : Hint → Nat
   | .edit e => e.rule.mode
+  | .read _ => Reads.mode
   | .observed e => e.change.used
   | .guarded _ k => k
 
@@ -324,6 +317,12 @@ private structure Step (mode : Nat) (args : List String) (p : Pool)
 private def advance (mode : Nat) (args : List String) (p : Pool)
     (slack : Nat) (a b : Body) : Option (Step mode args p slack a b) := do
   let some e := search mode args p a b | do
+    if mode == Reads.mode || mode == 4096 then
+      if let some e := Reads.search a (firstDiff a b) then
+        if ok : e.check mode args p a b then
+          match h : e.left a, k : e.right b with
+          | some x, some y => return ⟨.read e,slack,x,y,.read e ok h k⟩
+          | _,_ => none
     if let some t := Predicate.search mode args p a b (firstDiff a b) then
       if ok : t.check mode args p a b then
         match h : collapse a t.start (t.start+t.old.length) t.change.consumer.mark,

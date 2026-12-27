@@ -10,6 +10,47 @@ class LeanLawsTest < RepoTest
   DECLARED = (BASE + ALIASES_AND_SLICES + %w[exception:App::Error non-nil:value truthy:ready? number:n number:@offset
                                              string:user utf8:path]).freeze
 
+  def test_repeated_receiver_needs_a_stable_value_and_a_separate_result_condition
+    single = [['foo && foo.fetch(work)', 'foo&.fetch(work)']]
+    check_pairs('repeated_read', single, %w[pure:foo non-false:foo])
+    check_pairs('repeated_read', single, %w[truthy:foo pure:foo])
+    [[], %w[pure:foo], %w[non-false:foo], %w[pure:foo non-nil:foo],
+     %w[pure:foo truthy:fetch], %w[pure:fetch non-false:foo]].each { |args| held(single, args) }
+
+    calls = [['foo.bar && foo.bar.f', 'foo.bar&.f'], ['foo.bar.bar && foo.bar.bar.f', 'foo.bar.bar&.f']]
+    args = %w[pure:foo pure:bar non-false:bar]
+    check_pairs('repeated_read', calls, args)
+    args.each { |arg| held(calls, args - [arg]) }
+    held calls, %w[pure:foo pure:bar non-false:foo]
+    held [
+      ['foo.bar && foo.baz.f', 'foo.bar&.f'], ['foo(x) && foo(x).bar', 'foo(x)&.bar'],
+      ['foo { x } && foo { x }.bar', 'foo { x }&.bar'], ['foo && foo.f', 'foo&.g'],
+      ['foo && foo.f(x)', 'foo&.f(n)'], ['foo && foo.bar.f', 'foo&.bar&.f'],
+      ['foo && foo.bar && bar', 'foo&.bar && bar'], ['foo && foo.bar; note', 'foo&.bar; note'],
+      ['foo && foo.bar', 'foo.bar'], ['foo && foo.bar rescue nil', 'foo&.bar rescue false']
+    ], %w[pure:foo non-false:foo pure:bar non-false:bar]
+  end
+
+  def test_read_conditions_use_the_exact_variable_or_constant_path
+    names = %w[@foo @@foo $FOO FOO FOO::BAR ::FOO]
+    names.each do |name|
+      source = name.match?(/\A[A-Z:]/) ? "const:#{name}" : name
+      args = ["pure:#{source}", "non-false:#{source}"]
+      change = [["#{name} && #{name}.f", "#{name}&.f"]]
+      check_pairs('repeated_read', change, args)
+      held(change, %w[pure:foo non-false:foo])
+      held(change, [args.first, 'non-false:foo'])
+      held([["#{name} && @other.f", "#{name}&.f"]], args)
+    end
+    held [['FOO::BAR && FOO::BAR.f', 'FOO::BAR&.f']], %w[pure:const:BAR non-false:const:BAR]
+    held [['@foo && @foo.f', '@foo&.f']], %w[pure:@@foo non-false:@@foo]
+    locals = [['x && x.f', 'x&.f'], ['begin; x && x.f; rescue; retry; end', 'begin; x&.f; rescue; retry; end']]
+    check_pairs('repeated_read', locals, %w[non-false:local:x])
+    held(locals, %w[non-false:local:n non-false:x])
+    held([['x && n.f', 'x&.f']], %w[truthy:local:x truthy:local:n])
+    check_pairs('repeated_read', [['x.foo && x.foo.bar', 'x.foo&.bar']], %w[pure:foo non-false:foo])
+  end
+
   def test_method_alias_restricts_the_class_and_preserves_arguments
     int = %w[method-alias:Integer:day:days]
     other = %w[method-alias:Float:days:day method-alias:String:start_with?:starts_with?

@@ -1,4 +1,5 @@
 import BodyAliases
+import BodyReadContracts
 
 /-! Lift method and global protocols to arbitrary frame stacks.
     The executable verifier checks each use of an enabled operator.
@@ -73,14 +74,17 @@ def methodCall : Part → Bool
   | _ => false
 
 def supports (args : List String) (p : Pool) : Part → Bool
+  | .read c .. => (Replay.slot c).isNone
   | .guard _ g h _ _ => (Guard.proveGraphs args p g h).isSome
   | .law x q i j => globalRead (.law x q i j) || methodCall (.law x q i j)
   | _ => true
 
 -- Calls may enter another checked frame anywhere outside the
 -- primitive intervals. This is a static constraint on the router.
-structure Protocol (args : List String) (p : Pool) (vm : Runtime H)
+structure Protocol (args : List String) (p : Pool) (a : Body) (vm : Runtime H)
     (allow : Label → Bool) (w : Plan) : Prop where
+  reads : w.any (fun t => match t.part with | .read .. => true | _ => false) →
+    Replay.Declarations args p a vm
   operators : Pred.Operators args p vm
   returns : Pred.Returns args p vm
   globals : w.any (fun q => globalRead q.part) → Nonempty (Aliases.Globals p vm)
@@ -104,13 +108,19 @@ private theorem guardNeed {g h : Graph} {s : State H} (ok : (Guard.proveGraphs a
 
 variable {allow : Label → Bool}
 
-theorem point (pair : Pair m args p a b plan) (rules : Protocol args p vm allow plan)
+theorem point (pair : Pair m args p a b plan) (rules : Protocol args p a vm allow plan)
     (mem : t ∈ plan) (uniform : supports args p t.part) (s : State H) (log : History) :
     Need args p vm s log t.part := by
   have permission := pair.permits mem
   obtain ⟨x,y,part⟩ := t
   cases part with
   | same | endPC => trivial
+  | read c i j u v =>
+    refine ⟨Replay.declared permission (rules.reads (List.any_eq_true.mpr ⟨_,mem,rfl⟩)),?_⟩
+    have absent : Replay.slot c = none := Option.isNone_iff_eq_none.mp uniform
+    intro n someSlot
+    rw [absent] at someSlot
+    contradiction
   | observed c _ _ => exact Pred.required permission rules.operators rules.returns
   | guard =>
     have registered : plan.any (fun q => guarded q.part) := List.any_eq_true.mpr ⟨_,mem,rfl⟩
@@ -131,7 +141,7 @@ def covers (args : List String) (a : Image) (maps : Maps) :=
   (List.range a.bodies.size).all fun i => (maps i).all fun t => supports args a.pool t.part
 
 def Holds (args : List String) (a : Image) (host : Host H) (maps : Maps) :=
-  ∀ i, i < a.bodies.size → Protocol args a.pool (host.vm i) (host.router.allow a.pool i) (maps i)
+  ∀ i, i < a.bodies.size → Protocol args a.pool (atIndex a i) (host.vm i) (host.router.allow a.pool i) (maps i)
 
 -- For a mixed file, leave only the obligations that depend on the
 -- incoming values. These can be handled by a separate invariant.
@@ -142,7 +152,7 @@ def Residual (args : List String) (a : Image) (maps : Maps) (host : Host H) (ini
 
 variable {left right : Image} {host : Host H} {initial : Process H}
 
-private theorem bound (linked : LinkedImage m args left right (plans m args left right))
+theorem bound (linked : LinkedImage m args left right (plans m args left right))
     {i : Nat} (mem : t ∈ plans m args left right i) : i < left.bodies.size := by
   apply Classical.byContradiction
   intro no

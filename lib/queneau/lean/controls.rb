@@ -34,6 +34,7 @@ module Queneau
         'hash-key-alias' => ['def f(x); x.has_key?(:a); end', 'def f(x); x.key?(:a); end'],
         'endless-slice' => ['def f(x,i); x[i..-1]; end', 'def f(x,i); x[i..]; end'],
         'boolean-negation' => ['def f(x); !!!x; end', 'def f(x); !x; end', 'boolean-negation'],
+        'repeated-read' => ['def f(x); x && x.f; end', 'def f(x); x&.f; end', 'non-false:local:x'],
         'method-alias' => ['1.days', '1.day', 'method-alias:Integer:day:days'],
         'nil-comparison' => ['def f(x); x == nil; end', 'def f(x); x.nil?; end', 'nil-comparison'],
         'yield-guards' => ['xs.map { |x| x && x.foo }', 'xs.map { |x| x&.foo }',

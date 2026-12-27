@@ -236,6 +236,71 @@ class LeanBodyTest < RepoTest
     end
   end
 
+  def test_short_circuit_conditions_and_entry_arguments_survive_a_commit
+    before = <<~RUBY
+      def read(x, spare)
+        x && x.perform
+      rescue Problem
+        spare
+      ensure
+        cleanup
+      end
+
+      def work
+        @data && @data.perform
+      end
+
+      def query
+        source && source.perform
+      end
+    RUBY
+    after = before.gsub(/(x|@data|source) && \1\./, '\1&.')
+    laws = %w[non-false:local:x pure:@data non-false:@data pure:source non-false:source]
+    checks = ['-j1', "--lean=#{SiteInventory::CHECKER}"]
+    project({ 'probe.rb' => before }) do
+      only = '--only=Style/SafeNavigation'
+      assert_empty cli('--diff', *checks, only)
+      cli('--commit=all', *checks, only, "--assume=#{laws.join(',')}")
+      assert_equal after, File.read('probe.rb')
+      verify = [*checks, '--verify=all', 'HEAD^..HEAD']
+      assert_equal 'verified', cli(*verify, "--assume=#{laws.join(',')}").first.fetch(:event)
+      laws.each do |law|
+        assert_includes cli(*verify, "--assume=#{(laws - [law]).join(',')}", exit_code: 2), 'verification failed'
+      end
+      row = SiteInventory.new(Dir.pwd, laws.join(',')).run(require_entries: true).dig(:files, 'probe.rb')
+      refute row.fetch(:uniform)
+      claims = row.fetch(:bodies).filter_map { |b| b.dig(:entry, :claims) }.flatten
+      assert_equal ['@data', 'local:x', 'source'], claims.map { |c| c.fetch(:non_false) }.sort
+      local = claims.find { |c| c.fetch(:non_false) == 'local:x' }
+      assert_empty local.fetch(:pure)
+      assert_equal [1], local.fetch(:entry_slots)
+      assert_equal ['@data', 'source'], claims.flat_map { |c| c.fetch(:pure) }.sort
+    end
+  end
+
+  def test_independent_reads_use_the_same_contract_for_multiple_entry_states
+    text = <<~RUBY
+      def query(x)
+        source.data && source.data.perform(x)
+      end
+      def fallback
+        FOO::BAR && FOO::BAR.perform
+      end
+    RUBY
+    laws = %w[pure:source pure:data non-false:data pure:const:FOO::BAR non-false:const:FOO::BAR]
+    project({ 'reads.rb' => text }) do
+      File.write('reads.rb', text.gsub(/(source\.data|FOO::BAR) && \1\./, '\1&.'))
+      git('commit', '-qam', 'two independent reads')
+      row = SiteInventory.new(Dir.pwd, laws.join(',')).run(require_entries: true).dig(:files, 'reads.rb')
+      assert_equal 'Site.Exec.Stack.Getters.binary', row.fetch(:getters)
+      assert_equal 'Site.Exec.Stack.Uniform.binary', row.fetch(:uniform)
+      claims = row.fetch(:bodies).filter_map { |b| b.dig(:entry, :claims) }.flatten
+      assert_equal 2, claims.size
+      assert_empty(claims.flat_map { |c| c.fetch(:entry_slots) })
+      assert_equal %w[source data], claims.find { |c| c[:non_false] == 'data' }.fetch(:pure)
+    end
+  end
+
   def test_literal_receivers_share_a_file_with_guards_and_handlers
     before = <<~RUBY
       def f(x)

@@ -448,4 +448,42 @@ private def calls : Plan :=
 #guard !Exec.validate 131072 spellings aliasPool (guardedCall false 4) (guardedCall true 4) calls
 #guard !Exec.validate 131072 spellings aliasPool (guardedCall false) (guardedCall true 8) calls
 
+-- Only the exact second read and the linked short-circuit target
+-- may disappear. Validate adversarial plans independently of search.
+private def twice (via : Label := load) (exit : Nat := 11) : Body :=
+  ⟨#[],{frame 0 0 0 with optional := .empty,handlers := #[]},#[
+    ⟨load,0,none⟩,⟨plain "dup",2,none⟩,⟨plain "branchunless",3,some exit⟩,
+    ⟨plain "pop",5,none⟩,⟨via,6,none⟩,⟨send "to_s" 0,8,none⟩,⟨plain "leave",11,none⟩],12⟩
+
+private def once (exit : Nat := 8) : Body :=
+  ⟨#[],{frame 0 0 0 with optional := .empty,handlers := #[]},#[
+    ⟨load,0,none⟩,⟨plain "dup",2,none⟩,⟨plain "branchnil",3,some exit⟩,
+    ⟨send "to_s" 0,5,none⟩,⟨plain "leave",8,none⟩],9⟩
+
+private def repeatPlan : Plan :=
+  [⟨0,0,.read ⟨.local 0 0,[]⟩ 3 3 8 5⟩,⟨8,5,.same⟩,⟨11,8,.same⟩,⟨12,9,.endPC⟩]
+
+private def readLaw := ["non-false:local:n"]
+#guard Exec.validate Reads.mode readLaw pool (twice) (once) repeatPlan
+#guard Exec.validate 4096 ["truthy:local:n"] pool (twice) (once) repeatPlan
+#guard !Exec.validate 4096 ["non-false:n"] pool (twice) (once) repeatPlan
+#guard !Exec.validate Reads.mode ["non-false:local:condition"] pool (twice) (once) repeatPlan
+#guard !Exec.validate Reads.mode readLaw pool (twice flag) (once) repeatPlan
+#guard !Exec.validate Reads.mode readLaw pool (twice load 8) (once) repeatPlan
+#guard !Exec.validate Reads.mode readLaw pool (twice) (once 5) repeatPlan
+#guard !Exec.validate Reads.mode readLaw pool (twice load 6) (once) repeatPlan
+#guard !Stack.Standard.only 4096 readLaw
+
+private def cacheA : Label := ⟨"getinstancevariable",1,[.word 0,.word 0]⟩
+private def cacheB : Label := ⟨"getinstancevariable",0,[.word 0,.word 1]⟩
+private def ivars := #[symbol "@field"]
+private def oldField : Body := { (twice) with
+  frame := {(twice).frame with metadata := (twice).frame.metadata.setIfInBounds 16 2}
+  code := #[⟨cacheA,0,none⟩,⟨cacheB,3,none⟩] }
+#guard Reads.externalName ivars oldField cacheA cacheB == some "@field"
+#guard (Reads.externalName ivars oldField cacheB cacheA).isNone
+#guard (Reads.externalName ivars oldField cacheA cacheA).isNone
+#guard (Reads.externalName ivars {oldField with
+  code := oldField.code.push ⟨⟨"definedivar",0,[.word 0,.word 1,.word 0]⟩,6,none⟩} cacheA cacheB).isNone
+
 end BodyTests

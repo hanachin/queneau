@@ -10,11 +10,13 @@ module Queneau
                 'numeric-predicates' => 128, 'string-concatenation' => 256, 'program-name-alias' => 512,
                 'hash-key-alias' => 1024, 'endless-slice' => 2048, 'sync-yield' => SYNC_YIELD,
                 'boolean-negation' => 32_768, 'nil-comparison' => 65_536,
-                'method-alias' => 131_072 }.freeze
+                'method-alias' => 131_072, 'repeated-read' => 262_144 }.freeze
       REQUIRES = { 'exception' => 'exception-construction', 'number' => 'numeric-predicates',
                    'utf8' => 'string-concatenation', 'string' => 'string-concatenation' }.freeze
       METHOD = /[a-zA-Z_]\w*[!?]?/
       ALIAS = /\Amethod-alias:(?:Integer|Float|String|Array):(#{METHOD}):(#{METHOD})\z/
+      EXTERNAL = /(?:@{1,2}[a-zA-Z_]\w*|\$[a-zA-Z_]\w*|const:(?:::)?[A-Z]\w*(?:::[A-Z]\w*)*)/
+      READ = /\A(?:pure:(?:#{EXTERNAL}|#{METHOD})|(?:non-false|truthy):(?:local:[a-z_]\w*|#{EXTERNAL}))\z/
       PARAMETER = /\A(?:yield-non-false|yield-truthy):(#{METHOD}):[a-z_]\w*\z/
       ENTRY = /\A(?:(?:non-false|non-nil|truthy):#{METHOD}|
                 sync-yield:#{METHOD}|
@@ -33,18 +35,25 @@ module Queneau
               'boolean-negation: ! is pure and returns the boolean inverse of Ruby truthiness',
               'nil-comparison: nil?, == nil, === nil and != nil are pure boolean tests for nil',
               'method-alias:CLASS:NAME:NAME: same dispatch independent of the called name',
-              '  for Integer, Float, String or Array literal receivers'].freeze
+              '  for Integer, Float, String or Array literal receivers',
+              'pure:NAME: a repeated read or zero-argument call returns the same value without effects',
+              '  combine with non-false:NAME or truthy:NAME for the final result',
+              '  names include foo, @foo, @@foo, $FOO, const:Foo::Bar and (for results only) local:x'].freeze
 
       module_function
+
+      def named?(value)
+        ENTRY.match?(value) || PARAMETER.match?(value) || READ.match?(value) ||
+          ALIAS.match(value) { |match| match[1] != match[2] }
+      end
 
       def parse(list)
         values = list.split(',', -1).map(&:strip)
         raise Error, 'empty entry in --assume' if values.empty? || values.include?('')
 
         values.each do |value|
-          next if MODES.key?(value) && !%w[returns sync-yield method-alias].include?(value)
-          next if ENTRY.match?(value) || PARAMETER.match?(value)
-          next if ALIAS.match(value) { |match| match[1] != match[2] }
+          next if MODES.key?(value) && !%w[returns sync-yield method-alias repeated-read].include?(value)
+          next if named?(value)
 
           raise Error, "unknown --assume entry: #{value}"
         end
@@ -62,6 +71,7 @@ module Queneau
         validate(values)
         values.filter_map do |value|
           next if PARAMETER.match?(value)
+          next MODES.fetch('repeated-read') if READ.match?(value)
 
           name = value.partition(':').first
           MODES.fetch(name, 32) unless REQUIRES.key?(name)

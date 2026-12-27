@@ -3,6 +3,7 @@ import BodyRequirements
 import BodyFile
 import BodyStandard
 import BodyDispatch
+import BodyReadRuntime
 import BodyProjection
 import experiments.CompositionIBF
 import experiments.Observation
@@ -111,6 +112,9 @@ private def obligation (args : List String) (a : Image) (i : Nat) (x y : Body) (
         | .aliasRead (.method q) _ => witness args p q
         | _ => name rule :: args.filter fun arg => !authorized (args.erase arg) p x rule
       pure (u,v,rule.mode,subject p x rule,contracts)
+    | .read c _ _ u v => do
+      let declaration ← c.contract p x
+      pure (u,v,Reads.mode,some declaration.result,declaration.required args)
     | .observed c u v =>
       let post := if c.consumer.mark == .conditional then 2 else 0
       let names := ((c.left ++ c.right).map Predicate.Unary.assumption).eraseDups
@@ -213,9 +217,9 @@ private def operand (a : Image) (i : Nat) : Ranges.Source → Json
         ("subject",toJson (producer a.pool (Exec.atIndex a i) r.call))]
     Json.mkObj [("slot",toJson n),("on_return_from",toJson witnesses)]
 
-private abbrev Demand := Predicate.Change ⊕ Ranges.Demand ⊕ Aliases.Demand ⊕ ValueDemand
+private abbrev Other := Predicate.Change ⊕ Ranges.Demand ⊕ Aliases.Demand ⊕ ValueDemand
 
-private def required (a : Image) (i : Nat) : Demand → List (String × Json)
+private def previous (a : Image) (i : Nat) : Other → List (String × Json)
   | .inl c =>
     let result := match c.consumer with
       | .value => "value"
@@ -231,6 +235,18 @@ private def required (a : Image) (i : Nat) : Demand → List (String × Json)
   | .inr (.inl r) => [("contract",.str "endless-slice"),("receiver_pc",toJson r.pc),
     ("receiver",operand a i r.receiver),("start",operand a i r.start)]
   | .inr (.inr other) => aliasOrValue a i other
+
+private abbrev Demand := Context.ReadInput ⊕ Other
+
+private def required (a : Image) (i : Nat) : Demand → List (String × Json)
+  | .inr other => previous a i other
+  | .inl item =>
+    let (q,source) := match item with
+      | .operation q => (q,Json.null)
+      | .variable q n f => (q,variableInput a i n f)
+    let c := q.contract a.pool (Exec.atIndex a i)
+    [("contract",.str "repeated-read"),("input",source),
+     ("non_false",toJson (c.map Reads.Contract.result)),("pure",toJson (c.map Reads.Contract.pureReads))]
 
 private def claimsFor (a : Image) (items : List (Context.Claim Demand)) :=
   items.map fun c => Json.mkObj
@@ -315,7 +331,9 @@ private def describe (m : Nat) (args : List String) (a b : Image) : Option Json 
   let single := (Composition.locate a b).bind (Composition.certifySite args a b)
   let uniform := Exec.Stack.Uniform.covers args a (Exec.plans m args a b)
   let ordinary := Exec.Stack.Standard.only m args
+  let getters := Exec.Stack.Getters.covers args a (Exec.plans m args a b)
   return Json.mkObj [("ordinary",if ordinary then .str "Site.Exec.Stack.Standard.binary" else .null),
+    ("getters",if getters then .str "Site.Exec.Stack.Getters.binary" else .null),
     ("dispatch",if m == 131072 then .str "Site.Exec.Stack.Dispatch.binary" else .null),
     ("uniform",if uniform then .str "Site.Exec.Stack.Uniform.binary" else .null),
     ("bodies",.arr bodies), ("composition",.bool single.isSome),

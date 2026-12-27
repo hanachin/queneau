@@ -1,0 +1,165 @@
+import SiteMethods
+
+/-! Common reads on both sides of a short circuit. The second read
+    is removed only when it can be replayed without observable effects.
+    Distinguish variables, implicit calls and constant paths explicitly. -/
+namespace Site
+open Flow
+
+def sym (p : Pool) (i : Nat) : Option String := do
+  let v ← p[i]?
+  guard (v.tag == 84 && v.fields == #[2,1])
+  String.fromUTF8? v.bytes
+
+def pathName (p : Pool) (f : Body) (l : Label) : Option String := do
+  let ⟨"opt_getconstant_path",_,[.word i]⟩ := l | none
+  let (root,parts) ← (← paths f.frame.paths)[i]?
+  let names ← parts.mapM (sym p)
+  guard (!names.isEmpty && names.all (fun n => !n.isEmpty && !n.contains ':'))
+  return (if root == 1 then "::" else "") ++ String.intercalate "::" names.toList
+
+namespace Reads
+
+def mode := 262144
+
+inductive Input where
+  | self (event : Nat)
+  | local (slot event : Nat)
+  | external (first next : Label)
+  deriving DecidableEq
+
+def Input.first : Input → Label
+  | .self e => plain "putself" e
+  | .local n e => word "getlocal_WC_0" (n+3) e
+  | .external l _ => l
+
+def Input.next : Input → Label
+  | .self _ => plain "putself"
+  | .local n _ => word "getlocal_WC_0" (n+3)
+  | .external _ l => l
+
+def input (old again : Label) : Input :=
+  match old with
+  | ⟨"putself",e,[]⟩ => .self e
+  | ⟨"getlocal_WC_0",e,[.word (n+3)]⟩ => .local n e
+  | l => .external l again
+
+def Input.cache : Input → Option Nat
+  | .external _ ⟨"getinstancevariable",_,[_,.word i]⟩ => some i
+  | _ => none
+
+private def usesCache (n : Nat) (op : Op) :=
+  match op.label with
+  | ⟨"getinstancevariable",_,[_,.word i]⟩ | ⟨"setinstancevariable",_,[_,.word i]⟩
+  | ⟨"definedivar",_,[_,.word i,_]⟩ => i == n
+  | _ => false
+
+def fieldName (p : Pool) (b : Body) (l : Label) : Option String := do
+  match l with
+  | ⟨"getinstancevariable",_,[.word i,.word _]⟩ | ⟨"getclassvariable",_,[.word i,.word _]⟩
+  | ⟨"getglobal",_,[.word i]⟩ => sym p i
+  | ⟨"opt_getconstant_path",_,_⟩ => return "const:" ++ (← pathName p b l)
+  | _ => none
+
+-- Only drop the final ivar cache. Its single instruction must be the
+-- eliminated read. All other cache indices retain their original values.
+private def sameStorage (b : Body) (first again : Label) :=
+  match first,again with
+  | ⟨"getinstancevariable",_,[.word i,.word a]⟩,⟨"getinstancevariable",_,[.word j,.word c]⟩ =>
+    i == j && a < c && b.frame.metadata[16]? == some (c+1) &&
+      (b.code.filter (usesCache c)).size == 1
+  | _,_ => first.opcode != "getinstancevariable" && first.opcode == again.opcode &&
+    decide (first.operands = again.operands)
+
+def externalName (p : Pool) (b : Body) (first again : Label) : Option String := do
+  guard (sameStorage b first again)
+  let name ← fieldName p b first
+  guard (fieldName p b again == some name)
+  return name
+
+def callName (p : Pool) (l : Label) : Option String := do
+  let ⟨"send",_,[.call (i+1) flags 0 [],.word 0]⟩ := l | none
+  guard ([16,20,28].contains flags)
+  sym p i
+
+structure Change where
+  base : Input
+  calls : List Label
+  deriving DecidableEq
+
+def Change.initial (q : Change) := q.base.first :: q.calls
+def Change.again (q : Change) := q.base.next :: q.calls
+def Change.before (q : Change) := q.initial ++ [plain "dup"]
+def Change.rest (q : Change) := plain "pop" :: q.again
+def Change.old (q : Change) := q.before ++ plain "branchunless" :: q.rest
+def Change.new (q : Change) := q.before ++ [plain "branchnil"]
+
+structure Contract where
+  pureReads : List String
+  result : String
+  deriving DecidableEq
+
+def Input.request (i : Input) (p : Pool) (b : Body) : Option (String × List String) :=
+  match i with
+  | .self _ => pure ("",[])
+  | .local n _ => do
+    guard (n < b.frame.locals.size)
+    let id ← b.frame.locals[b.frame.locals.size-1-n]?
+    pure ("local:" ++ (← sym p id),[])
+  | .external a c => do
+    let name ← externalName p b a c
+    pure (name,[name])
+
+def Change.contract (q : Change) (p : Pool) (b : Body) : Option Contract := do
+  let names ← q.calls.mapM (callName p)
+  let (first,prior) ← q.base.request p b
+  let last := names.getLast?.getD first
+  guard (!last.isEmpty)
+  return ⟨prior ++ names,last⟩
+
+def Contract.post (c : Contract) (args : List String) :=
+  if args.contains ("non-false:" ++ c.result) then "non-false:" ++ c.result else "truthy:" ++ c.result
+
+def Contract.required (c : Contract) (args : List String) :=
+  c.pureReads.map ("pure:" ++ ·) ++ [c.post args]
+
+def enabled (args : List String) := args.any fun s =>
+  s.startsWith "pure:" || s.startsWith "non-false:local:" || s.startsWith "truthy:local:"
+
+def Change.permitted (q : Change) (m : Nat) (args : List String) (p : Pool) (a : Body) :=
+  (m == mode || m == 4096 && enabled args) &&
+    (q.contract p a).any fun c => (c.required args).all args.contains
+
+structure Edit where
+  start : Nat
+  change : Change
+
+def matchesAt (b : Body) (start : Nat) (ls : List Label) :=
+  decide (((b.code.extract start (start+ls.length)).map Op.label).toList = ls)
+
+def Edit.check (e : Edit) (m : Nat) (args : List String) (p : Pool) (a b : Body) :=
+  e.change.permitted m args p a && matchesAt a e.start e.change.old &&
+    matchesAt b e.start e.change.new
+
+def Edit.left (e : Edit) (a : Body) : Option Body := do
+  let q := e.change
+  let b ← collapse a e.start (e.start+q.old.length) (.testAt q.before.length)
+  match q.base.cache with
+  | none => return b
+  | some n => return {b with frame := {b.frame with metadata := b.frame.metadata.setIfInBounds 16 n}}
+
+def Edit.right (e : Edit) (b : Body) := collapse b e.start (e.start+e.change.new.length) .conditional
+
+def search (a : Body) (j : Nat) : Option Edit := do
+  guard (2 ≤ j && decide ((← a.code[j]?).label = plain "branchunless"))
+  let mut start := j-2
+  for _ in [:j] do
+    unless (← a.code[start]?).label.opcode == "send" do break
+    guard (0 < start)
+    start := start-1
+  let origin := input (← a.code[start]?).label (← a.code[j+2]?).label
+  let calls := ((a.code.extract (start+1) (j-1)).map Op.label).toList
+  return ⟨start,⟨origin,calls⟩⟩
+
+end Reads
+end Site

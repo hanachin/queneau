@@ -1,0 +1,72 @@
+# 同じ値を 2 回読む式
+
+`source && source.run` を `source&.run` にすると、`source` が `nil` のときはどちらも `nil` になります。ほかの値では二つの違いがあります。
+
+* `source` が `false` の場合、元の式は `false` を返します。変更後は `false.run` を呼びます。
+* 真と扱われる場合、元の式は `source` をもう 1 回評価します。2 回目に違うオブジェクトが返ると、`run` の呼び先が変わります。2 回目だけ例外が出たり、カウンターが進んだりすることもあります。
+
+`--assume` でこの二つを別々に指定できます。
+
+```sh
+queneau --diff --assume=pure:source,non-false:source
+```
+
+`pure:source` は、同じ状態で続けて呼ぶと同じ値が返り、正常に戻ったときにほかの状態が変わらないという前提です。`==` で等しくても、別々のオブジェクトを返す場合には使えません。`non-false:source` は、正常に戻った値が `false` ではないという前提です。`nil` は許します。`non-nil:source` は `false` を許すので代用できません。
+
+## 前提をどの値に付けるか
+
+| 変更前 | 変更後 | `--assume` の指定 |
+| --- | --- | --- |
+| `x && x.run`（`x` は引数） | `x&.run` | `non-false:local:x` |
+| `@job && @job.run` | `@job&.run` | `pure:@job,non-false:@job` |
+| `Jobs::DEFAULT && Jobs::DEFAULT.run` | `Jobs::DEFAULT&.run` | `pure:const:Jobs::DEFAULT,non-false:const:Jobs::DEFAULT` |
+| `source.job && source.job.run` | `source.job&.run` | `pure:source,pure:job,non-false:job` |
+
+`truthy:` なら `nil` と `false` の両方を除きます。通常のローカル変数では、同じフレームの同じスロットを 2 回読むことから読み直しの条件を導けます。`local:x` にはその位置の値への条件だけを指定します。代入があるなら、メソッドに入ったときの `x` と違う可能性があります。
+
+`pure:` の対象は引数とブロックを持たない呼び出し、`@job`、`@@job`、`$job`、`const:Jobs::DEFAULT` などです。`::Jobs` のように先頭の `::` がある場合は `const:::Jobs` です。名前の指定は同じコマンドで検査する全ファイルに及びます。`pure:job` はレシーバーのクラスを限定しません。定数の自動読み込み、変数の読み取りフック、別のスレッドによる変更などがある場合は、読み直しても同じという前提が成り立つとは限りません。
+
+## Ruby の命令から何を確認できるか
+
+[読み取りの検出](../tool/flow_check/SiteReads.lean)では、両方の命令列から変数スロットや定数のパス、呼び出す名前とフラグを調べます。`@job` の再評価を消すと、インスタンス変数のキャッシュが一つ減ります。末尾の枠をその命令だけが使っている場合に限り、個数の差を許します。`defined?(@job)` もキャッシュを使います。
+
+[名前から条件を導く証明](../tool/flow_check/BodyReadContracts.lean)と[読み取りを繰り返す証明](../tool/flow_check/BodyReads.lean)を組み合わせて、最初の評価が終わった後の状態を求めます。呼び出しを連ねた場合も、途中の読み取りにはそれぞれ `pure:` が必要です。最後に得た値だけが分岐の条件になります。
+
+[短絡評価の証明](../tool/flow_check/BodyShortCircuit.lean)は、変更前の `branchunless` と変更後の `branchnil` を実際の位置で調べます。
+
+1. 最初の評価で例外が出れば、両側で対応する例外処理に入ります。
+2. 結果が `nil` なら、どちらも `nil` が 2 個積まれた状態で割り込み確認を行います。割り込みが届く場合は有効な例外処理表も照合します。
+3. 真と扱われる値なら、どちらも分岐を通過します。元の側で値を捨てて読み直すと、変更後の側と同じ状態になります。続きの呼び出しや引数評価は共通の命令として検証します。
+
+[読み取りのモデル](../tool/flow_check/BodyReadVM.lean)では、宣言した操作に現在の状態から結果を返す関数を与えます。失敗時には状態の変更を伴う例外も表現できます。[`Stack.Getters.binary`](../tool/flow_check/BodyReadRuntime.lean) は、このモデルの下で、ローカル変数の値に条件を必要としない対象だけで構成された変更について、任意の初期状態からの実行の一致を示します。適用できる場合は [SiteInventory](../tool/flow_check/experiments/SiteInventory.lean) の `getters` に定理名が出ます。ローカル変数の値に条件がある場合には、別に[入口の条件を検査](entry-conditions.ja.md)できます。
+
+名前に対する前提は利用者の宣言です。Ruby が実行時にその動作をするかは証明の外です。例えば `source` 自体のメソッド呼び出しを数えるトレーサーがある場合は、読み取り 1 回分の差を観測できます。
+
+## 保留になる例
+
+| 変更前 | 変更後 | `x` が `nil` のときに観測した差 |
+| --- | --- | --- |
+| `x && x.touch && :last` | `x&.touch && :last` | 元は末尾に飛ぶ。変更後は次の `&&` に進み、割り込み確認が 1 回増える |
+| `x && x.touch; :last` | `x&.touch; :last` | 元は割り込み確認時のスタックに `nil` が 1 個、変更後は 2 個 |
+| `if x; x.touch; end` | `x&.touch` | 同じくスタック上の `nil` が 1 個から 2 個になる |
+
+[計測用 MRI](../tool/flow_check/mri/reads.rb) で[固定した入力](../tool/flow_check/mri/read_fixtures.rb)を 96 回実行しました。割り込みを入れない場合と、分岐時の 1 回目または 2 回目に `Interrupt` を送出させた場合を照合しました。最初の例で 2 回目に送出させると、変更後だけ `rescue Interrupt` に入り、両側で `ensure` が実行されました。OS のシグナルの到着時刻を再現した実験ではありません。
+
+## 公式 spec での測定
+
+2026 年 12 月 27 日、MRI 4.1.0preview2、Prism 2.1.0、RuboCop 1.93.0、Lean 4.24.0 で測定しました。[真偽の検査の測定と同じ入力と設定](predicate-observations.ja.md#再現手順)を使い、`--assume` の値だけを下のように変更しました。
+
+```sh
+--assume='pure:foo,non-false:foo,pure:bar,non-false:bar,pure:baz,non-false:baz,pure:@foo,non-false:@foo,pure:@@foo,non-false:@@foo,pure:$FOO,non-false:$FOO,pure:const:FOO,non-false:const:FOO,pure:const:FOO::BAR,non-false:const:FOO::BAR'
+```
+
+抽出した 12,228 件に、対象の Cop をそれぞれ単独で適用しました。分母は各モードで実際に書き換えがあった組数です。`-A` は `-a` で変更されたものも含みます。
+
+| 判定 | `-a` 6,885 組 | `-A` 10,232 組 |
+| --- | ---: | ---: |
+| 既定 → 上記の前提を追加 | 3,428 → 3,428 | 3,520 → 3,577 |
+| `--lean` → `--lean` に上記の前提を追加 | 3,404 → 3,404 | 3,500 → 3,557 |
+
+増えた 57 組は全て `Style/SafeNavigation` の `-A` による変更です。この Cop の 451 組では、`pure:` の指定のみ、または `non-false:` の指定のみで追加採用できたものはそれぞれ 0 組でした。どちらのモードでも採用から保留に変わった組はありません。57 組をファイルに分けて `SiteInventory` で再検査すると、全組で `getters` とファイル全体の入口検査が通りました。
+
+これは spec の例に登場する名前について前提を置いた計測です。実プロジェクトでその前提が成り立つ割合や修正できる割合を表す数値ではありません。

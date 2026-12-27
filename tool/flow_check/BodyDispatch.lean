@@ -172,6 +172,9 @@ theorem conditions {a b : Image} {maps : Maps} {initial : Process H}
         obtain ⟨law⟩ := protocol args a.pool (d i)
         exact Method.applicable law (q := q) valid.2.1 s log
     | _ => simp [Rule.mode] at mode
+  | read c _ _ _ _ =>
+    have auth : c.permitted 131072 args a.pool _ := valid
+    simp [Reads.Change.permitted,Reads.mode] at auth
   | observed c _ _ =>
     have ok : c.permitted 131072 args a.pool := valid
     simp only [Predicate.Change.permitted,Bool.and_eq_true,List.all_eq_true] at ok

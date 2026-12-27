@@ -3,6 +3,7 @@ import BodyRequirements
 import BodyFile
 import BodyStandard
 import BodyDispatch
+import BodyReadRuntime
 import BodyProjection
 import YieldGuards
 import ReturnLaw
@@ -112,6 +113,12 @@ import Flow
 #print axioms Site.Exec.Stack.Dispatch.fresh_kind
 #print axioms Site.Exec.Stack.Dispatch.protocol
 #print axioms Site.Exec.Stack.Dispatch.binary
+#print axioms Site.Exec.Replay.declared
+#print axioms Site.Exec.Replay.Model.declarations
+#print axioms Site.Exec.Stack.Getters.binary
+#print axioms Site.Exec.Replay.loaded
+#print axioms Site.Exec.Replay.replay
+#print axioms Site.Exec.Replay.sound
 #print axioms Site.Exec.Join.progress
 #print axioms Site.Exec.Stack.Method.loaded
 #print axioms Site.Exec.Stack.Method.guarded

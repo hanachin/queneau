@@ -15,8 +15,12 @@ module Queneau
                   Compact.lean IBFReader.lean Literals.lean IBF.lean IBFWriter.lean Roundtrip.lean Linear.lean
                   Opcodes.lean Images.lean Machine.lean Facts.lean GuardFlow.lean GuardIBF.lean
                   CallContracts.lean StringConversion.lean ReturnLaw.lean SiteProgram.lean SiteGuard.lean
-                  SitePredicates.lean SiteEffects.lean SiteAliases.lean SiteMethods.lean SiteLaws.lean SiteMeaning.lean
-                  BodySimulation.lean BodySegments.lean BodyJoin.lean BodyPredicate.lean BodyBranches.lean BodyPlan.lean
+                  SitePredicates.lean SiteEffects.lean SiteAliases.lean SiteMethods.lean
+                  SiteReads.lean SiteLaws.lean SiteMeaning.lean
+                  BodySimulation.lean BodySegments.lean BodyJoin.lean BodyPredicate.lean BodyBranches.lean
+                  BodyReads.lean
+                  BodyReadContracts.lean
+                  BodyReadVM.lean BodyShortCircuit.lean BodyPlan.lean
                   BodySteps.lean BodyMachine.lean BodyGuard.lean BodyLaws.lean BodyText.lean BodyCheck.lean
                   BodyIndex.lean BodyIBF.lean BodyImage.lean BodyCalls.lean BodyStack.lean BodyOrigins.lean
                   BodyFrames.lean BodySources.lean BodyLocals.lean BodyParameters.lean BodyReach.lean
@@ -27,6 +31,7 @@ module Queneau
                   BodyContext.lean BodyFile.lean BodyBindings.lean BodyRequirements.lean BodyRanges.lean
                   BodyConsumers.lean BodyRangeInputs.lean BodyFallback.lean BodyMethods.lean BodyAliases.lean
                   BodyProtocols.lean
+                  BodyReadRuntime.lean
                   BodyDispatch.lean BodyStandard.lean BodyDependencies.lean BodyInitial.lean BodyProjection.lean
                   YieldLaw.lean YieldGuards.lean Wire.lean Main.lean] + CONTEXTS).freeze
 

@@ -168,7 +168,19 @@ def aliases : Dependencies Aliases.scheme where
       exact ⟨dict,keepVariable same recv⟩
 
 def values : Dependencies Context.values := exceptions.orElse (strings.orElse (numbers.orElse guards))
-def all : Dependencies Context.all := predicates.orElse (ranges.orElse (aliases.orElse values))
+def reads : Dependencies Context.reads where
+  slots
+    | .operation _ => []
+    | .variable _ n f => variableSlots n f
+  transfer := by
+    intro H args a host s t i d same h
+    cases d with
+    | operation => exact h
+    | «variable» => exact ⟨h.1,keepVariable same h.2⟩
+
+def other : Dependencies Context.other := predicates.orElse (ranges.orElse (aliases.orElse values))
+
+def all : Dependencies Context.all := reads.orElse other
 
 end Dependencies
 end Site.Exec.Stack.Context

@@ -182,6 +182,45 @@ def predicates : Scheme Predicate.Change where
       exact req
     · contradiction
 
-def all := predicates.orElse (Ranges.scheme.orElse (Aliases.scheme.orElse values))
+inductive ReadInput where
+  | operation (q : Reads.Change)
+  | variable (q : Reads.Change) (slot : Nat) (source : Binding.Variable)
+
+def reads : Scheme ReadInput where
+  inspect _ a root i pc
+    | .read c .. => match Replay.slot c with
+      | none => some (.operation c)
+      | some n => (Binding.variableAt a root i n pc).map (ReadInput.variable c n)
+    | _ => none
+  requires _ a host s i
+    | .operation q => Replay.Rules a.pool (host.vm i) q
+    | .variable q n f => Replay.Rules a.pool (host.vm i) q ∧
+      f.Holds a host s i n (fun v => v ≠ .bool false)
+  sound := by
+    intro H args a root i pc part r host s t x ok init seen calls req log
+    split at ok
+    · split at ok
+      · rename_i absent
+        cases ok
+        refine ⟨req,?_⟩
+        intro n h
+        rw [absent] at h
+        contradiction
+      · rename_i n selected
+        obtain ⟨f,known,rfl⟩ := Option.map_eq_some_iff.mp ok
+        obtain ⟨rules,input⟩ := req
+        obtain ⟨v,read,notFalse⟩ := Binding.variable_value (property := fun v => v ≠ .bool false)
+          known init seen calls input
+        refine ⟨rules,?_⟩
+        intro index h
+        rw [selected] at h
+        cases h
+        rw [read]
+        exact fun eq => notFalse (Option.some.inj eq)
+    · contradiction
+
+def other := predicates.orElse (Ranges.scheme.orElse (Aliases.scheme.orElse values))
+
+def all := reads.orElse other
 
 end Site.Exec.Stack.Context
