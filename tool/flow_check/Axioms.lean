@@ -146,6 +146,11 @@ import Flow
 #print axioms Site.Exec.Jumps.actual
 #print axioms Site.Exec.Jumps.subset
 #print axioms Site.Exec.Jumps.Matched.onlyPoll
+#print axioms Site.Exec.Stack.Context.Scheme.visit
+#print axioms Site.Exec.Jumps.Reaches.actual_state
+#print axioms Site.Exec.Jumps.syncFrom
+#print axioms Site.Exec.Jumps.visibleAgreement
+#print axioms Site.Exec.Jumps.checkedProgress
 #print axioms Site.Exec.Jumps.simulation
 #print axioms Site.Exec.Jumps.agreement
 #print axioms Site.Exec.Jumps.accepted

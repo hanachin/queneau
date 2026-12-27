@@ -86,14 +86,13 @@ def Scheme.Holds (f : Scheme α) (args : List String) (a : Image) (host : Host H
 variable {a : Image} {host : Host H} {s : State H} {args : List String} {maps : Maps}
   {root x : Nat} {claims : List (Claim α)}
 
-theorem Scheme.conditions (f : Scheme α)
+theorem Scheme.visit (f : Scheme α)
     (ok : f.gather args a maps root = some claims)
     (init : Started a (start root x s)) (calls : Scope.Opaque a host)
     (facts : f.Holds args a host s x claims) :
-    Conditions args a maps host (start root x s) := by
-  intro k i rest pc t log run p member eq
-  subst pc
-  have seen : At a host (start root x s) i p.x t := ⟨k,rest,log,run⟩
+    ∀ i (p : Point), p ∈ maps i → ∀ t, At a host (start root x s) i p.x t →
+      ∀ log, Need args a.pool (host.vm i) t log p.part ∧ localOnly (host.router.allow a.pool i) p.part := by
+  intro i p member t seen log
   simp [gather,guard,Option.bind_eq_some_iff] at ok
   have routes : Scope.Targets a host (start root x s) (Scope.scope a root) := by
     intro u _ _ _ _ _ _ _ route
@@ -111,6 +110,15 @@ theorem Scheme.conditions (f : Scheme α)
     trivial
   · obtain ⟨r,source,rfl⟩ := Option.map_eq_some_iff.mp row
     exact f.sound source init seen calls (facts _ (inside _ (sub _ (List.mem_singleton_self _)))) log
+
+theorem Scheme.conditions (f : Scheme α)
+    (ok : f.gather args a maps root = some claims)
+    (init : Started a (start root x s)) (calls : Scope.Opaque a host)
+    (facts : f.Holds args a host s x claims) :
+    Conditions args a maps host (start root x s) := by
+  intro k i rest pc t log run p member eq
+  subst pc
+  exact f.visit ok init calls facts i p member t ⟨k,rest,log,run⟩ log
 
 theorem Scheme.gathered (f : Scheme α) {left right : IBF.Input} {m count : Nat}
     (ok : verify m args left right = .ok (some count)) :
