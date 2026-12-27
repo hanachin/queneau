@@ -48,3 +48,18 @@ private def operands : List Value := [.integer 9,.integer 4,.ref 33,.bool true]
 #guard (call operands 2 28).isNone -- vcall with arguments
 #guard (call operands 4).isNone
 #guard (call [.integer 9,.integer 4,.ref 6]).isNone -- wrong receiver
+
+-- One leading, one optional and a named rest parameter. Retain the
+-- unused local and the allocation effect, even for no excess arguments.
+private def variadic := (#[1,7,3,1,1,0,0],4)
+private def allocator : Router (List Value) where
+  array := fun rest _ => some (201,rest)
+
+#guard bindMethod allocator variadic [.integer 2] [.nil] ==
+  some (0,#[.nil,.ref 201,.nil,.integer 2],[])
+#guard bindMethod allocator variadic [.integer 2,.integer 4,.integer 6,.integer 8] [] ==
+  some (1,#[.nil,.ref 201,.integer 4,.integer 2],[.integer 6,.integer 8])
+#guard (bindMethod router variadic [.integer 3] ()).isNone
+#guard (bindMethod allocator variadic [] []).isNone
+#guard (bindMethod allocator (#[1,15,4,1,1,1,0],4) [.nil,.nil] []).isNone
+#guard (bindMethod allocator (#[1,7,3,1,1,0,0],2) [.nil] []).isNone

@@ -20,6 +20,7 @@ structure World where
   stage : String := ""
   outer : Array Value := #[]
   log : List String := []
+  arrays : Array (List Value) := #[[]]
   deriving DecidableEq
 
 abbrev S := State World
@@ -73,6 +74,14 @@ def marker (name : String) (n : Bool) (s : S) : Effect :=
 
 def dispatch (name : String) (s : S) : Effect :=
   match name,s.stack with
+  | "record", .ref id :: _ :: xs =>
+    if id < 3000 then .error .invalid else
+    match s.world.arrays[id-3000]? with
+    | none => .error .invalid
+    | some values =>
+      let contents := String.intercalate "," (values.map value)
+      let w := {s.world with log := s!"M route [{contents}]" :: s.world.log}
+      .ok {s with world := w, stack := .nil :: xs}
   | "-", .integer i :: .integer j :: xs => .ok {s with stack := .integer (j-i) :: xs}
   | "==", .integer i :: .integer j :: xs => .ok {s with stack := .bool (j == i) :: xs}
   | ">", .integer i :: .integer j :: xs => .ok {s with stack := .bool (j > i) :: xs}
@@ -144,6 +153,7 @@ def targetName (p : Site.Pool) (l : Label) : Option String := do
   sym p i
 
 def methods (a : Image) : Stack.Router World where
+  array := fun xs w => some (3000+w.arrays.size,{w with arrays := w.arrays.push xs})
   selected := fun p _ l => ["check","drive"].contains ((targetName p l).getD "")
   lookup := fun p _ l v _ => do
     guard (v == .ref 2000)
@@ -171,10 +181,10 @@ def instruction (a : Image) (calls : Bool) (x : Stack.Process World) : Option (L
 def initial (a : Image) (mode fault : String) (provided : Bool) (depth : Option Nat) :
     Option (Stack.Process World) := do
   let n := if mode == "negative" then -1 else if mode == "zero" then 0 else 1
-  let w : World := ⟨mode,fault,0,"",#[],[]⟩
+  let w : World := {mode, injection := fault}
   let i ← method a (if depth.isSome then "drive" else "check")
   if let some d := depth then
-    return Stack.start i 0 ⟨[],#[.integer d,.bool provided,.integer n],.ref 2000,w⟩
+    return Stack.start i 0 ⟨[],#[.ref 3000,.integer d,.bool provided,.integer n],.ref 2000,w⟩
   let s : S := ⟨[],#[if provided then .bool true else .nil,.integer n],.ref 2000,w⟩
   let pc ← (entries (atIndex a i))[if provided then 1 else 0]?
   return Stack.start i pc s

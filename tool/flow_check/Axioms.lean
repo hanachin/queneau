@@ -76,6 +76,8 @@ import Flow
 #print axioms Site.Exec.Stack.Source.binary
 #print axioms Site.Exec.Stack.Local.supplied_args
 #print axioms Site.Exec.Stack.Local.bind_slot
+#print axioms Site.Exec.Stack.Local.rest_slot
+#print axioms Site.Exec.Stack.Local.method_slot
 #print axioms Site.Exec.Stack.Local.step_keeps
 #print axioms Site.Exec.Stack.Local.slot
 #print axioms Site.Exec.Stack.Local.binary

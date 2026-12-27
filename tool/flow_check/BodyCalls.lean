@@ -9,6 +9,9 @@ open Flow Flow.Machine
 structure Router (H : Type) where
   selected : Pool → Nat → Label → Bool := fun _ _ _ => false
   lookup : Pool → Nat → Label → Value → H → Option Nat := fun _ _ _ _ _ => none
+  -- Allocate an array containing exactly the remaining positional values.
+  -- Absence of an allocator is an unsupported call, never an empty array.
+  array : List Value → H → Option (Nat × H) := fun _ _ => none
 
 variable {H : Type}
 
@@ -32,6 +35,27 @@ def bindPositional (info : Array Nat × Nat) (values : List Value) : Option (Nat
   let locals := (values ++ List.replicate (slots-values.length) Value.nil).reverse.toArray
   return (values.length-lead,locals)
 
+-- A named rest parameter after the fixed prefix. The optional
+-- initializers still run from the selected entry. Other forms of
+-- splat, keywords, posts or argument forwarding remain unsupported.
+def bindRest (d : Router H) (info : Array Nat × Nat) (values : List Value) (w : H) :
+    Option (Nat × Array Value × H) := do
+  let (fields,slots) := info
+  let [1,flags,size,lead,opt,0,_] := fields.toList | none
+  let fixed := lead + opt
+  guard (flags == 4 + (if lead == 0 then 0 else 1) + (if opt == 0 then 0 else 2))
+  guard (size == fixed+1 && size ≤ slots && lead ≤ values.length)
+  let (id,world) ← d.array (values.drop fixed) w
+  let assigned := values.take fixed ++ List.replicate (fixed-values.length) Value.nil
+  let locals := (assigned ++ [Value.ref id] ++ List.replicate (slots-size) Value.nil).reverse.toArray
+  return (min values.length fixed - lead,locals,world)
+
+def bindMethod (d : Router H) (info : Array Nat × Nat) (values : List Value) (w : H) :
+    Option (Nat × Array Value × H) :=
+  match bindPositional info values with
+  | some (pos,locals) => some (pos,locals,w)
+  | none => bindRest d info values w
+
 def prepare (d : Router H) (p : Pool) (info : Nat → Array Nat × Nat)
     (i : Nat) (l : Label) (s : State H) : Option (Request H) := do
   let ⟨"send",_,[.call mid flags argc [],.word 0]⟩ := l | none
@@ -40,8 +64,8 @@ def prepare (d : Router H) (p : Pool) (info : Nat → Array Nat × Nat)
   let receiver :: rest := s.stack.drop argc | none
   let values := (s.stack.take argc).reverse
   let j ← d.lookup p i l receiver s.world
-  let (ordinal,locals) ← bindPositional (info j) values
-  return ⟨j,ordinal,{s with stack := rest},⟨[],locals,receiver,s.world⟩,.call i j mid receiver values⟩
+  let (ordinal,locals,world) ← bindMethod d (info j) values s.world
+  return ⟨j,ordinal,{s with stack := rest},⟨[],locals,receiver,world⟩,.call i j mid receiver values⟩
 
 def signatures (a : Image) := fun i => signature (atIndex a i)
 

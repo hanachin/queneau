@@ -25,9 +25,10 @@ module FrameFixtures
 
   AFTER = predicates(BEFORE)
   CALLS = (BEFORE + <<~RUBY).freeze
-    def drive(n, provided, depth)
+    def drive(n, provided, depth, *history)
+      record(history)
       if depth > 0
-        drive(n, provided, depth - 1)
+        drive(n, provided, depth - 1, depth, n)
       elsif provided
         check(n, n > 0)
       else
@@ -65,6 +66,11 @@ module FrameFixtures
   def self.finish(value)
     warn "M finish #{value}"
     raise RangeError if %w[cleanup double].include?(@mode)
+  end
+
+  def self.record(history)
+    warn "M route [#{history.join(',')}]"
+    nil
   end
 
   def self.caught(value)

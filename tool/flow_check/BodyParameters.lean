@@ -55,14 +55,15 @@ theorem no_handler (cert : directOnly a i) {h : Handler} (present : h ∈ rows (
 theorem supplied_args {l : Label} {q : Request H}
     (made : prepare host.router a.pool (signatures a) j l s = some q) :
     q.caller.locals = s.locals ∧
-      bindPositional (signature (atIndex a q.target)) (values l s) = some (q.ordinal,q.callee.locals) := by
+      bindMethod host.router (signature (atIndex a q.target)) (values l s) s.world =
+        some (q.ordinal,q.callee.locals,q.callee.world) := by
   unfold prepare at made
   split at made
   · simp [Option.bind_eq_some_iff,guard] at made
     obtain ⟨_,w⟩ := made
     split at w
     · simp [Option.bind_eq_some_iff] at w
-      obtain ⟨target,_,pos,locals,ok,out⟩ := w
+      obtain ⟨target,_,pos,locals,world,ok,out⟩ := w
       cases out
       exact ⟨rfl,ok⟩
     · contradiction
@@ -171,7 +172,7 @@ private theorem call {rest : List (Saved H)} {pc : Nat} {op : Op}
     obtain ⟨v,source,known⟩ := supplied.passed j pc s op q seen here route made eq
     change q.target = i at eq
     rw [eq] at bound
-    exact ⟨v,(bind_slot form bound).trans source,known⟩
+    exact ⟨v,(method_slot form bound).trans source,known⟩
   · intro f member
     rcases List.mem_cons.mp member with rfl | tail
     · exact carry held (fun _ => congrArg (·[n]?) preserved)

@@ -105,4 +105,31 @@ theorem bind_slot {sig : Array Nat × Nat} {xs : List Value} {arg pos : Nat} {lo
     rw [eq,List.getElem?_append_left (by omega)]
   · contradiction
 
+theorem rest_slot {sig : Array Nat × Nat} {xs : List Value} {arg pos : Nat} {locals : Array Value}
+    {d : Router H} {w u : H} (formal : ordinal sig n = some arg)
+    (made : bindRest d sig xs w = some (pos,locals,u)) : locals[n]? = xs[arg]? := by
+  obtain ⟨fields,slots⟩ := sig
+  simp only [ordinal,bindRest] at formal made
+  split at made
+  · rename_i flags size lead opt block data
+    rw [data] at formal
+    simp [guard,Option.bind_eq_some_iff,-List.reverse_append] at formal made
+    obtain ⟨⟨_,_,less,lt⟩,rfl⟩ := formal
+    obtain ⟨_,⟨sz,cap,le⟩,id,world,_,_,rfl,_⟩ := made
+    rw [List.getElem?_toArray,List.getElem?_reverse (by simp; omega)]
+    simp only [List.length_append,List.length_take,List.length_replicate,List.length_cons]
+    have eq : min (lead+opt) xs.length + (lead+opt-xs.length + (slots-size+1)) = slots := by omega
+    rw [eq,List.getElem?_append_left (by simp; omega),List.getElem?_take_of_lt (by omega)]
+  · contradiction
+
+theorem method_slot {sig : Array Nat × Nat} {xs : List Value} {arg pos : Nat} {locals : Array Value}
+    {d : Router H} {w u : H} (formal : ordinal sig n = some arg)
+    (made : bindMethod d sig xs w = some (pos,locals,u)) : locals[n]? = xs[arg]? := by
+  unfold bindMethod at made
+  split at made
+  · rename_i ord ls bound
+    cases made
+    exact bind_slot formal bound
+  · exact rest_slot formal made
+
 end Site.Exec.Stack.Local
