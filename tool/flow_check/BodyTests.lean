@@ -3,6 +3,7 @@ import BodyRequirements
 import BodyFile
 import BodyStandard
 import BodyProjection
+import BodySelected
 
 /-! Word-PC and execution controls. Mutate the target *after* the search.
     No malformed example is passed to MRI. -/
@@ -576,5 +577,43 @@ private def identities (q : Identity.Change) : Plan :=
 #guard Identity.consistent (sameArgs ++ ["returns:itself:Integer"])
 #guard !Identity.consistent ["returns:convert:Array","returns:convert:String"]
 #guard !Stack.Standard.only 4096 sameArgs
+
+-- An array element can be selected from either end, but a count
+-- equal to the number of preceding stores is not enough when there
+-- is no rest field. Reject optional entries and jumps over any step.
+open Stack.Unpack in
+private def unpacked (flags := 1) : Body :=
+  {formal with
+    frame := {formal.frame with optional := .empty}
+    code := #[⟨flag,0,none⟩,⟨word "splatarray" 1,2,none⟩,⟨(Form.mk 1 flags 0).op,4,none⟩,
+      ⟨word "setlocal_WC_0" 3,7,none⟩,⟨(Form.mk 2 3 0).op,9,none⟩,
+      ⟨word "setlocal_WC_0" 3,12,none⟩,⟨word "setlocal_WC_0" 3,14,none⟩,
+      ⟨word "setlocal_WC_0" 4,16,none⟩,⟨plain "leave",18,none⟩]
+    size := 19}
+
+private def postPath (b : Body) := Stack.Unpack.trace b 9
+private def bypass (pc : Nat) := {unpacked with code := unpacked.code.push ⟨plain "jump",19,some pc⟩}
+private def postField (b : Body) := Stack.Unpack.select b 14 (word "setlocal_WC_0" 3)
+#guard (postPath unpacked).map (·.readPC 9) == some 0
+#guard (postPath unpacked).map (·.slot) == some 1
+#guard (postPath unpacked).map (·.view [.integer 1,.nil,.integer 2]) == some [.nil,.integer 2]
+#guard postField unpacked == some ⟨9,⟨2,3,0⟩,2⟩
+#guard (Stack.Unpack.select unpacked 16 (word "setlocal_WC_0" 4)).isNone
+#guard (postPath (unpacked 0)).isNone
+#guard (postPath (unpacked 4)).isNone
+#guard [2,4,7,9].all fun pc => (postPath (bypass pc)).isNone
+#guard (postField (bypass 12)).isNone
+#guard (postField {unpacked with frame := {unpacked.frame with optional := optional 12}}).isNone
+#guard (postPath {unpacked with code := unpacked.code.setIfInBounds 3 ⟨plain "dup",7,none⟩}).isNone
+#guard Stack.Unpack.Model.layout ⟨2,3,0⟩ [.integer 7] 12 == [.ref 12,.integer 7,.nil]
+
+private def projectedFields : List (Claim NumberInput) :=
+  [⟨0,18,.mk (.slot 1 (.stored false [(14,.field 0 ⟨9,⟨2,3,0⟩,2⟩)] [])) false .positive⟩]
+#guard Dependencies.numbers.inputs projectedFields == []
+#guard Dependencies.numbers.contextual projectedFields
+#guard (Dependencies.numbers.required formal projectedFields).isNone
+#guard Dependencies.numbers.contextual (formalInputs ++ projectedFields)
+#guard Dependencies.numbers.inputs (formalInputs ++ projectedFields) == [1]
+#guard !Dependencies.numbers.contextual formalInputs
 
 end BodyTests

@@ -1,5 +1,6 @@
 import BodyContext
 import BodyInputs
+import BodyDestructure
 
 /-! Extract a list of input arguments, producers and non-returning
     operations for one local. The same proof works for e.g. strings
@@ -39,6 +40,7 @@ theorem argument {arg : Nat} (ok : root = i)
 inductive Provider where
   | argument (slot position : Nat)
   | operation (l : Label)
+  | field (root : Nat) (r : Unpack.Field)
   deriving DecidableEq
 
 def input (a : Image) (root i n pc : Nat) : Option Provider := do
@@ -47,18 +49,23 @@ def input (a : Image) (root i n pc : Nat) : Option Provider := do
 
 def source (a : Image) (root i pc : Nat) : Label → Option Provider
   | ⟨"getlocal_WC_0",_,[.word (n+3)]⟩ => input a root i n pc
-  | l => if external l then some (.operation l) else none
+  | l => if external l then some (.operation l)
+    else (Unpack.select (atIndex a i) pc l).map (Provider.field root)
 
 def Provides (a : Image) (host : Host H) (s : State H) (i : Nat) (property : Value → Prop) :
     Provider → Prop
   | .argument n _ => Argument a host s i property n
   | .operation l => Output a.pool (host.vm i) property l
+  | .field root r =>
+    ∃ arrays, Unpack.Expands a.pool (host.vm i) arrays r.form ∧
+      ∀ x, Started a (start root x s) →
+        Unpack.Applies a host (start root x s) i property r arrays
 
 theorem provided {p : Provider} {l : Label} (cert : source a root i pc l = some p)
     (init : Started a (start root x s)) (calls : Scope.Opaque a host)
     (data : Provides a host s i property p) :
     Offers a host (start root x s) i property (pc,l) := by
-  intro u _ seen k v go
+  intro u fetch seen k v go
   unfold source at cert
   split at cert
   · simp [input,guard,Option.bind_eq_some_iff] at cert
@@ -69,7 +76,9 @@ theorem provided {p : Provider} {l : Label} (cert : source a root i pc l = some 
     exact ⟨z,_,rfl,typed⟩
   · split at cert
     · cases cert; exact data _ _ _ go
-    · contradiction
+    · obtain ⟨r,checked,rfl⟩ := Option.map_eq_some_iff.mp cert
+      obtain ⟨arrays,law,typed⟩ := data
+      exact Unpack.offers checked init calls ⟨arrays,law,typed x init⟩ u fetch seen k v go
 
 def store (a : Image) (root i n : Nat) (op : Op) : Option (List (Nat × Provider)) := do
   let (pc,l) ← assignment (atIndex a i) (fun _ => true) n op

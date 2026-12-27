@@ -6,6 +6,7 @@ import BodyDispatch
 import BodyReadRuntime
 import BodyIdentityRuntime
 import BodyProjection
+import BodySelected
 import YieldGuards
 import ReturnLaw
 import StringConversion
@@ -150,6 +151,14 @@ import Flow
 #print axioms Site.Exec.Stack.Standard.conditions
 #print axioms Site.Exec.Stack.Standard.binary
 #print axioms Site.Exec.Stack.Local.method_nil
+#print axioms Site.Exec.Stack.Unpack.recorded
+#print axioms Site.Exec.Stack.Unpack.offers
+#print axioms Site.Exec.Stack.Unpack.from_read
+#print axioms Site.Exec.Stack.Unpack.Model.layout_correct
+#print axioms Site.Exec.Stack.Unpack.Model.coherent
+#print axioms Site.Exec.Stack.Unpack.Model.expands
+#print axioms Site.Exec.Stack.Unpack.Model.provides
+#print axioms Site.Exec.Stack.Unpack.Model.array_only
 #print axioms Site.Exec.Stack.Context.Dependencies.readBound
 #print axioms Site.Exec.Stack.Context.Dependencies.all
 #print axioms Site.Exec.Stack.Context.Dependencies.iff

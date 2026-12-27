@@ -101,7 +101,7 @@ jq '[.files | to_entries[] | .key as $path | .value.bodies[]? |
 
 `IPAddr#set` では第 1 引数 `addr` を 2 回比較します。`mask!` でも比較は 2 回ありますが、読み出す `prefixlen` には途中で値が代入されます。代入元をたどると、入口で必要な値は第 1 引数 `mask` です。一方、`unspecified?` の `@addr` は実行中にインスタンス変数から読み出すので、引数への条件はありません。外部の読み出しがどのような値を返すかという条件が残ります。
 
-[`Context.Dependencies`](../tool/flow_check/BodyDependencies.lean) は、規則ごとに入口のローカル変数のうち必要なスロットを集め、重複を取り除きます。`Dependencies.iff` は、同じ実行環境の下で、そのスロットの値が同じ二つの入口状態に対し、**検査の前提が成り立つかどうかが同じ**であることを示します。ほかのローカル変数、スタック、`self`、外部状態が異なっていても使えます。比較するのはあくまで一つの入力ごとの変更前と変更後です。異なる引数に対する戻り値同士の一致を求めるものではありません。
+[`Context.Dependencies`](../tool/flow_check/BodyDependencies.lean) は、規則ごとに入口のローカル変数のうち必要なスロットを集め、重複を取り除きます。[途中の配列を使う場合](#多重代入で途中の配列を読む場合)は実行状態も依存先になります。`contextual: false` の場合、`Dependencies.iff` は、同じ実行環境の下で、そのスロットの値が同じ二つの入口状態に対し、**検査の前提が成り立つかどうかが同じ**であることを示します。ほかのローカル変数、スタック、`self`、外部状態が異なっていても使えます。比較するのはあくまで一つの入力ごとの変更前と変更後です。異なる引数に対する戻り値同士の一致を求めるものではありません。
 
 [`Dependencies.file`](../tool/flow_check/BodyProjection.lean) は、この情報を使って IBF の 2 ファイルから実行の一致までをつなぎます。共通の実行環境は通常の呼び出しを処理する必要があります。呼び出しが別の変更済みメソッドに直接入る場合には、[明示的な呼び出しの証明](whole-iseq.ja.md#別のメソッドに入る場合)など別の根拠が必要です。
 
@@ -133,3 +133,39 @@ jq '.files["lib/open-uri.rb"].file_entry.input_dependent' "$audit/sites.json"
 ```
 
 `slots` は束縛前提を使わずに必要なスロット、`nil_slots` は対応する束縛で `nil` となるものです。`arguments` は必要な引数の 0 始まりの番号です。番号を求められないときは `null`、引数が不要なときは `[]` です。`binding` が `raw` の場合は位置引数の束縛についての保証を使えません。
+
+## 多重代入で途中の配列を読む場合
+
+[さらに 9 件を前提付きで採用した測定](repeated-reads.ja.md#標準ライブラリで強い前提を試す)では、`OptionParser#getopts` に次の処理があります。説明のために中間の行を省き、ブロック本体を `handle` で表しています。
+
+```ruby
+argv = Array === args.first ? args.shift : default_argv
+single_options, *long_options = *args
+single_options.scan(/(.)(:)?/) { |opt, val| handle(opt, val) } if single_options
+```
+
+`single_options` が真だと仮定して最後の呼び出しを `single_options&.scan(...)` に変えています。どの引数にその条件が必要でしょうか。`args.shift` が実行されると配列の先頭が変わります。引数の位置だけでは決まりません。
+
+| MRI の命令位置 | 処理 | 検査で分かること |
+| ---: | --- | --- |
+| 25 | `getlocal_WC_0` | 直前の分岐と `shift` の後でスロット 8 の `args` を読む |
+| 27 | `splatarray true` | 配列の内容を保ってコピーする |
+| 29 | `expandarray 1, 1` | 先頭の 1 要素を取り出す。空なら `nil` になる。残りは別の配列に入る |
+| 32 | `setlocal_WC_0` | 先頭の値をスロット 3 の `single_options` に入れる |
+| 58 | `getlocal_WC_0` | 上の代入から来た値を条件に使う |
+
+この場合、配列を読み出す位置 25 で先頭が `nil` でも `false` でもないことが十分条件です。`OptionParser.new.getopts([], false)` はこの条件を満たさず、[実行すると差が出ます](stdlib-observations.ja.md#false-と-nil-を区別する)。入力に対する条件を導けても、実際の利用者が常にそれを満たすことは分かりません。
+
+### Lean の証明で使う条件
+
+- [`Unpack.offers`](../tool/flow_check/BodyDestructure.lean) は、途中の代入が何個の値を取り除いたかを命令から求めます。通らない経路のある命令に依存できないよう、飛び込み、別の入口、例外からの再開も調べます。各回の実行で展開した配列にだけ条件を置きます。
+- [`Unpack.Model.expands`](../tool/flow_check/BodyDestructureVM.lean) は、リストの切り出しと不足分の `nil` 補充、余りの配列の確保から、スタックの各位置にどんな値があるかを導きます。確保の失敗も許します。対象は配列を展開する場合で、独自の `to_ary` による変換は扱いません。
+- [`Unpack.Model.provides`](../tool/flow_check/BodySelected.lean) は、配列を確保した直後に同じ内容を読み出せるモデルで、コピーと余りの配列を何段経由しても、元の変数を読んだ時点の条件に戻せることを証明します。`a, *b, c, d = *args` では、まず先頭の `a` を取り出し、残りの配列をさらに展開します。後ろに 1 要素しか残っていなければ `c` にその値、`d` に `nil` が入ります。`b` は空でも真です。`array_only` はこの性質に要素の値の制限が不要であることを示します。
+
+[入力の依存関係](../tool/flow_check/BodyDependencies.lean)に `initial` を加えました。`contextual: true` のときは実行開始時の状態を保持し、`arguments: null` と報告します。`slots: []` でも引数の内容に依存し得ます。これは[`Dependencies.file`](../tool/flow_check/BodyProjection.lean) で、一致するローカル変数の参照だけを根拠に別の状態へ条件を移さないためです。CLI が選ぶ前提と採用件数は変わりません。
+
+### 照合結果
+
+測定用の追加前提を含む Git tree `318d9fe929287d5b190ef993daa74a06e2c080b4` で、前提付きの 12 ファイルの 1,535 本、1,656 組の入口を再集計しました。変更された 83 本の 125 箇所すべてに条件が付き、変更されたハンドラを持つ親を含めると 84 本です。うち 16 本は入口のスロットに依存し、さらに 1 本が `getopts` のように実行状態を必要としました。
+
+[計測用 MRI での 62 通りの代入](../tool/flow_check/mri/unpack.rb)では、先頭・末尾の変数を 0〜3 個、余りの受け取りと `*` による展開の有無を変えました。空の配列から 8 要素まで、`nil` と `false` を含め、直前に `shift` する場合としない場合を試しました。[同じ IBF を読む Lean の予測](../tool/flow_check/experiments/UnpackCheck.lean)に対して **1,116 回の代入結果と 1,980 回の展開後のスタック**が一致しました。スタック上の配列参照は `object` と記録し、代入後には実際の要素も比較しています。

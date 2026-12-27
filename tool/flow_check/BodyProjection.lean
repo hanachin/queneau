@@ -33,28 +33,50 @@ def supplied (p : Dependencies f) (b : Body) (claims : List (Claim α)) :=
   (p.inputs claims).filter fun n => !Local.initialized (signature b) n
 
 def required (p : Dependencies f) (b : Body) (claims : List (Claim α)) :=
-  (p.supplied b claims).mapM (Local.ordinal (signature b))
+  if p.contextual claims then none else
+    (p.supplied b claims).mapM (Local.ordinal (signature b))
+
+theorem simple (p : Dependencies f) {b : Body} {selected : List Nat}
+    (ok : p.required b cs = some selected) :
+    Key.initial ∉ p.keys cs ∧ (p.supplied b cs).mapM (Local.ordinal (signature b)) = some selected := by
+  simp only [required,contextual] at ok
+  split at ok
+  · contradiction
+  · exact ⟨fun h => by rename_i e; exact e (List.contains_iff_mem.mpr h),ok⟩
 
 def inputAt (b : Body) (xs : List Value) (n : Nat) :=
   if Local.initialized (signature b) n then some Value.nil
   else (Local.ordinal (signature b) n).bind (xs[·]?)
 
--- A finite list of slots suffices even in a block (after argument
--- destructuring) or when the client provides a state without a binder.
+-- Keep the full initial state when any field depends on a reachable
+-- array. Simple certificates do not inspect the additional parameter.
 def Admissible (p : Dependencies f) (args : List String) (a : Image) (host : Host H)
-    (cs : List (Claim α)) (read : Nat → Option Value) :=
-  ∃ sample, f.Holds args a host sample cs ∧ ∀ n ∈ p.inputs cs, sample.locals[n]? = read n
+    (cs : List (Claim α)) (full : Option (State H)) (read : Nat → Option Value) :=
+  ∃ sample, f.Holds args a host sample cs ∧ (∀ n ∈ p.inputs cs, sample.locals[n]? = read n) ∧
+    (Key.initial ∈ p.keys cs → full = some sample)
+
+def context (p : Dependencies f) (cs : List (Claim α)) (s : State H) :=
+  if p.contextual cs then some s else none
 
 theorem admissible_iff (p : Dependencies f) (s : State H) :
-    p.Admissible args a host cs (fun n => s.locals[n]?) ↔ f.Holds args a host s cs := by
+    p.Admissible args a host cs (p.context cs s) (fun n => s.locals[n]?) ↔ f.Holds args a host s cs := by
   constructor
-  · rintro ⟨sample,facts,same⟩; exact p.transfers same facts
-  · exact fun facts => ⟨s,facts,fun _ _ => rfl⟩
+  · rintro ⟨sample,facts,same,full⟩
+    apply p.transfers _ facts
+    intro k e
+    cases k with
+    | slot n => exact same n (p.slot_mem.mpr e)
+    | initial =>
+      have eq := full e
+      simp [context,contextual,e] at eq
+      exact eq.symm
+  · exact fun facts => ⟨s,facts,fun _ _ => rfl,fun h => by simp [context,contextual,h]⟩
 
 theorem readBound (p : Dependencies f) {b : Body} {xs : List Value} {d : Router H}
     (ok : (p.required b cs).isSome) (bound : Bound d b xs s) :
     ∀ n ∈ p.inputs cs, s.locals[n]? = inputAt b xs n := by
-  obtain ⟨cols,sel⟩ := Option.isSome_iff_exists.mp ok
+  obtain ⟨cols,eq⟩ := Option.isSome_iff_exists.mp ok
+  have sel := (p.simple eq).2
   obtain ⟨w,ord,made⟩ := bound
   intro n mem
   unfold inputAt
@@ -67,38 +89,52 @@ theorem readBound (p : Dependencies f) {b : Body} {xs : List Value} {d : Router 
 
 theorem accepts_iff (p : Dependencies f) {xs : List Value} {d : Router H}
     (ok : (p.required (atIndex a i) cs).isSome) (bound : Bound d (atIndex a i) xs s) :
-    p.Admissible args a host cs (inputAt (atIndex a i) xs) ↔ f.Holds args a host s cs := by
+    p.Admissible args a host cs none (inputAt (atIndex a i) xs) ↔ f.Holds args a host s cs := by
   have read := p.readBound ok bound
+  obtain ⟨_,cols⟩ := Option.isSome_iff_exists.mp ok
+  have empty := (p.simple cols).1
   constructor
-  · rintro ⟨sample,facts,same⟩
-    exact p.transfers (fun n mem => (same n mem).trans (read n mem).symm) facts
-  · exact fun facts => ⟨s,facts,read⟩
+  · rintro ⟨sample,facts,same,_⟩
+    apply p.transfers _ facts
+    intro k h
+    cases k with
+    | initial => contradiction
+    | slot n =>
+      have mem := p.slot_mem.mpr h
+      exact (same n mem).trans (read n mem).symm
+  · exact fun facts => ⟨s,facts,read,fun h => False.elim (empty h)⟩
 
 theorem arguments (p : Dependencies f) {b : Body} {selected : List Nat}
     (cols : p.required b cs = some selected) {d e : Router H} {xs ys : List Value}
     (left : Bound d b xs s) (right : Bound e b ys t)
     (agree : ∀ j ∈ selected, xs[j]? = ys[j]?) :
-    Same (p.inputs cs) s t := by
+    Same (p.keys cs) s t := by
   have ok := Option.isSome_iff_exists.mpr ⟨_,cols⟩
-  intro n mem
-  rw [p.readBound ok left n mem,p.readBound ok right n mem]
-  unfold inputAt
-  split
-  · rfl
-  · rename_i other
-    have h : n ∈ p.supplied b cs := List.mem_filter.mpr ⟨mem,by simp [other]⟩
-    obtain ⟨j,inList,here⟩ := listed cols h
-    rw [here]
-    exact agree j inList
+  obtain ⟨empty,sel⟩ := p.simple cols
+  intro key h
+  cases key with
+  | initial => contradiction
+  | slot n =>
+    have mem := p.slot_mem.mpr h
+    change s.locals[n]? = t.locals[n]?
+    rw [p.readBound ok left n mem,p.readBound ok right n mem]
+    unfold inputAt
+    split
+    · rfl
+    · rename_i other
+      have item : n ∈ p.supplied b cs := List.mem_filter.mpr ⟨mem,by simp [other]⟩
+      obtain ⟨j,inList,here⟩ := listed sel item
+      rw [here]
+      exact agree j inList
 
-theorem arbitrary (p : Dependencies f) (none : p.inputs cs = [])
+theorem arbitrary (p : Dependencies f) (none : p.keys cs = [])
     (one : ∃ s, f.Holds args a host s cs) (t : State H) : f.Holds args a host t cs := by
   obtain ⟨s,h⟩ := one
   exact p.transfers (fun _ mem => by simp [none] at mem) h
 
 -- The input to this theorem is the audit of the actual pair of IBFs.
--- Reuse one contract at every matching entry, even if optional or
--- rest arguments, receiver, world and stack differ from the witness.
+-- Slot-only claims can use a distinct witness with different world,
+-- receiver or stack. Contextual claims require the original state.
 theorem file (p : Dependencies f) {m : Nat} {x y : IBF.Input} {rows : Rows α}
     (ok : f.audit m args x y = .ok (some rows)) :
     ∃ a b count, Site.readFor args x = .ok (some a) ∧ Site.readFor args y = .ok (some b) ∧
@@ -108,9 +144,9 @@ theorem file (p : Dependencies f) {m : Nat} {x y : IBF.Input} {rows : Rows α}
         ∀ {H : Type} (host : Host H) (pc pc' : Nat) (s : State H),
         ((pc = 0 ∧ pc' = 0) ∨ (pc,pc') ∈ (entries (atIndex a i)).zip (entries (atIndex b i))) →
         Scope.Opaque a host →
-        (p.Admissible args a host cs (fun n => s.locals[n]?) ∨
+        (p.Admissible args a host cs (p.context cs s) (fun n => s.locals[n]?) ∨
           ∃ xs, (p.required (atIndex a i) cs).isSome ∧
-            Bound host.router (atIndex a i) xs s ∧ p.Admissible args a host cs (inputAt (atIndex a i) xs)) →
+            Bound host.router (atIndex a i) xs s ∧ p.Admissible args a host cs none (inputAt (atIndex a i) xs)) →
         Agreement a b host (start i pc s) (start i pc' s) := by
   obtain ⟨a,b,n,l,r,prod,sz,sz',cert⟩ := f.file ok
   refine ⟨a,b,n,l,r,prod,sz,sz',?_⟩

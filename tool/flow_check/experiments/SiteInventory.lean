@@ -6,6 +6,7 @@ import BodyDispatch
 import BodyReadRuntime
 import BodyIdentityRuntime
 import BodyProjection
+import BodySelected
 import experiments.CompositionIBF
 import experiments.Observation
 import Lean.Data.Json
@@ -168,8 +169,34 @@ private def integerEntry (m : Nat) (args : List String) (a b : Image) (i : Nat) 
 namespace ContractsReport
 open Exec.Stack
 
+private def steps : Unpack.Route → Nat → List Json
+  | .read ..,_ => []
+  | .splat id e inner,pc =>
+    let x := Origin.previous pc (word "splatarray" id e)
+    Json.mkObj [("operation",.str "splatarray"),("pc",toJson x)] :: steps inner x
+  | .rest _ r inner,_ =>
+    let name := if r.form.flags == 1 then "drop-leading" else "drop-trailing"
+    Json.mkObj [("operation",.str name),("pc",toJson r.first),
+      ("width",toJson r.form.width)] :: steps inner r.first
+
+private def readArray (a : Image) (i pc : Nat) : Option Json := do
+  let b := Exec.atIndex a i
+  let r ← Unpack.trace b pc
+  let subject := producer a.pool b (word "getlocal_WC_0" (r.slot+3))
+  return Json.mkObj [("pc",toJson (r.readPC pc)), ("slot",toJson r.slot),
+    ("name",toJson subject),("steps",toJson (steps r pc).reverse),
+    ("theorem",.str "Site.Exec.Stack.Unpack.Model.provides")]
+
 private def provider (a : Image) (i : Nat) : Binding.Provider → Json
   | .argument n k => Json.mkObj [("slot",toJson n),("argument",toJson k)]
+  | .field root r =>
+    let post := r.form.flags ≥ 2
+    let kind := if r.form.restAt == some r.index then "rest"
+      else if post then "trailing" else "leading"
+    let col := if kind == "rest" then none else some (r.index - r.form.start)
+    Json.mkObj [("operation",.str "expandarray"),("root",toJson root),("pc",toJson r.first),
+      ("width",toJson r.form.width),("flags",toJson r.form.flags),("kind",.str kind),
+      ("load",toJson (readArray a i r.first)),("column",toJson col),("stack_index",toJson r.index)]
   | .operation l => Json.mkObj [("operation",.str l.opcode),
     ("subject",toJson (producer a.pool (Exec.atIndex a i) l))]
 
@@ -283,6 +310,7 @@ private def required (args : List String) (a : Image) (i : Nat) : Demand → Lis
 private def claimsFor (args : List String) (a : Image) (items : List (Context.Claim Demand)) :=
   items.map fun c => Json.mkObj
     ([("body",toJson c.index),("pc",toJson c.pc),
+      ("contextual",toJson (Context.Dependencies.all.contextual [c])),
       ("entry_slots",toJson (Context.Dependencies.all.inputs [c]))] ++ required args a c.index c.demand)
 
 -- This diagnostic actually runs the positional binder, so that a
@@ -299,6 +327,7 @@ private def binding (b : Body) : String := Id.run do
 
 private def projection (b : Body) (items : List (Context.Claim Demand)) :=
   Json.mkObj [("slots",toJson (Context.Dependencies.all.inputs items)),
+    ("contextual",toJson (Context.Dependencies.all.contextual items)),
     ("binding",.str (binding b)),("nil_slots",toJson (Context.Dependencies.all.fixed b items)),
     ("arguments",toJson (Context.Dependencies.all.required b items))]
 
@@ -321,7 +350,7 @@ def file (args : List String) (a b : Image) (maps : Exec.Maps) : Json := Id.run 
     let y := Exec.atIndex b i
     let pcs := ((0,0) :: (Exec.entries x).zip (Exec.entries y)).eraseDups
     starts := starts + pcs.length
-    if !(Context.Dependencies.all.inputs claims).isEmpty then
+    if !(Context.Dependencies.all.keys claims).isEmpty then
       inputs := inputs.push (Json.mkObj [("index",toJson i),("label",toJson (label a.pool x)),
         ("entries",toJson pcs),("inputs",projection x claims)])
     if !claims.isEmpty && x = y then

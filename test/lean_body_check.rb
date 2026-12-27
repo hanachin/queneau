@@ -311,6 +311,40 @@ class LeanBodyTest < RepoTest
     end
   end
 
+  def test_trace_unpacking_to_the_actual_read_after_an_optional_shift
+    before = <<~RUBY
+      def check(args, shift)
+        args.shift if shift
+        first, *middle, n, last = *args
+        [first && first.run, middle && middle.run, n > 0, last && last.run]
+      end
+    RUBY
+    after = before.gsub(/(\w+) && \1\./, '\1&.').sub('n > 0', 'n.positive?')
+    laws = %w[non-false:local:first non-false:local:middle number:n numeric-predicates non-false:local:last]
+    project({ 'example.rb' => before }) do
+      File.write('example.rb', after)
+      git('commit', '-qam', 'use four destructured fields')
+      row = SiteInventory.new(Dir.pwd, laws.join(',')).run(require_entries: true).dig(:files, 'example.rb')
+      entry = row.fetch(:bodies).first.fetch(:entry)
+      assert entry.dig(:inputs, :contextual)
+      assert_nil entry.dig(:inputs, :arguments)
+      assert_equal 1, row.dig(:file_entry, :input_dependent).size
+      sources = entry.fetch(:claims).map { |c| c.dig(:input, :assignments, 0, :source) }
+      assert_equal(%w[leading rest trailing trailing], sources.map { |s| s.fetch(:kind) })
+      assert_equal([0, nil, 0, 1], sources.map { |s| s.fetch(:column) })
+      assert_equal([0, 0, 1, 2], sources.map { |s| s.fetch(:stack_index) })
+      assert_equal ['args'], sources.map { |s| s.dig(:load, :name) }.uniq
+      assert_equal 1, sources.map { |s| s.dig(:load, :pc) }.uniq.size
+      assert_equal(%w[splatarray drop-leading], sources.last.dig(:load, :steps).map { |s| s.fetch(:operation) })
+      verify = ['-j1', "--lean=#{SiteInventory::CHECKER}", '--verify=all', 'HEAD^..HEAD']
+      assert_equal 'verified', cli(*verify, "--assume=#{laws.join(',')}").first.fetch(:event)
+      File.write('example.rb', after.sub('args.shift', 'args.pop'))
+      git('commit', '-qam', 'change the preceding call')
+      fail_args = [*verify.take(3), 'HEAD~2..HEAD', "--assume=#{laws.join(',')}"]
+      assert_includes cli(*fail_args, exit_code: 2), 'verification failed'
+    end
+  end
+
   def test_type_conversion_requires_the_result_and_identity_again_at_verification
     before = <<~RUBY
       def read(x)
@@ -704,7 +738,8 @@ class LeanBodyTest < RepoTest
       data = SiteInventory.new(Dir.pwd, 'hash-key-alias').run.fetch(:files)
       read, rerun, other = data.fetch('aliases.rb').fetch(:bodies)
       refute other.fetch(:entry)
-      assert_equal({ binding: 'positional', slots: [0], nil_slots: [0], arguments: [] }, read.dig(:entry, :inputs))
+      assert_equal({ binding: 'positional', contextual: false, slots: [0], nil_slots: [0], arguments: [] },
+                   read.dig(:entry, :inputs))
       assert_equal [0], rerun.dig(:entry, :inputs, :arguments)
       receiver = read.fetch(:entry).fetch(:claims).first
       assert_equal 'hash-key-alias', receiver.fetch(:contract)

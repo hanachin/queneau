@@ -6,6 +6,7 @@ import BodyDispatch
 import BodyReadRuntime
 import BodyIdentityRuntime
 import BodyProjection
+import BodySelected
 import Wire
 import StringConversion
 import ReturnLaw

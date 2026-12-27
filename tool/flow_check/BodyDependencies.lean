@@ -1,19 +1,28 @@
 import BodyRequirements
 
-/-! Which parts of the initial state do the runtime contracts use?
-    Composition takes a union of the participating local slots.
-    The proof holds for arbitrary pairs of states with those slots
-    in common. It does not identify executions on different inputs. -/
+/-! Project a set of contracts onto its input dependencies. Simple
+    claims need only the listed local slots. A claim on a reached
+    array may also depend on the world and route from the initial
+    state. Never transfer it on the strength of equal references. -/
 namespace Site.Exec.Stack.Context
 open Flow Flow.Machine
 
 variable {H α β : Type}
 
-def Same (slots : List Nat) (s t : State H) :=
-  ∀ n ∈ slots, s.locals[n]? = t.locals[n]?
+inductive Key where
+  | slot (n : Nat)
+  | initial
+  deriving DecidableEq
+
+def Key.matches (s t : State H) : Key → Prop
+  | .slot n => s.locals[n]? = t.locals[n]?
+  | .initial => s = t
+
+def Same (keys : List Key) (s t : State H) :=
+  ∀ k ∈ keys, k.matches s t
 
 structure Dependencies (f : Scheme α) where
-  slots : α → List Nat
+  slots : α → List Key
   transfer : ∀ {H : Type} {args a} {host : Host H} {s t : State H} {i r},
     Same (slots r) s t → f.requires args a host s i r → f.requires args a host t i r
 
@@ -29,13 +38,13 @@ def orElse (p : Dependencies f) (q : Dependencies g) : Dependencies (f.orElse g)
     | inl => exact p.transfer same h
     | inr => exact q.transfer same h
 
-def distinct : List Nat → List Nat
+def distinct : List Key → List Key
   | [] => []
   | n :: ns =>
     let tail := distinct ns
     if n ∈ tail then tail else n :: tail
 
-theorem mem_distinct (n : Nat) (ns : List Nat) : n ∈ distinct ns ↔ n ∈ ns := by
+theorem mem_distinct (n : Key) (ns : List Key) : n ∈ distinct ns ↔ n ∈ ns := by
   induction ns with
   | nil => simp [distinct]
   | cons x xs ih =>
@@ -46,11 +55,29 @@ theorem mem_distinct (n : Nat) (ns : List Nat) : n ∈ distinct ns ↔ n ∈ ns 
       exact ⟨Or.inr,fun h => h.elim (fun eq => ih.mp (eq.symm ▸ seen)) id⟩
     · simp [ih]
 
-def inputs (p : Dependencies f) (cs : List (Claim α)) :=
+def keys (p : Dependencies f) (cs : List (Claim α)) :=
   distinct (cs.flatMap fun c => p.slots c.demand)
 
+def inputs (p : Dependencies f) (cs : List (Claim α)) :=
+  (p.keys cs).filterMap fun
+    | .slot n => some n
+    | .initial => none
+
+def contextual (p : Dependencies f) (cs : List (Claim α)) :=
+  (p.keys cs).contains .initial
+
+theorem slot_mem (p : Dependencies f) {cs : List (Claim α)} {n : Nat} :
+    n ∈ p.inputs cs ↔ Key.slot n ∈ p.keys cs := by
+  constructor
+  · intro h
+    obtain ⟨k,mem,sel⟩ := List.mem_filterMap.mp h
+    cases k with
+    | initial => contradiction
+    | slot j => cases sel;exact mem
+  · exact fun h => List.mem_filterMap.mpr ⟨_,h,rfl⟩
+
 theorem transfers (p : Dependencies f) {cs : List (Claim α)} {a : Image}
-    {args : List String} {host : Host H} (agree : Same (p.inputs cs) s t)
+    {args : List String} {host : Host H} (agree : Same (p.keys cs) s t)
     (facts : f.Holds args a host s cs) : f.Holds args a host t cs := by
   intro c mem
   apply p.transfer _ (facts c mem)
@@ -59,28 +86,29 @@ theorem transfers (p : Dependencies f) {cs : List (Claim α)} {a : Image}
   exact (mem_distinct _ _).mpr (List.mem_flatMap.mpr ⟨c,mem,inList⟩)
 
 theorem iff (p : Dependencies f) {cs : List (Claim α)} {a : Image}
-    {args : List String} {host : Host H} (agree : Same (p.inputs cs) s t) :
+    {args : List String} {host : Host H} (agree : Same (p.keys cs) s t) :
     f.Holds args a host s cs ↔ f.Holds args a host t cs :=
-  ⟨p.transfers agree,p.transfers (fun n e => (agree n e).symm)⟩
+  ⟨p.transfers agree,p.transfers (by intro k e; cases k <;> exact Eq.symm (agree _ e))⟩
 
-def providers (sources : List (Nat × Binding.Provider)) : List Nat :=
+def providers (sources : List (Nat × Binding.Provider)) : List Key :=
   sources.filterMap fun item => match item.2 with
-    | .argument n _ => some n
+    | .argument n _ => some (.slot n)
     | .operation _ => none
+    | .field .. => some .initial
 
-def binding (n : Nat) : Binding.Requirement → List Nat
-  | .argument _ => [n]
+def binding (n : Nat) : Binding.Requirement → List Key
+  | .argument _ => [.slot n]
   | .stored _ sources _ => providers sources
 
-def variableSlots (n : Nat) : Binding.Variable → List Nat
+def variableSlots (n : Nat) : Binding.Variable → List Key
   | .direct r => binding n r
-  | .mixed r => n :: providers r.sources
+  | .mixed r => .slot n :: providers r.sources
 
-def input : Input → List Nat
+def input : Input → List Key
   | .slot n r => binding n r
   | .operation _ => []
 
-def rangeInput : Ranges.Source → List Nat
+def rangeInput : Ranges.Source → List Key
   | .slot n r => variableSlots n r
   | _ => []
 
@@ -99,13 +127,16 @@ private theorem keepSources {sources : List (Nat × Binding.Provider)}
   have fact := data _ mem
   cases source with
   | operation => exact fact
+  | field =>
+    have eq : s = t := same .initial (List.mem_filterMap.mpr ⟨_,mem,rfl⟩)
+    exact eq ▸ fact
   | argument slot arg =>
-    exact ⟨fact.1,keep (same slot (List.mem_filterMap.mpr ⟨_,mem,rfl⟩)) fact.2⟩
+    exact ⟨fact.1,keep (same (.slot slot) (List.mem_filterMap.mpr ⟨_,mem,rfl⟩)) fact.2⟩
 
 private theorem keepBinding {r : Binding.Requirement} (same : Same (binding n r) s t)
     (fact : Binding.Holds a host s i n P r) : Binding.Holds a host t i n P r := by
   cases r with
-  | argument => exact ⟨fact.1,keep (same n List.mem_cons_self) fact.2⟩
+  | argument => exact ⟨fact.1,keep (same (.slot n) List.mem_cons_self) fact.2⟩
   | stored => exact ⟨fact.1,keepSources same fact.2.1,fact.2.2⟩
 
 private theorem keepVariable {r : Binding.Variable} (same : Same (variableSlots n r) s t)
@@ -114,7 +145,7 @@ private theorem keepVariable {r : Binding.Variable} (same : Same (variableSlots 
   cases r with
   | direct => exact keepBinding same fact
   | mixed =>
-    exact ⟨fact.1,keep (same n List.mem_cons_self) fact.2.1,
+    exact ⟨fact.1,keep (same (.slot n) List.mem_cons_self) fact.2.1,
       keepSources (fun j h => same j (List.mem_cons_of_mem _ h)) fact.2.2.1,fact.2.2.2⟩
 
 private theorem keepRange {r : Ranges.Source} (same : Same (rangeInput r) s t)

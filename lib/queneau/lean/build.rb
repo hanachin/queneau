@@ -37,7 +37,8 @@ module Queneau
                   BodyConsumers.lean BodyRangeInputs.lean BodyFallback.lean BodyMethods.lean BodyAliases.lean
                   BodyProtocols.lean
                   BodyReadRuntime.lean
-                  BodyDispatch.lean BodyStandard.lean BodyDependencies.lean BodyInitial.lean BodyProjection.lean
+                  BodyDispatch.lean BodyStandard.lean BodyDependencies.lean
+                  BodyDestructure.lean BodyDestructureVM.lean BodySelected.lean BodyInitial.lean BodyProjection.lean
                   YieldLaw.lean YieldGuards.lean Wire.lean Main.lean] + CONTEXTS).freeze
 
       module_function
