@@ -151,20 +151,94 @@ theorem facts (ok : names a.pool) (calls : Bool) :
     intro i n e s v got
     simp [step,Flow.Machine.advance,host,word,primitive,applyEffect,got]
 
--- Neither a finite traversal nor an assumption at an individual
--- changed instruction appears in this specialization.
-theorem integer_binary {left right : IBF.Input} {m count : Nat} {args : List String}
+def classify (p : Site.Pool) (l : Label) : Option Bool :=
+  match l with
+  | ⟨"send",_,[.call (id+1) 16 1 [],.word 0]⟩ =>
+    match (sym p id).getD "" with
+    | "-" => some true
+    | "==" | "<" | ">" => some false
+    | _ => none
+  | _ => none
+
+theorem arithmetic (a : Image) (calls : Bool) :
+    Arguments.Operators a (runtime a calls) (classify a.pool) := by
+  intro i l flag classified x y s k t go
+  have vm : (runtime a calls).vm = (host a).vm := by cases calls <;> rfl
+  rw [vm] at go
+  unfold classify at classified
+  split at classified
+  · rename_i id
+    simp only [step,Flow.Machine.advance,host,primitive] at go
+    split at classified
+    all_goals first
+      | contradiction
+      | rename_i name
+        cases classified
+        simp [name,dispatch,put,applyEffect] at go
+        obtain ⟨rfl,rfl⟩ := go
+        exact ⟨_,rfl,by simp [Source.IsNumber]⟩
+  · contradiction
+
+def target (a : Image) (_ : Nat) (l : Label) :=
+  (targetName a.pool l).bind (method a)
+
+theorem dispatch_target (a : Image) (calls : Bool) :
+    Routes.Determines a (runtime a calls) (target a) := by
+  intro i l v w j found
+  cases calls with
+  | false => contradiction
+  | true =>
+    simp [runtime,methods,guard,Option.bind_eq_some_iff] at found
+    simpa [target,Option.bind_eq_some_iff] using found.2
+
+theorem routed_binary {left right : IBF.Input} {m count : Nat} {args : List String}
     (ok : Site.Exec.verify m args left right = .ok (some count)) :
     ∃ a b, Site.read left = .ok (some a) ∧ Site.read right = .ok (some b) ∧
-      (names a.pool → ∀ (w : Fields.Layout),
-        Captured.check a (plans m args a b) (fun _ _ => true) w →
+      (names a.pool → ∀ (calls : Bool) (w : Fields.Layout),
+        Routes.checked a (plans m args a b) w ((runtime a calls).router.allow a.pool)
+          (classify a.pool) (target a) →
         ∀ i x y (s : S), (x,y) ∈ (entries (atIndex a i)).zip (entries (atIndex b i)) →
         Fields.Valid w World.outer i s →
-        Agreement a b (host a) (start i x s) (start i y s)) := by
-  obtain ⟨a,b,l,r,proof⟩ := Captured.binary ok
+        Agreement a b (runtime a calls) (start i x s) (start i y s)) := by
+  obtain ⟨a,b,l,r,proof⟩ := Routes.binary ok
   refine ⟨a,b,l,r,?_⟩
-  intro name w checked i x y s ent input
-  exact proof (host a) World.outer w checked (facts name false) i x y s (.inr ent) input
-    (Fields.opaque_calls (fun _ => rfl))
+  intro name calls w checked i x y s ent input
+  exact proof _ _ _ _ _ checked (facts name calls) (arithmetic a calls) (dispatch_target a calls)
+    i x y s (.inr ent) input
+
+def laws := ["numeric-predicates","number:n","number:depth"]
+
+def routePlan (a b : Image) (calls : Bool) (root callee : Nat) :=
+  Captured.propose a (plans 128 laws a b) ((runtime a calls).router.allow a.pool) [root,callee]
+
+-- This check is also run when no finite trace is requested. The
+-- result is exactly the list of integer slots needed at the root.
+def certify (a b : Image) (calls : Bool) : Option (Nat × List Nat) := do
+  let root ← method a (if calls then "drive" else "check")
+  let callee ← method a "check"
+  let w := routePlan a b calls root callee
+  guard (names a.pool && Captured.entryOnly a w root &&
+    Routes.checked a (plans 128 laws a b) w ((runtime a calls).router.allow a.pool)
+      (classify a.pool) (target a))
+  return (root,(w.view root).here)
+
+-- No finite traversal or assumption at a visit to an instruction.
+theorem certified {left right : IBF.Input} {count : Nat}
+    (ok : Site.Exec.verify 128 laws left right = .ok (some count)) :
+    ∃ a b, Site.read left = .ok (some a) ∧ Site.read right = .ok (some b) ∧
+      ∀ calls i ns, certify a b calls = some (i,ns) →
+        ∀ x y (s : S), (x,y) ∈ (entries (atIndex a i)).zip (entries (atIndex b i)) →
+        Formals.Integers s ns →
+        Agreement a b (runtime a calls) (start i x s) (start i y s) := by
+  obtain ⟨a,b,l,r,proof⟩ := routed_binary ok
+  refine ⟨a,b,l,r,?_⟩
+  intro calls i ns checked x y s ent numbers
+  simp [certify,guard,Option.bind_eq_some_iff] at checked
+  obtain ⟨root,_,callee,_,⟨names,entry,routes⟩,eq,slots⟩ := checked
+  subst root ns
+  apply proof names calls _ routes i x y s ent
+  simp only [Captured.entryOnly,List.contains_iff_mem,List.isEmpty_iff,Bool.and_eq_true] at entry
+  refine ⟨entry.1.1.1,numbers,?_⟩
+  simp [entry.1.1.2]
 
 end FrameCheck

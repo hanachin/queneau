@@ -1,4 +1,4 @@
-import BodyCaptured
+import BodyRoutes
 /-! Independent execution of the fixed MRI fixtures with the same
     word machine as the proof. This runtime knows only the test doubles.
     It cannot affect the decision of the production checker. -/

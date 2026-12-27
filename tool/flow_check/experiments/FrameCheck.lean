@@ -34,7 +34,6 @@ def initial (a : Image) (mode fault : String) (provided : Bool) (depth : Option 
   let pc ← (entries (atIndex a i))[if provided then 1 else 0]?
   return Stack.start i pc s
 
-def laws := ["numeric-predicates","number:n","number:depth"]
 
 -- A bad predicate changes an effect even if its value stays the same.
 -- This only runs in the probe, never in the production verifier.
@@ -88,14 +87,18 @@ def observe (services : Stack.Host World) (a : Image) (mode fault : String) (pro
 -- A universal check alongside the per-execution audit. Include the
 -- changed rescue and ensure, not just the parent and its normal return.
 def entire (a b : Image) (calls : Bool) : Option Unit := do
-  let root ← method a (if calls then "drive" else "check")
+  let (root,ns) ← certify a b calls
   let callee ← method a "check"
   let allow := (runtime a calls).router.allow a.pool
   let maps := plans 128 laws a b
-  let w := Stack.Captured.propose a maps allow [root,callee]
-  guard (Stack.Captured.check a maps allow w)
-  guard (Stack.Captured.entryOnly a w root)
-  guard ((w.view root).here.mergeSort == (if calls then [1,3] else [1]))
+  let w := routePlan a b calls root callee
+  if calls then
+    let check := Stack.Routes.check a w allow
+    -- No proof that depth - 1 is integral, or no resolution of
+    -- the target. Neither may count as a successful call check.
+    guard (!check (fun l => (classify a.pool l).map (fun _ => false)) (target a))
+    guard (!check (classify a.pool) (fun _ _ => none))
+  guard (ns.mergeSort == (if calls then [1,3] else [1]))
   guard (w.scope.length == (if calls then 5 else 3))
   guard (!Stack.Captured.check a maps allow {w with scope := [root]})
   guard (!Stack.Captured.check a maps allow {w with view := fun i => if i == root then {} else w.view i})
@@ -120,6 +123,8 @@ def sample (a b : Image) (calls : Bool) : Option Json := do
 end FrameCheck
 
 def main (argv : List String) : IO Unit := do
+  let entry := argv.head? == some "--entry"
+  let argv := if entry then argv.drop 1 else argv
   let calls := argv.head? == some "--calls"
   let [x,y] := (if calls then argv.drop 1 else argv) | throw <| IO.userError "expected two IBF paths"
   let l ← Observation.input x
@@ -129,5 +134,8 @@ def main (argv : List String) : IO Unit := do
   unless count == (if calls then 5 else 3) do throw <| IO.userError s!"unexpected count {count}"
   let .ok (some a) := Site.read l | throw <| IO.userError "left image"
   let .ok (some b) := Site.read r | throw <| IO.userError "right image"
+  if entry then
+    IO.println (Lean.toJson (FrameCheck.certify a b calls)).compress
+    return
   let some report := FrameCheck.sample a b calls | throw <| IO.userError "unhandled trace"
   IO.println report.compress

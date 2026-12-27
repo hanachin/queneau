@@ -1,4 +1,4 @@
-import BodyCaptured
+import BodyRoutes
 import YieldGuards
 import ReturnLaw
 import StringConversion
@@ -101,6 +101,10 @@ import Flow
 #print axioms Site.Exec.Stack.Captured.from_parent
 #print axioms Site.Exec.Stack.Captured.conditions
 #print axioms Site.Exec.Stack.Captured.binary
+#print axioms Site.Exec.Stack.Arguments.at_bit
+#print axioms Site.Exec.Stack.Arguments.shape
+#print axioms Site.Exec.Stack.Routes.calls
+#print axioms Site.Exec.Stack.Routes.binary
 #print axioms YieldLaw.gate_ready
 #print axioms YieldLaw.arm_join
 #print axioms YieldLaw.body_join

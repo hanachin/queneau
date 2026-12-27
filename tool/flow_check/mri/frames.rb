@@ -62,6 +62,35 @@ module LiveFrames
     abort "unpaired samples #{pairs.keys}" unless pairs.empty?
   end
 
+  # Compile both versions. These controls must pass the structural
+  # comparison and fail only the stronger entry argument check.
+  def self.entry(dir, src)
+    files = [src, FrameFixtures.predicates(src)].each_with_index.map do |text, i|
+      code = RubyVM::InstructionSequence.compile_prism(text, '<entry>', '<entry>', 1, specialized_instruction: false)
+      path = File.join(dir, "#{i}.#{code.source_hash}")
+      File.binwrite(path, code.to_binary)
+      path
+    end
+    out, err, status = Open3.capture3(DRIVER, '--entry', '--calls', *files)
+    abort err unless status.success?
+    JSON.parse(out)
+  end
+
+  def self.arguments(dir)
+    src = FrameFixtures::CALLS
+    _, slots = entry(dir, src)
+    abort 'wrong integer slots for drive' unless slots&.sort == [1, 3]
+
+    [src.sub('drive(n, provided, depth - 1', 'drive(provided, n, depth - 1'),
+     src.sub('depth - 1', 'provided'),
+     src.sub('check(n, n > 0)', 'check(provided, n > 0)'),
+     src.sub('check(n)', 'check(provided)')].each do |changed|
+      abort 'missing argument control' if changed == src
+      abort 'unknown argument counted as an integer' if entry(dir, changed)
+    end
+    puts 'recursive entry verified, four untyped argument controls rejected'
+  end
+
   def self.verify(ruby, dir, calls: false)
     expected = nil
     samples = FrameFixtures::CASES.size * (calls ? FrameFixtures::DEPTHS.size * 2 * INJECT.size : INJECT.size + 1)
@@ -79,6 +108,7 @@ end
 
 if $PROGRAM_NAME == __FILE__
   Dir.mktmpdir do |dir|
+    LiveFrames.arguments(dir)
     LiveFrames.verify(ARGV.fetch(0), dir)
     LiveFrames.verify(ARGV.fetch(0), dir, calls: true)
   end

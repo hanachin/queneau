@@ -1,4 +1,4 @@
-import BodyCaptured
+import BodyRoutes
 
 /-! Word-PC and execution controls. Mutate the target *after* the search.
     No malformed example is passed to MRI. -/
@@ -202,6 +202,19 @@ private def frameView : Stack.Fields.Layout :=
 #guard !Stack.Fields.intact frameView 1 ⟨⟨"setlocal",0,[.word 3,.word 1]⟩,0,none⟩
 #guard !Stack.Fields.intact frameView 0 ⟨word "setlocal_WC_0" 3,0,none⟩
 #guard Stack.Fields.intact frameView 1 ⟨word "setlocal_WC_1" 4,0,none⟩
+
+private def compare := send ">" 1
+private def arithmetic (l : Label) := if l = compare then some false else none
+private def flags (ls : List Label) := Stack.Arguments.analyze arithmetic [1] ls
+
+#guard flags [load,flag,plain "putself"] == some [false,true,false]
+#guard flags [compare,zero,flag,flag] == some [false,true]
+#guard (flags [compare,zero,load,flag]).isNone
+#guard (flags [compare,zero]).isNone
+#guard (flags [word "setlocal_WC_0" 4,zero]).isNone
+#guard Stack.Routes.supplied both 1 2 [false,true,false]
+#guard !Stack.Routes.supplied both 1 2 [true,false,false]
+#guard !Stack.Routes.supplied both 0 1 [true,true]
 
 -- A real primitive model with a visible counter and a possible exception
 -- at any poll. The rescue body can request a retry at the updated PC.
