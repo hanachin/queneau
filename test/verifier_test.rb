@@ -9,6 +9,22 @@ class VerifierTest < Minitest::Test
     Queneau::Verifier.new(left, 'sample.rb', **).difference(right)
   end
 
+  def test_conditionals_can_expose_an_equality_result_or_dispatch_negation
+    positive = <<~RUBY
+      x = Object.new
+      def x.==(other) = :same
+      p(x == :y ? true : false)
+    RUBY
+    negative = <<~RUBY
+      x = Object.new
+      def x.==(other) = self
+      def x.! = :called
+      p(x == 0 ? false : true)
+    RUBY
+    assert_equal 'ISeq', difference(positive, positive.sub(' ? true : false', ''))
+    assert_equal 'ISeq', difference(negative, negative.sub('x == 0 ? false : true', '!(x == 0)'))
+  end
+
   def test_truthy_predicate_result_can_differ_from_true
     before = <<~RUBY
       probe = Object.new

@@ -2,7 +2,7 @@
 
 [日本語](safe-autocorrection.ja.md) · [Queneau](../README.md)
 
-This record covers **54 examples across 32 RuboCop core cops**. We collected the first 34 examples, [six additional examples](#six-additional-examples), two cases involving [interpolation](#interpolation-and-frozen-strings) and [method lookup](#refinements-and-to_s), [three examples of overridden predicates](#overriding-predicates-and-negation), [three examples of array and hash interpolation](#arrays-of-symbols-and-hashes-in-interpolation), [one example of sharing a Proc](#sharing-a-proc), [three involving constant lookup and return types](#constant-lookup-and-return-types), [one involving a repeated call](#a-repeated-call) and [one involving the value of a conditional](#the-value-of-a-conditional). With default settings, Queneau held back 42 edits, accepted 11 and skipped one file. See also [the RSpec and Rails results](extensions.md).
+This record covers **56 examples across 33 RuboCop core cops**. We collected the first 34 examples, [six additional examples](#six-additional-examples), two cases involving [interpolation](#interpolation-and-frozen-strings) and [method lookup](#refinements-and-to_s), [three examples of overridden predicates](#overriding-predicates-and-negation), [three examples of array and hash interpolation](#arrays-of-symbols-and-hashes-in-interpolation), [one example of sharing a Proc](#sharing-a-proc), [three involving constant lookup and return types](#constant-lookup-and-return-types), [one involving a repeated call](#a-repeated-call), [one involving the value of a conditional](#the-value-of-a-conditional) and [two involving operator results](#operator-results). With default settings, Queneau held back 44 edits, accepted 11 and skipped one file. See also [the RSpec and Rails results](extensions.md).
 
 We ran `rubocop -a` on **34 examples across 23 cops** on **24 December 2026**. RuboCop reported each correction as safe. In one example, a method modified an array before forwarding its arguments. The next method received `[1]` before the correction and `[1, 2]` afterwards.
 
@@ -77,6 +77,27 @@ puts 'done'
 The expression `!probe` became `probe`. The original printed `negated` followed by `done`. The corrected version printed only `done`. The return value of `!` was unused, but the call produced output.
 
 Queneau held back all three edits with the defaults and with `--lean` alone. It accepted all three with `--lean --assume=nil-comparison,boolean-negation`. The overrides violate the [assumptions that these operations are pure and return the usual booleans](predicate-observations.ja.md) (Japanese).
+
+## Operator results
+
+On 27 December 2026 we ran `rubocop -a --only Style/RedundantConditional` with the configuration above on two separate files. RuboCop reported one correction in each. Queneau held both edits with its default settings because the instruction sequences differ.
+
+```ruby
+x = Object.new
+def x.==(other) = :same
+p(x == :y ? true : false)
+```
+
+The correction was on line 3, column 3. The result of `==` is `:same`, so the conditional evaluates to `true`. The corrected expression, `p(x == :y)`, prints `:same`.
+
+```ruby
+x = Object.new
+def x.==(other) = self
+def x.! = :called
+p(x == 0 ? false : true)
+```
+
+The correction was on line 4, column 3. The result of `==` is `x`, a truthy value. The original prints `false`. The corrected expression, `p(!(x == 0))`, calls `!` on `x` and prints `:called`.
 
 ## The value of a conditional
 
