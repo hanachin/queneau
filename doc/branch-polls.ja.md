@@ -212,7 +212,9 @@ finish
 
 `Style/IfWithBooleanLiteralBranches` の `-A` の 62 組では、`unobserved-branch-polls` に `boolean-negation` を加えると 28 組、[比較演算子などの `boolean` 宣言](../tool/cop_audit/boolean-assumptions.txt)も加えると 58 組、さらに `non-nil:bar` を加えると **62 組**を確認できました。`&&` または `||` を含む 10 組が含まれます。`-a` では候補がありませんでした。
 
-これらは候補の種類を調べるために仮定を置いた測定です。標準ライブラリの 347 件とは母集団が異なります。
+`unobserved-branch-polls` と `boolean-negation` を使うと、`Style/NestedModifier` は 19 組中 5 組から 15 組、`Style/SoleNestedConditional` は 65 組中 32 組から 56 組になりました。両モードに同じ組がありました。後者では `unobserved-forward-jumps` でさらに 1 組通りました。`unless` を含む場合には [`!` の定義で結果が変わる例](safe-autocorrection.ja.md#入れ子の条件式)があります。
+
+[本体の spec 全体での増分](spec-entries.ja.md#複数の条件と合流先を対応付けた測定)と同様に、これらは候補の種類を調べるために仮定を置いた測定です。標準ライブラリの 347 件とは母集団が異なります。
 
 [spec の抽出](spec-entries.ja.md)で作ったディレクトリを `out`、[計測用にビルドした MRI](forward-jumps.ja.md) のディレクトリを `MRI` とした再現用のコマンドです。
 
@@ -248,6 +250,11 @@ mkdir -p "$out/branch"
       "$flags" example.rb choose.jsonl | jq .summary
   done
   jq -c 'select(.cop == "Style/IfWithBooleanLiteralBranches")' "${rows[@]}" > boolean.jsonl
+  for cop in NestedModifier SoleNestedConditional; do
+    jq -c --arg name "Style/$cop" 'select(.cop == $name)' "${rows[@]}" > nested.jsonl
+    BUNDLE_GEMFILE="$root/Gemfile" bundle exec ruby "$tools/entry_report.rb" \
+      "$poll,boolean-negation" example.rb nested.jsonl | jq .summary
+  done
   bits=$(paste -sd, "$tools/boolean-assumptions.txt")
   for flags in "$poll,boolean-negation" "$poll,boolean-negation,$bits" "$poll,boolean-negation,$bits,non-nil:bar"; do
     BUNDLE_GEMFILE="$root/Gemfile" bundle exec ruby "$tools/entry_report.rb" \

@@ -122,6 +122,19 @@ laws="$(paste -sd, "$tool/spec-assumptions.txt"),pure:baz,non-false:baz,non-nil:
 
 前回の採用はすべて残りました。両モードで `Style/RedundantCondition` が 11 組、`Style/RedundantConditional` が 8 組増えました。後者の 4 組には `boolean:==/1`、残りの 4 組には `boolean-negation` を使いました。どちらも[前提の成り立たない Ruby の例](safe-autocorrection.ja.md#演算子の戻り値)があります。`-A` ではさらに `Style/IfWithBooleanLiteralBranches` の 52 組を採用しました。この集計には条件分岐内の `&&` や `||` を新たにたどる検査は含めていません。
 
+## 複数の条件と合流先を対応付けた測定
+
+同じ 146 個の宣言で、[短絡評価と合流先の検査](branch-polls.ja.md#複数の条件を短絡評価する場合)まで使った結果です。前節の採用はすべて残りました。
+
+| モード | 対象 | 前提なし | 146 個 | 増分のうち全入口の条件と選択を再現できた組 |
+| --- | ---: | ---: | ---: | ---: |
+| `-a` | 6,885 | 3,404 | 3,963 | 559 / 559 |
+| `-A` | 10,231 | 3,500 | 4,693 | 1,193 / 1,193 |
+
+両モードで前節より 78 組増えました。内訳は `Style/SoleNestedConditional` が 25 組、`Style/GuardClause` が 13 組、`Style/NestedModifier` が 10 組、`Style/EmptyCaseCondition` が 9 組、`Style/Next` が 8 組、`Style/RedundantCondition` が 7 組、`Style/ConditionalAssignment` が 6 組です。`-A` ではさらに `Style/IfWithBooleanLiteralBranches` の 10 組と `Style/IdenticalConditionalBranches` の 4 組が増えました。
+
+`-A` の増分 1,193 組のうち、1,164 組は 1 回、29 組は 2 回の比較で完成案を再現しました。2 回比較した中には、1 回だけ採用したものが 14 組、両方を採用したものが 15 組あります。[実験のコマンド](branch-polls.ja.md#rubocop-1930-の-spec-での測定)には宣言の順番も記載しています。
+
 ## 別の前提で通る場合
 
 | 一つだけ変更した指定 | RuboCop 本体の採用が維持された組 |
