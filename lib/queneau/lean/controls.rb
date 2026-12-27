@@ -36,6 +36,8 @@ module Queneau
         'hash-key-alias' => ['def f(x); x.has_key?(:a); end', 'def f(x); x.key?(:a); end'],
         'literal-interpolation' => ["def f(x); \"\#{x}/\#{42}\"; end",
                                     "def f(x); \"\#{x}/42\"; end", 'literal-interpolation'],
+        'unobserved-branch-polls' => ['def f(x); x.ready || fallback; end', 'def f(x); x.ready; end',
+                                      'truthy:ready', 'unobserved-branch-polls'],
         'unobserved-forward-jumps' => ['def f(c,x); if c; x = 1; else; x = 2; end; end',
                                        'def f(c,x); x = if c; 1; else; 2; end; end', 'unobserved-forward-jumps'],
         'array-index' => ['def f(x); x[0...x.size - 2]; end', 'def f(x); x[0...-2]; end', 'array-index'],

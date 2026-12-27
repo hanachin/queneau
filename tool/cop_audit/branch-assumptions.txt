@@ -1,0 +1,15 @@
+truthy:__id__
+truthy:hash
+truthy:inspect
+truthy:intern
+truthy:object_id
+truthy:to_a
+truthy:to_c
+truthy:to_d
+truthy:to_f
+truthy:to_h
+truthy:to_i
+truthy:to_r
+truthy:to_s
+truthy:to_sym
+unobserved-branch-polls

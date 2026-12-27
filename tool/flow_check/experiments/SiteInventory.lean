@@ -1,4 +1,5 @@
 import JumpEntry
+import BranchEntry
 import BodyCaptured
 import BodyRequirements
 import BodyFile
@@ -157,7 +158,7 @@ private def obligation (args : List String) (a : Image) (i : Nat) (x y : Body) (
       pure (u,v,kind,source,required)
   return Json.mkObj [("before",toJson [t.x,u]), ("after",toJson [t.y,v]),
     ("numeric_source",origin a i t), ("exception_source",factory args a i t),
-    ("uniform",.bool (Exec.Stack.Uniform.supports args a.pool t.part)),
+    ("uniform",.bool (!Exec.Elision.fork t.part && Exec.Stack.Uniform.supports args a.pool t.part)),
     ("rule",toJson mode), ("subject",toJson source), ("requires",toJson declared),
     ("active",toJson ((Exec.active x u).map Exec.Handler.kind)),
     ("resume",toJson (((Exec.active x u).zip (Exec.active y v)).map fun (l,r) => [l.cont,r.cont]))]
@@ -460,10 +461,10 @@ private def projection (b : Body) (items : List (Context.Claim Demand)) :=
     ("arguments",toJson (Context.Dependencies.all.required b items))]
 
 def summary (args : List String) (a : Image) (maps : Exec.Maps) (root : Nat)
-    (jump : Bool := false) : Json := Id.run do
+    (jump : Bool := false) (branch : Bool := false) : Json := Id.run do
   let some items := Context.all.analyze args a maps root | return .null
   let claims := claimsFor args a items
-  let theoremName := if jump then "Site.Exec.Jumps.file" else "Site.Exec.Stack.Context.Scheme.binary"
+  let theoremName := if branch then "Site.Exec.Elision.file" else if jump then "Site.Exec.Jumps.file" else "Site.Exec.Stack.Context.Scheme.binary"
   return Json.mkObj [("theorem",.str theoremName),
     ("scope",toJson (Scope.scope a root)), ("claims",toJson claims),
     ("inputs",projection (Exec.atIndex a root) items)]
@@ -471,7 +472,8 @@ def summary (args : List String) (a : Image) (maps : Exec.Maps) (root : Nat)
 -- The complete certificate includes unchanged owners of changed handlers.
 -- For compact output print these separately from the changed body reports.
 def file (args : List String) (a b : Image) (maps : Exec.Maps)
-    (jump : Option Exec.Jumps.Masks := none) : Json := Id.run do
+    (jump : Option Exec.Jumps.Masks := none) (prior : Option Exec.Jumps.Masks := none) : Json := Id.run do
+  if prior.isSome && !(List.range a.bodies.size).all (Exec.Jumps.scopeOK a) then return .null
   if jump.isSome && !(List.range b.bodies.size).all (Exec.Jumps.scopeOK b) then return .null
   let mut quiet := #[]
   let mut count := 0
@@ -488,15 +490,22 @@ def file (args : List String) (a b : Image) (maps : Exec.Maps)
       inputs := inputs.push (Json.mkObj [("index",toJson i),("label",toJson (label a.pool x)),
         ("entries",toJson pcs),("inputs",projection x claims)])
     let checks := (jump.map fun masks => Exec.Jumps.sites b masks i).getD []
-    if !checks.isEmpty then
-      quiet := quiet.push (Json.mkObj [("index",toJson i),("sites",toJson checks),
-        ("quiet_frames",toJson (checks.map Prod.fst).eraseDups)])
-    if !claims.isEmpty || !checks.isEmpty then count := count + 1
-    if (!claims.isEmpty || !checks.isEmpty) && x = y then
+    let checksBefore := (prior.map fun masks => Exec.Jumps.sites a masks i).getD []
+    let marked := !checks.isEmpty || !checksBefore.isEmpty
+    if marked then
+      let sites := if prior.isSome then [("before",toJson checksBefore),("after",toJson checks)]
+        else [("sites",toJson checks)]
+      quiet := quiet.push (Json.mkObj <| [("index",toJson i),
+        ("quiet_frames",toJson ((checksBefore ++ checks).map Prod.fst).eraseDups)] ++ sites)
+    if !claims.isEmpty || marked then count := count + 1
+    if (!claims.isEmpty || marked) && x = y then
       inherited := inherited.push (Json.mkObj [("index",toJson i),("label",toJson (label a.pool x)),
         ("scope",toJson (Scope.scope a i)),("entries",toJson pcs),
         ("claims",toJson (claimsFor args a claims))])
-  let cert : List (String × Json) := if jump.isSome then
+  let cert : List (String × Json) := if prior.isSome then
+    [("theorem",.str "Site.Exec.Elision.file"),("projection",.str "Site.Exec.Elision.projection"),
+      ("quiet_at_entry",.arr quiet)]
+    else if jump.isSome then
     [("theorem",.str "Site.Exec.Jumps.file"),("projection",.str "Site.Exec.Jumps.projection"),
       ("quiet_at_entry",.arr quiet)]
     else [("theorem",.str "Site.Exec.Stack.Context.Scheme.file"),
@@ -507,31 +516,48 @@ def file (args : List String) (a b : Image) (maps : Exec.Maps)
 
 end ContractsReport
 
+private def omittedPoll (b : Body) (left : Bool) (plan : Exec.Plan) (pc : Nat) : Option (Nat × Json) := do
+  let op ← Exec.fetch b pc
+  let (rule,law,dst,origins) ← if Exec.Elision.isTest b pc then do
+    let starts := plan.filter (fun t => Exec.Elision.marker b left t == some pc)
+    guard (!starts.isEmpty)
+    pure (Exec.Elision.mode,Exec.Elision.name,← op.dest,starts.map (·.x))
+  else do
+    guard (!left)
+    pure (Exec.Jumps.mode,Exec.Jumps.name,← Exec.Jumps.forward b pc op,
+      (plan.filter (·.y == pc)).map (·.x))
+  let side := if left then "before" else "after"
+  return (rule,Json.mkObj [("origins",toJson origins),(side,toJson [pc,Exec.nextPC op]),
+    ("target",toJson dst),("rule",toJson rule),("opcode",toJson op.label.opcode),
+    ("requires",toJson [law]),("side",.str side),
+    ("effect",.str "no interrupt, unchanged state"),("omitted",.str "poll")])
+
 private def describe (m : Nat) (args : List String) (a b : Image) : Option Json := do
-  let jump := m == Exec.Jumps.mode || (m == 4096 && Exec.Jumps.enabled args && !Exec.check m args a b)
-  if jump then guard (Exec.Jumps.accept m args a b)
-  else guard (Exec.check m args a b)
-  let extra := if jump then some (Exec.Jumps.mask m args a b) else none
-  let maps := if jump then Exec.Jumps.maps m args a b else Exec.plans m args a b
-  let file := ContractsReport.file args a b maps extra
+  let direct := m != Exec.Jumps.mode && Exec.check m args a b
+  let plain := direct && Exec.Stack.Compatibility.approved args a (Exec.plans m args a b)
+  let forward := !direct && Exec.Jumps.accept m args a b &&
+    Exec.Stack.Compatibility.approved args a (Exec.Jumps.maps m args a b)
+  let branch := !plain && !forward && Exec.Elision.accept m args a b
+  guard (plain || forward || branch)
+  let jump := forward || branch
+  let prior := if branch then some (Exec.Elision.leftMask m args a b) else none
+  let extra := if branch then some (Exec.Elision.rightMask m args a b)
+    else if forward then some (Exec.Jumps.mask m args a b) else none
+  let maps := if branch then Exec.Elision.maps m args a b
+    else if forward then Exec.Jumps.maps m args a b else Exec.plans m args a b
+  let file := ContractsReport.file args a b maps extra prior
   let mut bodies := #[]
   for ((x,y),i) in (a.bodies.zip b.bodies).toList.zipIdx do
     if x = y then continue
     let plan := maps i
-    let omitted := (extra.map (· i)).getD []
+    let before ← ((prior.map (· i)).getD []).mapM (omittedPoll x true plan)
+    let after ← ((extra.map (· i)).getD []).mapM (omittedPoll y false plan)
+    let omitted := before ++ after
     let hints ← if omitted.isEmpty then do
       let cert ← pair m args a.pool x y
       guard (Exec.Index.validate m args a.pool x y plan)
       pure cert.hints
     else pure []
-    let jumps ← omitted.mapM fun pc => do
-      let op ← Exec.fetch y pc
-      let dst ← Exec.Jumps.forward y pc op
-      let origins := (plan.filter (·.y == pc)).map Exec.Point.x
-      return Json.mkObj [("origins",toJson origins),("after",toJson [pc,Exec.nextPC op]),
-        ("target",toJson dst),("rule",toJson Exec.Jumps.mode),
-        ("requires",toJson [Exec.Jumps.name]),("side",.str "after"),
-        ("effect",.str "no interrupt, unchanged state"),("omitted",.str "poll")]
     let exits := plan.filterMap fun t => match t.part with
       | .terminal _ => some [t.x,t.y]
       | _ => none
@@ -542,8 +568,8 @@ private def describe (m : Nat) (args : List String) (a b : Image) : Option Json 
       else (plan.filterMap fun t => match t.part with
         | .read .. => some Reads.mode
         | part => if (Exec.Jumps.stopsAt part).isSome then some (Exec.Jumps.families part) else none)
-        ++ omitted.map (fun _ => Exec.Jumps.mode)
-    let obligations := plan.filterMap (obligation args a i x y) ++ jumps
+        ++ omitted.map Prod.fst
+    let obligations := plan.filterMap (obligation args a i x y) ++ omitted.map Prod.snd
     guard (obligations.length == rules.length)
     let nested := (if !omitted.isEmpty then (plan.map fun t => match t.part with
         | .law _ (.exchange g) .. => g.changes.length - 1
@@ -553,7 +579,7 @@ private def describe (m : Nat) (args : List String) (a b : Image) : Option Json 
       | _ => 0).sum
     let exceptions := !jump && rules.contains 64 && Exec.Stack.Exceptions.check args a maps i
     bodies := bodies.push <| Json.mkObj [
-      ("entry",if jump && file == .null then .null else ContractsReport.summary args a maps i jump),
+      ("entry",if jump && file == .null then .null else ContractsReport.summary args a maps i jump branch),
       ("exception_entry",if exceptions then .str "Site.Exec.Stack.Exceptions.binary" else .null),
       ("index",toJson i), ("label",toJson (label a.pool x)), ("rules",toJson rules),
       ("nested",toJson nested), ("word_pairs",toJson plan.length),("terminal_pairs",toJson exits),
@@ -563,7 +589,8 @@ private def describe (m : Nat) (args : List String) (a b : Image) : Option Json 
       ("handlers",.bool (!x.frame.handlers.isEmpty)), ("optional",.bool (!x.frame.optional.isEmpty))]
   if jump then
     return Json.mkObj [("bodies",.arr bodies),("file_entry",file),
-      ("conditional",.str "Site.Exec.Jumps.binary"),("poll_projection",.str "Site.Exec.Jumps.Matched.onlyPoll"),
+      ("conditional",.str (if branch then "Site.Exec.Elision.binary" else "Site.Exec.Jumps.binary")),
+      ("poll_projection",.str (if branch then "Site.Exec.Elision.Matched.onlyPoll" else "Site.Exec.Jumps.Matched.onlyPoll")),
       ("observes",toJson ["outcome","locals","self","stack","world","retained-poll-inputs",
                           "handler-entries","frame-unwind","routed-calls","divergence"])]
   let single := (Composition.locate a b).bind (Composition.certifySite args a b)

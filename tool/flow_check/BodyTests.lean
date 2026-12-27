@@ -1,5 +1,6 @@
 import BodyCompatibility
 import JumpEntry
+import BranchRows
 import BodyRoutes
 import BodyRequirements
 import BodyFile
@@ -1262,5 +1263,71 @@ private def observeJump (b : Body) (condition fault : Bool) (omitted : List Nat)
 #guard observeJump right true true [5] == (none,[.unwind (.ref 9),.poll [.integer 0]],[.unwind (.ref 9)])
 
 end ExtraJumps
+
+namespace Pruned
+private def rules := [Elision.name,"truthy:n"]
+private def policy (decls := rules) : Jumps.Policy := ⟨4096,decls,pool⟩
+private def start : Array Op := #[⟨plain "putself",0,none⟩,⟨invoke 28 0 0,1,none⟩]
+private def source : Body :=
+  ⟨#[],{frame 0 0 0 with handlers := #[], optional := .empty},start ++ #[
+    ⟨plain "dup",4,none⟩,⟨plain "branchif",5,some 12⟩,⟨plain "pop",7,none⟩,
+    ⟨plain "putself",8,none⟩,⟨invoke 28 0 0,9,none⟩,⟨plain "leave",12,none⟩],13⟩
+private def short := {source with code := start.push ⟨plain "leave",4,none⟩, size := 5}
+private def stmt : Body := {source with code := start ++ #[
+    ⟨plain "branchif",4,some 11⟩,⟨plain "putself",6,none⟩,
+    ⟨invoke 28 0 0,7,none⟩,⟨plain "pop",10,none⟩,
+    ⟨plain "putnil",11,none⟩,⟨plain "leave",12,none⟩]}
+private def stmt' : Body := {short with code := start ++ #[
+    ⟨plain "pop",4,none⟩,⟨plain "putnil",5,none⟩,⟨plain "leave",6,none⟩],size := 7}
+private def proposal (a b : Body) := (Elision.discover (policy) a b).getD []
+private def plan := proposal source short
+private def verifies (a b : Body) (w := plan) (left := [5]) (right : List Nat := []) (args := rules) :=
+  Elision.check (policy args) a b w left right
+private def change (i : Nat) (op : Op) := {source with code := source.code.setIfInBounds i op}
+
+#guard verifies source short
+#guard verifies short source (proposal short source) [] [5]
+#guard verifies stmt stmt' (proposal stmt stmt') [4]
+#guard verifies stmt' stmt (proposal stmt' stmt) [] [4]
+#guard !verifies source short plan [] []
+#guard !verifies source short plan [1,5]
+#guard !verifies source short plan [5] [4]
+#guard !verifies source short plan [4]
+#guard !verifies source short plan [5] [] ["truthy:n"]
+#guard !verifies source short plan [5] [] [Elision.name]
+#guard !verifies source short plan [5] [] [Elision.name,"non-nil:n"]
+#guard !verifies source short plan [5] [] [Elision.name,"non-false:n"]
+#guard !verifies (change 1 ⟨invoke 16 0 0,1,none⟩) short
+#guard !verifies (change 2 ⟨plain "pop",4,none⟩) short
+#guard !verifies (change 3 ⟨plain "branchunless",5,some 12⟩) short
+#guard !verifies (change 3 ⟨plain "branchif",5,some 8⟩) short
+#guard !verifies (change 3 ⟨plain "branchif",5,some 1⟩) short
+#guard !verifies (change 3 ⟨plain "branchif",5,some 13⟩) short
+#guard !verifies (change 7 ⟨plain "nop",12,none⟩) short
+#guard !verifies source short (⟨4,4,.same⟩ :: plan)
+#guard !verifies {source with frame := {source.frame with optional := optional 8}}
+  {short with frame := {short.frame with optional := optional 4}}
+#guard !verifies {source with frame := {source.frame with handlers := #[1,3,0,12,8,0]}}
+  {short with frame := {short.frame with handlers := #[1,3,0,4,4,0]}}
+-- The fallback cannot be reached from the producer. Modifying it is
+-- harmless, but an independently reachable edge into it is fatal.
+#guard verifies (change 6 ⟨invoke 16 0 0,9,none⟩) short
+private def incoming (body : Body) (target : Nat) : Body :=
+  let shift := fun op : Op => {op with pc := op.pc+5, dest := op.dest.map (· + 5)}
+  {body with code := #[⟨plain "putself",0,none⟩,⟨plain "dup",1,none⟩,
+    ⟨plain "branchif",2,some (5+target)⟩,⟨plain "pop",4,none⟩] ++ body.code.map shift, size := body.size+5}
+private def inject (target : Nat) :=
+  let a := incoming source target
+  let b := incoming short 4
+  verifies a b (proposal a b) [10]
+#guard inject 12
+#guard !inject 8
+#guard !inject 4
+#guard !inject 5
+#guard !inject 9
+#guard verifies {source with frame := {source.frame with handlers := #[1,3,0,12,12,0]}}
+  {short with frame := {short.frame with handlers := #[1,3,0,4,4,0]}}
+
+end Pruned
 
 end BodyTests

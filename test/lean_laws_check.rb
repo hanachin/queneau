@@ -18,11 +18,60 @@ class LeanLawsTest < RepoTest
     end
     base = %w[numeric-predicates number:x]
     check_pairs('numeric_predicates', inputs, base)
-    %w[unobserved-forward-jumps literal-interpolation].each do |law|
+    %w[unobserved-forward-jumps unobserved-branch-polls literal-interpolation].each do |law|
       check_pairs('numeric_predicates', inputs, [*base, law])
       changed = inputs.map { |before, after| [before, after.sub(/1|:a/, '3')] }
       held(changed, [*base, law])
     end
+  end
+
+  def test_branch_polls_require_a_truthy_result_and_match_all_other_steps
+    poll = 'unobserved-branch-polls'
+    laws = [poll, 'truthy:to_s']
+    pairs = [
+      ['x.to_s || fallback', 'x.to_s'],
+      ['x.to_s or fallback', 'x.to_s'],
+      ['foo || x.to_s || fallback', 'foo || x.to_s'],
+      ['x.to_s || fallback || other_fallback', 'x.to_s'],
+      ['x.to_s || fallback; final', 'x.to_s; final'],
+      ['[x.to_s || fallback, x.to_s || other]', '[x.to_s, x.to_s]'],
+      ['(x.to_s || fallback).foo', 'x.to_s.foo'],
+      ['(x.to_s || fallback) && other', 'x.to_s && other'],
+      ['begin; x.to_s || fallback; rescue; alt; ensure; finish; end',
+       'begin; x.to_s; rescue; alt; ensure; finish; end'],
+      ['x.to_s || [1, 2, 3]', 'x.to_s']
+    ]
+    check_pairs('combined', pairs + pairs.map(&:reverse), laws)
+    check_pairs('combined', pairs, [poll, 'string-conversion'])
+    [[poll], %w[truthy:to_s], %w[truthy:to_s unobserved-forward-jumps],
+     [poll, 'non-nil:to_s'], [poll, 'non-false:to_s'], [poll, 'truthy:to_s/1']].each do |args|
+      held(pairs, args)
+    end
+    held([['x.to_s || fallback', 'y.to_s'],
+          ['x.to_s || fallback', 'x.to_i'],
+          ['x.to_s || fallback', 'x.to_s; other'],
+          ['x.to_s || fallback', 'x.to_s && fallback'],
+          ['x.to_s || fallback', 'x.to_s(1)'],
+          ['x.to_s(1) || fallback', 'x.to_s(1)'],
+          ['foo || x.to_s || fallback', 'x.to_s'],
+          ['foo || x.to_s || fallback', 'bar || x.to_s'],
+          ['(x.to_s || fallback).foo', 'x.to_s.bar'],
+          ['x.to_s || fallback; final', 'x.to_s; other']], laws)
+  end
+
+  def test_branch_polls_compose_with_other_intervals_without_bypassing_entry_checks
+    base = %w[unobserved-branch-polls truthy:to_s]
+    decls = %w[numeric-predicates number:n]
+    pairs = [['n = 3; [n > 0, x.to_s || fallback]', 'n = 3; [n.positive?, x.to_s]'],
+             ['[x.to_s || fallback, n > 0]', '[x.to_s, n.positive?]']]
+    check_pairs('combined', pairs, base + decls)
+    held(pairs, base)
+    held(pairs, decls)
+    held(pairs.map { |p| p.map { |s| "n = nil; #{s.delete_prefix('n = 3; ')}" } }, base + decls)
+    guards = [['foo&.to_s || fallback', 'foo.to_s']]
+    check_pairs('combined', guards, [*base, 'truthy:foo'])
+    held(guards, base)
+    held(guards, %w[truthy:foo truthy:to_s])
   end
 
   def test_input_contracts_conflicting_with_a_known_literal_are_held

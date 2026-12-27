@@ -96,6 +96,12 @@ laws="$(paste -sd, "$tool/spec-assumptions.txt"),pure:baz,non-false:baz,non-nil:
 
 さらに[戻り値に関する 14 個の宣言](../tool/cop_audit/navigation-assumptions.txt)を加えた場合は、`-a` が 6,885 組中 3,838 組、`-A` が 10,231 組中 **4,427 組**になりました。95 個で採用した組は残り、[`Lint/SafeNavigationChain` の 66 組](repeated-reads.ja.md#先にある分岐の飛び先が変わる場合)が加わりました。前提なしから増えた 927 組のすべてで全入口の条件が取れ、抽出した宣言だけで再検査と候補選択を再現できました。
 
+## 短絡評価で通らない経路を除く測定
+
+109 個に[分岐に関する 15 個の宣言](../tool/cop_audit/branch-assumptions.txt)を加えると、`-a` は 6,885 組中 3,838 組、`-A` は 10,231 組中 **4,502 組**になりました。前回の採用はすべて残り、[`Lint/UselessOr` の 70 組](branch-polls.ja.md)と、`&.` の除去も含む `Lint/RedundantSafeNavigation` の 5 組が増えました。
+
+前提なしから増えた 1,002 組で全入口の条件を確認し、それぞれで抽出した宣言だけを使って再検査と候補選択を再現できました。974 組は 1 回、28 組は 2 回の比較で同じ完成案になりました。回数を観測すると[割り込みが届く前に実行される処理が変わる例](branch-polls.ja.md#割り込みの位置が変わる例)があります。
+
 ## 別の前提で通る場合
 
 | 一つだけ変更した指定 | RuboCop 本体の採用が維持された組 |

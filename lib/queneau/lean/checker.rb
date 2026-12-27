@@ -27,6 +27,7 @@ module Queneau
         @input.binmode.timeout = @output.binmode.timeout = timeout
         probe!
         @extra.each { |flag| flag == STRING_CONVERSION ? probe_string_conversion! : probe_law!(flag) }
+        probe_law!(COMBINED, 'unobserved-branch-polls') if @args.include?('unobserved-branch-polls')
       rescue StandardError
         close
         raise
@@ -80,7 +81,10 @@ module Queneau
 
       def additional_checks
         checks = Assumptions.modes(@args)
-        checks << COMBINED if (checks - [Assumptions::SYNC_YIELD]).size > 1
+        # A branch poll is removable only together with a proof of
+        # which edge is taken. It has no stand-alone wire operation.
+        projected = checks.delete(Assumptions::BRANCH_POLLS)
+        checks << COMBINED if projected || (checks - [Assumptions::SYNC_YIELD]).size > 1
         # Prefer proofs that link every changed region to the surrounding
         # frames. The specialized single-record checks remain fallbacks.
         checks.insert(checks.index(RETURNS), RETURN_GUARDS) if checks.include?(RETURNS)
@@ -120,16 +124,17 @@ module Queneau
         raise Error, 'Lean checker failed string-conversion controls'
       end
 
-      def probe_law!(flag)
-        before, after, *args = Controls::PAIRS.fetch(KINDS.fetch(flag))
+      def probe_law!(flag, law = KINDS.fetch(flag))
+        before, after, *args = Controls::PAIRS.fetch(law)
         options = generic_instructions?(flag) ? { specialized_instruction: false } : {}
         a, b, c = [before, after, "#{after}; other"].map { |s| Binary.compile(s, 'probe.rb', **options) }
-        if [Assumptions::SYNC_YIELD, YIELD_GUARDS].include?(flag) && args.any? { |arg| query(a, b, flag, [arg]) }
-          raise Error, 'Lean checker accepted an incomplete sync-yield contract'
+        paired = [Assumptions::SYNC_YIELD, YIELD_GUARDS].include?(flag) || law == 'unobserved-branch-polls'
+        if paired && args.any? { |arg| query(a, b, flag, [arg]) }
+          raise Error, "Lean checker accepted an incomplete #{law} contract"
         end
         return if query(a, b, flag, args) == 1 && !query(a, c, flag, args)
 
-        raise Error, "Lean checker failed #{KINDS.fetch(flag)} controls"
+        raise Error, "Lean checker failed #{law} controls"
       end
 
       def reply(limit)

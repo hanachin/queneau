@@ -17,6 +17,7 @@ require_relative '../tool/flow_check/mri/redirected_tests'
 require_relative '../tool/flow_check/mri/array_offsets'
 require_relative '../tool/flow_check/mri/interpolation'
 require_relative '../tool/flow_check/mri/forward_jumps'
+require_relative '../tool/flow_check/mri/branch_polls'
 require_relative '../tool/flow_check/mri/optional_inputs'
 require_relative '../tool/flow_check/mri/value_paths'
 require_relative '../tool/flow_check/mri/dispatch_values'
@@ -952,6 +953,54 @@ class LeanBodyTest < RepoTest
     end
   end
 
+  def test_branch_polls_are_scoped_to_the_proven_short_circuit
+    laws = BranchPolls::LAWS
+    files = BranchPolls::FORMS.keys.to_h { |kind| ["#{kind}.rb", BranchPolls.definition(kind, 0)] }
+    project(files, config: "#{CONFIG}\nLint/UselessOr:\n  Enabled: true\n") do
+      flags = ['-j2', "--lean=#{SiteInventory::CHECKER}"]
+      fix = [*flags, '--only=Lint/UselessOr']
+      assert_empty cli(*fix, '--diff')
+      cli(*fix, "--assume=#{laws.join(',')}", '--commit=all')
+      BranchPolls::FORMS.each_key do |kind|
+        assert_equal BranchPolls.definition(kind, 1), File.read("#{kind}.rb")
+      end
+      verify = [*flags, '--verify=all', 'HEAD^..HEAD']
+      assert_equal 'verified', cli(*verify, "--assume=#{laws.join(',')}").first.fetch(:event)
+      laws.each do |law|
+        assert_includes cli(*verify, "--assume=#{law}", exit_code: 2), 'verification failed'
+      end
+      checked = SiteInventory.new(Dir.pwd, laws.join(',')).run(require_entries: true).fetch(:files)
+      assert_equal files.keys.sort, checked.keys.sort
+      checked.each do |name, file|
+        check_branch_masks(name, file)
+      end
+    end
+  end
+
+  def test_branch_polls_share_a_file_with_forward_jumps_and_unprojected_methods
+    args = [*BranchPolls::LAWS, ForwardJumps::LAW, NUMBER, 'number:n']
+    text = lambda do |side|
+      probe = BranchPolls.definition(:simple, side)
+      tail = ForwardJumps.definition(:local, side)
+      "#{probe}\n#{tail}\ndef measure(n)\n  #{side.zero? ? 'n > 0' : 'n.positive?'}\nend\n"
+    end
+    project({ 'mixed.rb' => text.call(0) }, config: "#{CONFIG}\nLint/UselessOr:\n  Enabled: true\n") do
+      flags = ['-j2', "--lean=#{SiteInventory::CHECKER}"]
+      fix = [*flags, '--only=Style/ConditionalAssignment,Lint/UselessOr,Style/NumericPredicate']
+      cli(*fix, "--assume=#{args.join(',')}", '--commit=all')
+      assert_equal text.call(1), File.read('mixed.rb')
+      verify = [*flags, '--verify=all', 'HEAD^..HEAD']
+      assert_equal 'verified', cli(*verify, "--assume=#{args.join(',')}").first.fetch(:event)
+      [BranchPolls::LAWS, [ForwardJumps::LAW], [NUMBER, 'number:n']].each do |omit|
+        assert_includes cli(*verify, "--assume=#{(args - omit).join(',')}", exit_code: 2), 'verification failed'
+      end
+      file = SiteInventory.new(Dir.pwd, args.join(',')).run(require_entries: true).dig(:files, 'mixed.rb')
+      assert_equal 'Site.Exec.Elision.file', file.dig(:file_entry, :theorem)
+      polls = file.fetch(:bodies).flat_map { |b| b.fetch(:on_each_visit) }.select { |p| p[:omitted] == 'poll' }
+      assert_equal [%w[after jump], %w[before branchif]], polls.map { |p| p.values_at(:side, :opcode) }.sort
+    end
+  end
+
   def test_redirected_nil_exits_compose_during_selection_and_across_the_whole_commit
     laws = RedirectedTests::LAWS
     files = RedirectedTests::FORMS.keys.to_h { |kind| ["#{kind}.rb", RedirectedTests.definition(kind, 0)] }
@@ -1512,6 +1561,27 @@ class LeanBodyTest < RepoTest
   end
 
   private
+
+  def check_branch_masks(name, file)
+    assert_equal 'Site.Exec.Elision.binary', file.fetch(:conditional)
+    assert_equal 'Site.Exec.Elision.Matched.onlyPoll', file.fetch(:poll_projection)
+    assert_equal 'Site.Exec.Elision.file', file.dig(:file_entry, :theorem)
+    body = file.fetch(:bodies).find { |b| b.fetch(:label) == 'probe' }
+    assert body.fetch(:handlers)
+    assert_equal 2, body.fetch(:entries).size
+    polls = body.fetch(:on_each_visit).select { |p| p[:omitted] == 'poll' }
+    assert_equal name == 'twice.rb' ? 2 : 1, polls.size
+    polls.each do |poll|
+      assert_equal 'branchif', poll.fetch(:opcode)
+      assert_equal 'before', poll.fetch(:side)
+      assert_equal ['unobserved-branch-polls'], poll.fetch(:requires)
+      assert_operator poll.fetch(:target), :>, poll.fetch(:before).first
+    end
+    masks = file.dig(:file_entry, :quiet_at_entry)
+    locations = masks.flat_map { |m| m.fetch(:before) }.map(&:last).uniq.sort
+    assert_equal polls.map { |p| p.fetch(:before).first }.sort, locations
+    assert_empty(masks.flat_map { |m| m.fetch(:after) })
+  end
 
   def check_path_inputs(forms, files)
     inputs = files.transform_values do |row|

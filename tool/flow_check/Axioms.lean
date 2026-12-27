@@ -2,6 +2,7 @@ import BodyCompatibility
 import BodyRoutes
 import BodyBatch
 import JumpEntry
+import BranchEntry
 import BodyRequirements
 import BodyFile
 import BodyStandard
@@ -159,6 +160,20 @@ import Flow
 #print axioms Site.Exec.Jumps.sufficient
 #print axioms Site.Exec.Jumps.file
 #print axioms Site.Exec.Jumps.projection
+#print axioms Site.Exec.Elision.taken
+#print axioms Site.Exec.Elision.runArm
+#print axioms Site.Exec.Elision.call
+#print axioms Site.Exec.Elision.Checked.frames
+#print axioms Site.Exec.Elision.Checked.outside
+#print axioms Site.Exec.Elision.Checked.point
+#print axioms Site.Exec.Elision.Matched.onlyPoll
+#print axioms Site.Exec.Elision.simulation
+#print axioms Site.Exec.Elision.accepted
+#print axioms Site.Exec.Elision.binary
+#print axioms Site.Exec.Elision.dispatch_sound
+#print axioms Site.Exec.Elision.sufficient
+#print axioms Site.Exec.Elision.file
+#print axioms Site.Exec.Elision.projection
 #print axioms Site.Exec.Stack.Shared.protocol
 #print axioms Site.Exec.Stack.Shared.binary
 #print axioms Site.Exec.Stack.Aliases.global

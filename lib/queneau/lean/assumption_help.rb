@@ -18,6 +18,7 @@ module Queneau
               'program-name-alias: $0 and $PROGRAM_NAME read the same global',
               'hash-key-alias: has_key? and key? call the same Hash implementation',
               'literal-interpolation: ordinary constant formatting with private temporaries and compatible strings',
+              'unobserved-branch-polls: only the omitted conditional polls are silent. Requires a proved branch',
               'unobserved-forward-jumps: additional forward jumps never deliver interrupts or change state',
               '  their extra interrupt checks may be omitted from the observed history',
               'array-index: ordinary Array indexing with stable length and unobservable offset calculations',

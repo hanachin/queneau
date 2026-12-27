@@ -44,7 +44,10 @@ module Queneau
                   BodyBlocks.lean BodyIBF.lean
                   BodyBatch.lean BodyImage.lean BodyCalls.lean BodyStack.lean
                   JumpGraph.lean JumpRows.lean JumpHistory.lean
-                  TraceAgreement.lean JumpSimulation.lean JumpDecision.lean JumpEntry.lean
+                  TraceAgreement.lean
+                  BranchPaths.lean BranchReturn.lean BranchPlans.lean BranchRows.lean
+                  BranchSimulation.lean BranchDecision.lean BranchEntry.lean
+                  JumpSimulation.lean JumpDecision.lean JumpEntry.lean
                   BodyOrigins.lean
                   BodyFrames.lean BodySources.lean BodyLocals.lean BodyParameters.lean BodyReach.lean
                   BodyAssignments.lean BodyTruth.lean BodyInputs.lean BodyArithmetic.lean BodyScope.lean

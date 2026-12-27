@@ -93,9 +93,9 @@ theorem Checked.point (c : Checked d a b w extra) (here : links w i j) :
       · exact .transfer off ha hb ok.1.1.2 ok.1.2 last (by simpa only [Bool.or_eq_true] using dest) (rows_ok handlers)
   · contradiction
 
-theorem both {allow : Label → Bool} {part : Part}
-    (left : localOnly allow part) (right : localOnly retained part) :
-    localOnly (fun l => allow l && retained l) part := by
+theorem both {allow keep : Label → Bool} {part : Part}
+    (left : localOnly allow part) (right : localOnly keep part) :
+    localOnly (fun l => allow l && keep l) part := by
   cases part <;>
     simp only [localOnly,Region.permitted,Replay.permits,Replay.Chain.permits,Skip.permits,
       Skip.letsThrough,SameValue.permit,Pred.permits,Pred.localOps,List.all_eq_true,
