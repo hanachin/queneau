@@ -67,6 +67,18 @@ Queneau は無効な Cop を実行しません。`disable` では `Lint/Redundan
 
 `enable` の再測定では `Style/HashLookupMethod` が `ENV.fetch(key)` の変更を提案しなくなり、`-A` の分母は 10,231 組でした。追加の 647 組とその証明に必要な前提は両設定で同じでした。
 
+## 引数やブロックの条件を加えた測定
+
+同じ 63 個に以下の 5 個を加えました。`Style/SafeNavigation` で `baz` の再評価を省く例、ブロックを渡した `one` の後に `&.` が付く例、`[1]` を読み直す例が各 6 組ずつ追加で通りました。`-a` は 3,675 組のままで、`-A` は **10,232 組中 4,165 組** になりました。
+
+```sh
+laws="$(paste -sd, "$tool/spec-assumptions.txt"),pure:baz,non-false:baz,non-nil:one/0/block,pure:[]/1,truthy:[]/1"
+```
+
+前提なしから増えた 665 組には 743 区間あり、すべてで全入口の条件を抽出できました。どの組も抽出した宣言だけで再検査に通り、その真部分集合では通りませんでした。別の宣言に置き換えて通るものが 227 組ありました。`Uniform.binary` の範囲は 647 組、`Getters.binary` の範囲は 381 組で、後者には [`Style/SafeNavigation` の採用 324 組](repeated-reads.ja.md#保留した分岐に割り込みを入れる)がすべて含まれます。
+
+`NewCops: disable` では最終結果を候補選択から再現できたものが 409 組です。[`pure:[]/1` などの前提が崩れる具体例](stdlib-observations.ja.md#引数と添字の読み直しで実行回数が変わる)も調べました。
+
 ## 別の前提で通る場合
 
 | 一つだけ変更した指定 | RuboCop 本体の採用が維持された組 |

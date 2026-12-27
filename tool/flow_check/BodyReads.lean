@@ -1,10 +1,9 @@
 import BodyLaws
 import BodyBranches
 
-/-! Replay of a read and a chain of zero-argument sends. Calls may
-    fail. On success each must leave the state untouched apart from
-    replacing the receiver by its result. An external read also has
-    to select the same value at both concrete instructions. -/
+/-! Replay of a read with a postfix evaluation of positional arguments.
+    Calls can fail. A normal return preserves the rest of the stack, the
+    world, locals and history. The second load uses its own label. -/
 namespace Site.Exec.Replay
 open Flow Flow.Machine Site.Reads
 variable {H : Type} {p : Pool} {vm : Runtime H} {s t : State H}
@@ -18,9 +17,19 @@ def Stable (p : Pool) (vm : Runtime H) : Input → Prop
   | .self _ | .local .. => True
   | .external a b => ∃ f, Loaded p vm a f ∧ Loaded p vm b f
 
+-- A read may consume a receiver and any number of arguments. Its
+-- successful execution replaces just those operands with one result.
+def consumed (s : State H) (n : Nat) : State H := {s with stack := s.stack.drop (n+1)}
+
 def Pure (p : Pool) (vm : Runtime H) (l : Label) :=
-  ∀ s v log t hist, scalar p vm l (.live (put s v) log) = .live t hist →
-    ∃ w, t = put s w ∧ hist = log
+  ∀ s log t hist, scalar p vm l (.live s log) = .live t hist →
+    ∃ w, t = put (consumed s (arity l)) w ∧ hist = log
+
+inductive Clean (p : Pool) (vm : Runtime H) : Nat → List Label → Prop
+  | done : Clean p vm 0 []
+  | arg {n l rest} : pushArg p l → Clean p vm (n+1) rest → Clean p vm n (l :: rest)
+  | call {n l rest} : arity l ≤ n → Pure p vm l → Clean p vm (n-arity l) rest →
+      Clean p vm n (l :: rest)
 
 def Accept (need : Contracts.Return) (v : Value) := need.info.ok v
 
@@ -39,7 +48,7 @@ def last (q : Change) := q.calls.getLast?.getD q.base.first
 -- variable this fact is needed only at entry to this particular site.
 structure PurePath (p : Pool) (vm : Runtime H) (q : Change) : Prop where
   stable : Stable p vm q.base
-  calls : ∀ l ∈ q.calls, Pure p vm l
+  calls : Clean p vm 0 q.calls
   final : slot q = none → Post p vm (last q) q.post
 
 -- A successful miss may update the state. The second call is only
@@ -133,20 +142,67 @@ theorem loaded {base : Input} (ok : Stable p vm base) :
     refine ⟨fun s => some s.self,?_,?_⟩ <;> intro s log t hist <;>
       simp [Input.first,Input.next,scalar,step,advance,record,plain,put,eq_comm]
 
+private theorem inert {v : Value} (found : Methods.constant p l = some v) :
+    scalar p vm l (.live s log) = .live (put s v) log := by
+  cases l
+  simp only [Methods.constant] at found
+  split at found <;> first | contradiction | cases Option.some.inj found; rfl |
+    simp [scalar,step,Flow.Machine.advance,found,record,put]
+
+private theorem push_arg (ok : pushArg p l)
+    (success : scalar p vm l (.live s log) = .live t hist) :
+    ∃ v, t = put s v ∧ hist = log := by
+  unfold pushArg at ok
+  split at ok
+  · cases success
+    exact ⟨_,rfl,rfl⟩
+  · rename_i e n
+    obtain ⟨v,_,res,h⟩ := (local_load (n := n) (e := e) _ _ _ _).mp success
+    exact ⟨v,res,h⟩
+  · obtain ⟨v,found⟩ := Option.isSome_iff_exists.mp ok
+    rw [inert found] at success
+    cases success
+    exact ⟨_,rfl,rfl⟩
+
+private theorem pop_push (s : State H) (v : Value) {n k : Nat} (bound : k ≤ n) :
+    consumed (put (consumed s k) v) (n-k) = consumed s n := by
+  simp [consumed,put,List.drop_drop,show k+1+(n-k) = n+1 by omega]
+
+-- Induct over postfix evaluation, including calls nested in arguments.
+-- Every prefix must preserve the entire stack below its live operands.
+theorem balanced {n : Nat} {ls : List Label} (clean : Clean p vm n ls) (live : n < s.stack.length)
+    (ok : along p vm ls (.live s log) = .live t hist) :
+    ∃ w, t = put (consumed s n) w ∧ hist = log := by
+  induction clean generalizing s log with
+  | done =>
+    cases ok
+    cases st : t.stack with
+    | nil => simp [st] at live
+    | cons v tail => exact ⟨v,by simp [consumed,put,st]; rw [← st],rfl⟩
+  | @arg n l rest h _ ih =>
+    change along _ _ rest (scalar p vm l (.live s log)) = _ at ok
+    cases go : scalar p vm l (.live s log) with
+    | stop => rw [go,stopped] at ok; contradiction
+    | live u h' =>
+      obtain ⟨w,rfl,rfl⟩ := push_arg h go
+      rw [go] at ok
+      simpa [consumed,put] using ih (s := put s w) (by simp [put,live]) ok
+  | @call n l rest bound h _ ih =>
+    change along _ _ rest (scalar p vm l (.live s log)) = _ at ok
+    cases go : scalar p vm l (.live s log) with
+    | stop => rw [go,stopped] at ok; contradiction
+    | live u h' =>
+      obtain ⟨w,rfl,rfl⟩ := h _ _ _ _ go
+      rw [go] at ok
+      have next : n-arity l < (put (consumed s (arity l)) w).stack.length := by
+        simp [put,consumed]; omega
+      simpa only [pop_push s w bound] using ih next ok
+
 private theorem pure_tail {ls : List Label} {v : Value}
-    (clean : ∀ l ∈ ls, Pure p vm l)
+    (clean : Clean p vm 0 ls)
     (ok : along p vm ls (.live (put s v) log) = .live t hist) :
     ∃ w, t = put s w ∧ hist = log := by
-  induction ls generalizing v with
-  | nil => cases ok; exact ⟨_,rfl,rfl⟩
-  | cons l ls ih =>
-    change along _ _ ls (scalar p vm l (.live (put s v) log)) = _ at ok
-    cases go : scalar p vm l (.live (put s v) log) with
-    | stop => rw [go,stopped] at ok; contradiction
-    | live u h =>
-      obtain ⟨w,rfl,rfl⟩ := clean l (by simp) s v log u h go
-      rw [go] at ok
-      exact ih (fun l m => clean l (List.mem_cons_of_mem _ m)) ok
+  simpa [consumed,put] using balanced clean (by simp [put]) ok
 
 private theorem end_value (laws : PurePath p vm q)
     (ok : along p vm q.initial (.live s log) = .live t hist)

@@ -128,6 +128,7 @@ import Flow
 #print axioms Site.Exec.Replay.falls
 #print axioms Site.Exec.Replay.nil_exit
 #print axioms Site.Exec.Replay.declared
+#print axioms Site.Exec.Replay.balanced
 #print axioms Site.Exec.Replay.Model.declarations
 #print axioms Site.Exec.Replay.Model.memoized
 #print axioms Site.Exec.Replay.Model.returned

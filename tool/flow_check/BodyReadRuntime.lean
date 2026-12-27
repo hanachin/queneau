@@ -9,7 +9,7 @@ open Flow Flow.Machine Replay.Model
 variable {H : Type} {a b : Image} {m : Nat} {args : List String}
 
 def named (args : List String) (p : Pool) (l : Label) :=
-  (Reads.callName p l).any fun n =>
+  (Reads.methodName p l).any fun n =>
     args.contains ("pure:" ++ n) || args.contains ("unobserved-repeat:" ++ n) || declaredReturn args n
 
 def operator (args : List String) (p : Pool) (l : Label) :=
@@ -33,7 +33,7 @@ theorem tested {p : Pool} {b : Body} {u : Predicate.Unary} {d : Interface args H
   have field : Reads.fieldName p b u.call = none := by cases u <;> rfl
   intro s
   refine Eq.trans ?_ (Pred.standard p base u s)
-  cases h : Reads.callName p u.call with
+  cases h : Reads.methodName p u.call with
   | none => simp [runtime,field,h,withPredicates,ready.1]
   | some n =>
     have clean := ready.2
@@ -43,11 +43,11 @@ theorem tested {p : Pool} {b : Body} {u : Predicate.Unary} {d : Interface args H
 
 def builtin (args : List String) (p : Pool) (l : Label) :=
   ["getlocal_WC_0","putself","putobject","putnil","getinstancevariable","getclassvariable","getglobal",
-   "opt_getconstant_path","dup","pop","branchif","branchunless","branchnil","leave"].contains l.opcode ||
+   "putobject_INT2FIX_0_","putobject_INT2FIX_1_","opt_getconstant_path","dup","pop","branchif","branchunless","branchnil","leave"].contains l.opcode ||
   named args p l || operator args p l
 
 def provided (p : Pool) : Predicate.Source → Bool
-  | .returned l name _ => decide (Reads.callName p l = some name)
+  | .returned l name _ => decide (Reads.methodName p l = some name)
   | _ => true
 
 def install (a : Image) (d : Nat → Interface args H) (base : Host H) : Host H := {base with
@@ -58,7 +58,7 @@ def covered (args : List String) (p : Pool) : Part → Bool
   | .read c .. => (Replay.contextSlot c).isNone && c.filters.all (available args p) && Replay.permits (builtin args p) c
   | .observed c .. => provided p c.source && (c.left ++ c.right).all (available args p) &&
       Pred.permits (builtin args p) c
-  | .skip c .. => (!c.conversion && decide (Reads.callName p c.call = some c.name)) && Skip.permits (builtin args p) c
+  | .skip c .. => (!c.conversion && decide (Reads.methodName p c.call = some c.name)) && Skip.permits (builtin args p) c
   | .same | .endPC | .terminal _ => true
   | _ => false
 

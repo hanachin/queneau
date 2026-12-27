@@ -812,4 +812,23 @@ private def kept : Plan := [⟨0,0,.skip ⟨invoke 0 0 2,"n/0/block",.nonNil,[],
 #guard !Blocks.check blocks (withBlocks (nestedBlock 1)) 0 kept
 #guard !Blocks.check (withBlocks (nestedBlock 3)) (withBlocks (nestedBlock 3)) 0 kept
 
+-- A positional read checks every push and call, including nested
+-- arguments. No send consumes values below the original receiver.
+private def fixedArg := plain "putobject_INT2FIX_1_"
+private def innerArg := word "getlocal_WC_0" 3
+private def arguments := [fixedArg,innerArg,invoke 16 0 0,invoke 16 2 0]
+private def moreArgs := [plain "putself",fixedArg,invoke 20 1 0,invoke 16 1 0]
+#guard Reads.methods pool 0 arguments == some ["n","n/2"]
+#guard Reads.methods pool 0 moreArgs == some ["n/1","n/1"]
+#guard Reads.methods pool 0 (arguments ++ arguments) == some ["n","n/2","n","n/2"]
+#guard (Reads.methods pool 0 arguments.tail).isNone
+#guard (Reads.methods pool 0 (fixedArg :: arguments)).isNone
+#guard (Reads.methods pool 0 (arguments ++ [innerArg])).isNone
+#guard (Reads.methods pool 0 [invoke 16 1 0,fixedArg]).isNone
+#guard (Reads.methods pool 0 [fixedArg,invoke 0 1 2]).isNone
+#guard (Reads.methods pool 0 [fixedArg,invoke 17 1 0]).isNone
+#guard (Reads.methods pool 0 [word "dupstring" 0,invoke 16 1 0]).isNone
+#guard (Reads.methods pool 0 [word "setlocal_WC_0" 3,invoke 16 1 0]).isNone
+#guard (Reads.methods pool 0 [word "getlocal_WC_0" 2,invoke 16 1 0]).isNone
+
 end BodyTests

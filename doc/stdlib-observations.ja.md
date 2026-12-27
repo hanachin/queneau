@@ -231,6 +231,32 @@ ID 2、4 では `Kernel#loop` が `StopIteration` を捕捉します。ID 16、2
 - ID 155 の `OptionParser.new.getopts([], false)` は `{}` から `NoMethodError`（`scan`）に変わりました。
 - ID 157 は対照例です。`Time.parse("2020-02-02", nil).strftime("%F")` は前後とも `"2020-02-02"` でした。
 
+### 引数と添字の読み直しで実行回数が変わる
+
+上の 42 件とは別に、`Style/SafeNavigation` の 4 件を [`read_observations.rb`](../tool/cop_audit/read_observations.rb) で個別に比較しました。`-A` が提案した修正です。ここでは `pure` の仮定が崩れる入力を選びました。
+
+| ID | 入力 | 修正前 | 修正後 |
+| --- | --- | --- | --- |
+| 137、138 | `FileUtils` の内部メソッド `fu_get_uid` と `fu_get_gid` に、`to_str` で名前を返すオブジェクトを渡す | `to_str` は 3 回 | 2 回 |
+| 148、149 | `URI::FTP#buffer_open` に、`:content_length_proc` または `:progress_proc` の読み出しごとに新しい Proc を作る Hash を渡す | 2 回読み、2 個目を呼ぶ | 1 回読み、1 個目を呼ぶ |
+
+最初の 2 件では、現在のプロセスの利用者名とグループ名で、それぞれ同じ ID を取得しました。`Etc.getpwnam(user) ? Etc.getpwnam(user).uid : nil` が `Etc.getpwnam(user)&.uid` に変わると、再取得に伴う引数の文字列変換も一つ減ります。通常の文字列にカウンターはありません。また、名前を直接二度検索した場合も、この環境では内容が `==` で等しく、取得した二つのオブジェクトの `equal?` は偽でした。
+
+後の 2 件では、FTP を 3 バイト返すテスト用の実装に置き換えました。通信はありません。次の Hash を使うと、`events` は `[:read, :read, [2, 3]]` から `[:read, [1, 3]]` に変わります。どちらの Proc も同じ長さを受け取ります。
+
+```ruby
+events = []
+options = Hash.new do |_, name|
+  next unless name == :progress_proc
+
+  events << :read
+  index = events.size
+  ->(length) { events << [index, length] }
+end
+```
+
+`pure:[]/1` は、同じ引数で再び呼んでも同じ値を返し、観測できる副作用がないという利用者の前提です。この Hash はどちらも満たしません。一般の Hash でオプションが未指定の場合も、`{}[:progress_proc]` は `nil` なので `truthy:[]/1` の前提は成り立ちません。
+
 ### 同じ値を返すキャッシュでも割り込みの機会が変わる
 
 2026 年 12 月 27 日の計測用 MRI 4.1.0preview2 で、次の 2 式を比較しました。`compute` は 1 度だけ記録を残して整数の `3` を返すものとします。
@@ -289,8 +315,9 @@ export BUNDLE_GEMFILE="$root/Gemfile"
 (
   cd "$sample" || exit 1
   bundle exec ruby "$root/tool/cop_audit/stdlib_observations.rb" > "$out/observations.jsonl"
+  bundle exec ruby "$root/tool/cop_audit/read_observations.rb" > "$out/reads.jsonl"
 )
-jq -r '[.id, .before, .after, .batch, .preloaded] | @tsv' "$out/observations.jsonl"
+jq -r '[.id, .before, .after, .batch, .preloaded] | @tsv' "$out/observations.jsonl" "$out/reads.jsonl"
 ```
 
 同梱テストで試算の 71 件時点を比較する例です。`limit` を 0、22、59、77 にすると別の段階を取り出せます。`trial.jsonl` は自分で上の手順で生成したものを使います。

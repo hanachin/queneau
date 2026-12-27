@@ -194,6 +194,28 @@ queneau --diff --assume='pure:source,non-false:source,non-nil:one/1/block'
 
 同じ 6 組を別々のファイルに入れ、`Style/SafeNavigation` で 5 組の変更を `--commit=all` でまとめて `--verify=all` で検証できました。`break nil` のファイルは変更しませんでした。`source` の二つの条件と `one` の四つの条件のうち、いずれを外しても一括検証は通りません。
 
+### 引数を含む呼び出しを読み直す場合
+
+```ruby
+# 変更前
+table.fetch(index(key.id), :fallback).perform if table.fetch(index(key.id), :fallback)
+
+# 変更後
+table.fetch(index(key.id), :fallback)&.perform
+```
+
+```sh
+queneau --diff --assume='pure:id,pure:index/1,pure:fetch/2,truthy:fetch/2'
+```
+
+`key` はローカル変数です。`id`、`index`、`fetch` はすべて、成功した場合に観測できる作用を残さず、同じ条件で繰り返しても同じ値を返すという前提です。最後の `fetch` については `nil` と `false` のどちらも返さないと仮定します。`table[n]` であれば `pure:[]/1,truthy:[]/1` と書きます。同名の呼び出しは受け手や添字ごとに区別しません。
+
+[引数と呼び出しの列](../tool/flow_check/SiteReads.lean)を検査し、最初の受け手より下の値を使わず、最後に値が一つだけ残ることを確認します。引数は定数値を積む命令、`self`、ローカル変数の読み出し、前提を指定した位置引数だけの呼び出しを入れ子にできます。割り当てを伴う文字列や配列の生成、代入、ブロック付きの呼び出しは対象外です。修正前の 2 回と修正後で同じ引数の評価が必要です。
+
+[`balanced`](../tool/flow_check/BodyReads.lean) は、正常終了すると結果以外のスタック、ローカル変数、受け手、外部の状態、観測の履歴が保たれることを示します。[`declared`](../tool/flow_check/BodyReadContracts.lean) は途中の呼び出しすべてについて前提があることと、最後の戻り値の条件を確かめます。[読み出しの実装](../tool/flow_check/BodyReadVM.lean)は、失敗した操作の例外やそれまでに生じた作用を残せます。
+
+[計測用の例](../tool/flow_check/mri/indexed_reads.rb)は 528 回実行しました。`table[:key].perform if table[:key]` をメソッドの最後に置いた例は通りました。同じ式に `rescue` と `ensure` を付けると、成功時の `perform` の後に前方ジャンプが残ります。その位置に割り込みを入れると修正前だけで `Interrupt` を受け取り、検査も保留になりました。2 回目に限って例外を送出する Hash のデフォルト処理や、`key.id` がカウンターを進める例は `pure` を満たしません。[実際の標準ライブラリで前提が崩れた例](stdlib-observations.ja.md#引数と添字の読み直しで実行回数が変わる)もあります。
+
 ## `nil` を許すと保留になる例
 
 | 変更前 | 変更後 | `x` が `nil` のときに観測した差 |
@@ -262,6 +284,8 @@ queneau --diff --assume='pure:source,non-false:source,non-nil:one/1/block'
 
 `non-nil:one/0/block` を加えるとブロック付きの 6 組が追加で通りました。`Style/SafeNavigation` は 318 組、全 Cop の `-A` は元の 3,500 組から 659 組増えて 4,159 組です。
 
+さらに `pure:[]/1,truthy:[]/1` を加えると添字の 6 組も通りました。`Style/SafeNavigation` で 451 組中 324 組です。割り込み確認の差を観測した 126 組とコメントの順が変わる 1 組は保留しました。
+
 [照合手順](../tool/cop_audit/README.md#分岐を含む例と-mri-の試験を照合する)では、特殊命令の有無、修正前後、割り込みなし・1 回目・2 回目の組み合わせで 1,656 回の実行を比較します。
 
 ## 標準ライブラリで強い前提を試す
@@ -287,3 +311,15 @@ extra='unobserved-repeat:lstat,unobserved-repeat:lstat!,truthy:lstat,truthy:lsta
 [このときの 83 本、125 箇所の条件](entry-conditions.ja.md#多重代入で途中の配列を読む場合)も検査しました。`getopts` では `args.shift` の後の配列の先頭に条件が残ります。
 
 **実際の呼び出しではこの仮定が崩れます。** 例えば `Time.parse` は `now` に `nil` を受け取れます。`lstat!` も失敗時には `nil` を返すことがあり、メモ化されていても 2 回目に割り込み確認が入る場合があります。[実行例と前提が崩れる理由](stdlib-observations.ja.md)に詳しく記録しています。
+
+### 位置引数がある場合の標準ライブラリの試行
+
+[整数の比較を含めて 266 件を採用したとき](integer-order.ja.md#標準ライブラリでの試行)の `laws` に次の宣言を追加し、同じ 35 ファイルで `--lean --commit=all` と `--lean --verify=all HEAD^..HEAD` を実行しました。
+
+```sh
+laws="$laws,pure:[]/1,truthy:[]/1,pure:const:Etc,pure:getpwnam/1,truthy:getpwnam/1,pure:getgrnam/1,truthy:getgrnam/1"
+```
+
+`Etc.getpwnam(user)`、`Etc.getgrnam(group)`、`options[:content_length_proc]` の読み直しが 1 件ずつ減り、元の Unsafe 347 件中 **269 件**が通りました。18 ファイルの出力の Git tree は `93dc09469ded9bd361b9667e4f47f3a1abd8b5f2` でした。重複で消えた 2 件と新規 1 件を含め、再集計時に残った指摘は 77 件です。前提付きの 13 ファイルで変更された 101 本の ISeq に 152 区間がありました。
+
+`options[:progress_proc]` も見た目は似ていますが、ブロックから外側のローカル変数を読む命令があり、この時点では保留しました。これらの数値は、[実際には崩れる場合のある条件](stdlib-observations.ja.md#引数と添字の読み直しで実行回数が変わる)を使って検査器の適用範囲を測ったものです。

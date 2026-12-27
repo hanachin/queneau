@@ -13,6 +13,7 @@ require_relative '../tool/flow_check/mri/prepared'
 require_relative '../tool/flow_check/mri/filters'
 require_relative '../tool/flow_check/mri/read_chain'
 require_relative '../tool/flow_check/mri/retained_call'
+require_relative '../tool/flow_check/mri/indexed_reads'
 require_relative '../tool/cop_audit/entry_report'
 
 # Exercise the production branch, including IBF compilation from actual
@@ -633,6 +634,30 @@ class LeanBodyTest < RepoTest
     end
   end
 
+  def test_indexed_reads_restore_the_stack_for_every_argument_and_entry
+    laws = IndexedReads::LAWS
+    sources = IndexedReads::FORMS.keys.to_h { |kind| ["#{kind}.rb", IndexedReads.definition(kind, 0)] }
+    project(sources) do
+      flags = ['-j2', "--lean=#{SiteInventory::CHECKER}"]
+      cli(*flags, '--only=Style/SafeNavigation', "--assume=#{laws.join(',')}", '--commit=all')
+      IndexedReads::FORMS.each_key do |kind|
+        expected = IndexedReads.definition(kind, kind == :protected ? 0 : 1)
+        assert_equal expected, File.read("#{kind}.rb")
+      end
+      verify = [*flags, '--verify=all', 'HEAD^..HEAD']
+      assert_equal 'verified', cli(*verify, "--assume=#{laws.join(',')}").first.fetch(:event)
+      laws.each do |law|
+        assert_includes cli(*verify, "--assume=#{(laws - [law]).join(',')}", exit_code: 2), 'verification failed'
+      end
+      files = SiteInventory.new(Dir.pwd, laws.join(',')).run(require_entries: true).fetch(:files)
+      assert_equal sources.keys.sort - ['protected.rb'], files.keys.sort
+      files.each_value { |file| assert_equal 'Site.Exec.Stack.Getters.binary', file.fetch(:getters) }
+      nested = files.fetch('nested.rb').fetch(:bodies).find { |b| b.fetch(:label) == 'probe' }
+      used = nested.fetch(:on_each_visit).flat_map { |point| point.fetch(:requires) }
+      assert_equal %w[pure:fetch/2 pure:id pure:index/1 truthy:fetch/2], used.sort
+    end
+  end
+
   def test_qualified_returns_cover_arguments_and_repeated_literal_blocks
     laws = RetainedCall::LAWS
     config = "#{CONFIG}\nStyle/SafeNavigation:\n  MaxChainLength: 8\n  ConvertCodeThatCanStartToReturnNil: true\n"
@@ -652,6 +677,7 @@ class LeanBodyTest < RepoTest
       files = SiteInventory.new(Dir.pwd, laws.join(',')).run(require_entries: true).fetch(:files)
       assert_equal sources.keys.sort - ['escape.rb'], files.keys.sort
       both = files.fetch('both.rb')
+      assert_equal 'Site.Exec.Stack.Getters.binary', both.fetch(:getters)
       body = both.fetch(:bodies).find { |b| b.fetch(:label) == 'probe' }
       assert body.fetch(:handlers)
       used = body.fetch(:on_each_visit).flat_map { |point| point.fetch(:requires) }

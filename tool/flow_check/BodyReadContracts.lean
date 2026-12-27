@@ -15,31 +15,39 @@ structure Declarations (args : List String) (p : Pool) (a : Body) (vm : Runtime 
     ("pure:" ++ name) ∈ args → Stable p vm (.external l r)
   externalResult : ∀ l r name {need : Contracts.Return}, externalName p a l r = some name →
     ("pure:" ++ name) ∈ args → postName need name args ∈ args → Post p vm l need
-  method : ∀ l name, callName p l = some name → ("pure:" ++ name) ∈ args → Pure p vm l
-  methodResult : ∀ l name {need : Contracts.Return}, callName p l = some name →
+  method : ∀ l name, positional p l = some name → ("pure:" ++ name) ∈ args → Pure p vm l
+  methodResult : ∀ l name {need : Contracts.Return}, positional p l = some name →
     ("pure:" ++ name) ∈ args → postName need name args ∈ args → Post p vm l need
 
-private theorem methods {ls : List Label} {names : List String}
-    (ok : ls.mapM (callName p) = some names) :
-    (∀ l ∈ ls, ∃ name ∈ names, callName p l = some name) ∧
-    (ls = [] ∧ names = [] ∨ ∃ l name, ls.getLast? = some l ∧ names.getLast? = some name ∧
-      callName p l = some name) := by
-  induction ls generalizing names with
-  | nil => simp [List.mapM_nil] at ok; simp [← ok]
+private theorem checkedMethods {ls : List Label} {names : List String} {n : Nat}
+    (runtime : Declarations args p a vm) (ok : methods p n ls = some names)
+    (auth : ∀ name ∈ names, ("pure:" ++ name) ∈ args) :
+    Clean p vm n ls ∧
+      (n = 0 ∧ ls = [] ∧ names = [] ∨ ∃ l name, ls.getLast? = some l ∧
+        names.getLast? = some name ∧ positional p l = some name) := by
+  induction ls generalizing names n with
+  | nil =>
+    by_cases empty : n = 0
+    · subst n
+      simp [methods] at ok
+      exact ⟨.done,.inl ⟨rfl,rfl,ok⟩⟩
+    · simp [methods,empty] at ok
   | cons l rest ih =>
-    simp [List.mapM_cons,Option.bind_eq_some_iff] at ok
-    obtain ⟨name,found,other,lookup,rfl⟩ := ok
-    obtain ⟨all,lastOne⟩ := ih lookup
-    constructor
-    · intro u mem
-      rcases List.mem_cons.mp mem with rfl|inRest
-      · exact ⟨name,by simp,found⟩
-      · obtain ⟨n,h,g⟩ := all u inRest
-        exact ⟨n,List.mem_cons_of_mem _ h,g⟩
-    · right
-      rcases lastOne with ⟨rfl,rfl⟩|⟨v,n,h,k,c⟩
+    rw [methods] at ok
+    split at ok
+    · rename_i push
+      obtain ⟨clean,ending⟩ := ih ok auth
+      refine ⟨.arg push clean,.inr ?_⟩
+      rcases ending with ⟨bad,_⟩|⟨u,name,fin,val,key⟩
+      · contradiction
+      exact ⟨u,name,by simp [List.getLast?_cons,fin],val,key⟩
+    · simp [Option.bind_eq_some_iff,guard] at ok
+      obtain ⟨name,found,bound,other,lookup,rfl⟩ := ok
+      obtain ⟨clean,ending⟩ := ih lookup fun k h => auth k (List.mem_cons_of_mem _ h)
+      refine ⟨.call bound (runtime.method l name found (auth name (by simp))) clean,.inr ?_⟩
+      rcases ending with ⟨_,rfl,rfl⟩|⟨u,n,fin,val,key⟩
       · exact ⟨l,name,rfl,rfl,found⟩
-      · exact ⟨v,n,by simp [List.getLast?_cons,h],by simp [List.getLast?_cons,k],c⟩
+      exact ⟨u,n,by simp [List.getLast?_cons,fin],by simp [List.getLast?_cons,val],key⟩
 
 private theorem externalRequest {l r : Label} {base : String} {prev : List String}
     (ok : (Input.external l r).request p a = some (base,prev)) :
@@ -62,19 +70,16 @@ private theorem pureDeclared (ok : q.pureOK args p a) (runtime : Declarations ar
     exact List.mem_append_left _ (List.mem_map.mpr ⟨n,h,rfl⟩)
   have post : postName q.post (names.getLast?.getD base) args ∈ args :=
     List.contains_iff_mem.mp (declared _ (List.mem_append_right _ (List.mem_singleton_self _)))
-  obtain ⟨all,ending⟩ := methods found
-  refine ⟨?_,?_,?_⟩
+  obtain ⟨clean,ending⟩ := checkedMethods runtime found fun n h => pureNames n (List.mem_append_right _ h)
+  refine ⟨?_,clean,?_⟩
   · cases h : q.base with
     | self | «local» => trivial
     | external l r =>
       rw [h] at request
       obtain ⟨name,rfl⟩ := externalRequest request
       exact runtime.external _ _ _ name (pureNames base (by simp))
-  · intro l h
-    obtain ⟨n,k,f⟩ := all _ h
-    exact runtime.method l n f (pureNames n (List.mem_append_right _ k))
   · intro noSlot
-    rcases ending with ⟨empty,rfl⟩|⟨l,n,endOp,endName,k⟩
+    rcases ending with ⟨_,empty,rfl⟩|⟨l,n,endOp,endName,k⟩
     · simp only [last,empty,List.getLast?_nil,Option.getD_none]
       cases b : q.base with
       | self =>

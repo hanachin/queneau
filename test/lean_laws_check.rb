@@ -265,6 +265,43 @@ class LeanLawsTest < RepoTest
     ], %w[non-nil:one non-nil:other]
   end
 
+  def test_read_postconditions_are_for_the_exact_positional_send
+    reads = ['x[1]', 'x[n]', 'x[:name]', 'x[false]', 'x[n].items[2]', 'fetch(n)', 'x.fetch(1, n.id)']
+    laws = %w[pure:[]/1 truthy:[]/1 pure:items pure:fetch/1 truthy:fetch/1 pure:fetch/2 truthy:fetch/2 pure:id]
+    pairs = reads.map { |read| ["#{read}.run if #{read}", "#{read}&.run"] }
+    check_pairs('repeated_read', pairs, laws)
+    held pairs, %w[pure:fetch truthy:fetch pure:[]/2 truthy:[]/2]
+    held(pairs, laws.reject { |entry| entry.start_with?('pure:') })
+    held pairs, laws.grep(/\Apure:/)
+    held [['x[1].run if x[1]', 'x[2]&.run'], ['x[1].run if x[2]', 'x[2]&.run'],
+          ['x[n].run if x[n]', 'x[user]&.run'], ['x.fetch(n).run if x[n]', 'x[n]&.run']], laws
+  end
+
+  def test_each_nested_argument_requires_its_own_read_contract
+    laws = %w[pure:[]/1 truthy:[]/1 pure:lookup/1 pure:id pure:key]
+    read = 'x[lookup(key.id)]'
+    pair = [["#{read}.run if #{read}", "#{read}&.run"]]
+    check_pairs('repeated_read', pair, laws)
+    laws.each { |law| held(pair, laws - [law]) }
+    held pair, (laws - %w[pure:lookup/1]) + %w[pure:lookup]
+    held [[pair.first.first, 'x[lookup(key)].id&.run']], laws
+
+    bad = ['x.fetch(key) { work }', 'x.fetch(*keys)', 'x.fetch(key, &blk)', 'x.fetch(k: key)',
+           'x[other]', 'x[key(1)]', 'x[key = 1]', 'x[[]]', 'x[key || 1]', 'x[Object.new]']
+    held bad.map { |expr| ["#{expr}.run if #{expr}", "#{expr}&.run"] }, laws + %w[pure:fetch/1 truthy:fetch/1]
+  end
+
+  def test_positional_reads_compose_with_short_circuits_and_filters
+    laws = %w[pure:[]/1 non-false:[]/1 non-false:local:x]
+    pair = [['x && x[n] && x[n].run', 'x&.[](n)&.run']]
+    check_pairs('repeated_read', pair, laws)
+    laws.each { |law| held(pair, laws - [law]) }
+    filter = %w[non-nil:[]/1 boolean-negation nil-comparison pure:[]/1]
+    tests = [['x[n].run if !x[n].nil?', 'x[n]&.run']]
+    check_pairs('combined', tests, filter)
+    filter.each { |law| held(tests, filter - [law]) }
+  end
+
   def test_return_conditions_follow_the_number_of_positional_arguments
     laws = %w[non-nil:one/1 non-nil:[]/2]
     calls = ['x.one(fetch)', 'x[1, 2]', 'one(work)']

@@ -74,10 +74,41 @@ def externalName (p : Pool) (b : Body) (first again : Label) : Option String := 
   guard (fieldName p b again == some name)
   return name
 
+-- Resolve the label once. A retained send may have a block, but a
+-- repeated send that disappears must have no block, keywords or splats.
+def methodName (p : Pool) (l : Label) : Option String := do
+  let ⟨"send",_,[.call (i+1) flags n [],.word block]⟩ := l | none
+  ReturnLaw.target p i flags n block
+
+def arity (l : Label) :=
+  match l.operands with
+  | .call _ _ n _ :: _ => n
+  | _ => 0
+
+def positional (p : Pool) (l : Label) : Option String := do
+  guard (ReturnLaw.literalBlock l).isNone
+  methodName p l
+
 def callName (p : Pool) (l : Label) : Option String := do
-  let ⟨"send",_,[.call (i+1) flags 0 [],.word 0]⟩ := l | none
-  guard ([16,20,28].contains flags)
-  sym p i
+  guard (arity l == 0)
+  positional p l
+
+def pushArg (p : Pool) (l : Label) : Bool :=
+  match l with
+  | ⟨"putself",_,[]⟩ | ⟨"getlocal_WC_0",_,[.word (_+3)]⟩ => true
+  | _ => (Methods.constant p l).isSome
+
+-- Height above the initial receiver. Each successful send consumes its
+-- own receiver and arguments and produces one result. A nonzero final
+-- height or an attempt to read below the receiver fails the check.
+def methods (p : Pool) (n : Nat) : List Label → Option (List String)
+  | [] => if n == 0 then some [] else none
+  | l :: rest => do
+    if pushArg p l then methods p (n+1) rest
+    else
+      let name ← positional p l
+      guard (arity l ≤ n)
+      return name :: (← methods p (n-arity l) rest)
 
 -- A checkpoint already traversed while evaluating the receiver.
 -- calls is the whole prefix after the base. In foo && foo.bar &&
@@ -177,7 +208,7 @@ def Input.request (i : Input) (p : Pool) (b : Body) : Option (String × List Str
     pure (name,[name])
 
 def Change.contract (q : Change) (p : Pool) (b : Body) : Option Contract := do
-  let names ← q.calls.mapM (callName p)
+  let names ← methods p 0 q.calls
   let (first,prior) ← q.base.request p b
   let last := names.getLast?.getD first
   guard (!last.isEmpty)
@@ -253,6 +284,24 @@ private def candidate (args : List String) (p : Pool) (a : Body) (start : Nat) (
     let excludeNil := !q.consumed && (q.contract p a).any (fun c => args.contains ("truthy:" ++ c.result))
     ⟨start,{q with excludeNil}⟩
 
+-- Locate the base of a postfix evaluation by counting the stack
+-- inputs still needed, including the arguments of nested calls.
+private def startOf (p : Pool) (a : Body) (stop : Nat) (shared : Bool) : Option Nat := do
+  let mut count := 1
+  let mut pos := stop
+  for _ in [:stop] do
+    guard (pos > 0)
+    if shared && 2 ≤ pos && count == 1 && matchesAt a (pos-2) (Fallthrough.test .ifNil) then
+      pos := pos-2
+      continue
+    pos := pos-1
+    let l := (← a.code[pos]?).label
+    if (positional p l).isSome then count := count + arity l
+    else if count == 1 then return pos
+    else if pushArg p l then count := count-1
+    else failure
+  none
+
 def search (args : List String) (p : Pool) (a : Body) (j : Nat) : Option Edit := do
   guard (1 ≤ j)
   let (filters,test) := Predicate.scan a.code (a.code.size-j) j
@@ -260,11 +309,7 @@ def search (args : List String) (p : Pool) (a : Body) (j : Nat) : Option Edit :=
   let copied := filters.isEmpty && decide ((← a.code[j-1]?).label = plain "dup")
   let endInput := if copied then j-1 else j
   guard (0 < endInput)
-  let mut start := endInput-1
-  for _ in [:j] do
-    unless (← a.code[start]?).label.opcode == "send" do break
-    guard (0 < start)
-    start := start-1
+  let start ← startOf p a endInput false
   let again := if copied then test+2 else test+1
   let origin := input (← a.code[start]?).label (← a.code[again]?).label
   let calls := ((a.code.extract (start+1) endInput).map Op.label).toList
@@ -277,14 +322,7 @@ def search (args : List String) (p : Pool) (a : Body) (j : Nat) : Option Edit :=
 def chain (m : Nat) (args : List String) (p : Pool) (a b : Body) (j : Nat) : Option Edit := do
   guard (0 < j)
   let copied := (a.code[j-1]?).any fun op => decide (op.label = plain "dup")
-  let mut start := (if copied then j-1 else j)
-  for _ in [:j] do
-    if start == 0 then break
-    if (callName p (← a.code[start-1]?).label).isSome then start := start-1
-    else if 2 ≤ start && matchesAt a (start-2) (Fallthrough.test .ifNil) then start := start-2
-    else break
-  guard (0 < start)
-  start := start-1
+  let start ← startOf p a (if copied then j-1 else j) true
   let first := (← a.code[start]?).label
   let mut left := start+1
   let mut right := start+1
@@ -293,7 +331,7 @@ def chain (m : Nat) (args : List String) (p : Pool) (a b : Body) (j : Nat) : Opt
   let mut best := none
   for _ in [start+1:a.code.size] do
     let some op := a.code[left]? | break
-    if (callName p op.label).isSome && matchesAt b right [op.label] then
+    if (pushArg p op.label || (positional p op.label).isSome) && matchesAt b right [op.label] then
       calls := calls.push op.label
       left := left+1
       right := right+1

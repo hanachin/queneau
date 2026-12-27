@@ -30,8 +30,8 @@ structure Cache (args : List String) (H : Type) where
 structure Interface (args : List String) (H : Type) where
   cache : Cache args H
   get : (name : String) → State H → Except (Result H) (Allowed args name)
-  send : (name : String) → State H → Except (Result H) (Allowed args name)
-  effect : (name : String) → State H → Except (Result H) (State H × Allowed args name)
+  send : (name : String) → Label → State H → Except (Result H) (Allowed args name)
+  effect : (name : String) → Label → State H → Except (Result H) (State H × Allowed args name)
 
 variable {H : Type} {args : List String} {p : Pool} {a : Body}
     {l : Label} {name : String} {need : Contracts.Return} {base : Runtime H}
@@ -40,10 +40,10 @@ private def emit (s : State H) : Except (Result H) (Allowed args name) → Excep
   | .ok v => .ok (put s v.val)
   | .error e => .error e
 
-private def method (d : Interface args H) (name : String) (s : State H) : Except (Result H) (State H) :=
-  match s.stack with
-  | _ :: tail => emit {s with stack := tail} (d.send name s)
-  | [] => .error .invalid
+private def method (d : Interface args H) (name : String) (l : Label) (s : State H) :
+    Except (Result H) (State H) :=
+  if arity l < s.stack.length then emit (consumed s (arity l)) (d.send name l s)
+  else .error .invalid
 
 private def cached (d : Interface args H) (name : String) (s : State H) :
     Except (Result H) (State H × Allowed args name) :=
@@ -60,20 +60,20 @@ private def cached (d : Interface args H) (name : String) (s : State H) :
         let out := hit.val
         .ok ({u with locals := out.locals,world := out.world},out.value)
 
-private def answer (d : Interface args H) (name : String) (s : State H) :=
-  if args.contains ("unobserved-repeat:" ++ name) then cached d name s else d.effect name s
+private def answer (d : Interface args H) (name : String) (l : Label) (s : State H) :=
+  if args.contains ("unobserved-repeat:" ++ name) then cached d name s else d.effect name l s
 
-private def effectful (d : Interface args H) (name : String) (s : State H) : Except (Result H) (State H) :=
-  match answer d name s with
+private def effectful (d : Interface args H) (name : String) (l : Label) (s : State H) : Except (Result H) (State H) :=
+  match answer d name l s with
   | .error e => .error e
   | .ok (t,v) => .ok (put t v.val)
 
 def runtime (a : Body) (base : Runtime H) (d : Interface args H) := {base with
   primitive := fun p l s =>
-    match callName p l,fieldName p a l with
+    match methodName p l,fieldName p a l with
     | some n,_ =>
-      if args.contains ("pure:" ++ n) then method d n s
-      else if declaredReturn args n || args.contains ("unobserved-repeat:" ++ n) then effectful d n s
+      if args.contains ("pure:" ++ n) then method d n l s
+      else if declaredReturn args n || args.contains ("unobserved-repeat:" ++ n) then effectful d n l s
       else base.primitive p l s
     | none,some n => if args.contains ("pure:" ++ n) then emit s (d.get n s) else base.primitive p l s
     | _,_ => base.primitive p l s }
@@ -84,13 +84,13 @@ private theorem external {r : Label} (named : externalName p a l r = some name) 
   exact named.2
 
 private theorem fieldPrimitive (h : fieldName p a l = some name) :
-    callName p l = none ∧ ∀ (vm : Runtime H) s, advance p vm l s = (false,applyEffect (vm.primitive p l s)) := by
+    methodName p l = none ∧ ∀ (vm : Runtime H) s, advance p vm l s = (false,applyEffect (vm.primitive p l s)) := by
   unfold fieldName at h
   split at h <;> first | contradiction | exact ⟨rfl,fun _ _ => rfl⟩
 
-private theorem callPrimitive (h : callName p l = some name) (vm : Runtime H) (s : State H) :
+private theorem callPrimitive (h : methodName p l = some name) (vm : Runtime H) (s : State H) :
     advance p vm l s = (false,applyEffect (vm.primitive p l s)) := by
-  unfold callName at h
+  unfold methodName at h
   split at h <;> first | contradiction | rfl
 
 variable (d : Interface args H)
@@ -120,45 +120,45 @@ private theorem stable (h : fieldName p a l = some name) (auth : ("pure:" ++ nam
     cases stack
     exact u.property.1 post
 
-private theorem sent (h : callName p l = some name) (auth : ("pure:" ++ name) ∈ args)
+private theorem sent (h : methodName p l = some name) (auth : ("pure:" ++ name) ∈ args)
     {s t : State H} {log hist : History}
     (ok : scalar p (runtime a base d) l (.live s log) = .live t hist) :
-    ∃ v rest, s.stack = v :: rest ∧ ∃ w : Allowed args name,
-      t = put {s with stack := rest} w.val ∧ hist = log := by
+    ∃ w : Allowed args name, t = put (consumed s (arity l)) w.val ∧ hist = log := by
   simp only [scalar,step,callPrimitive h] at ok
-  cases st : s.stack with
-  | nil => simp [runtime,h,auth,method,st,applyEffect] at ok
-  | cons v tail =>
-    cases out : d.send name s with
-    | error => simp [runtime,h,auth,method,st,applyEffect,out,emit] at ok
+  by_cases room : arity l < s.stack.length
+  · cases out : d.send name l s with
+    | error => simp [runtime,h,auth,method,room,applyEffect,out,emit] at ok
     | ok w =>
-      simp [runtime,h,auth,method,st,applyEffect,out,emit,record] at ok
-      obtain ⟨rfl,rfl⟩ := ok
-      exact ⟨v,tail,rfl,w,rfl,rfl⟩
+      simp [runtime,h,auth,method,room,applyEffect,out,emit,record] at ok
+      exact ⟨w,ok.1.symm,ok.2.symm⟩
+  · simp [runtime,h,auth,method,room,applyEffect] at ok
 
-theorem returned {r : Contracts.Return} {s t : State H} (h : callName p l = some name)
+theorem returned {r : Contracts.Return} {s t : State H} (h : methodName p l = some name)
     (given : (name,r) ∈ args.filterMap ReturnLaw.parse)
     (live : (step p (runtime a base d) l s).2 = .take 0 t) :
     ∃ v rest, t.stack = v :: rest ∧ r.info.ok v := by
   have declared : declaredReturn args name := List.any_eq_true.mpr ⟨(name,r),given,by simp⟩
   simp only [step,callPrimitive h,runtime,h,declared,Bool.true_or,if_true] at live
   split at live
-  · cases st : s.stack with
-    | nil => simp [method,st,applyEffect] at live
-    | cons v tail =>
-      cases out : d.send name s with
-      | error => simp [method,st,applyEffect,out,emit] at live
+  · by_cases room : arity l < s.stack.length
+    · cases out : d.send name l s with
+      | error => simp [method,room,applyEffect,out,emit] at live
       | ok w =>
-        simp [method,st,applyEffect,out,emit] at live
+        simp [method,room,applyEffect,out,emit] at live
         subst t
         exact ⟨_,_,rfl,w.property.2 r given⟩
-  · cases out : answer d name s with
+    · simp [method,room,applyEffect] at live
+  · cases out : answer d name l s with
     | error => simp [effectful,out,applyEffect] at live
     | ok pair =>
       obtain ⟨u,w⟩ := pair
       simp [effectful,out,applyEffect] at live
       subst t
       exact ⟨_,_,rfl,w.property.2 r given⟩
+
+private theorem lookup (ok : positional p l = some name) : methodName p l = some name := by
+  simp [positional,guard,Option.bind_eq_some_iff] at ok
+  exact ok.2
 
 private theorem nextHit {s u : State H} {w : Allowed args name}
     (ok : cached d name (put s s.self) = .ok (u,w)) (nn : w.val ≠ .nil) :
@@ -180,9 +180,12 @@ theorem memoized (h : callName p l = some name) (auth : ("unobserved-repeat:" ++
     (post : postName need name args ∈ args) :
     Cached p (runtime a base d) l need := by
   intro s log t hist live
+  simp [callName,guard,Option.bind_eq_some_iff] at h
+  obtain ⟨zero,found⟩ := h
+  have h := lookup found
   by_cases clean : "pure:" ++ name ∈ args
-  · obtain ⟨_,_,stk,w,eq,histEq⟩ := sent d h clean live
-    cases stk
+  · obtain ⟨w,eq,histEq⟩ := sent d h clean live
+    simp [zero,consumed,put] at eq
     exact ⟨s,w.val,w.property.1 post,eq,histEq,fun _ => live⟩
   have eval : ∀ u log, scalar p (runtime a base d) l (.live (put u u.self) log) =
       match cached d name (put u u.self) with
@@ -216,12 +219,11 @@ theorem declarations (p : Pool) (a : Body) (base : Runtime H) :
     exact ⟨_,loadedField d f h,loadedField d g h⟩
   · intro l r n need ok h post
     exact stable d (external ok).1 h post
-  · intro l n ok h s v log t hist live
-    obtain ⟨_,_,st,w,rfl,rfl⟩ := sent d ok h live
-    cases st
-    exact ⟨_,rfl,rfl⟩
+  · intro l n ok h s log t hist live
+    obtain ⟨w,st,histEq⟩ := sent d (lookup ok) h live
+    exact ⟨w.val,st,histEq⟩
   · intro l n need ok h post s log t hist v rest live stack
-    obtain ⟨_,_,_,w,rfl,_⟩ := sent d ok h live
+    obtain ⟨w,rfl,_⟩ := sent d (lookup ok) h live
     cases stack
     exact w.property.1 post
 

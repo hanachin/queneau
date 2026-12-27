@@ -58,9 +58,9 @@ module CopAudit
       @rows = File.readlines(HeldScenarios::INVENTORY, chomp: true).drop(1)
     end
 
-    def run(output)
+    def run(output, probes: PROBES)
       Dir.mktmpdir('stdlib-observations') do |dir|
-        PROBES.each do |id, code|
+        probes.each do |id, code|
           output.puts JSON.generate(compare(dir, id, code))
         end
       end
