@@ -63,9 +63,9 @@ def bindPolicy (p : Option Pending) (input : String) : Option Bound := do
 -- For forwarding require a shape-specific grant, a matching class and
 -- the operand witness from the checker. Validate it again on submission.
 def permitted (g : Grant) (site : Address) : Prop :=
-  g.method = ReturnLaw.key site.method site.argc 0 ∧
+  g.method = site.key ∧
     ((site.argc = 0 ∧ (site.flags = 28 ∨ site.flags = 20)) ∨
-      (0 < site.argc ∧ site.flags = 20 ∧ site.forwarded?.map (·.owner) = some g.owner))
+      (0 < site.argc ∧ (site.flags = 20 ∨ site.flags = 36) ∧ site.forwarded?.map (·.owner) = some g.owner))
 
 instance (g : Grant) (site : Address) : Decidable (permitted g site) := by
   unfold permitted
@@ -145,7 +145,7 @@ theorem arguments {b report answers} (ok : verify b report = some answers)
     ∃ x y g info, IBF.decode b.pending.left = .ok x ∧ IBF.decode b.pending.right = .ok y ∧
       g ∈ b.policy.grants ∧ g.owner = info.owner ∧ permitted g a.atCall ∧
       a.atCall.forwarded? = some info ∧
-      Forward.Valid x y a.atCall.record a.atCall.pc a.atCall.method a.atCall.argc info := by
+      Forward.Valid x y a.atCall.record a.atCall.pc a.atCall.toCall info := by
   have ⟨_,issued,_⟩ := certified ok
   obtain ⟨r,_,converted⟩ := issued a mem
   obtain ⟨g,granted,_,scope,_⟩ := origin converted
@@ -164,8 +164,8 @@ theorem actuals {b report answers} (ok : verify b report = some answers)
     ∃ x y g info, IBF.decode b.pending.left = .ok x ∧ IBF.decode b.pending.right = .ok y ∧
       g ∈ b.policy.grants ∧ g.owner = info.owner ∧ permitted g a.atCall ∧
       a.atCall.forwarded? = some info ∧
-      Forward.Delivered x a.atCall.record a.atCall.pc a.atCall.method a.atCall.argc info.toLayout ∧
-      Forward.Delivered y a.atCall.record a.atCall.pc a.atCall.method a.atCall.argc info.toLayout := by
+      Forward.Delivered x a.atCall.record a.atCall.pc a.atCall.toCall info.toLayout ∧
+      Forward.Delivered y a.atCall.record a.atCall.pc a.atCall.toCall info.toLayout := by
   obtain ⟨x,y,g,info,hx,hy,hg,owner,perm,atCall,valid⟩ := arguments ok mem args
   exact ⟨x,y,g,info,hx,hy,hg,owner,perm,atCall,valid.delivered⟩
 

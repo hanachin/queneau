@@ -590,4 +590,6 @@ for origin in none rbs spinel typeprof; do
 done
 ```
 
+キーワードの実験では `argument_evidence.rb` を `keyword_evidence.rb` に変更します。
+
 `inputs` は順に、修正前、修正後、呼び出し元、RBS の SHA-256 です。`modes` の両方に現れる組も 1 件です。`prism_guards` は外部の前提を使わずに通った組、`prism_scoped` は指定した出典の前提を使った組です。最後の行の `ms` は一時ディレクトリを用意してから、RuboCop の提案の生成、型の照合、検査器の終了と後片付けまでの実時間です。`peak_rss_kib` は Linux の `/proc` で採取した Ruby 本体と `Process::Waiter` で待つ直接の子プロセスの RSS の合計の最大値です。開始、終了と約 10 ms ごとに測ります。共有ページはプロセスごとに数え、短時間のピークと孫プロセスは取りこぼすことがあります。

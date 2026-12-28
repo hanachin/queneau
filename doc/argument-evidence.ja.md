@@ -88,3 +88,57 @@ Ruby 4.1.0preview2 (`30054fe83a`)、Lean 4.24.0、[固定した各ツール](typ
 | TypeProf | 1 / 1 | 6 / 11 | 5 | 28 | 29.27 秒 | 191140 KiB |
 
 型解析を無効にした場合でも 0.56〜1.14 秒のばらつきがあった。短い測定の差から高速化は判断できない。この 11 組では、TypeProf が 1 組多く通し、解析器と署名の読み出しを合計 28 回起動した。小さな検査を繰り返す費用と、解析対象そのものの大きさは別に評価する。
+
+## 10b. キーワードとオーバーロード
+
+基準は [`d8ff2e9`](https://github.com/hanachin/queneau/commit/d8ff2e9e41c21f11ded839905ad50151892d705a)。RBS の `(id: User) -> User` に対する許可を、同じ個数の位置引数や別のキーワードに広げずに使えるかを調べた。
+
+| 送信 | `--trust` に書く例 | MRI の `argc` |
+| --- | --- | ---: |
+| `lookup(id)` | `rbs:Session#lookup/1:non-nil` | 1 |
+| `lookup(id: id)` | `rbs:Session#lookup/0/kw/id:non-nil` | 1 |
+| `lookup(id, fallback: fallback)` | `rbs:Session#lookup/1/kw/fallback:non-nil` | 2 |
+| `lookup(id: id, fallback: fallback)` | `rbs:Session#lookup/0/kw/id/fallback:non-nil` | 2 |
+
+`/kw/` の前の数は位置引数だけを数える。後ろに渡す順でキーを列挙する。`--explain` の `site.keywords` は送信するキー、`site.forwarded.inputKeywords` は呼び出し元のキーワード仮引数。`def label(id)` と `def label(id:)` のどちらからも `lookup(id: id)` を呼べる。現状は必須の仮引数のみを受け取り、渡す順と宣言順が同じ場合を扱う。`**options`、値の入れ替え、渡すキーの変更には許可を使わない。
+
+### どの候補を残すか
+
+次の署名のうち、`lookup(id: id)` に最初の行と 2 行目だけがあれば採用できる。2 行目は必須の `other:` が足りず、選ばれない。3 行目または 4 行目があれば、`nil` を含む候補が残るので保留する。
+
+```rbs
+def lookup: (id: User) -> User
+          | (other: User) -> User?
+          | (?id: User) -> User?
+          | (**User) -> User?
+```
+
+[RBS と TypeProf の出力](../lib/queneau/types/signatures.rb)では、位置引数の個数の範囲、必須・省略可能・残りのキーワードとブロックの受け方を調べる。すべての候補が必要な性質を満たす必要がある。Spinel は解析対象の式と定義の両方を特定し、定義の出力にある位置引数の数とキーも照合する。手書きの RBS を読まない出典は、署名だけを変えた対照例では同じ結論を出し得る。
+
+### 命令と値の対応
+
+[`Call.exact`](../tool/flow_check/ScopedCall.lean) は、実際に残る命令にあるキーのシンボル列と、問いのキーの名前と順序、重複がないこと、総数の上限を結ぶ。親子のフレームに関しては [`Forward.formals`](../tool/flow_check/FormalArguments.lean) が必須の個数、キー表、ローカル変数表、キーワードの内部用スロットを照合する。例えば、`def label(id:)` の入口ではローカル変数表の末尾に内部用の位置が 1 個増え、`id` は末尾から数えて 0 番から 1 番に変わる。Ruby 側も Prism の定義と各引数の直接の読み出しを照合する。
+
+計測用 MRI では 6 種類 × 4 値の 24 組を追加し、位置引数と合わせた 44 組を照合した。`def lookup(key:, alt:)` に `lookup(alt: input, key: other)` の順で渡すと、送信時のスタックは上から `other`、`input`。呼び先でローカル変数を末尾から読むと、内部用の 0、`input`、`other` になる。並べ替えをモデル化していないため、この場合は保留した。
+
+### 14 組の内訳
+
+[固定例](../tool/cop_audit/keyword_evidence.rb)は `-a` と `-A` に共通する `empty` が 1 組、`-A` にだけ現れるのが 13 組。基準版では `lookup`、`lookup/1`、`lookup/2` を許可しても外部の前提で通るものは 0 組。入力とモードの一覧の SHA-256 は `b15909824509842b583ce01c4dc051ce66b6d2889db23db8cdffd804aa65656e`。
+
+| 修正案 | RBS | Spinel | TypeProf |
+| --- | --- | --- | --- |
+| `keyword`、`caller`、`mixed`、`two`、`unrelated`、`empty` | 採用 | 採用 | 採用 |
+| `wrong_signature`、`overloaded`、`rest` | 保留 | 採用 | 採用 |
+| `swapped`、`wrong_key`、`dynamic`、`nullable` | 保留 | 保留 | 保留 |
+| `internal` | 内部で採用 | 内部で採用 | 内部で採用 |
+
+追加採用の和集合は 9 組。3 出典に共通するのは 6 組。推論だけで通った 3 組は、[手書きの RBS も指定すると保留した](../test/lean_arguments_check.rb)。`--verify=cop` は作業ツリーの署名を変えても通り、履歴の修正後の署名で `id:` を `other:` に変えると保留した。別のキー、同じ個数の位置引数の許可、改変した回答も[拒否した](../test/lean_evidence_check.rb)。
+
+10a と同じ条件で 3 回測定し、採否、理由、出典、両版の根拠の一致を確認した。時間は 14 組の中央値、RSS は最大観測値。
+
+| 出典 | `-a` | `-A` | 外部の前提で追加 | 型解析用プロセス | 時間 | 最大 RSS |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| なし | 0 / 1 | 1 / 14 | 0 | 0 | 0.95 秒 | 134196 KiB |
+| RBS | 1 / 1 | 7 / 14 | 6 | 8 | 2.62 秒 | 156648 KiB |
+| Spinel | 1 / 1 | 10 / 14 | 9 | 21 | 1.75 秒 | 174744 KiB |
+| TypeProf | 1 / 1 | 10 / 14 | 9 | 40 | 37.47 秒 | 194408 KiB |

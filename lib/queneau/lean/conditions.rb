@@ -18,7 +18,6 @@ module Queneau
     # The caller is responsible for establishing the returned premises.
     module Conditions
       LIMIT = 1 << 20
-      NUMBERS = %w[record pc rootBefore rootAfter nodeBefore nodeAfter flags argc].freeze
       RETURNS = %w[non-nil non-false truthy].freeze
 
       def conditions(packet, inputs, snapshot: nil)
@@ -115,22 +114,59 @@ module Queneau
       def valid_questions?(questions)
         return false unless questions.is_a?(Array) && !questions.empty?
         return false unless questions.all? do |question|
-          question.is_a?(Hash) && RETURNS.include?(question['required']) && valid_site?(question['site'])
+          question.is_a?(Hash) && RETURNS.include?(question['required']) && CallSite.valid?(question['site'])
         end
 
         questions.each_cons(2).all? { |a, b| a['site']['record'] < b['site']['record'] }
       end
+    end
 
-      def valid_site?(site)
+    # Reject malformed addresses before any type provider sees them.
+    # Lean checks the actual contents again when a reply arrives.
+    module CallSite
+      NUMBERS = %w[record pc rootBefore rootAfter nodeBefore nodeAfter flags argc].freeze
+
+      module_function
+
+      def valid?(site)
         return false unless site.is_a?(Hash) && site['method'].is_a?(String) && !site['method'].empty?
-        return false unless NUMBERS.all? { |key| site[key].is_a?(Integer) && site[key] >= 0 }
+        return false unless NUMBERS.all? { |key| index?(site[key]) }
+        return false unless valid_keys?(site) && valid_forwarding?(site['forwarded'], site['argc'])
 
         valid_route?(site['route'], site['pc'])
       end
 
+      def valid_keys?(site)
+        return !site.key?('keywords') unless site['flags'] == 36
+
+        keys = site['keywords']
+        names?(keys) && keys.any? && keys.length <= site['argc']
+      end
+
+      def names?(values)
+        values.is_a?(Array) && values.uniq == values && values.all? { |v| v.is_a?(String) && !v.empty? }
+      end
+
+      def valid_forwarding?(row, argc)
+        return true if row.nil?
+        return false unless row.is_a?(Hash) && argc.positive?
+        return false unless %w[inputs parameters].all? { |k| names?(row[k]) && row[k].length == argc }
+
+        keys = row['inputKeywords']
+        names?(keys) && row['inputs'].last(keys.length) == keys && slots?(row['slots'], argc)
+      end
+
+      def slots?(slots, argc)
+        slots.is_a?(Array) && slots.size == argc && slots.uniq == slots && slots.all? { |i| index?(i) }
+      end
+
+      def index?(value)
+        value.is_a?(Integer) && value >= 0
+      end
+
       def valid_route?(route, offset)
         route.is_a?(Array) && route.first.eql?(0) && route.last == offset &&
-          route.all? { |i| i.is_a?(Integer) && i >= 0 }
+          route.all? { |i| index?(i) }
       end
     end
   end

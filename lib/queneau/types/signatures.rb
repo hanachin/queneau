@@ -61,7 +61,8 @@ module Queneau
         min = params.required_positionals.size + params.trailing_positionals.size
         max = min + params.optional_positionals.size unless params.rest_positionals
         { text: signature.to_s, values: possible(params.return_type), min: min, max: max,
-          plain: !signature.block&.required && params.required_keywords.empty? }
+          needs_block: signature.block&.required == true, required: params.required_keywords.keys,
+          optional: params.optional_keywords.keys, rest: !params.rest_keywords.nil? }
       end
 
       def possible(type)

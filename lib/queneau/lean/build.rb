@@ -16,7 +16,7 @@ module Queneau
                   LiteralIndex.lean IBF.lean IBFWriter.lean Roundtrip.lean Linear.lean
                   Opcodes.lean Images.lean Machine.lean Facts.lean Suspension.lean GuardTrail.lean
                   GuardFlow.lean GuardIBF.lean GuardDetails.lean Differences.lean
-                  CallContracts.lean FormalArguments.lean ScopeProof.lean ScopeWire.lean Evidence.lean
+                  CallContracts.lean ScopedCall.lean FormalArguments.lean ScopeProof.lean ScopeWire.lean Evidence.lean
                   StringConversion.lean ReturnLaw.lean
                   SiteProgram.lean SiteCaches.lean SiteGuard.lean
                   SitePredicates.lean SiteEffects.lean SiteAliases.lean SiteMethods.lean

@@ -10,9 +10,15 @@ module ArgumentFixtures
     two: ['key, alt', 'key', 'input, other', 'input, other'],
     swapped: ['key, alt', 'key', 'input, other', 'other, input'],
     reassigned: %w[key key input input],
-    optional: ['key = nil', 'key', 'input', 'input']
+    optional: ['key = nil', 'key', 'input', 'input'],
+    keyword: ['key:', 'key', 'input', 'key: input'],
+    caller: ['key:', 'key', 'input:', 'key: input'],
+    mixed: ['key, alt:', 'key', 'input, other', 'input, alt: other'],
+    both: ['key:, alt:', 'key', 'input, other', 'key: input, alt: other'],
+    reversed: ['key:, alt:', 'key', 'input, other', 'alt: input, key: other'],
+    swap_values: ['key:, alt:', 'key', 'input, other', 'key: other, alt: input']
   }.freeze
-  ACCEPT = %i[one two].freeze
+  ACCEPT = %i[one two keyword caller mixed both].freeze
   VALUES = { n: nil, f: false, t: true, number: 17 }.freeze
 
   def self.source(kind, after)
@@ -39,7 +45,8 @@ module ArgumentFixtures
     VALUES.each do |id, value|
       args = FORMS.fetch(kind)[2].include?(',') ? [value, 73] : [value]
       warn "A #{kind} #{after} #{id}"
-      warn "R #{Session.new.label(*args)}"
+      result = kind == :caller ? Session.new.label(input: value) : Session.new.label(*args)
+      warn "R #{result}"
     end
   end
 end

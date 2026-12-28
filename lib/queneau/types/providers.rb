@@ -61,8 +61,14 @@ module Queneau
           next true unless entry.key?('min')
 
           max = entry.fetch('max')
-          entry.fetch('plain') && entry.fetch('min') <= args.count && (!max || args.count <= max)
+          !entry.fetch('needs_block') && entry.fetch('min') <= args.count && (!max || args.count <= max) &&
+            accepts_keywords?(entry, args.keywords)
         end
+      end
+
+      def accepts_keywords?(entry, keys)
+        required = entry.fetch('required')
+        (required - keys).empty? && (entry.fetch('rest') || (keys - required - entry.fetch('optional')).empty?)
       end
 
       def possible(row, cases)
@@ -162,7 +168,12 @@ module Queneau
         return false unless parameters.start_with?('(') && parameters.end_with?(')')
 
         items = parameters[1...-1].split(', ', -1)
-        items.size == args.count && items.all? { |item| /\A(?:[A-Z]\w*|bool)\??\z/.match?(item) }
+        return false unless items.size == args.count + args.keywords.size
+
+        items.each_with_index.all? do |item, i|
+          key = i < args.count ? '' : "#{args.keywords.fetch(i - args.count)}: "
+          item.start_with?(key) && /\A(?:[A-Z]\w*|bool)\??\z/.match?(item.delete_prefix(key))
+        end
       end
 
       def one(kind, name, path, span)

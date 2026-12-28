@@ -77,9 +77,11 @@ queneau --lean --trust=rbs:Session#current_user:non-nil --diff
 
 引数のない `Session#lookup` と位置引数が 1 個の `Session#lookup/1` の許可は別々に指定する。後者の例は `queneau --lean --trust=rbs:Session#lookup/1:non-nil --diff`。署名の入力型を満たさない呼び出しも含め、この形で正常に戻るたびに非 `nil` だと仮定する。[検査する引数と残る前提](argument-evidence.ja.md)
 
+キーワードを渡すときは `lookup(id: id)` に `rbs:Session#lookup/0/kw/id:non-nil` を使う。`0` は位置引数がないことを表す。`lookup(id)` と `lookup(id: id)` は別の許可になる。[キーワードとオーバーロードの選び方](argument-evidence.ja.md#10b-キーワードとオーバーロード)
+
 ### どの情報を使うか
 
-- `rbs` は `sig/**/*.rbs` のクラス宣言。省略可能な引数を含め、実際の渡し方に当てはまる候補をすべて調べる。位置引数の数で絞っても、個々の値が仮引数の型を満たすことまでは示さない。`untyped`、未知の型、未対応の署名、複数定義からは結論を出さない。たとえば `User?` は非 `nil` の根拠にならない。単純なクラス名は組み込みの一部と対象ソースに現れるクラスに絞った。`Object` からは非 `nil` を導かない。
+- `rbs` は `sig/**/*.rbs` のクラス宣言。省略可能な引数を含め、実際の渡し方に当てはまる候補をすべて調べる。位置引数の数と渡すキーで絞っても、個々の値が仮引数の型を満たすことまでは示さない。`untyped`、未知の型、未対応の署名、複数定義からは結論を出さない。たとえば `User?` は非 `nil` の根拠にならない。単純なクラス名は組み込みの一部と対象ソースに現れるクラスに絞った。`Object` からは非 `nil` を導かない。
 - `typeprof` はプロジェクトの `.rb` 群を別のディレクトリに複製し、`--no-collection --show-source-locations --show-errors` で解析する。手書きの署名を混ぜず、出力の定義位置を Prism と照合する。診断、版の相違、位置の欠落があれば使わない。
 - `spinel` は同じ `.rb` 群をパス順に `require_relative` する解析用の入口を用意し、`--emit-types` の出力を読む。生成プログラムは実行しない。開始・終了行とバイト列位置が合う式と定義の両方を求める。診断、同一箇所の複数候補、`nullable` や `return_nullable` の欠落は保留する。この解析用の順序が実際のロード順を表す保証はない。
 

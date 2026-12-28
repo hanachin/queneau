@@ -240,3 +240,5 @@ jq -e 'all(.changes[];
 [実験と残る前提](argument-evidence.ja.md)では、どの入力で契約を使えるかを出典別に測った。型解析を有効にする実験では、公式 spec の断片に不足する実装、呼び出し元、署名をそろえている。公式 spec での増加とは区別する。
 
 [10a の位置引数](argument-evidence.ja.md#10a-位置引数)では、`684711a` と比較して、工程 6 で固定した 20,225 件と標準ライブラリ 347 件の採否、根拠、説明に変更はなかった。`bundle exec rake test` 265 件、RuboCop 225 ファイル、結合テスト 19 本 332 件、本体の反例 62 例、計測用 MRI の全試験、Lean のテスト、50,625 組のグラフの全探索が通った。`Flow.Scoped.External.actuals` の公理は `propext`、`Classical.choice`、`Quot.sound`。
+
+[10b のキーワード](argument-evidence.ja.md#10b-キーワードとオーバーロード)では、`d8ff2e9` と比較して同じ 20,225 件と 347 件で採否、根拠、説明の変化は 0 件だった。`bundle exec rake test` 265 件、RuboCop 226 ファイル、結合テスト 19 本 340 件、本体の反例 62 例、計測用 MRI の引数試験 44 組、Lean のテスト、グラフ 50,625 組の全探索が通った。`Flow.Scoped.Call.exact` と `Flow.Scoped.External.actuals` は `propext`、`Classical.choice`、`Quot.sound` に依存する。

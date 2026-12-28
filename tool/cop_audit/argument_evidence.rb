@@ -28,6 +28,7 @@ module CopAudit
     DEFAULT = 'Session.new.label(User.new)'
     PAIR = CODE.sub('lookup(id)', 'lookup(id, fallback)').sub('label(id)', 'label(id, fallback)')
                .sub('lookup(id)&.', 'lookup(id, fallback)&.')
+    KEYS = %w[lookup/1 lookup/2].freeze
     CASES = {
       single: [CODE, DEFAULT, LOOKUP],
       double: [PAIR, 'Session.new.label(User.new, 42)', '(User, Integer) -> User'],
@@ -44,17 +45,25 @@ module CopAudit
                  DEFAULT, LOOKUP]
     }.freeze
 
+    def self.measure(arguments)
+      usage = "Usage: ruby #{$PROGRAM_NAME} CHECKER none|rbs|spinel|typeprof"
+      abort usage unless arguments.size == 2 && (Queneau::Types::Options::ORIGINS + ['none']).include?(arguments.last)
+
+      Queneau::Bytecode.check!(parsers: [:prism], flow: true)
+      new(*arguments).run
+    end
+
     private
 
     def grants(origin)
-      %w[lookup/1 lookup/2].product(%w[non-nil truthy]).map { |key, law| "#{origin}:Session##{key}:#{law}" }
+      self.class::KEYS.product(%w[non-nil truthy]).map { |key, law| "#{origin}:Session##{key}:#{law}" }
     end
 
     def cases
       File.write('.rubocop.yml', CONFIG)
       Dir.mkdir('sig')
       Queneau::VerificationPool.open(1, lean: @binary, types: @options.types) do |pool|
-        CASES.each do |id, (text, caller, result)|
+        self.class::CASES.each do |id, (text, caller, result)|
           File.write(PATH, text)
           File.write('calls.rb', "#{caller}\n")
           File.write('sig/session.rbs', "class Session\n  def lookup: #{result}\nend\n")
@@ -80,10 +89,4 @@ module CopAudit
   end
 end
 
-if $PROGRAM_NAME == __FILE__
-  usage = 'Usage: ruby tool/cop_audit/argument_evidence.rb CHECKER none|rbs|spinel|typeprof'
-  abort usage unless ARGV.size == 2 && (Queneau::Types::Options::ORIGINS + ['none']).include?(ARGV.last)
-
-  Queneau::Bytecode.check!(parsers: [:prism], flow: true)
-  CopAudit::ArgumentEvidence.new(*ARGV).run
-end
+CopAudit::ArgumentEvidence.measure(ARGV) if $PROGRAM_NAME == __FILE__

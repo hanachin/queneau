@@ -79,6 +79,8 @@ class ArgumentFrames
     @pc = site.fetch('pc').to_s
     @accepted = ArgumentFixtures::ACCEPT.include?(kind)
     abort "#{kind} #{site}" unless @accepted == site.key?('forwarded')
+    keys = ArgumentFixtures::FORMS.fetch(kind)[3].scan(/(\w+):/).flatten
+    abort "wrong keys #{@kind}" unless keys == site.fetch('keywords', [])
   end
 
   def check(frames)
@@ -89,7 +91,7 @@ class ArgumentFrames
         check_slots(rows, locals)
         rows.last.fetch(1)
       end
-      expected = if @kind == :reassigned || (input == 'n' && @kind != :swapped)
+      expected = if @kind == :reassigned || (input == 'n' && !%i[swapped swap_values reversed].include?(@kind))
                    %w[0 42]
                  else
                    %w[42 42]
@@ -99,24 +101,34 @@ class ArgumentFrames
   end
 
   def check_slots(rows, locals)
-    abort 'unexpected entry' unless rows.first == ['L', '-', *locals]
+    caller = @kind == :caller ? ['0', *locals] : locals
+    abort 'unexpected entry' unless rows.first == ['L', '-', *caller]
     at = rows.index { |r| r.take(3) == ['I', @pc, 'opt_send_without_block'] }
     abort "missing retained call #{@kind}" unless at
 
     stack = rows.fetch(at).drop(3)
     actual = operands(locals)
     abort "wrong argument order #{stack}" unless stack == [*actual, 'object']
-    abort 'wrong callee inputs' unless rows.fetch(at + 1) == ['L', (@pc.to_i + 2).to_s, *actual]
+    check_callee(rows.fetch(at + 1), actual)
     return unless @accepted
 
     slots = @site.fetch('forwarded').fetch('slots')
-    abort 'wrong caller slots' unless slots.reverse.map { |slot| locals.fetch(slot) } == actual
+    abort 'wrong caller slots' unless slots.reverse.map { |slot| caller.fetch(slot) } == actual
+  end
+
+  def check_callee(entry, stack)
+    values = @kind == :reversed ? stack.reverse : stack
+    if @site.key?('keywords')
+      # With all keywords required, MRI's extra bits slot holds zero.
+      values = ['0', *values]
+    end
+    abort "wrong callee inputs #{@kind}" unless entry == ['L', (@pc.to_i + 2).to_s, *values]
   end
 
   def operands(locals)
     case @kind
     when :reassigned then ['n']
-    when :swapped then locals.reverse
+    when :swapped, :swap_values then locals.reverse
     else locals
     end
   end

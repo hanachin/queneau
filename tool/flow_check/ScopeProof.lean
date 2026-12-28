@@ -8,7 +8,7 @@ only supplies a postcondition for a retained call at that position.
 namespace Flow.Scoped
 open Machine Contracts
 
-structure Address where
+structure Address extends Call where
   record : Nat
   pc : Nat
   route : List Nat
@@ -16,9 +16,6 @@ structure Address where
   rootAfter : Nat
   nodeBefore : Nat
   nodeAfter : Nat
-  method : String
-  flags : Nat
-  argc : Nat
   forwarded? : Option Forward.Binding := none
   deriving DecidableEq
 
@@ -89,15 +86,14 @@ def routeAt (a b : IBF.Raw) (r : Report) : Option {ps // RouteAt a b r ps} := do
   | _, _ => none
 
 def question (a b : IBF.Raw) (r : Report) : Option Question := do
-  let ⟨"opt_send_without_block",_,[.call (id+1) flags argc []]⟩ := r.need.label | none
-  guard (ReturnLaw.simple flags argc 0)
-  let method ← ReturnLaw.method a.literals id
+  let c ← Call.read a.literals r.need.label
   let x ← nodeAt a r.index r.need.pc
   let y ← nodeAt b r.index r.need.pc
   let aRoot := (← a.nodes[r.index]?).root
   let bRoot := (← b.nodes[r.index]?).root
   let route ← routeAt a b r
-  return ⟨⟨r.index,r.need.pc,route.val,aRoot,bRoot,x,y,method,flags,argc,Forward.binding a b r.index r.need.pc method argc⟩, r.need.result⟩
+  return ⟨⟨c,r.index,r.need.pc,route.val,aRoot,bRoot,x,y,
+    Forward.binding a b r.index r.need.pc c⟩,r.need.result⟩
 
 abbrev Row := (IBF.Body × IBF.Body) × Nat
 
@@ -217,7 +213,7 @@ def Agreement (p : Pool) (x y : IBF.Body) (i : Nat) (answers : List Answer) :=
     ∃ xs ys g h l j, Linear.Program x xs ∧ Linear.Program y ys ∧
       Linear.graph x = some g ∧ Linear.graph y = some h ∧
       g.lookup r.atCall.pc = some (Node.mk l [j]) ∧ h.lookup r.atCall.pc = some (Node.mk l [j]) ∧
-      ReturnLaw.matchesCall p (ReturnLaw.key r.atCall.method r.atCall.argc 0) l ∧
+      Call.read p l = some r.atCall.toCall ∧
       ∀ {H : Type} (rt : Runtime H), Facts.Allocations p rt → ∀ s,
         AtReturn p g rt s r l → ∀ n, 2*GuardIBF.depth + limit < n →
           GuardFlow.effects (Linear.execute xs (step p rt) n (some 0) s) =
@@ -225,40 +221,31 @@ def Agreement (p : Pool) (x y : IBF.Body) (i : Nat) (answers : List Answer) :=
 
 theorem points {a b r q} (ok : question a b r = some q) :
     q.atCall.record = r.index ∧ q.atCall.pc = r.need.pc ∧ q.required = r.need.result ∧
-    ReturnLaw.matchesCall a.literals (ReturnLaw.key q.atCall.method q.atCall.argc 0) r.need.label := by
-  simp only [question] at ok
-  split at ok
-  · rename_i id flags argc h
-    simp [guard,Option.bind_eq_some_iff] at ok
-    obtain ⟨flag,name,mid,x,_,y,_,_,_,_,_,_,_,rfl⟩ := ok
-    simp [h,ReturnLaw.matchesCall,ReturnLaw.target,guard,flag,mid]
-  · contradiction
+    Call.read a.literals r.need.label = some q.atCall.toCall := by
+  simp [question,Option.bind_eq_some_iff] at ok
+  obtain ⟨_,mid,_,_,_,_,_,_,_,_,_,_,rfl⟩ := ok
+  exact ⟨rfl,rfl,rfl,mid⟩
 
 theorem location {a b r q} (ok : question a b r = some q) :
     RouteAt a b r q.atCall.route ∧
     nodeAt a r.index r.need.pc = some q.atCall.nodeBefore ∧
     nodeAt b r.index r.need.pc = some q.atCall.nodeAfter ∧
-    ∃ event id, r.need.label = ⟨"opt_send_without_block",event,
-      [.call (id+1) q.atCall.flags q.atCall.argc []]⟩ ∧
-      ReturnLaw.method a.literals id = some q.atCall.method := by
-  simp only [question] at ok
-  split at ok
-  · rename_i id flags argc h
-    simp [guard,Option.bind_eq_some_iff] at ok
-    obtain ⟨_,name,mid,x,hx,y,hy,_,_,_,_,route,rh,rfl⟩ := ok
-    obtain ⟨steps,_,rfl⟩ := Option.map_eq_some_iff.mp (show (routeAt a b r).map Subtype.val = some route from rh)
-    exact ⟨steps.property,hx,hy,_,id,h,mid⟩
-  · contradiction
+    ∃ event id ids, r.need.label = ⟨"opt_send_without_block",event,
+      [.call (id+1) q.atCall.flags q.atCall.argc ids]⟩ ∧
+      ReturnLaw.method a.literals id = some q.atCall.method ∧
+      ids.mapM (_root_.Site.sym a.literals) = some q.atCall.keys ∧
+      q.atCall.keys.Nodup ∧ q.atCall.keys.length ≤ q.atCall.argc := by
+  simp [question,Option.bind_eq_some_iff] at ok
+  obtain ⟨_,mid,x,hx,y,hy,_,_,_,_,route,rh,rfl⟩ := ok
+  obtain ⟨steps,_,rfl⟩ := Option.map_eq_some_iff.mp (show (routeAt a b r).map Subtype.val = some route from rh)
+  exact ⟨steps.property,hx,hy,Call.exact mid⟩
 
 theorem forwarded {a b r q info} (ok : question a b r = some q)
     (sent : q.atCall.forwarded? = some info) :
-    Forward.Valid a b q.atCall.record q.atCall.pc q.atCall.method q.atCall.argc info := by
-  simp only [question] at ok
-  split at ok
-  · simp [guard,Option.bind_eq_some_iff] at ok
-    obtain ⟨_,_,_,_,_,_,_,_,_,_,_,_,_,rfl⟩ := ok
-    exact Forward.bound sent
-  · contradiction
+    Forward.Valid a b q.atCall.record q.atCall.pc q.atCall.toCall info := by
+  simp [question,Option.bind_eq_some_iff] at ok
+  obtain ⟨_,_,_,_,_,_,_,_,_,_,_,_,rfl⟩ := ok
+  exact Forward.bound sent
 
 theorem agreement {left right qs answers}
     (plan : Complete left right qs) (ok : responds qs answers) :

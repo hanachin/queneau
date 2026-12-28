@@ -9,7 +9,8 @@ module Queneau
     # Querying a provider does not imply permission to rely on it.
     class Options
       ORIGINS = %w[rbs spinel typeprof].freeze
-      GRANT = %r{\A([a-z]+):([A-Z]\w*)#([a-zA-Z_]\w*[?!]?(?:/[1-9]\d*)?):(non-nil|non-false|truthy)\z}
+      SHAPE = %r{/(?:[1-9]\d*|(?:0|[1-9]\d*)/kw(?:/[a-z_]\w*)+)}
+      GRANT = /\A([a-z]+):([A-Z]\w*)#([a-zA-Z_]\w*[?!]?(?:#{SHAPE})?):(non-nil|non-false|truthy)\z/
 
       attr_reader :origins, :grants, :hints
 
@@ -27,6 +28,7 @@ module Queneau
         cli.on('--trust=LIST', String, 'Allow a return premise at calls to the selected method on self',
                'Example: rbs:Session#current_user:non-nil (enables rbs, requires --lean)',
                'Forwarded positional arguments: rbs:Session#lookup/1:non-nil',
+               'Forwarded keywords: rbs:Session#lookup/0/kw/id:non-nil',
                'Properties: non-nil, non-false, truthy') do |list|
           entries(list).each { |item| allow(item) }
         end
@@ -70,6 +72,9 @@ module Queneau
         raise Error, "invalid --trust grant: #{item}" unless match && ORIGINS.include?(match[1])
 
         origin, owner, name, property = match.captures.map(&:freeze)
+        keys = name.partition('/kw/').last.split('/')
+        raise Error, "duplicate keyword in --trust grant: #{item}" if keys.uniq != keys
+
         enable(origin)
         @grants |= [{ origin: origin, owner: owner, method: name, property: property }.freeze]
         @grants.freeze

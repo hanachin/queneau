@@ -9,6 +9,7 @@ open Lean Contracts
 
 deriving instance ToJson, FromJson for Forward.Layout
 deriving instance ToJson, FromJson for Forward.Binding
+deriving instance ToJson, FromJson for Call
 deriving instance ToJson, FromJson for Address
 
 def describe : Return → String

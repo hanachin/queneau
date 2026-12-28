@@ -175,6 +175,24 @@ class LeanConditionsTest < Minitest::Test
     assert_raises(Queneau::Error) { @checker.send(:parse_conditions, "0:#{msg.to_json}", id, scope) }
   end
 
+  def test_keyword_names_and_slots_must_arrive_in_a_complete_request
+    msg = ask('class Session; def lookup(id:); id; end; def label(id:); lookup(id: id)&.name; end; end')
+    original = msg.fetch('conditions').first.fetch('site')
+    assert_equal ['id'], original.fetch('keywords')
+    assert_equal [1], original.fetch('forwarded').fetch('slots')
+    id, scope = msg.fetch('ticket').values_at('request', 'scope')
+    changes = [{ 'keywords' => [] }, { 'flags' => 20 }, { 'keywords' => [nil] }, { 'keywords' => 'id' },
+               { 'keywords' => %w[id id] }, { 'keywords' => %w[id other] }, { 'forwarded' => {} }]
+    [{ 'inputKeywords' => nil }, { 'inputKeywords' => ['other'] }, { 'slots' => [-1] },
+     { 'parameters' => [] }].each do |bad|
+      changes << { 'forwarded' => original.fetch('forwarded').merge(bad) }
+    end
+    changes.each do |bad|
+      altered = msg.merge('conditions' => [msg['conditions'].first.merge('site' => original.merge(bad))])
+      assert_raises(Queneau::Error) { @checker.send(:parse_conditions, "#{id}:#{altered.to_json}", id, scope) }
+    end
+  end
+
   private
 
   def ask(before = QUERY, after = before.delete('&'), path: 'example.rb', snapshot: nil)

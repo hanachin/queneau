@@ -1,9 +1,9 @@
 # frozen_string_literal: true
 
 require_relative 'test_helper'
-require_relative '../tool/cop_audit/argument_evidence'
+require_relative '../tool/cop_audit/keyword_evidence'
 
-class LeanArgumentsTest < RepoTest
+module LeanCallFixtures
   SAMPLES = CopAudit::ArgumentEvidence
   BINARY = File.expand_path('../tool/flow_check/.lake/build/bin/flow-check', __dir__).freeze
   BASE = ["--lean=#{BINARY}", '--sources=iseq,flow,guards'].freeze
@@ -14,7 +14,7 @@ class LeanArgumentsTest < RepoTest
   ORIGINS = (%w[rbs typeprof] + (ENV['QUENEAU_TEST_SPINEL'] ? ['spinel'] : [])).freeze
 
   def fixture(id = :single, &)
-    text, calls, signature = SAMPLES::CASES.fetch(id)
+    text, calls, signature = self.class::SAMPLES::CASES.fetch(id)
     project({ 'session.rb' => text, 'calls.rb' => "#{calls}\n", 'sig/session.rbs' => rbs(signature) }, &)
   end
 
@@ -28,6 +28,10 @@ class LeanArgumentsTest < RepoTest
     assert row, result.inspect
     [row[:matched_by], row.dig(:explanation, 0, :proof)]
   end
+end
+
+class LeanArgumentsTest < RepoTest
+  include LeanCallFixtures
 
   def test_same_call_different_authority
     fixture do
@@ -111,7 +115,8 @@ class LeanArgumentsTest < RepoTest
     source = types::Project.new('session.rb' => BODY, 'sig/session.rbs' => rbs(signature))
     analysis = types::Analysis.new
     [1, 2, 0, 3, 1].each do |n|
-      site = types::Site.new('session.rb', 'Session', 'label', 'lookup', [], [], 'session.rb', types::Arguments.new(n))
+      site = types::Site.new('session.rb', 'Session', 'label', 'lookup', [], [], 'session.rb',
+                             types::Arguments.new(n, []))
       found = analysis.lookup('rbs', source, site)
       assert_equal n == 1, found.supports?('non-nil')
     end
@@ -143,6 +148,102 @@ class LeanArgumentsTest < RepoTest
         git('commit', '-qam', 'Change the contract in the correction', '--amend')
         assert_includes cli(*verify, ARG, exit_code: 2), 'verification failed'
       end
+    end
+  end
+end
+
+class LeanKeywordsTest < RepoTest
+  include LeanCallFixtures
+
+  SAMPLES = CopAudit::KeywordEvidence
+  KEYWORD = '--trust=rbs:Session#lookup/0/kw/id:non-nil'
+  MIXED = '--trust=rbs:Session#lookup/1/kw/fallback:non-nil'
+  TWO = '--trust=rbs:Session#lookup/0/kw/id/fallback:non-nil'
+
+  def test_the_same_argument_count_does_not_authorize_another_keyword
+    fixture(:keyword) do
+      refute preview.first
+      refute preview('--types=rbs').first
+      [ARG, KEYWORD.sub('id:', 'other:'), KEYWORD.sub('/0/', '/1/'), KEYWORD.sub('lookup', 'other')].each do |flag|
+        refute preview(flag).first, flag
+      end
+      match, report = preview(KEYWORD)
+      assert_equal MATCH, match
+      detail = report.fetch(:conditions).first
+      assert_equal 'lookup/0/kw/id', detail.dig(:grant, :method)
+      assert_equal [36, 1, ['id']], detail.fetch(:site).values_at(:flags, :argc, :keywords)
+      assert_equal [0], detail.dig(:site, :forwarded, :slots)
+    end
+  end
+
+  def test_keyword_slots_and_mixed_calls
+    fixture(:caller) do
+      match, report = preview(KEYWORD)
+      assert_equal MATCH, match
+      assert_equal [['id'], [1]], report.dig(:conditions, 0, :site, :forwarded).values_at(:inputKeywords, :slots)
+    end
+    fixture(:mixed) do
+      assert_equal MATCH, preview(MIXED).first
+      refute preview(TWO).first
+    end
+    fixture(:two) do
+      assert_equal MATCH, preview(TWO).first
+      refute preview(MIXED).first
+      refute preview(TWO.sub('id/fallback', 'fallback/id')).first
+    end
+    fixture(:swapped) { refute preview(TWO).first }
+    %i[wrong_key dynamic wrong_signature nullable].each { |key| fixture(key) { refute preview(KEYWORD).first, key } }
+  end
+
+  def test_all_applicable_and_only_applicable_signatures
+    fixture(:unrelated) do
+      match, report = preview(KEYWORD)
+      assert_equal MATCH, match
+      assert_equal [SAMPLES::ONLY], report.dig(:conditions, 0, :reports, 0, :results)
+      ['(?id: User) -> nil', '(id: User, ?other: User) -> nil', '(id: User, **User) -> nil',
+       '(id: User) ?{ () -> nil } -> nil'].each do |other|
+        File.write('sig/session.rbs', rbs("#{SAMPLES::ONLY} | #{other}"))
+        refute preview(KEYWORD).first, other
+      end
+    end
+    %i[overloaded rest].each { |key| fixture(key) { refute preview(KEYWORD).first, key } }
+  end
+
+  def test_inference_needs_the_same_keys_and_all_callers
+    fixture(:keyword) do
+      ORIGINS.drop(1).each do |origin|
+        grant = KEYWORD.sub('rbs:', "#{origin}:")
+        File.write('calls.rb', "#{SAMPLES::DEFAULT}\n")
+        assert_equal MATCH, preview(grant).first
+        refute preview(grant.sub('id:', 'other:')).first
+        File.write('calls.rb', "#{SAMPLES::CASES[:nullable][1]}\n")
+        refute preview(grant).first
+      end
+    end
+    fixture(:internal) { [[], [KEYWORD]].each { |flags| assert_equal 'prism_guards', preview(*flags).first } }
+  end
+
+  def test_combining_sources_does_not_drop_the_ambiguous_signature
+    %i[wrong_signature overloaded rest].each do |id|
+      fixture(id) do
+        tools = ORIGINS.drop(1).map { |name| KEYWORD.sub('rbs:', "#{name}:") }
+        assert_equal MATCH, preview(*tools).first
+        refute preview(KEYWORD, *tools).first, id
+      end
+    end
+  end
+
+  def test_history_pins_both_keyword_contracts
+    fixture(:keyword) do
+      start = git('rev-parse', 'HEAD')
+      assert_equal 1, cli(*BASE, KEYWORD, '--commit', '--only', COP, '-j2').last.fetch(:commits)
+      verify = [*BASE, '--verify=cop', "#{start}..HEAD"]
+      signature = 'sig/session.rbs'
+      File.write(signature, rbs('(other: User) -> User'))
+      assert_equal MATCH, cli(*verify, KEYWORD).first.dig(:matched_by, :'session.rb')
+      assert_includes cli(*verify, ARG, exit_code: 2), 'verification failed'
+      git('commit', '-qam', 'Change the keyword on one side', '--amend')
+      assert_includes cli(*verify, KEYWORD, exit_code: 2), 'verification failed'
     end
   end
 end

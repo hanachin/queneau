@@ -94,6 +94,21 @@ class LeanEvidenceTest < Minitest::Test
     refute(accepted?(**forwarded) { |reply| reply['site'].delete('forwarded') })
   end
 
+  def test_the_actual_keyword_must_match_the_declaration_grant_and_report
+    call = forwarded(method: 'lookup/0/kw/id', source: 'lookup(id: id)')
+    refute accepted?(**call)
+    call[:source] = call.fetch(:source).sub('def lookup(id)', 'def lookup(id:)')
+    assert accepted?(**call)
+    refute(accepted?(**call) { |reply| reply['site']['keywords'] = ['other'] })
+    refute(accepted?(**call) { |reply| reply['site'].delete('keywords') })
+    refute(accepted?(**call) { |reply| reply['site']['flags'] = 20 })
+    %w[lookup/1 lookup/0/kw/other lookup/1/kw/id].each do |key|
+      wrong = call.fetch(:supplied).merge('method' => key)
+      refute accepted?(**call, supplied: wrong, grants: [wrong]), key
+    end
+    refute accepted?(**call, source: call.fetch(:source).sub('id: id', 'other: id'))
+  end
+
   private
 
   def forwarded(owner: 'Session', method: 'lookup/1', source: 'lookup(id)')
