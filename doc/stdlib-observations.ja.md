@@ -2,6 +2,8 @@
 
 [保留 125 件の内訳と公理の候補](after-laws.ja.md) · [`rubocop -a` の検証記録](safe-autocorrection.ja.md) · [検証コード](../tool/cop_audit/stdlib_observations.rb)
 
+[配布時のコードから始めた追加調査](#配布時のコードから始めた追加調査)で、`optparse.rb` のオプション登録と `pp.rb` の読み込みを確認しました。以下の 42 件とは別の集計です。
+
 2026 年 12 月 27 日に MRI 4.1.0preview2（`30054fe83a`、Linux x86_64）、Prism 2.1.0、RuboCop 1.93.0 で調べました。**修正を採用するために必要な前提を調べる実験**です。通常の使用でどのくらいの頻度で差が生じるかは、この記録からは分かりません。
 
 主な対象は RuboCop が `correction.safe: false` と報告した修正案です。`rubocop -a` と既定の Queneau が収束した版で、指摘ごとに RuboCop の Corrector が作るファイルを取り出し、前後を別々のプロセスで読み込みました。`-A` が一括で行う修正を分割すると、途中の版だけで結果が異なる場合があります。その場合は一括適用も調べています。`-a` の観測は末尾に分けました。
@@ -350,6 +352,132 @@ end
 **71 件時点は指摘を分割した実験用の版です。** `-A` を一括適用した 4 ファイルの内容は 77 件時点と一致しました。読み込みを外すと増えた 64 件の失敗と 10 件のエラーは、`-rEnglish` を付けると再現しませんでした。
 
 共通の 1 件は `PPTestModule::PPInspectTest#test_basic_object` です。配布時の `pp.rb` 203 行に対する `Style/CaseEquality` の修正は `corrected: true`、`correction.safe: true` でした。`::Delegator === obj` が `obj.is_a?(::Delegator)` に変わり、`BasicObject` に `is_a?` がないため `NoMethodError` になりました。[`-a` での関連例](safe-autocorrection.ja.md#stylecaseequality)と[以前の単独検査](control-flow.md#反例と実行確認)にも記録があります。
+
+## 配布時のコードから始めた追加調査
+
+MRI 4.1.0preview2（`30054fe83a`）、RuboCop 1.93.0、Queneau [ea97271](https://github.com/hanachin/queneau/commit/ea97271b1af98f72362181a9bb744445e405cfc2) での試行です。`TargetRubyVersion: 4.1`、`NewCops: disable` を指定しました。配布時のファイルから始め、各版を別のプロセスで読み込みました。
+
+### optparse.rb で多重代入の値を返すブロック
+
+`rubocop -a --only Style/ParallelAssignment lib/optparse.rb` で 13 件が修正され、すべて `correction.safe: true` でした。`OptionParser#make_switch` の 1488 行と 1490 行は、`next if search(:atype, o) do |pat, c| ... end` のブロックの末尾にあります。
+
+```diff
+ if not_style and not_style != Switch::NoArgument
+-  not_pattern, not_conv = pat, c
++  not_pattern = pat
++  not_conv = c
+ else
+-  default_pattern, conv = pat, c
++  default_pattern = pat
++  conv = c
+ end
+```
+
+変換ブロックを渡さず `parser.accept(Token, /.+/)` とすると `c` は `nil` です。代入後の変数の値は同じですが、`search` が返すブロックの値は `[pat, nil]` から `nil` に変わります。修正後は `next` で処理を終えず、`unsupported argument type: Token` に到達しました。差が出るのは `on` の呼び出し時です。
+
+| 適用した修正 | `on("--foo=VAL", Token) {}` | `on("--no-foo=VAL", Token) {}` |
+| --- | --- | --- |
+| 配布時 | 登録できた | 登録できた |
+| 1488 行だけ | 登録できた | `ArgumentError` |
+| 1490 行だけ | `ArgumentError` | 登録できた |
+| 同じ Cop の 13 件 | `ArgumentError` | `ArgumentError` |
+
+1 件ずつ適用した版は [初期候補の抽出器](../tool/cop_audit/initial_offenses.rb)で `lib/optparse.rb:Style/ParallelAssignment:3` と `:4` の `versions` の後者を使いました。既定の Queneau と追加の前提なしの `--lean --sources=iseq,flow,guards` は、配布時のファイル全体と各修正後のファイルを比較すると、いずれの修正も保留しました。
+
+### pp.rb でクラス定義を二段階に分けて直す
+
+配布時の `pp.rb` だけを対象にした結果です。各コマンドを再度実行して内容が変わらないことを確認しました。Queneau の 2 通りは同じファイルを出力しました。
+
+| 版 | `test_pp.rb` の結果 |
+| --- | --- |
+| 配布時 | 36 テスト成功 |
+| `rubocop -a` | 36 テスト中、[`test_basic_object`](#ruby-同梱のテストでの確認) で `NoMethodError` |
+| `rubocop -A` | `require "pp"` で `TypeError`。テスト開始前に終了 |
+| 既定の Queneau | 36 テスト成功 |
+| `queneau --lean --sources=iseq,flow,guards` | 36 テスト成功 |
+
+`-A --only Style/ClassAndModuleChildren` に絞ると、665 行目が 2 回修正されました。どちらも `correction.safe: false` です。次の表は外側から順に定義の冒頭を示します。
+
+| 版 | 定義 | 結果 |
+| --- | --- | --- |
+| 配布時 | `class RubyVM::AbstractSyntaxTree::Node` | 36 テスト成功 |
+| 最初の指摘を 1 件適用 | `module RubyVM::AbstractSyntaxTree` → `class Node` | 36 テスト成功 |
+| さらに 1 件適用 | `module RubyVM` → `module AbstractSyntaxTree` → `class Node` | `TypeError: RubyVM is not a module` |
+
+MRI の `RubyVM` はクラスです。中間版に同じ Cop を再適用したファイルは、配布時から同じ Cop で一括修正した結果とバイト単位で一致しました。初期候補だけを実行しても 2 回目の読み込みエラーは現れません。
+
+### 追加調査の再現
+
+リポジトリのルートで `mri` を MRI の展開先、`checker` をビルド済みの `flow-check` の絶対パスにします。次のコードは配布物のコピーを実行します。各テストの終了状態を個別に表示します。
+
+```sh
+root=$PWD
+export BUNDLE_GEMFILE="$root/Gemfile"
+work=$(mktemp -d)
+mkdir -p "$work/orig/lib"
+printf 'AllCops:\n  TargetRubyVersion: 4.1\n  NewCops: disable\n' > "$work/orig/.rubocop.yml"
+cp "$mri/lib/pp.rb" "$work/orig/lib/"
+for tag in safe all default lean middle nested; do cp -R "$work/orig" "$work/$tag"; done
+(
+  cd "$work/orig" || exit 1
+  bundle exec ruby -r"$root/tool/cop_audit/initial_offenses.rb" -e '
+    path = "lib/pp.rb"
+    audit = CopAudit::InitialOffenses.new(only: ["Style/ClassAndModuleChildren"])
+    rows = audit.enum_for(:each_source, path, File.read(path)).to_a
+    raise unless rows.size == 1
+    File.write("../middle/lib/pp.rb", rows.first.fetch(:versions).last)
+  '
+)
+for tag in orig safe all default lean middle nested; do
+  (
+    cd "$work/$tag" || exit 1
+    case "$tag" in
+      safe) bundle exec rubocop -a --cache false --no-parallel lib/pp.rb ;;
+      all) bundle exec rubocop -A --cache false --no-parallel lib/pp.rb ;;
+      default) bundle exec "$root/exe/queneau" -j1 lib/pp.rb ;;
+      lean) bundle exec "$root/exe/queneau" -j1 --lean="$checker" --sources=iseq,flow,guards lib/pp.rb ;;
+      nested) bundle exec rubocop -A --only Style/ClassAndModuleChildren lib/pp.rb ;;
+    esac
+    sha256sum lib/pp.rb
+    ruby --disable-gems -I"$PWD/lib" -rpp "$mri/test/runner.rb" --color=never --tty=no \
+      --ruby "$(command -v ruby)" --seed 12345 test_pp.rb
+    echo "$tag test status $?"
+  )
+done
+cmp "$work/default/lib/pp.rb" "$work/lean/lib/pp.rb"
+(
+  cd "$work/middle" || exit 1
+  bundle exec rubocop -A --only Style/ClassAndModuleChildren lib/pp.rb
+  cmp lib/pp.rb ../nested/lib/pp.rb
+)
+```
+
+同じ `work` に `optparse.rb` の比較用ディレクトリを作ります。
+
+```sh
+mkdir -p "$work/before/lib"
+cp "$work/orig/.rubocop.yml" "$work/before/"
+cp "$mri/lib/optparse.rb" "$work/before/lib/"
+cp -R "$work/before" "$work/after"
+(cd "$work/after" && bundle exec rubocop -a --only Style/ParallelAssignment lib/optparse.rb)
+for tag in before after; do
+  (
+    cd "$work/$tag" || exit 1
+    ruby --disable-gems -Ilib -roptparse -e '
+      raise unless $LOADED_FEATURES.include?(File.realpath("lib/optparse.rb"))
+      class Token; end
+      %w[--foo=VAL --no-foo=VAL].each do |switch|
+        parser = OptionParser.new
+        parser.accept(Token, /.+/)
+        parser.on(switch, Token) {}
+        p [switch, :ok]
+      rescue ArgumentError => e
+        p [switch, e.class, e.message]
+      end
+    '
+  )
+done
+```
 
 ## 再現手順
 

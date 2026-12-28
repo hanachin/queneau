@@ -4,6 +4,8 @@
 
 This record covers **62 examples across 35 RuboCop core cops**. With default settings, Queneau held back 50 edits, accepted 11 and skipped one file. See also [the RSpec and Rails results](extensions.md).
 
+A separate [study of `optparse.rb` (Japanese)](stdlib-observations.ja.md#optparserb-で多重代入の値を返すブロック) found that splitting a parallel assignment changed a block’s return value. The 62 examples above exclude that study.
+
 We ran `rubocop -a` on **34 examples across 23 cops** on **24 December 2026**. RuboCop reported each correction as safe. In one example, a method modified an array before forwarding its arguments. The next method received `[1]` before the correction and `[1, 2]` afterwards.
 
 These are selected examples, including deliberately unusual uses of Ruby. They describe the versions and settings below. They give no estimate of how often a change affects an application. The last section covers diagnostics and documentation separately from program results.

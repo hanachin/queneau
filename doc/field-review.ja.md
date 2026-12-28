@@ -20,6 +20,28 @@ MRI の `lib/*.rb` 35 ファイルのうち、`erb.rb`、`mkmf.rb`、`securerand
 
 例えば `pp.rb` の 203 行目では `::Delegator === obj` を `obj.is_a?(::Delegator)` に変える。`BasicObject` には `is_a?` がなく、[配布物のテストで例外が出た](stdlib-observations.ja.md#ruby-同梱のテストでの確認)。この指摘と 290、315 行目の計 3 件はすべて `correction_safe` が `true`。元のファイル全体に 1 件ずつ適用すると、既定の Queneau と追加前提なしの `--lean --sources=iseq,flow,guards` はどちらも 3 件を保留した。実行差を確認したのは 203 行目の例。
 
+## 実行差を見つけるための対照例
+
+[ea97271](https://github.com/hanachin/queneau/commit/ea97271b1af98f72362181a9bb744445e405cfc2) で、測定の前に判定の分かれる 2 ファイルを試した。`38476d9` からの変更は文書のみ。[追加調査の入力と出力](stdlib-observations.ja.md#配布時のコードから始めた追加調査)に再現手順がある。
+
+- **`pp.rb`**　最初の指摘を 1 件だけ直したときはテストが通っても、同じ Cop が次に作る修正で読み込みに失敗した。初期候補に加え、収束中に生じた修正と最終版を調べる。ファイルの読み込みに失敗した版はテスト未実行として数える。
+- **`optparse.rb`**　多重代入を分けると、変数への代入結果が同じでも `search` が返す値が変わる。1488 行と 1490 行を別々に直すと、登録できなくなるオプションも異なった。両方の修正を含む `-a --only Style/ParallelAssignment` でも再現した。
+
+## 多重代入のどこまでを証明できるか
+
+初期 3,177 件のうち `Style/ParallelAssignment` は `optparse.rb` 13 件、`pp.rb` 1 件、`resolv.rb` 2 件。どれも `correction_safe` が `true` で、既定と追加前提なしの `--lean --sources=iseq,flow,guards` がそれぞれ 16 件すべてを `ISeq` の差で保留した。元のファイルに各指摘を単独で適用した結果である。
+
+最小の検証候補は、同じ MRI 配布物の `tool/test-coverage.rb` 91 行目にある `a, b = base_dir, cur_dir`。35 ファイルの外にあるため別に数える。対象のファイルを実行せず、[抽出器](../tool/cop_audit/initial_offenses.rb)で `Style/ParallelAssignment` の最初の指摘を適用し、両版を `RubyVM::InstructionSequence.compile` でコンパイルした。
+
+| 版 | 変更区間の命令。変数名はオペランドに対応 |
+| --- | --- |
+| 配布時 | `getlocal_WC_0 base_dir` → `getlocal_WC_0 cur_dir` → `swap` → `setlocal_WC_0 a` → `setlocal_WC_0 b` |
+| 修正後 | `getlocal_WC_0 base_dir` → `setlocal_WC_0 a` → `getlocal_WC_0 cur_dir` → `setlocal_WC_0 b` |
+
+両版とも次の命令は `jump`。右辺の 2 番目の変数と最初の書き込み先が違う。読み書きの対象はすべて同じフレームにあり、[Lean の命令の定義](../tool/flow_check/Machine.lean)を使える。修正後は行イベントが増えるため、`--compare=trace-events` を指定した場合も保留することを確かめる。
+
+一方、`lib/optparse.rb:Style/ParallelAssignment:12`（1767 行）の `has_arg, val = eq, rest` は `rest` の読み出しと `val` の書き込みが外側のフレームを参照する。`getlocal_WC_1` と `setlocal_WC_1` を同じフレームの命令として処理できない。1488 行と 1490 行ではさらにブロックの戻り値が変わる。これらは現時点で証明の対象を決めるための材料である。
+
 ## 型の回答を使うまで
 
 [Navigation の調査](../tool/cop_audit/README.md#複数の配布物で-navigation-の修正案を調べる)の 405 件を再集計した。MRI の `lib` と `test`、gem の `lib` を含み、対象の Cop と設定も上の調査と異なる。両方に入るソースがあるため件数は足さない。
