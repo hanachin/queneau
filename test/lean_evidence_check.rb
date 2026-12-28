@@ -109,6 +109,26 @@ class LeanEvidenceTest < Minitest::Test
     refute accepted?(**call, source: call.fetch(:source).sub('id: id', 'other: id'))
   end
 
+  def test_a_claim_is_bound_to_the_actual_block_and_child_on_both_sides
+    call = forwarded(method: 'lookup/1/block', source: 'lookup(id) { :missing }')
+    assert accepted?(**call)
+    %w[lookup/1 lookup/2/block lookup/0/block/kw/id].each do |key|
+      wrong = call.fetch(:supplied).merge('method' => key)
+      refute accepted?(**call, supplied: wrong, grants: [wrong]), key
+    end
+    refute(accepted?(**call) { |reply| reply['site']['block'] += 1 })
+    refute(accepted?(**call) { |reply| reply['site'].delete('block') })
+    refute(accepted?(**call) { |reply| reply['site']['flags'] = 20 })
+    %w[blockBefore blockAfter blockParameter].each do |key|
+      value = key == 'blockParameter' ? 'cb' : 0
+      refute(accepted?(**call) do |reply|
+        site = reply.fetch('site')
+        site['forwarded'] = site.fetch('forwarded').merge(key => value)
+      end)
+    end
+    refute accepted?(**forwarded(method: 'lookup/1/block'))
+  end
+
   private
 
   def forwarded(owner: 'Session', method: 'lookup/1', source: 'lookup(id)')

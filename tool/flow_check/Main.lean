@@ -92,7 +92,7 @@ private def verdict (flags : Nat) (args : List String) (a b : IBF.Input)
     | 8192 => (YieldLaw.verify args a b,prior)
     | 32 => (ReturnLaw.verify args a b,prior)
     | 16 => (StringConversion.verify a b,prior)
-    | 8 => (GuardIBF.verify a b,prior)
+    | 8 => (ClosedGuards.verify a b,prior)
     | _ => (Images.decideIBF flags a b,prior)
   (describe flags result.1,result.2)
 

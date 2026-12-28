@@ -92,6 +92,30 @@ class LeanGuardPathsTest < Minitest::Test
     end
   end
 
+  def test_a_retained_block_only_contributes_the_result_actually_tested_after_it
+    with_checker do |checker|
+      guarded = packet('if (y=lookup(x) { :missing }); y&.name; end')
+      assert_equal 'prism_guards', checker.compare(guarded).matched_by
+      assert_equal(['truthy'], checker.guard_paths(guarded).map { |row| row.fetch('value') })
+      [
+        'if (y=lookup(x) { :missing }); y=nil; y&.name; end',
+        'if (y=lookup(x) { :missing }); audit; y&.name; end',
+        'if (y=lookup(x) { x }); y&.name; end',
+        'if (y=lookup(x) { return nil }); y&.name; end',
+        'if (y=lookup(x) { break nil }); y&.name; end',
+        'if (y=lookup(x) { |id| id }); y&.name; end',
+        'if (y=lookup(x) { audit { :missing } }); y&.name; end',
+        'if (y=lookup(x) { :missing }); lookup(x) { :missing }&.name; end',
+        'if x; x&.respond_to?(lookup(a) { :missing }); end',
+        'if x; lookup(a) { :missing }; x&.name; end'
+      ].each do |body|
+        pair = packet(body)
+        assert_equal 'ISeq', checker.compare(pair).reason, body
+        assert_nil checker.guard_paths(pair), body
+      end
+    end
+  end
+
   def test_a_replaced_slot_or_an_unknown_resume_cannot_reuse_an_old_value
     with_checker('preserved-stack') do |checker|
       [

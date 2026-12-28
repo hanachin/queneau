@@ -82,6 +82,8 @@ The second command permits an assumption about this call. At runtime it must res
 
 The supported calls use `self` in an ordinary instance method of a uniquely defined top-level class. An unqualified method name covers only calls with no arguments. For a call such as `lookup(id)` the grant names `Session#lookup/1`. The `site.forwarded` field records the caller’s required inputs, their local slots in source order, and the candidate method’s parameters. The checker follows the reads in both versions. The keyword call `lookup(id: id)` needs `Session#lookup/0/kw/id`. The `0` counts positional arguments only. The `site.keywords` list follows the order of the call. Whether the return contract holds for the actual inputs remains an assumption. Other files can affect the result, even outside the paths selected for correction. A top-level method in another file, for example, can cause `non-member definition`. The check then stops before asking the provider. [Supported versions and limits (Japanese)](type-evidence.ja.md#どこで保留するか)
 
+For `lookup(id) { :missing }`, the grant names `Session#lookup/1/block`. For `lookup(id: id) { :missing }`, it names `Session#lookup/0/block/kw/id`. The `site.block` field identifies the child instruction sequence. The `blockBefore` and `blockAfter` fields under `site.forwarded` identify the two block nodes. This grant covers the method’s normal return, regardless of how many times the method yields. [How the checker handles blocks (Japanese)](argument-evidence.ja.md#10c-ブロック)
+
 ## When a return type is insufficient
 
 ```ruby

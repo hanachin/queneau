@@ -37,6 +37,8 @@ class TypesTest < RepoTest
     %w[Session#current_user rbs rbs:current_user rbs:*#current_user:truthy rbs:Session#current_user:unknown
        other:Session#current_user:truthy rbs:Session#lookup/0:truthy rbs:Session#lookup/01:truthy
        rbs:Session#lookup/*:truthy rbs:Session#lookup/0/kw:truthy rbs:Session#lookup/1/kw/id/id:truthy
+       rbs:Session#lookup/0/block:truthy rbs:Session#lookup/block:truthy rbs:Session#lookup/1/block/block:truthy
+       rbs:Session#lookup/1/block/kw/id/id:truthy rbs:Session#lookup/01/block/kw/id:non-nil
        rbs:Session#lookup/01/kw/id:truthy rbs:Session#lookup/0/kw/**:non-nil].each do |grant|
       assert_includes cli('--lean', "--trust=#{grant}", exit_code: 2), '--trust'
     end

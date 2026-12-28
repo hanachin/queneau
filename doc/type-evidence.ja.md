@@ -79,6 +79,8 @@ queneau --lean --trust=rbs:Session#current_user:non-nil --diff
 
 キーワードを渡すときは `lookup(id: id)` に `rbs:Session#lookup/0/kw/id:non-nil` を使う。`0` は位置引数がないことを表す。`lookup(id)` と `lookup(id: id)` は別の許可になる。[キーワードとオーバーロードの選び方](argument-evidence.ja.md#10b-キーワードとオーバーロード)
 
+`lookup(id) { :missing }` には `rbs:Session#lookup/1/block:non-nil`、`lookup(id: id) { :missing }` には `rbs:Session#lookup/0/block/kw/id:non-nil` を使う。`/block` はブロックを渡す呼び出しだけに適用する。正常に戻った場合の戻り値についての許可で、ブロックの実行回数や副作用を仮定しない。[ブロックの有無で戻り値が変わる例](argument-evidence.ja.md#10c-ブロック)
+
 ### どの情報を使うか
 
 - `rbs` は `sig/**/*.rbs` のクラス宣言。省略可能な引数を含め、実際の渡し方に当てはまる候補をすべて調べる。位置引数の数と渡すキーで絞っても、個々の値が仮引数の型を満たすことまでは示さない。`untyped`、未知の型、未対応の署名、複数定義からは結論を出さない。たとえば `User?` は非 `nil` の根拠にならない。単純なクラス名は組み込みの一部と対象ソースに現れるクラスに絞った。`Object` からは非 `nil` を導かない。
@@ -94,7 +96,9 @@ gem install typeprof:0.33.2
 
 ### どこで保留するか
 
-現在の範囲はトップレベルで一度だけ定義したクラスと、その直下の通常のインスタンスメソッド。`current_user`、`current_user()`、`self.current_user` のほか、[必須の引数を順に渡す呼び出し](argument-evidence.ja.md)を扱う。`other.current_user`、任意の式を引数にする場合、ブロックを渡す場合、再定義、refinement、継承で対象が変わり得る場合などは対象外。モジュール、動的定義、`require` のように、同じ解析範囲内にあるだけで保留する構文もある。実行時に別の実装へ差し替えられないことまでは証明できない。
+現在の範囲はトップレベルで一度だけ定義したクラスと、その直下の通常のインスタンスメソッド。`current_user`、`current_user()`、`self.current_user` のほか、[必須の引数を順に渡す呼び出し](argument-evidence.ja.md)を扱う。引数を 1 個以上渡すときは、呼び出しに直接書いた、仮引数もローカル変数の捕捉もない同じブロックを一つ扱える。`&callback` での受け渡し、`break`、非局所の `return` は保留する。
+
+`other.current_user`、任意の式を引数にする場合、再定義、refinement、継承で対象が変わり得る場合などは対象外。モジュール、動的定義、`require` のように、同じ解析範囲内にあるだけで保留する構文もある。実行時に別の実装へ差し替えられないことまでは証明できない。
 
 RBS の `def self.current_user` はクラスメソッドだけを表す。`def self?.current_user` はインスタンス側も含む。この形式だけからは根拠を得ず、同名の `def current_user` もある場合は[どの署名を使うか決められないため保留する](evidence-progress.ja.md#インスタンスメソッドにも当てはまる宣言)。
 

@@ -74,19 +74,27 @@ def traceTo (g h : Graph) (goal : Nat) :
       else none
     | _ => none
 
+-- The only send with a child in this method must be the selected site.
+def sole (g : Graph) (pc : Nat) : Bool :=
+  g.all fun row => row.2.label.opcode != "send" || row.1 == pc
+
 def RouteAt (a b : IBF.Raw) (r : Report) (route : List Nat) :=
-  ∃ g h, (a.records[r.index]?.bind Linear.graph) = some g ∧
-    (b.records[r.index]?.bind Linear.graph) = some h ∧ Route g h r.need.pc 0 route
+  ∃ g h, (a.records[r.index]?.bind Linear.blockGraph) = some g ∧
+    (b.records[r.index]?.bind Linear.blockGraph) = some h ∧ sole g r.need.pc ∧ sole h r.need.pc ∧
+    Route g h r.need.pc 0 route
 
 def routeAt (a b : IBF.Raw) (r : Report) : Option {ps // RouteAt a b r ps} := do
-  match hg : a.records[r.index]?.bind Linear.graph, hh : b.records[r.index]?.bind Linear.graph with
+  match hg : a.records[r.index]?.bind Linear.blockGraph, hh : b.records[r.index]?.bind Linear.blockGraph with
   | some g, some h =>
     let ⟨route,ok⟩ ← traceTo g h r.need.pc limit 0
-    return ⟨route,g,h,hg,hh,ok⟩
+    if unique : sole g r.need.pc ∧ sole h r.need.pc then
+      return ⟨route,g,h,hg,hh,unique.1,unique.2,ok⟩
+    none
   | _, _ => none
 
 def question (a b : IBF.Raw) (r : Report) : Option Question := do
   let c ← Call.read a.literals r.need.label
+  let _ ← Call.link a b r.index c
   let x ← nodeAt a r.index r.need.pc
   let y ← nodeAt b r.index r.need.pc
   let aRoot := (← a.nodes[r.index]?).root
@@ -98,7 +106,7 @@ def question (a b : IBF.Raw) (r : Report) : Option Question := do
 abbrev Row := (IBF.Body × IBF.Body) × Nat
 
 def Pair (a b : IBF.Raw) (t : Row) (q : Question) : Prop :=
-  ∃ r, r.index = t.2 ∧ Evidence a (ReturnLaw.isolated a t.2 t.1.2) r ∧ question a b r = some q
+  ∃ r, r.index = t.2 ∧ EvidenceWith Linear.blockGraph a (ReturnLaw.isolated a t.2 t.1.2) r ∧ question a b r = some q
 
 def Covers (a b : IBF.Raw) (rows : List Row) (qs : List Question) : Prop :=
   (∀ t ∈ rows, t.1.1 = t.1.2 ∨ ∃ q ∈ qs, Pair a b t q) ∧
@@ -117,7 +125,7 @@ def gather (a b : IBF.Raw) : (rows : List Row) → Option {qs // Covers a b rows
           obtain ⟨u,mem,proof⟩ := real q h
           exact ⟨u,List.mem_cons_of_mem _ mem,proof⟩⟩
     guard (!GuardIBF.guarded a.literals t.1.1 t.1.2)
-    let ⟨r,ok⟩ ← provePair a (ReturnLaw.isolated a t.2 t.1.2) t.2
+    let ⟨r,ok⟩ ← proveScoped a (ReturnLaw.isolated a t.2 t.1.2) t.2
     if idx : r.index = t.2 then
       match h : question a b r with
       | some q =>
@@ -211,7 +219,7 @@ def AtReturn {H : Type} (p : Pool) (g : Graph) (rt : Runtime H)
 def Agreement (p : Pool) (x y : IBF.Body) (i : Nat) (answers : List Answer) :=
   x = y ∨ ∃ r ∈ answers, r.atCall.record = i ∧
     ∃ xs ys g h l j, Linear.Program x xs ∧ Linear.Program y ys ∧
-      Linear.graph x = some g ∧ Linear.graph y = some h ∧
+      Linear.blockGraph x = some g ∧ Linear.blockGraph y = some h ∧
       g.lookup r.atCall.pc = some (Node.mk l [j]) ∧ h.lookup r.atCall.pc = some (Node.mk l [j]) ∧
       Call.read p l = some r.atCall.toCall ∧
       ∀ {H : Type} (rt : Runtime H), Facts.Allocations p rt → ∀ s,
@@ -223,28 +231,33 @@ theorem points {a b r q} (ok : question a b r = some q) :
     q.atCall.record = r.index ∧ q.atCall.pc = r.need.pc ∧ q.required = r.need.result ∧
     Call.read a.literals r.need.label = some q.atCall.toCall := by
   simp [question,Option.bind_eq_some_iff] at ok
-  obtain ⟨_,mid,_,_,_,_,_,_,_,_,_,_,rfl⟩ := ok
+  obtain ⟨_,mid,_,_,_,_,_,_,_,_,_,_,_,rfl⟩ := ok
   exact ⟨rfl,rfl,rfl,mid⟩
 
 theorem location {a b r q} (ok : question a b r = some q) :
     RouteAt a b r q.atCall.route ∧
     nodeAt a r.index r.need.pc = some q.atCall.nodeBefore ∧
     nodeAt b r.index r.need.pc = some q.atCall.nodeAfter ∧
-    ∃ event id ids, r.need.label = ⟨"opt_send_without_block",event,
-      [.call (id+1) q.atCall.flags q.atCall.argc ids]⟩ ∧
+    ∃ event id ids, r.need.label = q.atCall.label event id ids ∧
       ReturnLaw.method a.literals id = some q.atCall.method ∧
       ids.mapM (_root_.Site.sym a.literals) = some q.atCall.keys ∧
       q.atCall.keys.Nodup ∧ q.atCall.keys.length ≤ q.atCall.argc := by
   simp [question,Option.bind_eq_some_iff] at ok
-  obtain ⟨_,mid,x,hx,y,hy,_,_,_,_,route,rh,rfl⟩ := ok
+  obtain ⟨_,mid,_,x,hx,y,hy,_,_,_,_,route,rh,rfl⟩ := ok
   obtain ⟨steps,_,rfl⟩ := Option.map_eq_some_iff.mp (show (routeAt a b r).map Subtype.val = some route from rh)
   exact ⟨steps.property,hx,hy,Call.exact mid⟩
+
+theorem linked {a b r q} (ok : question a b r = some q) :
+    Call.Linked a b q.atCall.record q.atCall.toCall := by
+  simp [question,Option.bind_eq_some_iff] at ok
+  obtain ⟨_,_,⟨link,_⟩,_,_,_,_,_,_,_,_,_,_,rfl⟩ := ok
+  exact link.down
 
 theorem forwarded {a b r q info} (ok : question a b r = some q)
     (sent : q.atCall.forwarded? = some info) :
     Forward.Valid a b q.atCall.record q.atCall.pc q.atCall.toCall info := by
   simp [question,Option.bind_eq_some_iff] at ok
-  obtain ⟨_,_,_,_,_,_,_,_,_,_,_,_,rfl⟩ := ok
+  obtain ⟨_,_,_,_,_,_,_,_,_,_,_,_,_,rfl⟩ := ok
   exact Forward.bound sent
 
 theorem agreement {left right qs answers}

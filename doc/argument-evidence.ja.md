@@ -142,3 +142,94 @@ def lookup: (id: User) -> User
 | RBS | 1 / 1 | 7 / 14 | 6 | 8 | 2.62 秒 | 156648 KiB |
 | Spinel | 1 / 1 | 10 / 14 | 9 | 21 | 1.75 秒 | 174744 KiB |
 | TypeProf | 1 / 1 | 10 / 14 | 9 | 40 | 37.47 秒 | 194408 KiB |
+
+## 10c. ブロック
+
+`ca5f97a` と比較した。`lookup(id)` と `lookup(id) { :missing }` は、引数の数も呼び先も同じでも戻り値が変わり得る。
+
+```ruby
+def lookup(id)
+  block_given? ? nil : id
+end
+
+def label(id)
+  return 42 if lookup(id) { :missing }&.respond_to?(:itself)
+  0
+end
+```
+
+`label(17)` は 0 を返す。`&.` を `.` に変えると `nil.respond_to?(:itself)` が真なので 42 を返す。次の署名では、ブロックを渡したときに該当するのは 2 行目だけで、非 `nil` の根拠は得られない。
+
+```rbs
+def lookup: (Integer) -> Integer
+          | (Integer) { () -> Symbol } -> nil
+```
+
+この実行例は [計測用 MRI](../tool/flow_check/mri/block_call_fixtures.rb) の対照例。RuboCop 1.93.0 の `Lint/RedundantSafeNavigation` は `:itself` についてこの修正を提案しない。RuboCop にかける [19 組](../tool/cop_audit/block_evidence.rb)では `:name` を使う。`nil.respond_to?(:name)` が偽でも、`nil` に対して呼び出す可能性が残るので、この条件では保留する。
+
+### 許可の範囲
+
+| 呼び出し | `--trust` に書く例 |
+| --- | --- |
+| `lookup(id)` | `rbs:Session#lookup/1:non-nil` |
+| `lookup(id) { :missing }` | `rbs:Session#lookup/1/block:non-nil` |
+| `lookup(id: id) { :missing }` | `rbs:Session#lookup/0/block/kw/id:non-nil` |
+
+`/block` はブロックを渡す場合だけを許可する。RBS と TypeProf の署名では必須と省略可能の両方を候補に残す。ブロックを渡さない場合は必須の候補を外す。ブロックの引数型や戻り値の型から候補を絞らない。Spinel は固定した版で観測した `{ () -> untyped }` と `?{ () -> untyped }` の形の位置を確認する。
+
+前提は、選んだ呼び先が実際の引数とブロックで **正常に戻るときの値** に限る。ブロックの戻り値をそのまま返すか、何度呼ぶか、途中で例外を送出するか、保存して後から呼ぶかは型から分からない。引数やブロックが署名に適合すること、動的な送信先、実装と署名の整合性は証明の範囲外に残る。
+
+[手で `&.` を外した履歴](../test/lean_arguments_check.rb)では、上の署名で `--verify=all` が失敗した。事実と異なる `(Integer) { () -> Symbol } -> Integer` を書くと、`--types=rbs` だけでは失敗したが、`--trust=rbs:Session#lookup/1/block:non-nil` では通った。実行すると 0 と 42 に分かれる。これは前提を誤った場合の Queneau の限界で、採用件数には含めていない。
+
+### ブロックと呼び出しの対応
+
+- [`Call.exact` と `Call.Child`](../tool/flow_check/ScopedCall.lean) は残る `send` のフラグ、引数、子 ISeq への参照を読み、子の種別、親、仮引数や捕捉の有無、両版での本体の一致を調べる。最初の範囲は、引数が 1 個以上ある送信に直接付いたブロック一つ。ブロックに仮引数、ローカル変数、入れ子のブロック、非局所脱出がある場合は保留する。
+- [`Forward.formals`](../tool/flow_check/FormalArguments.lean) は、呼び先の `yield` や `block_given?` に対応する情報と、`&block` を受け取るスロットを区別する。`site.block` は子 ISeq の番号。`site.forwarded` の `blockBefore`、`blockAfter` を [両版の Prism のノード](../lib/queneau/types/arguments.rb)と照合し、名前付きで受け取るときは `blockParameter` も調べる。
+- [`External.blocks`](../tool/flow_check/Evidence.lean) は検査に通った回答を、明示した許可、両版の子、呼び出し位置、実際に積んだ値に結び付ける。[`Scoped.agreement`](../tool/flow_check/ScopeProof.lean) はその位置でだけ正常復帰時の前提を使う。ブロック付きの送信自体は両版で同じ作用を持つ共通の操作として扱う。異なるブロック本体を比較したり、MRI の呼び出し規約全体を証明したりするものではない。
+- `if (who = lookup(id) { :missing }); who&.name; end` なら、実際に戻った値を条件式で調べている。[`ClosedGuards.binary_effects`](../tool/flow_check/ClosedGuards.lean) は外部の回答なしで、同じ初期状態とモデルの実行環境の下で作用が一致することを示す。別の送信で読み直す例、再代入、途中の呼び出しは[保留した](../test/lean_guard_paths_check.rb)。
+
+### MRI での観測
+
+[`block_calls.rb`](../tool/flow_check/mri/block_calls.rb) は、実行した両版の IBF を直接検査器に渡す。8 種類 × 4 値（`nil`、`false`、`true`、17）× 3 通りの例外設定 × 3 通りの割り込み設定で 288 組。合成した割り込みはブロックの 1 回目または 2 回目の `leave` で発生させた。各回で呼び出し側のスロット、送信時のスタック、呼び先の仮引数、復帰先を確認した。
+
+正常終了 94 組、途中の例外 76 組、割り込み 60 組で、呼び出し回数、作用の順序、割り込み確認と脱出、結果が両版で一致した。`nil` が戻り、条件式で調べない 58 組は、0 と 42 に分かれた。`nil` を除外する前提を与えずに、両版の一致が証明できたのは `guarded` だけだった。回数はこの実験の範囲を表す。
+
+### 19 組の内訳
+
+[再現手順](../tool/cop_audit/README.md#引数のある呼び出し)の入力とモードの一覧の SHA-256 は `82ced4870e783069a5fa95a4e71873690fed19c20e9a3305d5770e1e5ce7437b`。`empty` が `-a` と `-A` の両方、他の 18 組は `-A` のみに現れる。
+
+| 修正案 | RBS | Spinel | TypeProf |
+| --- | --- | --- | --- |
+| `once`、`twice`、`optional`、`keyword`、`empty` | 採用 | 採用 | 採用 |
+| `result`、`named` | 採用 | 保留 | 採用 |
+| `unused` | 採用 | 保留 | 保留 |
+| `conflicting`、`not_declared` | 保留 | 採用 | 採用 |
+| `missing`、`nullable`、`no_block`、`capture`、`returning`、`escaping`、`dynamic` | 保留 | 保留 | 保留 |
+| `internal`、`guarded` | 内部で採用 | 内部で採用 | 内部で採用 |
+
+外部の根拠で追加した組の和集合は 10 組、3 出典の共通部分は 5 組。`unused` は実装がブロックを使わず、推論の出力には対応するブロックの情報がなかった。Spinel の `result` と `named` は非 `nil` の確認に使う情報が欠けていた。推論で通った `conflicting` と `not_declared` は、手書きの署名も指定すると保留した。
+
+基準版と同じくブロックなしの許可だけを与えると、外部の根拠で通るのは Spinel と TypeProf の `no_block` だけ。どの出典でも `guarded` が内部の検査で 1 組増えた。表は `/block` を含む許可だけを指定した結果なので、`no_block` が保留になる。
+
+[履歴のテスト](../test/lean_arguments_check.rb)では、`--verify=cop` は署名、`--verify=all` はブロック本体を作業ツリーで変更しても通り、検査対象のコミットに含めると保留した。ブロックの番号や両版のノード番号を差し替えた回答も[拒否した](../test/lean_evidence_check.rb)。
+
+10a と同じ条件で 3 回測定し、採否、理由、出典、両版の根拠の一致を確認した。時間は 19 組の中央値、RSS は最大観測値。
+
+| 出典 | `-a` | `-A` | 外部の前提で追加 | 型解析用プロセス | 時間 | 最大 RSS |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| なし | 0 / 1 | 2 / 19 | 0 | 0 | 1.07 秒 | 132788 KiB |
+| RBS | 1 / 1 | 10 / 19 | 8 | 8 | 3.04 秒 | 155268 KiB |
+| Spinel | 1 / 1 | 9 / 19 | 7 | 20 | 2.00 秒 | 168464 KiB |
+| TypeProf | 1 / 1 | 11 / 19 | 9 | 48 | 44.12 秒 | 190320 KiB |
+
+### 初回と入力を変えたときの時間
+
+表の左側は各実験の先頭の修正案、右側は同じプロセスで入力を変えた直後の修正案。各組の照合だけにかかった時間の中央値をミリ秒で示す。提案の生成や終了処理は各実験の全体時間だけに含めた。どの出典でも、呼び出し側と定義の位置を両版で特定できた組の数は同じだった。照合した全組で、回答が得られたことと、採用するために必要な性質が満たされたことを区別した。
+
+| 入力の変化 | 位置を特定 | RBS | Spinel | TypeProf |
+| --- | ---: | ---: | ---: | ---: |
+| 10a `single` → `double` | 7 / 11 | 297.6 → 236.2 | 122.4 → 67.7 | 4346.4 → 4151.4 |
+| 10b `keyword` → `caller` | 10 / 14 | 265.3 → 6.6 | 122.9 → 60.2 | 3447.9 → 3367.7 |
+| 10c `once` → `twice` | 13 / 19 | 298.3 → 11.6 | 125.4 → 48.6 | 3819.9 → 4133.1 |
+
+10a は位置引数を 1 個から 2 個にし、署名も変更した。10b は呼び出し側の仮引数、10c は実装の `yield` の回数を変更した。後の二つでは手書きの署名が変わらず、RBS の読み出し結果を再利用できた。推論は Ruby の内容に依存するので、両版を再解析した。

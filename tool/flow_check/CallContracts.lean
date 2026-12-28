@@ -142,13 +142,13 @@ structure Report where
   index : Nat
   need : Need
 
-def Evidence (a b : IBF.Raw) (r : Report) : Prop :=
+def EvidenceWith (graph : IBF.Body → Option Graph) (a b : IBF.Raw) (r : Report) : Prop :=
   a.literals = b.literals ∧ ∃ x y xs ys g h,
     a.records[r.index]? = some x ∧ b.records[r.index]? = some y ∧
     x ≠ y ∧ a.records.set r.index y = b.records ∧
     GuardIBF.frames x.frame y.frame ∧ Images.supported x ∧ Images.supported y ∧
     Linear.Program x xs ∧ Linear.Program y ys ∧
-    Linear.graph x = some g ∧ Linear.graph y = some h ∧ Site g h r.need ∧
+    graph x = some g ∧ graph y = some h ∧ Site g h r.need ∧
     ∀ {H : Type} (rt : Runtime H), Allocations a.literals rt → ∀ s,
       Requires a.literals g r.need rt s → ∀ n, 2*depth + limit < n →
         effects (Linear.execute xs (step a.literals rt) n (some 0) s) =
@@ -160,20 +160,24 @@ private def get (records : List IBF.Body) (idx : Nat) :
   | some x => some ⟨x,rfl⟩
   | _ => none
 
-def provePair (a b : IBF.Raw) (idx : Nat) :
-    Option {r : Report // Evidence a b r} := do
+-- Select the graph builder explicitly. Only clients that also check
+-- the retained child may opt into a graph containing a literal send.
+private def proveWith (graph : IBF.Body → Option Graph)
+    (sound : ∀ {b g}, graph b = some g → Linear.blockGraph b = some g)
+    (a b : IBF.Raw) (idx : Nat) :
+    Option {r : Report // EvidenceWith graph a b r} := do
   let ⟨x,left⟩ ← get a.records idx
   let ⟨y,right⟩ ← get b.records idx
   if same : a.literals = b.literals ∧ x ≠ y ∧ a.records.set idx y = b.records ∧
       GuardIBF.frames x.frame y.frame ∧ Images.supported x ∧ Images.supported y then
-    match hx : Linear.graph x, hy : Linear.graph y with
+    match hx : graph x, hy : graph y with
     | some g, some h =>
       if valid : wellFormed g ∧ wellFormed h then
         let ⟨c,site,ok⟩ ← search a.literals g h 0 limit
         return ⟨⟨idx,c⟩, by
           obtain ⟨pool,diff,others,frame,sx,sy⟩ := same
-          obtain ⟨xs,px,lx⟩ := Linear.program hx (shape.mp valid.1)
-          obtain ⟨ys,py,ly⟩ := Linear.program hy (shape.mp valid.2)
+          obtain ⟨xs,px,lx⟩ := Linear.block_program (sound hx) (shape.mp valid.1)
+          obtain ⟨ys,py,ly⟩ := Linear.block_program (sound hy) (shape.mp valid.2)
           refine ⟨pool,x,y,xs,ys,g,h,?_,?_,diff,others,frame,sx,sy,px,py,hx,hy,site,?_⟩
           · exact left
           · exact right
@@ -184,6 +188,15 @@ def provePair (a b : IBF.Raw) (idx : Nat) :
       else none
     | _, _ => none
   else none
+
+abbrev Evidence := EvidenceWith Linear.graph
+
+def provePair (a b : IBF.Raw) (idx : Nat) : Option {r : Report // Evidence a b r} :=
+  proveWith Linear.graph Linear.extended a b idx
+
+def proveScoped (a b : IBF.Raw) (idx : Nat) :
+    Option {r : Report // EvidenceWith Linear.blockGraph a b r} :=
+  proveWith Linear.blockGraph (fun h => h) a b idx
 
 private def read (x : IBF.Input) : Option {a : IBF.Raw // IBF.decode x = .ok a} :=
   match IBF.decode x with

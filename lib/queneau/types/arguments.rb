@@ -2,20 +2,41 @@
 
 module Queneau
   module Types
+    # Match the child of the retained send to the literal block in
+    # each source. Captures and nonlocal exits are checked in the IBF.
+    module LiteralBlock
+      module_function
+
+      def check(site, side, body)
+        unless body.type == :block_node && body.parameters.nil? && body.locals.empty? &&
+               site.dig('forwarded', "block#{side}") == body.node_id
+          raise Unavailable, 'unresolved block'
+        end
+      end
+
+      def parameter?(args, name)
+        return args.block.nil? if name.nil?
+
+        args.block&.type == :block_parameter_node && args.block.name&.to_s == name
+      end
+    end
+
     # Positionals and keywords are different grants, even though both
     # occupy value slots and both count towards argc in MRI.
-    Arguments = Data.define(:count, :keywords) do
+    Arguments = Data.define(:count, :keywords, :block) do
       def key(name)
-        return "#{name}/#{count}/kw/#{keywords.join('/')}" if keywords.any?
+        return name if count.zero? && keywords.empty? && !block
 
-        count.zero? ? name : "#{name}/#{count}"
+        base = "#{name}/#{count}"
+        base += '/block' if block
+        keywords.empty? ? base : "#{base}/kw/#{keywords.join('/')}"
       end
 
       def self.at(site, side, root, send, definition)
         keys = site.fetch('keywords', [])
         n = site.fetch('argc')
-        args = new(n - keys.length, keys)
-        args.check_call(site, send)
+        args = new(n - keys.length, keys, site.key?('block'))
+        args.check_call(site, send, side)
         if n.zero?
           raise Unavailable, 'unexpected arguments' if send.arguments || definition.parameters || site['forwarded']
         else
@@ -36,16 +57,21 @@ module Queneau
         row
       end
 
-      def check_call(site, send)
+      def check_call(site, send, side)
         flags = send.variable_call? ? 28 : 20
+        flags = 4 if block
         flags = 36 if keywords.any?
-        raise Unavailable, 'unsupported calling convention' if send.block || site['flags'] != flags || count.negative?
+        raise Unavailable, 'unsupported calling convention' if site['flags'] != flags || count.negative?
+        raise Unavailable, 'block presence mismatch' if send.block.nil? == block
+
+        LiteralBlock.check(site, side, send.block) if block
       end
 
       def check_forwarding(row, caller, send, definition)
         from = row.fetch('inputKeywords')
         inputs = required(caller, from)
-        raise Unavailable, 'different parameters' unless required(definition, keywords) == row['parameters']
+        params = required(definition, keywords, row['blockParameter'])
+        raise Unavailable, 'different parameters' unless params == row['parameters']
         raise Unavailable, 'different caller inputs' unless inputs == row['inputs'] && reads(send) == inputs
         raise Unavailable, 'different local slots' unless slots(caller, inputs, from) == row['slots']
       end
@@ -60,11 +86,12 @@ module Queneau
         inputs.map { |name| indices.fetch(name.to_sym) { raise Unavailable, 'missing input slot' } }
       end
 
-      def required(method, keys)
+      def required(method, keys, parameter = nil)
         args = method.parameters
-        raise Unavailable, 'unsupported parameters' unless required_only?(args)
+        raise Unavailable, 'unsupported parameters' unless required_only?(args) && LiteralBlock.parameter?(args,
+                                                                                                           parameter)
 
-        names = args.compact_child_nodes.map { |node| node.name.to_s }
+        names = (args.requireds + args.keywords).map { |node| node.name.to_s }
         unless names.size == count + keywords.length && names.drop(args.requireds.size) == keys
           raise Unavailable, 'different keyword parameters'
         end
@@ -73,7 +100,7 @@ module Queneau
       end
 
       def required_only?(args)
-        args && args.compact_child_nodes == args.requireds + args.keywords &&
+        args && args.compact_child_nodes == args.requireds + args.keywords + [args.block].compact &&
           args.requireds.all? { |node| node.type == :required_parameter_node } &&
           args.keywords.all? { |node| node.type == :required_keyword_parameter_node }
       end

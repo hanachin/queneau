@@ -133,7 +133,29 @@ module Queneau
         return false unless NUMBERS.all? { |key| index?(site[key]) }
         return false unless valid_keys?(site) && valid_forwarding?(site['forwarded'], site['argc'])
 
-        valid_route?(site['route'], site['pc'])
+        valid_block?(site) && valid_route?(site['route'], site['pc'])
+      end
+
+      def valid_block?(site)
+        row = site['forwarded']
+        unless site.key?('block')
+          return false if [0, 4].include?(site['flags'])
+
+          return !row || row.slice('blockBefore', 'blockAfter', 'blockParameter').empty?
+        end
+
+        return false unless index?(site['block']) && site['block'] > site['record']
+        return false unless [0, 4, 36].include?(site['flags']) && site['argc'].positive?
+
+        !row || valid_child?(row)
+      end
+
+      def valid_child?(row)
+        return false unless %w[blockBefore blockAfter].all? { |k| index?(row[k]) && row[k].positive? }
+        return true unless row.key?('blockParameter')
+
+        name = row['blockParameter']
+        name.is_a?(String) && !name.empty? && !row['parameters'].include?(name)
       end
 
       def valid_keys?(site)

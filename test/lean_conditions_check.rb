@@ -193,7 +193,33 @@ class LeanConditionsTest < Minitest::Test
     end
   end
 
+  def test_literal_blocks_identify_their_child_and_both_source_nodes
+    text = 'class Session; def lookup(id, &cb); cb.call; end; def label(id); lookup(id) { :missing }&.name; end; end'
+    changed = text.sub('&.', '.')
+    site = ask(text, changed).fetch('conditions').first.fetch('site')
+    row = site.fetch('forwarded')
+    assert_equal 'cb', row.fetch('blockParameter')
+    [text, changed].zip(%w[Before After]) do |source, side|
+      method = Ruby::Prism.parse(source).value.statements.body.first.body.body.last
+      assert_equal method.body.body.first.receiver.block.node_id, row.fetch("block#{side}")
+    end
+    check_invalid_child(site, row)
+    changed = changed.sub(':missing', ':other')
+    assert_equal 'unsupported', ask(text, changed).fetch('status')
+  end
+
   private
+
+  def check_invalid_child(site, row)
+    changes = [{ 'block' => -1 }, { 'block' => site['record'] }, { 'flags' => 20 }, { 'block' => nil }]
+    [{ 'blockParameter' => 1 }, { 'blockParameter' => 'id' }, { 'blockBefore' => nil },
+     { 'blockAfter' => 0 }].each do |bad|
+      changes << { 'forwarded' => row.merge(bad) }
+    end
+    changes.each { |bad| refute Queneau::Lean::CallSite.valid?(site.merge(bad)), bad.inspect }
+    refute Queneau::Lean::CallSite.valid?(site.except('block'))
+    refute Queneau::Lean::CallSite.valid?(site.except('block').merge('flags' => 20))
+  end
 
   def ask(before = QUERY, after = before.delete('&'), path: 'example.rb', snapshot: nil)
     packet = Queneau::Lean::Candidate.new(before, path, **CopAudit::Conditions::POLICY).compare(after)

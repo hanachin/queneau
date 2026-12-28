@@ -8,7 +8,7 @@ class TypeAdaptersTest < Minitest::Test
   SESSION = "class Session\n  def current_user = User.new\n  def label = current_user&.name\nend\n"
   SOURCE = Types::Project.new('session.rb' => SESSION)
   CALL = Types::Site.new('session.rb', 'Session', 'label', 'current_user',
-                         [3, 14, 3, 26], [2, 2, 2, 29], 'session.rb', Types::Arguments.new(0, []))
+                         [3, 14, 3, 26], [2, 2, 2, 29], 'session.rb', Types::Arguments.new(0, [], false))
   EXPR = { file: 'session.rb', line: 3, col: 14, end_line: 3, end_col: 26,
            kind: 'CallNode', name: 'current_user', type: 'obj_User', rbs: 'User', nullable: false }.freeze
   DEFINITION = { file: 'session.rb', line: 2, col: 2, end_line: 2, end_col: 29,
@@ -41,7 +41,7 @@ class TypeAdaptersTest < Minitest::Test
   end
 
   def test_a_spinel_signature_cannot_cover_another_arity
-    call = CALL.with(arguments: Types::Arguments.new(1, []))
+    call = CALL.with(arguments: Types::Arguments.new(1, [], false))
     rows = [EXPR, DEFINITION.merge(signature: '(User) -> User')]
     assert spinel(rows, site: call).supports?('non-nil')
     assert_raises(Types::Unavailable) { spinel(rows) }
@@ -63,6 +63,20 @@ class TypeAdaptersTest < Minitest::Test
      [EXPR, DEFINITION.merge(owner: 'Elsewhere')], [EXPR, DEFINITION.merge(singleton: true)],
      [EXPR.merge(end_col: 25), DEFINITION], [EXPR, DEFINITION.merge(line: 3)]].each do |rows|
       assert_raises(Types::Unavailable) { spinel(rows) }
+    end
+  end
+
+  def test_spinel_requires_an_explicit_slot_for_a_literal_block
+    plain = CALL.with(arguments: Types::Arguments.new(1, [], false))
+    with_block = CALL.with(arguments: Types::Arguments.new(1, [], true))
+    ['(User) ?{ () -> untyped } -> User', '(User) { () -> untyped } -> User'].each do |text|
+      rows = [EXPR, DEFINITION.merge(signature: text)]
+      assert spinel(rows, site: with_block).supports?('non-nil')
+      assert_raises(Types::Unavailable) { spinel(rows, site: plain) }
+    end
+    ['(User) -> User', '(User) { (User) -> untyped } -> User', '(User) { () -> untyped } -> User?',
+     '(User) { () -> untyped } -> User | (User) -> nil'].each do |text|
+      assert_raises(Types::Unavailable) { spinel([EXPR, DEFINITION.merge(signature: text)], site: with_block) }
     end
   end
 

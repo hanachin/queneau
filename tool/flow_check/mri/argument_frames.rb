@@ -134,4 +134,4 @@ class ArgumentFrames
   end
 end
 
-Dir.mktmpdir('queneau-argument-frames-') { |dir| ArgumentFrames.run(ARGV.fetch(0), dir) }
+Dir.mktmpdir('queneau-argument-frames-') { |dir| ArgumentFrames.run(ARGV.fetch(0), dir) } if $PROGRAM_NAME == __FILE__

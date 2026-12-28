@@ -58,11 +58,18 @@ module Queneau
         params = signature.type
         return { text: signature.to_s, values: nil } unless params.is_a?(RBS::Types::Function)
 
+        min, max = arity(params)
+        block = signature.block
+        { text: signature.to_s, values: possible(params.return_type), min: min, max: max,
+          needs_block: block&.required == true, accepts_block: !block.nil?,
+          required: params.required_keywords.keys,
+          optional: params.optional_keywords.keys, rest: !params.rest_keywords.nil? }
+      end
+
+      def arity(params)
         min = params.required_positionals.size + params.trailing_positionals.size
         max = min + params.optional_positionals.size unless params.rest_positionals
-        { text: signature.to_s, values: possible(params.return_type), min: min, max: max,
-          needs_block: signature.block&.required == true, required: params.required_keywords.keys,
-          optional: params.optional_keywords.keys, rest: !params.rest_keywords.nil? }
+        [min, max]
       end
 
       def possible(type)

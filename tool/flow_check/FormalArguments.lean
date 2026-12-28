@@ -104,12 +104,19 @@ structure Layout where
   slots : List Nat
   definition : Nat
   parameters : List String
+  blockParameter? : Option String
   deriving DecidableEq
 
 structure Binding extends Layout where
   rootBefore : Nat
   rootAfter : Nat
+  blockBefore? : Option Nat
+  blockAfter? : Option Nat
   deriving DecidableEq
+
+def blockRoot (a : IBF.Raw) (c : Call) : Option Nat := do
+  let child ← c.block?
+  return (← a.nodes[child]?).root
 
 def methodRef (op : _root_.Site.Op) : Option (Nat × Nat) := do
   let ⟨"definemethod",_,[.word name,.word (index+1)]⟩ := op.label | none
@@ -150,31 +157,43 @@ def keywordTable (count n : Nat) : Array UInt8 :=
   if count == 0 then #[]
   else #[count.toUInt8,0,0,0,count.toUInt8,0,0,0,n.toUInt8,0,0,0,0,0,0,0]
 
-def formals (a : IBF.Raw) (body : IBF.Body) (label : String) (n : Nat) :
-    Option (List String × List String) := do
+def formals (a : IBF.Raw) (body : IBF.Body) (label : String) (n : Nat)
+    (literal : Bool) : Option (List String × List String × Option String) := do
   let f := body.frame
   guard (f.metadata[0]? == some 1 && f.optional.isEmpty && f.keywords.size ≤ n &&
     n < Contracts.limit && f.keywordFlags.data == keywordTable f.keywords.size n)
   let lead := n - f.keywords.size
   let size := if f.keywords.isEmpty then n else n+1
   let flags := (if lead == 0 then 0 else 1) + (if f.keywords.isEmpty then 0 else 16)
-  guard (f.metadata[1]? == some flags && f.metadata[2]? == some size &&
-    f.metadata[3]? == some lead && f.locals.size ≥ size)
+  -- MRI 4.1 compile.c records use_block at bit 12 and has_block at
+  -- bit 6. Only the second adds a parameter slot at block_start.
+  let bits ← f.metadata[1]?
+  let explicit := literal && (bits == flags+64 || bits == flags+4096+64)
+  guard (bits == flags || (literal && bits == flags+4096) || explicit)
+  let width := if explicit then size+1 else size
+  guard (f.metadata[2]? == some width && f.metadata[3]? == some lead &&
+    f.metadata[6]? == some (if explicit then size else 0) && f.locals.size ≥ width)
   guard ((← ReturnLaw.method a.literals (← f.metadata[9]?)) == label)
   let values ← (f.locals.toList.take n).mapM (ReturnLaw.method a.literals)
   let keys ← f.keywords.toList.mapM (_root_.Site.sym a.literals)
   guard (values.eraseDups.length == n && values.drop lead == keys)
-  return (values,keys)
+  let block ← if explicit then do
+    let name ← ReturnLaw.method a.literals (← f.locals[size]?)
+    guard (!values.contains name)
+    pure (some name)
+  else pure none
+  return (values,keys,block)
 
 def layout (a : IBF.Raw) (index : Nat) (c : Call) : Option Layout := do
   let (owner,k,caller,dest) ← locate a index c.method
   let body ← a.records[index]?
   let returned ← a.records[dest]?
-  let (inputs,inputKeywords) ← formals a body caller c.argc
-  let (parameters,keys) ← formals a returned c.method c.argc
+  let (inputs,inputKeywords,arg) ← formals a body caller c.argc false
+  guard (arg = none)
+  let (parameters,keys,param) ← formals a returned c.method c.argc c.block?.isSome
   guard (keys == c.keys)
   let slots := (List.range c.argc).map fun i => body.frame.locals.size-1-i
-  return ⟨owner,k,caller,inputs,inputKeywords,slots,dest,parameters⟩
+  return ⟨owner,k,caller,inputs,inputKeywords,slots,dest,parameters,param⟩
 
 def Valid (a b : IBF.Raw) (index pc : Nat) (c : Call) (info : Binding) :=
   0 < c.argc ∧ c.argc < Contracts.limit ∧
@@ -182,8 +201,9 @@ def Valid (a b : IBF.Raw) (index pc : Nat) (c : Call) (info : Binding) :=
   a.records[info.definition]? = b.records[info.definition]? ∧
   (a.nodes[info.definition]?).map (·.root) = some info.rootBefore ∧
   (b.nodes[info.definition]?).map (·.root) = some info.rootAfter ∧
-  ∃ g h, a.records[index]?.bind Linear.graph = some g ∧
-    b.records[index]?.bind Linear.graph = some h ∧
+  info.blockBefore? = blockRoot a c ∧ info.blockAfter? = blockRoot b c ∧
+  ∃ g h, a.records[index]?.bind Linear.blockGraph = some g ∧
+    b.records[index]?.bind Linear.blockGraph = some h ∧
     Pushes g pc info.slots.reverse ∧ Pushes h pc info.slots.reverse
 
 def inspect (a b : IBF.Raw) (index pc : Nat) (c : Call) :
@@ -195,15 +215,15 @@ def inspect (a b : IBF.Raw) (index pc : Nat) (c : Call) :
           a.records[data.definition]? = b.records[data.definition]? then
         let some u := a.nodes[data.definition]? | none
         let some v := b.nodes[data.definition]? | none
-        match hg : a.records[index]?.bind Linear.graph, hh : b.records[index]?.bind Linear.graph with
+        match hg : a.records[index]?.bind Linear.blockGraph, hh : b.records[index]?.bind Linear.blockGraph with
         | some g,some h =>
           let ⟨j,p⟩ ← push g data.slots.reverse
           let ⟨k,q⟩ ← push h data.slots.reverse
           if good : j = pc ∧ k = pc ∧
               (a.nodes[data.definition]?).map (·.root) = some u.root ∧
               (b.nodes[data.definition]?).map (·.root) = some v.root then
-            return ⟨⟨data,u.root,v.root⟩,size.1,size.2,left,ok.1,ok.2,good.2.2.1,good.2.2.2,
-              g,h,hg,hh,good.1 ▸ p,good.2.1 ▸ q⟩
+            return ⟨⟨data,u.root,v.root,blockRoot a c,blockRoot b c⟩,size.1,size.2,left,ok.1,ok.2,good.2.2.1,good.2.2.2,
+              rfl,rfl,g,h,hg,hh,good.1 ▸ p,good.2.1 ▸ q⟩
           none
         | _,_ => none
       none
@@ -223,28 +243,28 @@ theorem bound {a b index pc c info}
 def Delivered (a : IBF.Raw) (index pc : Nat) (c : Call) (info : Layout) : Prop :=
   ∃ body target g, a.records[index]? = some body ∧ a.records[info.definition]? = some target ∧
     locate a index c.method = some (info.owner,info.klass,info.caller,info.definition) ∧
-    formals a body info.caller c.argc = some (info.inputs,info.inputKeywords) ∧
-    formals a target c.method c.argc = some (info.parameters,c.keys) ∧
+    formals a body info.caller c.argc false = some (info.inputs,info.inputKeywords,none) ∧
+    formals a target c.method c.argc c.block?.isSome = some (info.parameters,c.keys,info.blockParameter?) ∧
     info.slots = (List.range c.argc).map (fun i => body.frame.locals.size-1-i) ∧
-    Linear.graph body = some g ∧
+    Linear.blockGraph body = some g ∧
     ∀ {H : Type} {p : Pool} {rt : Runtime H} {start s : State H}, Reached p g rt start pc s →
       ∃ vs, info.slots.reverse.mapM (fun i => start.locals[i]?) = some vs ∧
         s = {start with stack := vs ++ start.self :: start.stack}
 
 theorem delivered {a index c info pc g}
     (built : layout a index c = some info)
-    (decoded : a.records[index]?.bind Linear.graph = some g)
+    (decoded : a.records[index]?.bind Linear.blockGraph = some g)
     (reads : Pushes g pc info.slots.reverse) :
     Delivered a index pc c info := by
   simp [layout,guard,Option.bind_eq_some_iff] at built
-  obtain ⟨owner,k,caller,dest,binding,body,hb,target,ht,inputs,keys,hc,params,_,hd,rfl,rfl⟩ := built
+  obtain ⟨owner,k,caller,dest,binding,body,hb,target,ht,inputs,keys,_,hc,rfl,params,_,_,hd,rfl,rfl⟩ := built
   rw [hb] at decoded
   exact ⟨body,target,g,hb,ht,binding,hc,hd,rfl,decoded,fun path => actual reads path⟩
 
 theorem Valid.delivered {a b index pc c info}
     (ok : Valid a b index pc c info) :
     Delivered a index pc c info.toLayout ∧ Delivered b index pc c info.toLayout := by
-  obtain ⟨_,_,left,right,_,_,_,g,h,x,y,u,v⟩ := ok
+  obtain ⟨_,_,left,right,_,_,_,_,_,g,h,x,y,u,v⟩ := ok
   exact ⟨Forward.delivered left x u,Forward.delivered right y v⟩
 
 end Flow.Scoped.Forward

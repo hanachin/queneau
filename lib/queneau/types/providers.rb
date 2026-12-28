@@ -61,7 +61,8 @@ module Queneau
           next true unless entry.key?('min')
 
           max = entry.fetch('max')
-          !entry.fetch('needs_block') && entry.fetch('min') <= args.count && (!max || args.count <= max) &&
+          block = args.block ? entry.fetch('accepts_block') : !entry.fetch('needs_block')
+          block && entry.fetch('min') <= args.count && (!max || args.count <= max) &&
             accepts_keywords?(entry, args.keywords)
         end
       end
@@ -163,17 +164,31 @@ module Queneau
       end
 
       def matches?(signature, name, args)
-        parameters, _, result = signature.partition(' -> ')
+        parameters, _, result = signature.rpartition(' -> ')
         return false unless [name, "#{name}?"].include?(result)
-        return false unless parameters.start_with?('(') && parameters.end_with?(')')
 
-        items = parameters[1...-1].split(', ', -1)
+        parameters = block_parameters(parameters) if args.block
+        return false unless parameters&.start_with?('(') && parameters.end_with?(')')
+
+        matches_inputs?(parameters[1...-1].split(', ', -1), args)
+      end
+
+      def matches_inputs?(items, args)
         return false unless items.size == args.count + args.keywords.size
 
         items.each_with_index.all? do |item, i|
           key = i < args.count ? '' : "#{args.keywords.fetch(i - args.count)}: "
           item.start_with?(key) && /\A(?:[A-Z]\w*|bool)\??\z/.match?(item.delete_prefix(key))
         end
+      end
+
+      # The invocation count and block return type are not premises.
+      # Require a block position in the pinned provider's actual output.
+      def block_parameters(parameters)
+        [' ?{ () -> untyped }', ' { () -> untyped }'].each do |suffix|
+          return parameters.delete_suffix(suffix) if parameters.end_with?(suffix)
+        end
+        nil
       end
 
       def one(kind, name, path, span)

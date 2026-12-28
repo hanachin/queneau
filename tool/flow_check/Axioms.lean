@@ -25,6 +25,10 @@ import Flow
 #print axioms Flow.Differences.different
 #print axioms Site.Details.checked
 #print axioms Flow.Scoped.Call.exact
+#print axioms Flow.ClosedGuards.binary
+#print axioms Flow.ClosedGuards.binary_effects
+#print axioms Flow.Scoped.linked
+#print axioms Flow.Scoped.External.blocks
 #print axioms Flow.Scoped.Forward.predecessor
 #print axioms Flow.Scoped.Forward.actual
 #print axioms Flow.Scoped.Forward.bound

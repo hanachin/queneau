@@ -65,7 +65,7 @@ def bindPolicy (p : Option Pending) (input : String) : Option Bound := do
 def permitted (g : Grant) (site : Address) : Prop :=
   g.method = site.key ∧
     ((site.argc = 0 ∧ (site.flags = 28 ∨ site.flags = 20)) ∨
-      (0 < site.argc ∧ (site.flags = 20 ∨ site.flags = 36) ∧ site.forwarded?.map (·.owner) = some g.owner))
+      (0 < site.argc ∧ (site.flags = 20 ∨ site.flags = 36 ∨ site.flags = 4) ∧ site.forwarded?.map (·.owner) = some g.owner))
 
 instance (g : Grant) (site : Address) : Decidable (permitted g site) := by
   unfold permitted
@@ -168,6 +168,29 @@ theorem actuals {b report answers} (ok : verify b report = some answers)
       Forward.Delivered y a.atCall.record a.atCall.pc a.atCall.toCall info.toLayout := by
   obtain ⟨x,y,g,info,hx,hy,hg,owner,perm,atCall,valid⟩ := arguments ok mem args
   exact ⟨x,y,g,info,hx,hy,hg,owner,perm,atCall,valid.delivered⟩
+
+-- Tie a submitted block premise to both images, the checked child and
+-- every transferred input. The premise itself only constrains a normal
+-- return of the retained dispatch; it supplies no yield or purity law.
+theorem blocks {b report answers} (ok : verify b report = some answers)
+    {a child} (mem : a ∈ answers) (given : a.atCall.block? = some child) :
+    ∃ x y g info body, IBF.decode b.pending.left = .ok x ∧ IBF.decode b.pending.right = .ok y ∧
+      g ∈ b.policy.grants ∧ g.owner = info.owner ∧ permitted g a.atCall ∧
+      a.atCall.forwarded? = some info ∧ Call.Child x y a.atCall.record child body ∧
+      Forward.Delivered x a.atCall.record a.atCall.pc a.atCall.toCall info.toLayout ∧
+      Forward.Delivered y a.atCall.record a.atCall.pc a.atCall.toCall info.toLayout := by
+  have submitted := ok
+  simp [verify,guard,Option.bind_eq_some_iff,authorize] at submitted
+  obtain ⟨q,inQ,eq⟩ := requested submitted.2.2 a mem
+  obtain ⟨x,y,hx,hy,_,_,_,_,_,real⟩ := b.pending.valid
+  obtain ⟨_,_,_,_,_,sent⟩ := real q inQ
+  have same := linked sent
+  rw [eq] at same
+  obtain ⟨size,body,both⟩ := same child given
+  obtain ⟨_,_,g,info,hx',hy',granted,owner,perm,atCall,values⟩ := actuals ok mem size
+  cases Except.ok.inj (hx.symm.trans hx')
+  cases Except.ok.inj (hy.symm.trans hy')
+  exact ⟨x,y,g,info,body,hx,hy,granted,owner,perm,atCall,both,values⟩
 
 def submit (bound : Option Bound) (input : String) : Option Nat := do
   let b ← bound

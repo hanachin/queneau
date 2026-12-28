@@ -9,7 +9,7 @@ module Queneau
     # Querying a provider does not imply permission to rely on it.
     class Options
       ORIGINS = %w[rbs spinel typeprof].freeze
-      SHAPE = %r{/(?:[1-9]\d*|(?:0|[1-9]\d*)/kw(?:/[a-z_]\w*)+)}
+      SHAPE = %r{/(?:[1-9]\d*(?:/block)?|(?:0|[1-9]\d*)(?:/block)?/kw(?:/[a-z_]\w*)+)}
       GRANT = /\A([a-z]+):([A-Z]\w*)#([a-zA-Z_]\w*[?!]?(?:#{SHAPE})?):(non-nil|non-false|truthy)\z/
 
       attr_reader :origins, :grants, :hints
@@ -29,6 +29,7 @@ module Queneau
                'Example: rbs:Session#current_user:non-nil (enables rbs, requires --lean)',
                'Forwarded positional arguments: rbs:Session#lookup/1:non-nil',
                'Forwarded keywords: rbs:Session#lookup/0/kw/id:non-nil',
+               'With a literal block: rbs:Session#lookup/1/block:non-nil',
                'Properties: non-nil, non-false, truthy') do |list|
           entries(list).each { |item| allow(item) }
         end

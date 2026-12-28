@@ -78,6 +78,8 @@ queneau --preview --explain --lean --trust=rbs:Session#current_user:non-nil --on
 
 引数のない `lookup` と `lookup(id)` では許可が異なる。後者では `grant.method` に `lookup/1` が入り、`site.forwarded` に呼び出し元の仮引数、渡す順に並べたローカル変数の位置、呼び先の仮引数を記録する。`lookup(id: id)` なら `grant.method` は `lookup/0/kw/id` で、`0` は位置引数の個数、`site.keywords` は渡した順のキーを表す。実際に渡した値で戻り値の契約が成り立つことは[前提として残る](argument-evidence.ja.md)。
 
+`lookup(id) { :missing }` の許可は `lookup/1/block`、`lookup(id: id) { :missing }` なら `lookup/0/block/kw/id` になる。`site.block` は子 ISeq の番号を、`site.forwarded` の `blockBefore` と `blockAfter` は両版のブロックのノード番号を表す。[ブロックを何回実行しても、許可の対象はメソッドが正常に戻ったときの値](argument-evidence.ja.md#10c-ブロック)。
+
 呼び出しの解決は解析対象の他のファイルにも依存する。たとえば別ファイル `other.rb` の 2 行目に `def utility = 1` があると、この例は `other.rb:2: non-member definition` で保留になる。解析対象にクラス外のメソッド定義が含まれるため、型を問い合わせる前に止まる。
 
 ## 戻り値の型だけでは足りない場合

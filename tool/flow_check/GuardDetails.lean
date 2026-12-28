@@ -1,4 +1,4 @@
-import GuardIBF
+import ClosedGuards
 import Lean.Data.Json
 
 /-! Present facts from the same path traversal used in the comparison.
@@ -49,15 +49,15 @@ def detail {keep p} (record : Nat) (m : Finding keep p) : Json :=
     ("path",toJson (m.path.reverse.map hop))] ++ other)
 
 def collect (keep : Bool) (left right : IBF.Input) : Option (Array Json) := do
-  let .ok (some _) := GuardIBF.verifyWith keep left right | none
+  let .ok (some _) := (if keep then GuardIBF.verifyWith true left right else ClosedGuards.verify left right) | none
   let a ← (IBF.decode left).toOption
   let b ← (IBF.decode right).toOption
   let mut facts := #[]
   let mut space := 4096
   for ((x,y),i) in (a.records.zip b.records).zipIdx do
     if x != y && !Images.flow x y then
-      let g ← Linear.graph x
-      let h ← Linear.graph y
+      let g ← Linear.blockGraph x
+      let h ← Linear.blockGraph y
       let start := Path.start keep a.literals
       let proof ← GuardFlow.inspect keep a.literals g h GuardIBF.depth GuardIBF.work {} 0 0 (some start)
       for m in proof.val.facts do

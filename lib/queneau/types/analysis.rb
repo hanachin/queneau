@@ -9,7 +9,7 @@ module Queneau
     class Analysis
       VERSIONS = { 'rbs' => SignaturesReport::RBS, 'typeprof' => SignaturesReport::TYPEPROF,
                    'spinel' => SpinelReport::REVISION }.freeze
-      FORMAT = 3
+      FORMAT = 4
       CAPACITY = 16
 
       attr_reader :runner, :hits

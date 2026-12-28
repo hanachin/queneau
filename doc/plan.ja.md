@@ -154,8 +154,8 @@ RBS と少なくとも一つの推論ツールで共通形式を試し、個別�
 - **完了**　[工程 9](proof-coverage.ja.md#工程-9-ブロックの前に読んだ受け手)。`7c6d6c3` に比べ、`sync-yield:audit` で先読みの 6 件を新たに採用し、読み直しを含む 3 件を保留。1,764 組の MRI の記録が一致した。固定した公式 spec と標準ライブラリでの増減は 0。
 - **完了**　[工程 10a](argument-evidence.ja.md#10a-位置引数)。`684711a` と比べ、位置引数の固定例 11 組で、追加採用は RBS 4 組、Spinel 4 組、TypeProf 5 組。実際に渡す値に戻り値の前提が当てはまることは許可した範囲で仮定する。
 - **完了**　[工程 10b](argument-evidence.ja.md#10b-キーワードとオーバーロード)。`d8ff2e9` と比べ、キーワードの固定例 14 組で、追加採用は RBS 6 組、Spinel 9 組、TypeProf 9 組。手書きの署名も要求すると、推論だけで追加した 3 組は保留になった。
-- **次の作業**　工程 10c。`lookup(id) { :missing }` のブロック本体と両版の実装を照合し、ブロックを渡すときに限って `nil` になる例を対照にする。
-- **未完了**　工程 10c〜11。ブロックの実験後に履歴と配布物で再検査する。
+- **完了**　[工程 10c](argument-evidence.ja.md#10c-ブロック)。`ca5f97a` と比べ、19 組で新たに 1 組を外部の前提なしで採用。ブロック付きの許可で追加したのは RBS 8 組、Spinel 7 組、TypeProf 9 組。誤った署名を信頼すると `--verify=all` が実行差を見逃す例も確認した。
+- **次の作業**　工程 11。複数のメソッドを直すファイルで、ブロック付きの呼び出しとキーワード引数の呼び出しに異なる出典の許可を使い、外部の前提なしで証明できる修正も一緒に検査する。別途、各親子が一致しても両端は保留する履歴を試す。工程 6 と同じ入力と配布用 gem で最終確認する。
 
 ```sh
 git status --short --branch
@@ -163,7 +163,7 @@ git log -1 --oneline
 bundle check
 (cd tool/flow_check && lake build flow-check)
 bundle exec ruby test/lean_arguments_check.rb
-bundle exec ruby tool/cop_audit/keyword_evidence.rb tool/flow_check/.lake/build/bin/flow-check rbs
+bundle exec ruby tool/cop_audit/block_evidence.rb tool/flow_check/.lake/build/bin/flow-check rbs
 ```
 
 ### 持続モードに渡す依頼文
