@@ -35,7 +35,7 @@ def resume (f : Env) : Env := {stack := detached f.stack}
 
 theorem Holds.resume_ok (hs : Holds f s) (stable : Preserved rt)
     (ok : rt.interrupt s = .ok t) : Holds (resume f) t := by
-  refine ⟨?_, (empty t).2, by simp [resume]⟩
+  refine ⟨?_, (empty t).2, by simp [resume], (empty t).aliases⟩
   rw [stable s t ok]
   exact Fits.detach hs.1
 

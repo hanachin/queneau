@@ -8,6 +8,10 @@ class GuardPaths
                write: '(y = false)&.to_s', retest: 'y=x ? 1 : nil; y&.to_s if y',
                assignment: 'if (y = read(x)); y&.to_s; end',
                transferred: 'if (y = read(x)); z=y; z&.to_s; end',
+               source: 'if (y = x); x&.to_s; end',
+               chain: 'if (z = y = x); x&.to_s; end',
+               sibling: 'y=x; z=y; y=nil; x&.to_s if z',
+               assigned_receiver: 'remember(binding); if (y=x); return 42 if x&.respond_to?(audit); end; 0',
                receiver: 'remember(binding); if x; return 42 if x&.respond_to?(audit); end; 0' }.freeze
   SUSPENDED = { join: 'y=x ? false : 1; y&.to_s', direct: '(x ? false : 1)&.to_s',
                 raises: 'y=x ? false : 1; y&.missing_name' }.freeze
@@ -16,6 +20,10 @@ class GuardPaths
            binding: 'if x; @env=binding; replace; x&.to_s; end',
            overwritten: 'if (y = read(x)); y=nil; y&.to_s; end',
            second_read: 'if (y = read(x)); read(nil)&.to_s; end',
+           old_source: 'y=x; x=nil; x&.to_s if y',
+           old_copy: 'y=x; y=nil; y&.to_s if x',
+           copied_capture: 'if (y=x); audit { x=nil }; x&.to_s; end',
+           copy_retry: 'if (y=x); begin; v=x&.to_s; again; v; rescue Again; x=nil; retry; end; end',
            reread: 'remember(binding); if x; name = audit; return 42 if x&.respond_to?(name); end; 0',
            retry: 'begin; y=x&.to_s; again; y; rescue Again; x=nil; retry; end' }.freeze
   FORMS = INTERNAL.merge(SUSPENDED, HOLD).freeze
@@ -110,6 +118,7 @@ class GuardPaths
     # is already on the stack. A later read sees the new value.
     called = [[], %w[42 audit]]
     abort 'wrong saved receiver' unless rows.fetch([:receiver, 0, :yes]) == called
+    abort 'wrong receiver after copy' unless rows.fetch([:assigned_receiver, 0, :yes]) == called
     abort 'missing call on nil' unless rows.fetch([:reread, 1, :yes]) == called
 
     before = [[%w[nn n], %w[0 audit]], [%w[nn], %w[Interrupt audit]], [%w[nn n], %w[Interrupt audit]]]
@@ -121,7 +130,7 @@ class GuardPaths
       input = kind == :right_nil ? :no : :yes
       old, new_result = [0, 1].map { |side| rows.fetch([kind, side, input]).last }
       abort "unexpected control #{kind}" unless old.first == 'nil' && new_result.first == '""'
-      abort 'retry path missing' if kind == :retry && old.last != 'again,again'
+      abort 'retry path missing' if %i[retry copy_retry].include?(kind) && old.last != 'again,again'
       abort 'expected a second call' if kind == :second_read && old.last != 'read,read'
     end
   end

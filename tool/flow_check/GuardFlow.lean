@@ -16,7 +16,7 @@ private def topInfo (f : Env) : Info :=
     | none => c.info
     | some i =>
       let a := f.locals i
-      ⟨c.info.nonNil || a.nonNil, c.info.nonFalse || a.nonFalse⟩
+      ⟨c.info.nonNil || a.nonNil, c.info.nonFalse || a.nonFalse, c.info.falsy || a.falsy⟩
 
 private theorem top_ok (hs : Holds f s)
     (test : (topInfo f).nonNil ∨ (topInfo f).nonFalse) :
@@ -39,7 +39,7 @@ private theorem top_ok (hs : Holds f s)
         simp only [fit.2.1 i src, Option.getD_some] at a
         have b := fit.1
         simp [src, Info.ok] at a b ⊢
-        exact ⟨fun u => u.elim b.1 a.1, fun u => u.elim b.2 a.2⟩
+        exact ⟨fun u => u.elim b.1 a.1, (fun u => u.elim b.2.1 a.2.1), fun u => u.elim b.2.2 a.2.2⟩
 
 def hasCall (l : Label) : Bool :=
   l.operands.any fun op => match op with
@@ -116,7 +116,7 @@ private theorem branch_pair (ok : (topInfo f).nonFalse) :
     Compatible p f ⟨"branchunless",0,[]⟩ ⟨"branchnil",0,[]⟩ := by
   intro H rt s hs
   obtain ⟨v, vs, st, val⟩ := top_ok hs (.inr ok)
-  have nf := val.2 ok
+  have nf := val.2.1 ok
   rcases s with ⟨stack,ls,self,w⟩
   change stack = _ at st
   subst stack
@@ -180,7 +180,7 @@ private theorem retest {next dst i : Nat} (nn : (f.locals i).nonNil)
   rcases second with br | ⟨nf,br⟩
   · rw [Flow.run, br]
     cases v <;> first | contradiction | rfl
-  · have notFalse := ok.2 nf
+  · have notFalse := ok.2.1 nf
     rw [Flow.run, br]
     cases v with
     | bool b => cases b <;> first | contradiction | rfl
@@ -213,7 +213,7 @@ private theorem reload {next i : Nat} (ok : f.stack.head?.bind Cell.slot = some 
       change v::vs = u::us at st
       cases st
       have notNil := info.1 nn
-      have notFalse := info.2 nf
+      have notFalse := info.2.1 nf
       rw [Flow.run, br]
       cases v with
       | bool b => cases b <;> first | contradiction | rfl
@@ -263,8 +263,50 @@ private def skip (p : Pool) (g : Graph) (x : Nat) (f : Env) :
     else none
   | _ => none
 
+-- Restrict a *common* branch to a single successor only when every
+-- normal execution reaching the branch has the same Ruby truth value.
+-- A taken branch still polls, and its returning handler can change locals.
+def fixedEdge (f : Env) (l : Label) : Option Nat := do
+  guard (l.operands.isEmpty && (l.opcode == "branchunless" || l.opcode == "branchif"))
+  let i := topInfo f
+  guard (i.nonNil || i.nonFalse)
+  guard (i.falsy || (i.nonNil && i.nonFalse))
+  return if (l.opcode == "branchunless") == i.falsy then 0 else 1
+
+def Feasible (p : Pool) (f : Env) (l : Label) (k : Nat) : Prop :=
+  ∃ (H : Type) (rt : Runtime H) (s t : State H),
+    Holds f s ∧ (step p rt l s).2 = .take k t
+
+private theorem fixed_truth {i : Info} {v : Value} (fit : i.ok v)
+    (known : i.falsy = true ∨ i.nonNil = true ∧ i.nonFalse = true) :
+    v.truth = !i.falsy := by
+  rcases known with h | ⟨nn,nf⟩
+  · simpa [h] using fit.2.2 h
+  have pos : v.truth = true := by
+    have n := fit.1 nn
+    have notFalse := fit.2.1 nf
+    cases v with
+    | bool b => cases b <;> first | contradiction | rfl
+    | _ => first | contradiction | rfl
+  cases h : i.falsy with
+  | false => exact pos
+  | true => exact absurd (fit.2.2 h) (by simp [pos])
+
+theorem fixed_edge {a : Label} {k j : Nat} (can : Feasible p f a k)
+    (fixed : fixedEdge f a = some j) : k = j := by
+  obtain ⟨H,rt,s,t,hs,go⟩ := can
+  rcases a with ⟨op,e,ops⟩
+  simp [fixedEdge,guard,Option.bind_eq_some_iff] at fixed
+  obtain ⟨⟨rfl,kind⟩,known,definite,rfl⟩ := fixed
+  obtain ⟨v,vs,top,fit⟩ := top_ok hs (by grind)
+  have truth := fixed_truth fit (by grind)
+  rcases (show op = "branchunless" ∨ op = "branchif" by grind) with rfl | rfl <;>
+    cases h : (topInfo f).falsy <;>
+    simp [step,advance,top,branch,truth,h,applyEffect] at go ⊢
+  all_goals first | exact go.1.symm | split at go <;> cases go <;> rfl
+
 -- Independent fuel on both sides prevents a shared limit from hiding a
--- longer path. Success is possible only after checking all successor pairs.
+-- longer path. Success requires checking every feasible successor pair.
 def ValidFor (keep : Bool) (p : Pool) (g h : Graph) (depth : Nat) (f : Env) (x y : Nat) : Prop :=
   ∀ {H : Type} (rt : Runtime H), Environment keep p rt → ∀ (s : State H), Holds f s →
     ∀ n m, 2*depth < n → 2*depth < m →
@@ -292,7 +334,8 @@ private theorem rightSkip {z : Nat} (sl : Silent p h y z f)
 private theorem synced {a b : Label} {xs ys : List Nat}
     (first : g.lookup x = some ⟨a,xs⟩) (second : h.lookup y = some ⟨b,ys⟩)
     (c : Compatible p f a b) (transfer : Propagate keep p a f)
-    (next : ∀ k : Nat, Option.Rel (ValidFor keep p g h d (transfer.val k)) xs[k]? ys[k]?) :
+    (next : ∀ k : Nat, Feasible p f a k →
+      Option.Rel (ValidFor keep p g h d (transfer.val k)) xs[k]? ys[k]?) :
     ValidFor keep p g h (d+1) f x y := by
   intro H rt alloc s hs n m hn hm
   cases n with
@@ -316,7 +359,7 @@ private theorem synced {a b : Label} {xs ys : List Nat}
           | stop => rfl
           | take k t =>
             have ht := transfer.property rt s t k alloc hs (congrArg Prod.snd ha)
-            have edge := next k
+            have edge := next k ⟨H,rt,s,t,hs,congrArg Prod.snd ha⟩
             simp only
             generalize hx : xs[k]? = u
             generalize hy : ys[k]? = v
@@ -377,20 +420,30 @@ def inspect (keep : Bool) (p : Pool) (g h : Graph) :
       match xs, ys with
       | [], [] =>
         return ⟨⟨gas,[]⟩, synced gx hy eq.down tr (d := d) (by
-          intro k; simp)⟩
+          intro k _; simp)⟩
       | [i], [j] =>
         let tail ← inspect keep p g h d gas (tr.val 0) i j (follow 0)
         return ⟨tail.val, synced gx hy eq.down tr (d := d) (by
-          intro k; cases k
+          intro k _; cases k
           · exact .some tail.property
           · simp)⟩
       | [i,u], [j,v] =>
+        if fixed : fixedEdge f a = some 0 then
+          let tail ← inspect keep p g h d gas (tr.val 0) i j (follow 0)
+          return ⟨⟨tail.val.left,mark trace x y a "taken-only" tail.val.facts⟩,
+            synced gx hy eq.down tr (d := d) (by
+              intro k can; rw [fixed_edge can fixed]; exact .some tail.property)⟩
+        if fixed : fixedEdge f a = some 1 then
+          let tail ← inspect keep p g h d gas (tr.val 1) u v (follow 1)
+          return ⟨⟨tail.val.left,mark trace x y a "fall-through-only" tail.val.facts⟩,
+            synced gx hy eq.down tr (d := d) (by
+              intro k can; rw [fixed_edge can fixed]; exact .some tail.property)⟩
         let taken ← inspect keep p g h d gas (tr.val 0) i j (follow 0)
         let fall ← inspect keep p g h d taken.val.left (tr.val 1) u v (follow 1)
         let notes := taken.val.facts ++ fall.val.facts
         let all := if a = b then notes else mark trace x y a "branch" notes
         return ⟨⟨fall.val.left,all⟩, synced gx hy eq.down tr (d := d) (by
-          intro k
+          intro k _
           match k with
           | 0 => exact .some taken.property
           | 1 => exact .some fall.property

@@ -26,7 +26,7 @@ private theorem misses {v : Value} {given : Return} {k : Jump} (fact : given.inf
     have h := (covers_iff given .nonNil).mp ok v fact
     simp [Jump.name,branch,h.1 rfl]
   | ifFalse =>
-    obtain ⟨nn,nf⟩ := (covers_iff given .truthy).mp ok v fact
+    obtain ⟨nn,nf,_⟩ := (covers_iff given .truthy).mp ok v fact
     have neither : v ≠ .nil ∧ v ≠ .bool false := ⟨nn rfl,nf rfl⟩
     cases v <;> simp_all [Jump.name,branch,Value.truth]
 

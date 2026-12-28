@@ -18,8 +18,9 @@ class LeanGuardPathsTest < Minitest::Test
     rows.each do |row|
       assert_equal [false, true], row.values_at(:safe, :all)
       assert_equal 288, row.fetch(:runs)
-      assert_nil row[:with_preserved_stack]
     end
+    assert_nil call[:with_preserved_stack]
+    assert_equal ['prism_guards'] * 2, copy.values_at(:matched_by, :with_preserved_stack)
     assert_equal 0, copy.fetch(:differences)
     assert_equal([0, 32, 32], call.fetch(:profiles).values.map { |part| part[:differences] })
     first = call.fetch(:first)
@@ -27,6 +28,22 @@ class LeanGuardPathsTest < Minitest::Test
     assert_equal [1, 2], first[:calls]
     assert_equal [[:returned, 0], [:returned, 42]], first.values_at(:before, :after).map(&:first)
     assert_equal [:raised, 'TypeError'], call.dig(:profiles, :always_nil, :first, :after, 0)
+  end
+
+  def test_a_second_call_can_reassign_the_receiver_to_nil
+    rows = []
+    CopAudit::GuardMatrix.run(BINARY, indices: [1010, 1019, 1037, 1040], profiles: [:second_nil]) do |row|
+      rows << row if row[:use] == :condition
+    end
+    assert_equal 4, rows.size
+    rows.each do |row|
+      assert_equal [false, true], row.values_at(:safe, :all)
+      assert_nil row[:with_preserved_stack]
+      assert_equal 64, row[:differences]
+      assert_equal [2, 3], row.dig(:first, :calls)
+      assert_equal [:returned, 0], row.dig(:first, :before, 0)
+      assert_equal [:returned, 42], row.dig(:first, :after, 0)
+    end
   end
 
   def with_checker(*assume)
@@ -42,7 +59,7 @@ class LeanGuardPathsTest < Minitest::Test
     Queneau::Lean::Candidate.new(left, 'a.rb', **CopAudit::Conditions::POLICY).compare(right)
   end
 
-  def test_facts_of_a_value_survive_a_write_but_aliases_do_not
+  def test_facts_of_a_value_survive_a_write_but_a_stale_link_does_not
     with_checker do |checker|
       ['(x = false)&.name', 'if x; (y=x)&.name; end', '(y = x = 42)&.name'].each do |text|
         assert_equal 'prism_guards', checker.compare(packet(text)).matched_by, text
@@ -51,6 +68,66 @@ class LeanGuardPathsTest < Minitest::Test
        'if x; audit; x&.name; end', 'if x; audit { x=nil }; x&.name; end',
        'begin; x&.name; rescue; x=nil; retry; end'].each do |text|
         assert_equal 'ISeq', checker.compare(packet(text)).reason, text
+      end
+    end
+  end
+
+  def test_a_branch_on_a_copy_constrains_each_slot_still_holding_the_same_value
+    with_checker do |checker|
+      [
+        'if (y=x); x&.name; end',
+        'if (y=x); y=nil; x&.name; end',
+        'if (x=a); x=nil; a&.name; end',
+        'z=x; if (y=x); z&.name; end',
+        'if (a=b=x); x&.name; end',
+        'a=b=x; if x; a&.name; end',
+        'y=x; a=y; y=nil; if a; x&.name; end',
+        'y=x; x=x; if y; x&.name; end'
+      ].each do |body|
+        pair = packet(body)
+        assert_equal 'prism_guards', checker.compare(pair).matched_by, body
+        assert_equal 'truthy', checker.guard_paths(pair).fetch(0)['value'], body
+      end
+    end
+  end
+
+  def test_a_replaced_slot_or_an_unknown_resume_cannot_reuse_an_old_value
+    with_checker('preserved-stack') do |checker|
+      [
+        'y=x; x=nil; if y; x&.name; end',
+        'y=x; y=nil; if x; y&.name; end',
+        'y=x; y=a; if y; x&.name; end',
+        'y=x; x=a; if y; x&.name; end',
+        'y=x; y=a; if x; y&.name; end',
+        'y=x; if a; x=nil; end; if y; x&.name; end',
+        'y=x; if a; y=nil; end; if x; y&.name; end',
+        'if (y=x); x=nil; x&.name; end',
+        'if (y=x); audit; x&.name; end',
+        'if (y=x); audit { x=nil }; x&.name; end',
+        'if (y=x); begin; x&.name; again; rescue; x=nil; retry; end; end'
+      ].each do |body|
+        pair = packet(body)
+        assert_equal 'ISeq', checker.compare(pair).reason, body
+        assert_nil checker.guard_paths(pair, preserve: true), body
+      end
+    end
+  end
+
+  def test_discard_only_a_provably_impossible_branch
+    with_checker do |checker|
+      {
+        'if (y=x); x=y if x; x&.name; end' => %w[fall-through-only truthy],
+        'x=false; (x ? nil : 1)&.name' => %w[taken-only false],
+        'x=nil; (x ? nil : 1)&.name' => %w[taken-only nil]
+      }.each do |body, expected|
+        pair = packet(body)
+        assert_equal 'prism_guards', checker.compare(pair).matched_by, body
+        proof = checker.guard_paths(pair)
+        assert_includes(proof.map { |fact| fact.values_at('change', 'value') }, expected, body)
+      end
+      ['(x ? nil : 1)&.name', 'x=false; (x ? 1 : nil)&.name',
+       'x=false; audit; (x ? nil : 1)&.name', 'if y; x=y if x; y&.name; end'].each do |body|
+        assert_equal 'ISeq', checker.compare(packet(body)).reason, body
       end
     end
   end
@@ -173,6 +250,27 @@ class LeanGuardCommandsTest < RepoTest
       rows = cli(*FLAGS)
       assert_equal text.delete('&'), File.read('a.rb')
       assert_equal 'prism_guards', rows.find { |row| row[:matched_by] }[:matched_by]
+    end
+  end
+
+  def test_the_explanation_reads_the_source_after_branching_on_the_copy
+    source = CopAudit::GuardCases.source(434, :condition)
+    project({ 'copy.rb' => source, 'call.rb' => CopAudit::GuardCases.source(146, :condition) }) do
+      rows = cli(*FLAGS, '--preview', '--explain', '-j2')
+             .select { |row| row[:event] == 'decision' && row[:pass] == 1 }.to_h { |row| [row[:path], row] }
+      assert_equal 'prism_guards', rows.fetch('copy.rb')[:matched_by]
+      proof = rows['copy.rb'].dig(:explanation, 0, :proof)
+      assert_equal 'internal', proof[:kind]
+      refute proof.key?(:assume)
+      fact = proof.fetch(:paths).fetch(0)
+      assert_equal [16, 16, 'truthy'], fact.values_at(:pcBefore, :pcAfter, :value)
+      route = fact.fetch(:path).last(5)
+      assert_equal([7, 9, 10, 12, 14], route.map { |step| step[:pc] })
+      assert_equal(%w[getlocal_WC_0 dup setlocal_WC_0 branchunless getlocal_WC_0], route.map { |step| step[:op] })
+      assert_equal([1, nil, 0, nil, 1], route.map { |step| step[:slot] })
+      assert_equal 'fall-through', route[3][:edge]
+      assert_equal 'held', rows.fetch('call.rb')[:status]
+      assert_equal source, File.read('copy.rb')
     end
   end
 

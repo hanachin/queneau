@@ -41,8 +41,11 @@ def detail {keep p} (record : Nat) (m : Finding keep p) : Json :=
   let other := match m.subject with
     | .local i => [("slot",toJson i)]
     | _ => []
+  let value := if m.info.falsy && (m.change == "taken-only" || m.change == "fall-through-only") then
+      if m.info.nonNil then "false" else "nil"
+    else describe m.info
   .mkObj ([("record",toJson record),("pcBefore",toJson m.left),("pcAfter",toJson m.right),
-    ("change",toJson m.change),("subject",Json.str subject),("value",Json.str (describe m.info)),
+    ("change",toJson m.change),("subject",Json.str subject),("value",Json.str value),
     ("path",toJson (m.path.reverse.map hop))] ++ other)
 
 def collect (keep : Bool) (left right : IBF.Input) : Option (Array Json) := do

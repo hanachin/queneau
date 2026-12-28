@@ -425,6 +425,20 @@ bundle exec ruby tool/cop_audit/guard_matrix.rb tool/flow_check/.lake/build/bin/
 
 `safe` と `all` は各モードで実際に書き換えたかを表します。`matched_by` が追加宣言なし、`with_preserved_stack` が `--assume=preserved-stack` を付けた場合の採用理由です。比較した組で値が `null` なら保留です。`differences` は 288 入力中で差のあった入力数、`first` は最初の差です。[最初の 96 入力](../../doc/evidence-progress.ja.md#分岐と代入を組み合わせた検査)と[返り値を変えた結果](../../doc/progress-review.ja.md#追加点検で見つかった-28-組)を別々に記録しています。
 
+### 代入、2 回目の戻り値と割り込みを区別する
+
+`baseline` は [861157e](https://github.com/hanachin/queneau/commit/861157e1fd9ae065567bb78c3030f6e5b09d4a80) で作った `guard-matrix.jsonl`、`probe` は[計測用 MRI](../../doc/lean-flow.md#照合の再現) のビルド先です。`guard-matrix.jsonl` は比較先の作業ツリーで上の手順を使って生成します。
+
+```sh
+checker=tool/flow_check/.lake/build/bin/flow-check
+bundle exec ruby tool/cop_audit/guard_matrix.rb --second-nil "$checker" > second.jsonl
+ruby tool/flow_check/mri/guard_resumes.rb "$probe/miniruby" guard-matrix.jsonl > resumes.jsonl
+ruby tool/cop_audit/guard_delta.rb "$baseline" guard-matrix.jsonl second.jsonl resumes.jsonl > delta.json
+jq 'map(del(.indices))' delta.json
+```
+
+`second.jsonl` は `audit` が 2 回目だけ `nil` を返す固定例です。`resumes.jsonl` は分岐の割り込み確認で `x` または `y` を `nil` にして復帰する試験で、差が出た番号に最初の観測を記録します。MRI に渡すコードは[固定の式](guard_cases.rb)だけです。`delta.json` は[修正された条件式](../../doc/proof-coverage.ja.md#工程-7-代入と分岐)を元の試験、2 回目の戻り値、再開時の書き込みの順で分類し、同じ番号を二重に数えません。実行差がある組を採用したら失敗します。
+
 ## 同じ入力で二つの検査器を比較する
 
 [本体の公式 spec](#公式-spec-の抽出)と [project_index](#string-conversion) の JSONL を `core`、[Rails と RSpec の抽出](#拡張の修正を再実行する)の JSONL を `extensions` に置きます。`audit` は[履歴の再現](#コミット時と履歴の説明を比べる)で出力したディレクトリです。プラグインと Active Support を読み込める計測用の Ruby で、最初の一度だけ次を実行します。

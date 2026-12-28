@@ -140,7 +140,7 @@ def reads : Screen Context.reads where
         · exact .inr (data.1 e)
       · cases e : (Replay.contextPost q).info.nonFalse
         · exact .inl rfl
-        · exact .inr (data.2 e)
+        · exact .inr (data.2.1 e)
 
 variable {α : Type} {f : Scheme α}
 

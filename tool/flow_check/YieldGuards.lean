@@ -43,7 +43,7 @@ def entry (args : List String) (visit : String) (p : Pool) (x : IBF.Body) : Fact
       | none => {}
       | some name =>
         let t := args.contains (Repeat.inputKey visit name true)
-        ⟨t,t || args.contains (Repeat.inputKey visit name false)⟩ }
+        ⟨t,t || args.contains (Repeat.inputKey visit name false),false⟩ }
 
 variable {H : Type} {args : List String} {visit : String} {p : Pool} {x y : IBF.Body}
 
@@ -53,14 +53,14 @@ def Inputs (args : List String) (visit : String) (p : Pool) (x : IBF.Body) (s : 
 
 theorem initial {s : State H} (ok : Inputs args visit p x s) :
     Facts.Holds (entry args visit p x) s := by
-  refine ⟨trivial,?_,by simp [entry]⟩
+  refine ⟨trivial,?_,by simp [entry],(Facts.empty s).aliases⟩
   intro i
   cases h : parameter p x i with
   | none => simp [entry,h,Facts.Info.ok]
   | some name =>
     have given := ok i name h
     simp only [entry,h,Facts.Info.ok,Bool.or_eq_true,List.contains_iff_mem]
-    exact ⟨fun a => (given.1 a).2,fun a => a.elim (fun b => (given.1 b).1) given.2⟩
+    exact ⟨fun a => (given.1 a).2,(fun a => a.elim (fun b => (given.1 b).1) given.2),by simp⟩
 
 -- Only a normal return can request another entry. The next arguments
 -- and heap can depend on both the result and all preceding side effects.

@@ -21,9 +21,9 @@ class LeanYieldGuardsTest < RepoTest
                 'xs.filter_map { |x| x && x.foo }'],
     truthy: ['xs.map { |x| x.foo if x }',
              'xs.map { |x| if x && x.foo; yes; else; no; end }',
-             'xs.map { |x| if x && x.foo; yes; end }'],
+             'xs.map { |x| if x && x.foo; yes; end }',
+             'xs.map { |x| x && x.foo && x.foo.bar }'],
     held: ['xs.map { |x| next unless x; x && x.foo }',
-           'xs.map { |x| x && x.foo && x.foo.bar }',
            'xs.map { |x,y| [x && x.foo, y && y.bar] }',
            'xs.map { |x| next unless x; x && x.foo if ok }',
            'xs.map { |(x,y)| x && x.foo }',
@@ -77,6 +77,16 @@ class LeanYieldGuardsTest < RepoTest
     before, after = pairs.first
     assert_equal [nil, nil], compare([[before, after.sub('foo', 'bar')], [before, after.sub('map', 'each')]],
                                      [CALL, STRONG, 'sync-yield:each', 'yield-truthy:each:x'])
+  end
+
+  def test_a_truthy_argument_can_skip_the_first_test_but_not_the_second_send
+    before = 'xs.map { |x| x && x.foo && x.foo.bar }'
+    after = 'xs.map { |x| x&.foo && x.foo.bar }'
+    assert_equal after, Queneau::Inspector.new([COP]).propose('example.rb', before, COP).text
+    pair = [before, after]
+    assert_equal [nil], compare([pair], [CALL, WEAK])
+    assert_equal [MATCH], compare([pair], [CALL, STRONG])
+    assert_equal [nil], compare([[before, 'xs.map { |x| x&.foo&.bar }']], [CALL, STRONG])
   end
 
   def test_verify_all_requires_the_contract_for_every_changed_block

@@ -25,8 +25,9 @@ module BranchSamples
       'QUENEAU_SNAPSHOT' => nil, 'RUBYOPT' => nil }
   end
 
-  def self.collect(ruby, fixture, inject, **)
-    _, trace, status = Open3.capture3(environment(inject, **), ruby, '--disable-gems', fixture, '--samples')
+  def self.collect(ruby, fixture, inject, write: nil, **)
+    env = environment(inject, **).merge('QUENEAU_TEST_BRANCH_WRITE' => write)
+    _, trace, status = Open3.capture3(env, ruby, '--disable-gems', fixture, '--samples')
     abort trace unless status.success?
 
     id = nil

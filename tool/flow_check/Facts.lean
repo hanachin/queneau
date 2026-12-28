@@ -8,12 +8,14 @@ open Machine
 structure Info where
   nonNil : Bool := false
   nonFalse : Bool := false
+  falsy : Bool := false
 
 def Info.ok (i : Info) (v : Value) :=
-  (i.nonNil = true → v ≠ .nil) ∧ (i.nonFalse = true → v ≠ .bool false)
+  (i.nonNil = true → v ≠ .nil) ∧ (i.nonFalse = true → v ≠ .bool false) ∧
+  (i.falsy = true → v.truth = false)
 
-def known (v : Value) : Info := ⟨decide (v ≠ .nil), decide (v ≠ .bool false)⟩
-def truthy : Info := ⟨true, true⟩
+def known (v : Value) : Info := ⟨decide (v ≠ .nil), decide (v ≠ .bool false), !v.truth⟩
+def truthy : Info := ⟨true, true, false⟩
 
 structure Cell where
   info : Info := {}
@@ -23,6 +25,7 @@ structure Env where
   stack : List Cell := []
   locals : Nat → Info := fun _ => {}
   copied : Bool := false
+  same : Nat → Nat → Bool := fun i j => i == j
 
 def Fits (ls : Array Value) : List Cell → List Value → Prop
   | [], _ => True
@@ -38,9 +41,10 @@ structure Holds (f : Env) (s : State H) : Prop where
   stack : Fits s.locals f.stack s.stack
   slots : ∀ i, (f.locals i).ok (s.locals[i]?.getD .nil)
   copies : f.copied = true → ∃ v vs, s.stack = v :: v :: vs
+  aliases : ∀ i j, f.same i j = true → s.locals[i]? = s.locals[j]?
 
 theorem empty (s : State H) : Holds {} s :=
-  ⟨trivial, fun _ => ⟨by simp, by simp⟩, by simp⟩
+  ⟨trivial, fun _ => by simp [Info.ok], by simp, by simp⟩
 
 def Env.push (f : Env) (c : Cell) : Env := {f with stack := c :: f.stack, copied := false}
 def Env.pop (f : Env) : Env := {f with stack := f.stack.tail, copied := false}
@@ -77,11 +81,56 @@ theorem Fits.linked {ls : Array Value} {cs : List Cell} {vs : List Value} {v : V
   | nil => exact ⟨by simp [Info.ok],by simpa using slot,trivial⟩
   | cons => exact ⟨fit.1,by simpa using slot,fit.2.2⟩
 
+-- Substitute the actual source of the stored value at either end of
+-- a query. A write from an untracked stack cell severs just the links
+-- to its destination. No Ruby method (including ==) is consulted.
+def Env.afterWrite (f : Env) (i a b : Nat) : Bool :=
+  if a = i then
+    if b = i then true
+    else (f.stack.head?.bind Cell.slot).any fun j => f.same j b
+  else if b = i then (f.stack.head?.bind Cell.slot).any fun j => f.same a j
+  else f.same a b
+
+theorem Holds.source (hs : Holds f s) {v : Value} {vs : List Value}
+    (top : s.stack = v :: vs) {i : Nat} (slot : f.stack.head?.bind Cell.slot = some i) :
+    s.locals[i]? = some v := by
+  have fit := hs.stack
+  rw [top] at fit
+  cases e : f.stack with
+  | nil => simp [e] at slot
+  | cons c cs =>
+    rw [e] at fit
+    exact fit.2.1 i (by simpa [e] using slot)
+
+theorem Holds.afterWrite (hs : Holds f s) {v : Value} {vs : List Value}
+    (top : s.stack = v :: vs) {i : Nat} (valid : i < s.locals.size)
+    (a b : Nat) (same : f.afterWrite i a b = true) :
+    (s.locals.setIfInBounds i v)[a]? = (s.locals.setIfInBounds i v)[b]? := by
+  by_cases ia : a = i
+  · subst a
+    by_cases ib : b = i
+    · subst b; rfl
+    cases src : f.stack.head?.bind Cell.slot with
+    | none => simp [Env.afterWrite, ib, src] at same
+    | some j =>
+      have eq := hs.aliases j b (by simpa [Env.afterWrite, ib, src] using same)
+      simpa [Array.getElem?_setIfInBounds, valid, ib, Ne.symm ib, hs.source top src] using eq
+  by_cases ib : b = i
+  · subst b
+    cases src : f.stack.head?.bind Cell.slot with
+    | none => simp [Env.afterWrite, ia, src] at same
+    | some j =>
+      have eq := hs.aliases a j (by simpa [Env.afterWrite, ia, src] using same)
+      simpa [Array.getElem?_setIfInBounds, valid, ia, Ne.symm ia, hs.source top src] using eq
+  simpa [Array.getElem?_setIfInBounds, ia, ib, Ne.symm ia, Ne.symm ib] using
+    hs.aliases a b (by simpa [Env.afterWrite, ia, ib] using same)
+
 def Env.write (f : Env) (i : Nat) : Env :=
   let info := (f.stack.head?.getD {}).info
   let tail := detached f.stack.tail
   {stack := if f.copied then link i tail else tail,
-   locals := fun j => if j = i then info else f.locals j}
+   locals := fun j => if j = i then info else f.locals j,
+   same := f.afterWrite i}
 
 -- On the fall-through edge of branchunless the tested value is truthy.
 -- For branchnil only nil is excluded. Taken edges may run an interrupt.
@@ -91,15 +140,15 @@ def refine (f : Env) (op : String) (edge : Nat) : Env :=
   | none => f.pop
   | some i =>
     {f.pop with locals := fun j =>
-      if j != i then f.locals j
+      if !f.same i j then f.locals j
       else if op == "branchunless" then truthy
       else if op == "branchnil" then {f.locals j with nonNil := true}
       else f.locals j}
 
 theorem Holds.pop {v : Value} {vs : List Value} (hs : Holds f s)
     (h : s.stack = v :: vs) : Holds f.pop {s with stack := vs} := by
-  obtain ⟨hfit, hl, _⟩ := hs
-  refine ⟨?_, hl, by simp [Env.pop]⟩
+  obtain ⟨hfit, hl, _, same⟩ := hs
+  refine ⟨?_, hl, by simp [Env.pop], same⟩
   simp only [Env.pop, h] at *
   cases e : f.stack with
   | nil => trivial
@@ -116,12 +165,13 @@ theorem Holds.lookup (hs : Holds f s) {i : Nat} (present : (f.locals i).nonNil) 
 
 theorem Holds.read (hs : Holds f s) {i : Nat} {v : Value} (read : s.locals[i]? = some v) :
     Holds (f.push ⟨f.locals i, some i⟩) {s with stack := v :: s.stack} := by
-  exact ⟨⟨by simpa [read] using hs.2 i, by simpa using read, hs.1⟩, hs.2, by simp [Env.push]⟩
+  exact ⟨⟨by simpa [read] using hs.2 i, by simpa using read, hs.1⟩, hs.2, by simp [Env.push], hs.aliases⟩
 
 theorem Holds.write (hs : Holds f s) {v : Value} {vs : List Value}
     (top : s.stack = v :: vs) {i : Nat} {old : Value} (read : s.locals[i]? = some old) :
     Holds (f.write i) {s with stack := vs, locals := s.locals.setIfInBounds i v} := by
-  refine ⟨?_, ?_, by simp [Env.write]⟩
+  refine ⟨?_, ?_, by simp [Env.write],
+    hs.afterWrite top (Array.getElem?_eq_some_iff.mp read).choose⟩
   · have tail := Fits.detach (ls' := s.locals.setIfInBounds i v) (hs.pop top).1
     simp only [Env.write]
     split
@@ -154,29 +204,22 @@ theorem Holds.refine (hs : Holds f s) {v : Value} {vs : List Value}
   split
   · exact hp
   rename_i i hi
-  refine ⟨hp.1, ?_, hp.3⟩
+  refine ⟨hp.1, ?_, hp.3, hp.aliases⟩
   intro j
   have old := hs.2 j
-  by_cases same : j = i
-  · subst j
-    have fit := hs.1
-    rw [top] at fit
-    cases e : f.stack with
-    | nil => simp [e] at hi
-    | cons c cs =>
-      simp [e] at hi
-      rw [e] at fit
-      simp only [fit.2.1 i hi, Option.getD_some] at old ⊢
-      by_cases h : op = "branchunless"
-      · subst op
-        cases v with
-        | bool b => cases b <;> simp_all [branch, Value.truth, truthy, Info.ok]
-        | _ => simp_all [branch, Value.truth, truthy, Info.ok]
-      by_cases h' : op = "branchnil"
-      · subst op
-        simp [branch] at fall
-        simpa [Info.ok] using And.intro fall old.2
-      simpa [h,h'] using old
+  by_cases same : f.same i j = true
+  · have current := (hs.aliases i j same).symm.trans (hs.source top hi)
+    simp only [current, same, Option.getD_some] at old ⊢
+    by_cases h : op = "branchunless"
+    · subst op
+      cases v with
+      | bool b => cases b <;> simp_all [branch, Value.truth, truthy, Info.ok]
+      | _ => simp_all [branch, Value.truth, truthy, Info.ok]
+    by_cases h' : op = "branchnil"
+    · subst op
+      simp [branch] at fall
+      simpa [Info.ok] using And.intro fall old.2
+    simpa [h,h'] using old
   · simpa [same] using old
 
 -- Contract for successful VM allocations only. In particular a Ruby send,
@@ -222,7 +265,7 @@ private theorem write_ok {idx k : Nat} (hs : Holds f s)
 
 private theorem push_ok (hs : Holds f s) (v : Value) :
     Holds (f.push ⟨known v, none⟩) {s with stack := v :: s.stack} :=
-  ⟨⟨by simp [Info.ok, known], by simp, hs.1⟩, hs.2, by simp [Env.push]⟩
+  ⟨⟨by simp [Info.ok, known], by simp, hs.1⟩, hs.2, by simp [Env.push], hs.aliases⟩
 
 private def pushResult (s : State H) (v : Value) : Move H :=
   .take 0 {s with stack := v :: s.stack}
@@ -278,11 +321,11 @@ private def fallback (p : Pool) (l : Label) (f : Env) : Transfer p l f :=
     ⟨fun _ => { stack := [⟨truthy, none⟩] }, by
       intro H rt s t k alloc _ go
       obtain ⟨v, vs, top, ok⟩ := alloc _ _ _ _ h go
-      refine ⟨?_, (empty t).2, by simp⟩
+      refine ⟨?_, (empty t).2, by simp, (empty t).aliases⟩
       simp only [top, Fits]
       cases v with
-      | bool b => cases b <;> simp_all [Value.truth, Info.ok]
-      | _ => simp_all [Value.truth, Info.ok]⟩
+      | bool b => cases b <;> simp_all [Value.truth, Info.ok, truthy]
+      | _ => simp_all [Value.truth, Info.ok, truthy]⟩
   else ⟨fun _ => {}, fun _ _ t _ _ _ _ => empty t⟩
 
 def infer (p : Pool) (f : Env) : (l : Label) → Transfer p l f
@@ -317,11 +360,11 @@ def infer (p : Pool) (f : Env) : (l : Label) → Transfer p l f
     cases go
     unfold Env.dup
     split
-    · exact ⟨trivial,(empty _).2,fun _ => ⟨v,vs,rfl⟩⟩
+    · exact ⟨trivial,(empty _).2,(fun _ => ⟨v,vs,rfl⟩),(empty _).aliases⟩
     rename_i c cs stack
     have fit := hs.1
     rw [stack] at fit
-    exact ⟨⟨fit.1, fit.2.1, hs.1⟩, hs.2,fun _ => ⟨v,vs,rfl⟩⟩⟩
+    exact ⟨⟨fit.1, fit.2.1, hs.1⟩, hs.2,(fun _ => ⟨v,vs,rfl⟩),hs.aliases⟩⟩
   | l => fallback p l f
 
 end Flow.Facts

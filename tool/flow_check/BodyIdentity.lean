@@ -24,7 +24,7 @@ theorem truth {heap : Heap H} {h : H} {k : String} {v : Value}
     (given : classOf p heap h v = some k) : Contracts.Return.truthy.info.ok v := by
   have nn : v ≠ .nil := by intro eq; subst v; contradiction
   have nf : v ≠ .bool false := by intro eq; subst v; contradiction
-  exact ⟨fun _ => nn,fun _ => nf⟩
+  simp [Contracts.Return.info,Facts.Info.ok,nn,nf]
 
 def Top (p : Pool) (heap : Heap H) (k : String) (s : State H) :=
   ∃ v rest, s.stack = v :: rest ∧ classOf p heap s.world v = some k

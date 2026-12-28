@@ -101,6 +101,16 @@ q_poll(const rb_control_frame_t *cfp)
     if (!q_branch) return;
     q_branch = false;
     if (q_count < q_inject && ++q_count == q_inject) {
+        /* A returning handler can change a captured local while leaving
+         * a different value on the suspended stack. The fixed fixture
+         * has already created a Binding for this frame. */
+        const char *slot = getenv("QUENEAU_TEST_BRANCH_WRITE");
+        if (slot && (!strcmp(slot, "x") || !strcmp(slot, "y"))) {
+            VALUE scope = rb_ivar_get(cfp->self, rb_intern("@queneau_scope"));
+            rb_funcall(scope, rb_intern("local_variable_set"), 2, ID2SYM(rb_intern(slot)), Qnil);
+            fprintf(stderr, "W %s\n", slot);
+            return;
+        }
         rb_raise(rb_eInterrupt, "injected at branch checkpoint");
     }
 }

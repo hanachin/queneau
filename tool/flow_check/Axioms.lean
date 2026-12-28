@@ -70,6 +70,10 @@ import Flow
 #print axioms Flow.GuardIBF.guarded_sound
 #print axioms Flow.Facts.Fits.detach
 #print axioms Flow.Facts.Holds.write
+#print axioms Flow.Facts.Holds.source
+#print axioms Flow.Facts.Holds.afterWrite
+#print axioms Flow.Facts.Holds.refine
+#print axioms Flow.GuardFlow.fixed_edge
 #print axioms Flow.Facts.Fits.linked
 #print axioms Flow.Facts.Holds.resume_ok
 #print axioms Flow.Facts.protected_stack

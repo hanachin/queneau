@@ -70,7 +70,7 @@ theorem falls {v : Value} (ok : q.legal) (given : Accept q.post v) (nn : v ≠ .
       cases strong : q.strong <;>
         simp [Accept,Change.post,Contracts.Return.info,Facts.Info.ok,permit,strong,nn] at given
       all_goals exact given
-    refine ⟨?_,fun _ => nn,fun _ => nf⟩
+    refine ⟨?_,(fun _ => nn),(fun _ => nf),by cases q.onFallthrough <;> simp [Contracts.Return.info]⟩
     rw [truthy_test _ nn nf]
     cases h : q.consumed <;> simp [Change.legal,h,permit] at ok
     · rw [ok]; rfl

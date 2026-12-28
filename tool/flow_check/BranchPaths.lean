@@ -82,7 +82,7 @@ theorem taken (control : ControlsAt a host i) (quiet : QuietAt a host mask init 
 -- a test of a call result. Non-nil still allows false.
 theorem truth {v : Value} (ok : Contracts.Return.truthy.info.ok v) : v.truth := by
   have nn : v ≠ .nil := ok.1 rfl
-  have nf : v ≠ .bool false := ok.2 rfl
+  have nf : v ≠ .bool false := ok.2.1 rfl
   cases v <;> simp_all [Value.truth]
 
 -- Results either stay on the stack (dup + branchif against no
