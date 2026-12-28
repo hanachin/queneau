@@ -166,6 +166,10 @@ do
   do
     (
       cd "$repo" || exit 1
+      case "$kind-$engine" in
+        rails-prism) export QUENEAU_SPEC_SEED=8228 ;;
+        rails-whitequark) export QUENEAU_SPEC_SEED=50098 ;;
+      esac
       NO_COVERAGE=1 PARSER_ENGINE=parser_$engine ruby -rrubocop-"$kind" -Ispec \
         "$tool/extract.rb" "$out/$kind-$engine.jsonl" "spec/rubocop/cop/$kind"
     ) || exit 1
@@ -401,6 +405,8 @@ done
 
 [guard_matrix.rb](guard_matrix.rb) は固定した式を組み合わせて、`&.` を `.` に変える前後を検査します。実行するのはツール内で生成したメソッドだけです。`value` は式の値をそのまま返す場合の比較です。`condition` は条件式に置き、`Lint/RedundantSafeNavigation` を `-a` と `-A` で別々に実行します。修正がなければそこで終了し、修正があれば想定した置換と一致することを確認してから比較します。
 
+`audit` が正常に返るとき、`itself` では毎回 `:itself`、`first_nil` では初回だけ `nil`、`always_nil` では毎回 `nil` を返します。各設定で 96 通りの入力を試します。`profiles` には設定ごとの試行数、呼び出し回数の前後の合計、差のあった入力数、最初の差を記録します。実行差のある例がどちらかの設定で採用された場合は失敗します。
+
 ```sh
 (cd tool/flow_check && lake build flow-check)
 bundle exec ruby tool/cop_audit/guard_matrix.rb tool/flow_check/.lake/build/bin/flow-check > guard-matrix.jsonl
@@ -412,10 +418,53 @@ jq -s 'group_by(.use) | map({
   different: (map(select(.differences > 0)) | length)
 })' guard-matrix.jsonl
 jq -s '[(map(select(.safe)) | length), (map(select(.all)) | length)]' guard-matrix.jsonl
-jq 'select(.use == "condition" and .index == 5)' guard-matrix.jsonl
+jq 'select(.use == "condition" and (.index == 146 or .index == 434))' guard-matrix.jsonl
+# 番号を指定して小さく再実行
+bundle exec ruby tool/cop_audit/guard_matrix.rb tool/flow_check/.lake/build/bin/flow-check 146 434
 ```
 
-`safe` と `all` は各モードで実際に書き換えたかを表します。`matched_by` が追加宣言なし、`with_preserved_stack` が `--assume=preserved-stack` を付けた場合の採用理由です。比較した組で値が `null` なら保留です。`differences` は実行差のあった入力数、`first` は差を観測した最初の入力と結果です。採用した組で差が出れば停止します。[集計と観測の範囲](../../doc/evidence-progress.ja.md#分岐と代入を組み合わせた検査)に測定時の結果があります。
+`safe` と `all` は各モードで実際に書き換えたかを表します。`matched_by` が追加宣言なし、`with_preserved_stack` が `--assume=preserved-stack` を付けた場合の採用理由です。比較した組で値が `null` なら保留です。`differences` は 288 入力中で差のあった入力数、`first` は最初の差です。[最初の 96 入力](../../doc/evidence-progress.ja.md#分岐と代入を組み合わせた検査)と[返り値を変えた結果](../../doc/progress-review.ja.md#追加点検で見つかった-28-組)を別々に記録しています。
+
+## 同じ入力で二つの検査器を比較する
+
+[本体の公式 spec](#公式-spec-の抽出)と [project_index](#string-conversion) の JSONL を `core`、[Rails と RSpec の抽出](#拡張の修正を再実行する)の JSONL を `extensions` に置きます。`audit` は[履歴の再現](#コミット時と履歴の説明を比べる)で出力したディレクトリです。プラグインと Active Support を読み込める計測用の Ruby で、最初の一度だけ次を実行します。
+
+`Rails/PluralizationGrammar` の spec は読み込み時に乱数で数値を生成します。上記の `QUENEAU_SPEC_SEED` は、`spec_helper` が `srand` に渡す値を固定し、測定時の入力を再現します。実行順を決める `--seed 12345` とは別です。比較中は同じ入力を保管して使います。
+
+```sh
+work=$(mktemp -d)
+tool="$PWD/tool/cop_audit"
+bash "$tool/fixed_inputs.sh" "$core" "$extensions" "$audit/base" "$work/inputs"
+```
+
+[fixed_inputs.sh](fixed_inputs.sh) は二つのモードをそれぞれ元の入力から適用し、最後に[測定時のハッシュ](fixed_inputs.sha256)を照合します。入力番号は `pairs.jsonl` の行番号から 1 を引いた値で、元の spec のファイル、番号、行をたどれます。[initial_offenses.rb](initial_offenses.rb) は標準ライブラリの `rubocop -a` 後の版から、一つの指摘ごとにファイル全体の前後を取り出します。収束中に初めて出た指摘は入りません。個別の比較と、複数の修正を組み合わせたときの実績は分けて扱います。
+
+各版のリポジトリのルートで `label` を `base` と `current` に変えて実行します。`work` は共通の絶対パスです。`laws` は[本体の 160 宣言](../../doc/spec-entries.ja.md#160-宣言の再現手順)、[拡張の別名 33 個](#公開メソッドの定義を照合する)を足した 193 宣言、または[標準ライブラリ用の 66 宣言](stdlib-assumptions.txt)です。
+
+```sh
+(cd tool/flow_check && lake build flow-check)
+checker="$PWD/tool/flow_check/.lake/build/bin/flow-check"
+mkdir "$work/$label"
+for group in core rails rspec stdlib; do
+  samples="$work/inputs/$group"
+  bundle exec ruby tool/cop_audit/snapshot.rb record "$(cat "$samples/source")" \
+    "$checker" "$samples/laws" "$samples/inputs.jsonl" > "$work/$label/$group.record" || exit 1
+done
+```
+
+```sh
+for group in core rails rspec stdlib; do
+  bundle exec ruby tool/cop_audit/snapshot.rb compare "$work/base/$group.record" \
+    "$work/current/$group.record" > "$work/$group.delta" || exit 1
+  jq '{source,counts,changes: (.changes | group_by(.change) | map([.[0].change,length]))}' "$work/$group.delta"
+done
+```
+
+[snapshot.rb](snapshot.rb) は宣言なしを `plain`、測定用の宣言ありを `declared` として採否と根拠を保存します。`compare` は行順に依存しません。入力の欠落や重複、パス、Cop、修正前後のハッシュ、出典、設定の不一致があれば集計を止めます。同じファイル同士を渡すと `changes` は空です。
+
+- `gained` と `lost` は採用の増減です。
+- `fewer` と `more` は両版で採用し、表示された宣言の集合が真部分集合になったか、その逆です。`replaced` は両方向に差があります。削減を主張する際は、該当する宣言を実際に外して再検査します。
+- `proof` は使用した宣言の集合が変わらず、採用した規則や証明の経路が変わった場合です。`reason` は保留などの理由の変化です。
 
 ## 説明に出た宣言だけで再検査する
 

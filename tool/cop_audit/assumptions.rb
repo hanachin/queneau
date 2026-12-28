@@ -23,6 +23,8 @@ module CopAudit
   # Compare the same versions under two production policies. Keep every
   # outcome so a lost match cannot disappear into an aggregate delta.
   class Assumptions
+    attr_reader :policy
+
     def self.run(files, output, replay: nil, **)
       self.open(**) do |audit|
         replay ? audit.modes(files, output, replay) : audit.pairs(files, output)
@@ -48,9 +50,13 @@ module CopAudit
     end
 
     def pairs(files, output)
-      SourceBenchmark.each_pair(files) do |pair, row|
-        output.puts JSON.generate(row.slice(:id, :cop, :line).merge(safe: pair.safe, **compare(pair)))
+      each_pair(files) do |pair, row, decision|
+        output.puts JSON.generate(row.slice(:id, :cop, :line).merge(safe: pair.safe, **decision))
       end
+    end
+
+    def each_pair(files)
+      SourceBenchmark.each_pair(files) { |pair, row| yield pair, row, compare(pair) }
     end
 
     def modes(files, output, path)

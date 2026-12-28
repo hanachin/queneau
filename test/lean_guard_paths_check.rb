@@ -2,10 +2,32 @@
 
 require_relative 'test_helper'
 require_relative '../tool/cop_audit/conditions'
+require_relative '../tool/cop_audit/guard_matrix'
 require_relative '../tool/flow_check/mri/guard_paths'
 
 class LeanGuardPathsTest < Minitest::Test
   BINARY = File.expand_path('../tool/flow_check/.lake/build/bin/flow-check', __dir__).freeze
+
+  def test_fixed_guard_pairs_distinguish_a_nil_return_from_a_copy
+    rows = []
+    CopAudit::GuardMatrix.run(BINARY, indices: [146, 434]) do |row|
+      rows << row if row[:use] == :condition
+    end
+    call, copy = rows
+    assert_equal([146, 434], rows.map { |row| row[:index] })
+    rows.each do |row|
+      assert_equal [false, true], row.values_at(:safe, :all)
+      assert_equal 288, row.fetch(:runs)
+      assert_nil row[:with_preserved_stack]
+    end
+    assert_equal 0, copy.fetch(:differences)
+    assert_equal([0, 32, 32], call.fetch(:profiles).values.map { |part| part[:differences] })
+    first = call.fetch(:first)
+    assert_equal :first_nil, first[:profile]
+    assert_equal [1, 2], first[:calls]
+    assert_equal [[:returned, 0], [:returned, 42]], first.values_at(:before, :after).map(&:first)
+    assert_equal [:raised, 'TypeError'], call.dig(:profiles, :always_nil, :first, :after, 0)
+  end
 
   def with_checker(*assume)
     checker = Queneau::Lean::Checker.new(BINARY, assume: assume)

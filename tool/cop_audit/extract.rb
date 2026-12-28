@@ -65,6 +65,9 @@ module CopAudit
     if paths.empty?
       paths = RuboCop::Cop::Registry.global.departments.map { |d| "spec/rubocop/cop/#{d.to_s.downcase}" }.sort
     end
+    # Some helpers call srand(config.seed) before the runner parses --seed.
+    # Keep fixture generation separate from the fixed example order.
+    RSpec.configuration.seed = Integer(ENV['QUENEAU_SPEC_SEED']) if ENV.key?('QUENEAU_SPEC_SEED')
     require 'spec_helper'
     File.open(output, 'wx') do |io|
       RSpec.configure do |config|

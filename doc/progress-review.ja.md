@@ -100,7 +100,7 @@ for suite in conditions evidence guard_paths omission explanation types; do
 done
 ```
 
-次の集計では、[既存の生成器](../tool/cop_audit/guard_matrix.rb)で作る固定例だけを実行する。`audit` で記録する呼び出しと変数更新、例外の処理を残し、正常時の返り値だけをプロセスごとに変える。
+以下は [9a6fa56 の生成器](https://github.com/hanachin/queneau/blob/9a6fa563511b99b897ef5f07d87d963e3273a011/tool/cop_audit/guard_matrix.rb)を使った手順。`audit` で記録する呼び出しと変数更新、例外の処理を残し、正常時の返り値だけをプロセスごとに変えた。工程 6 以降は[同じ 3 通りを一度で試せる](../tool/cop_audit/README.md#分岐と代入を組み合わせて検査する)。
 
 ```sh
 set -e

@@ -2,6 +2,7 @@
 
 require_relative 'test_helper'
 require_relative '../tool/cop_audit/conditions'
+require_relative '../tool/cop_audit/snapshot'
 
 class LeanConditionsTest < Minitest::Test
   QUERY = 'def label; current_user&.name; end'
@@ -32,6 +33,28 @@ class LeanConditionsTest < Minitest::Test
     assert_equal [1, 1, [0, 1], 'current_user', 28, 0],
                  question.fetch('site').values_at('record', 'pc', 'route', 'method', 'flags', 'argc')
     assert_equal 0, @checker.stats.fetch(:lean_changed_iseqs)
+  end
+
+  def test_measuring_a_fixed_pair_records_the_identity_and_the_actual_dependency
+    Dir.mktmpdir do |dir|
+      laws = File.join(dir, 'laws')
+      input = File.join(dir, 'pair.jsonl')
+      File.write(laws, "non-nil:current_user\nnon-nil:other\n")
+      sample = { id: 9, line: 'all_mode', path: 'demo.rb', cop: 'Example/Guard', versions: [QUERY, QUERY.delete('&')] }
+      File.write(input, JSON.generate(sample))
+      result = CopAudit::SnapshotCapture.new('fixture', BINARY, laws).run(input)
+      buffer = StringIO.new
+      result.write(buffer)
+      buffer.rewind
+      loaded = CopAudit::Snapshot.read(buffer)
+      assert_empty loaded.compare(loaded)[:changes]
+      row = JSON.parse(buffer.string.lines[1])
+      assert_equal Digest::SHA256.hexdigest(QUERY), row['before']
+      assert_equal Digest::SHA256.hexdigest(QUERY.delete('&')), row['after']
+      assert_equal 'held', row.dig('plain', 'status')
+      assert_equal 'matched', row.dig('declared', 'status')
+      assert_equal ['non-nil:current_user'], row.dig('declared', 'proof', 'assume')
+    end
   end
 
   def test_distinguish_a_source_check_a_proof_and_an_unsupported_edit

@@ -15,11 +15,14 @@ module CopAudit
     SENDS = ['&.to_s', '&.respond_to?(:itself)', '&.respond_to?(audit)'].freeze
     VALUES = [true, false, nil, 42].freeze
     INPUTS = VALUES.product(VALUES, %i[none x y both raise interrupted]).freeze
+    PROFILES = %i[itself first_nil always_nil].freeze
+    CASES = GUARDS.product(WRITES, RECEIVERS, SENDS).each(&:freeze).freeze
 
     # Capture the caller's locals before the test. Throwing Interrupt
     # here is synchronous. The poll injection test lives in mri/guard_paths.
     class Probe
-      def observe(left, right, mode)
+      def observe(profile, left, right, mode)
+        @profile = profile
         @mode = mode
         @calls = []
         result = invoke(left, right)
@@ -47,11 +50,13 @@ module CopAudit
 
         @scope.local_variable_set(:x, nil) if %i[x both].include?(@mode)
         @scope.local_variable_set(:y, nil) if %i[y both].include?(@mode)
+        return if @profile == :always_nil || (@profile == :first_nil && @calls.one?)
+
         :itself
       end
     end
 
-    def self.run(binary, &)
+    def self.run(binary, indices: 0...CASES.size, &)
       path = File.expand_path(binary)
       checker = Queneau::Lean::Checker.new(path)
       preserved = Queneau::Lean::Checker.new(path, assume: ['preserved-stack'])
@@ -59,7 +64,7 @@ module CopAudit
         Dir.chdir(dir) do
           File.write('.rubocop.yml', "AllCops:\n  TargetRubyVersion: 4.1\n  NewCops: enable\n")
           RuboCop::PathUtil.reset_pwd
-          new(checker, preserved).each(&)
+          new(checker, preserved).each(indices, &)
         end
       end
       checker.finish!
@@ -75,8 +80,11 @@ module CopAudit
       @replay = ModePairs.new(PATH)
     end
 
-    def each
-      GUARDS.product(WRITES, RECEIVERS, SENDS).each_with_index do |(guard, write, receiver, call), i|
+    def each(indices = 0...CASES.size)
+      indices.each do |i|
+        raise ArgumentError, "invalid example index #{i}" unless (0...CASES.size).cover?(i)
+
+        guard, write, receiver, call = CASES.fetch(i)
         prefix = "def f(x,y); remember(binding); if #{guard}; #{write} "
         expression = "#{receiver}#{call}"
         yield check(i, :value, "#{prefix}#{expression}; else; :other; end; end\n")
@@ -123,21 +131,32 @@ module CopAudit
 
     def observations(before, after)
       a, b = [before, after].map { |src| Class.new(Probe).tap { |c| c.class_eval(src, PATH, 1) }.new }
+      profiles = PROFILES.to_h { |profile| [profile, observe(a, b, profile)] }
+      { runs: INPUTS.size * profiles.size, differences: profiles.values.sum { |r| r[:differences] },
+        first: profiles.values.find { |r| r[:first] }&.fetch(:first), profiles: profiles }
+    end
+
+    def observe(original, corrected, profile)
       first = nil
+      calls = [0, 0]
       differences = INPUTS.count do |input|
-        x = a.observe(*input)
-        y = b.observe(*input)
-        first ||= { input: input, before: x, after: y } if x != y
+        x = original.observe(profile, *input)
+        y = corrected.observe(profile, *input)
+        calls[0] += x[1].size
+        calls[1] += y[1].size
+        first ||= { profile: profile, input: input, before: x, after: y, calls: [x[1].size, y[1].size] } if x != y
         x != y
       end
-      { runs: INPUTS.length, differences: differences, first: first }
+      { runs: INPUTS.length, differences: differences, calls: calls, first: first }
     end
   end
 end
 
 if $PROGRAM_NAME == __FILE__
-  abort 'Usage: ruby guard_matrix.rb CHECKER' unless ARGV.one?
+  abort 'Usage: ruby guard_matrix.rb CHECKER [INDEX ...]' if ARGV.empty?
   $VERBOSE = nil
   Queneau::Bytecode.check!(parsers: [:prism], flow: true)
-  CopAudit::GuardMatrix.run(ARGV.first) { |row| puts JSON.generate(row) }
+  binary = ARGV.shift
+  options = ARGV.empty? ? {} : { indices: ARGV.map { |i| Integer(i, 10) } }
+  CopAudit::GuardMatrix.run(binary, **options) { |row| puts JSON.generate(row) }
 end
