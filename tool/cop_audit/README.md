@@ -397,9 +397,29 @@ for mode in safe_mode all_mode; do
 done
 ```
 
+## 分岐と代入を組み合わせて検査する
+
+[guard_matrix.rb](guard_matrix.rb) は固定した式を組み合わせて、`&.` を `.` に変える前後を検査します。実行するのはツール内で生成したメソッドだけです。`value` は式の値をそのまま返す場合の比較です。`condition` は条件式に置き、`Lint/RedundantSafeNavigation` を `-a` と `-A` で別々に実行します。修正がなければそこで終了し、修正があれば想定した置換と一致することを確認してから比較します。
+
+```sh
+(cd tool/flow_check && lake build flow-check)
+bundle exec ruby tool/cop_audit/guard_matrix.rb tool/flow_check/.lake/build/bin/flow-check > guard-matrix.jsonl
+jq -s 'group_by(.use) | map({
+  use: .[0].use, inputs: length,
+  compared: (map(select(.runs)) | length),
+  matched: (map(select(.matched_by)) | length),
+  with_stack: (map(select(.with_preserved_stack)) | length),
+  different: (map(select(.differences > 0)) | length)
+})' guard-matrix.jsonl
+jq -s '[(map(select(.safe)) | length), (map(select(.all)) | length)]' guard-matrix.jsonl
+jq 'select(.use == "condition" and .index == 5)' guard-matrix.jsonl
+```
+
+`safe` と `all` は各モードで実際に書き換えたかを表します。`matched_by` が追加宣言なし、`with_preserved_stack` が `--assume=preserved-stack` を付けた場合の採用理由です。比較した組で値が `null` なら保留です。`differences` は実行差のあった入力数、`first` は差を観測した最初の入力と結果です。採用した組で差が出れば停止します。[集計と観測の範囲](../../doc/evidence-progress.ja.md#分岐と代入を組み合わせた検査)に測定時の結果があります。
+
 ## 説明に出た宣言だけで再検査する
 
-上の `pairs.jsonl` から `-a` と `-A` の入力を 1 行ずつ取り出します。両方に現れる組は 2 行です。`laws` は測定に使うカンマ区切りの宣言です。`--explain` なしの出力と比べ、どの組の採否や規則が変わったかを調べられます。
+[十分条件の調査](#保留した組の十分条件を調べる)で作った `pairs.jsonl` から `-a` と `-A` の入力を 1 行ずつ取り出します。両方に現れる組は 2 行です。`laws` は測定に使うカンマ区切りの宣言です。`--explain` なしの出力と比べ、どの組の採否や規則が変わったかを調べられます。
 
 ```sh
 jq -c 'input_line_number as $i | . as $r |
