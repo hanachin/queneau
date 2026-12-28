@@ -13,8 +13,11 @@ module Queneau
       pairs.each do |commit, base|
         matches = {}
         paths = @repo.verify_trees(base, commit, pool: pool, **settings) { |path, match| matches[path] = match }
-        yield({ event: 'verified', mode: mode, base: base, commit: commit,
-                paths: paths, matched_by: matches, **settings, **pool.mode })
+        yield({ event: 'verified', mode: mode, base: base, commit: commit, paths: paths, matched_by: matches,
+                **settings, **pool.mode, **(pool.explainer&.take || {}) })
+      rescue Explanation::Rejected => e
+        raise Explanation::Rejected.new("#{base}..#{commit}: #{e.message}", **e.row,
+                                        mode: mode, base: base, commit: commit)
       rescue Error => e
         raise Error, "#{base}..#{commit}: #{e.message}"
       end

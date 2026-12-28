@@ -2,6 +2,7 @@
 
 require_relative 'controls'
 require_relative 'conditions'
+require_relative 'replay'
 
 module Queneau
   module Lean
@@ -10,6 +11,7 @@ module Queneau
     class Checker
       include Controls
       include Conditions
+      include Replay
 
       STRING_CONVERSION = 16
       RETURNS = 32
@@ -22,9 +24,10 @@ module Queneau
                 CONVERSION_GUARDS => 'conversion-guards' }
               .merge(Assumptions::MODES.invert).freeze
 
-      def initialize(binary, timeout: 30, assume: [])
+      def initialize(binary, timeout: 30, assume: [], explain: false)
+        @explain = explain
         @args = assume.flat_map { |value| Assumptions.parse(value) }
-        @extra = additional_checks
+        @extra = additional_checks(@args)
         @timeout = timeout
         @sequence = @checks = @changed = 0
         @input, @output, @process = Open3.popen2([binary, 'flow-check'], '--ibf', pgroup: true)
@@ -46,10 +49,10 @@ module Queneau
 
           @changed += changed
           source = changed.zero? ? packet.sources.first : KINDS.fetch(flags).tr('-', '_')
-          return Verifier::Result.new(nil, "prism_#{source}")
+          evidence = [Proof.new(left, right, flags, changed)] if @explain
+          return Verifier::Result.new(nil, "prism_#{source}", evidence)
         end
-        reason = packet.sources.include?('iseq') ? 'ISeq' : packet.sources.find { |s| s != 'ast' }
-        Verifier::Result.new(reason, nil)
+        rejection(packet)
       end
 
       def stats
@@ -82,8 +85,13 @@ module Queneau
 
       private
 
-      def additional_checks
-        checks = Assumptions.modes(@args)
+      def rejection(packet)
+        reason = packet.sources.include?('iseq') ? 'ISeq' : packet.sources.find { |s| s != 'ast' }
+        Verifier::Result.new(reason, nil, @explain ? packet : nil)
+      end
+
+      def additional_checks(args)
+        checks = Assumptions.modes(args)
         # A branch poll is removable only together with a proof of
         # which edge is taken. It has no stand-alone wire operation.
         projected = checks.delete(Assumptions::BRANCH_POLLS)

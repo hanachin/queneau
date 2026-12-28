@@ -113,7 +113,7 @@ module Queneau
                 '--raw', '-r', '-z', before, after, '--')
       matches = with_versions(pool, before, after) do
         pool.map(raw.split("\0").each_slice(2)) do |(header, path), worker|
-          [path, verify_file(header, path, expected, worker, **verification)]
+          [path, verify_file(header, path, expected, worker, explain: pool.explainer, **verification)]
         end
       end
       paths = matches.map(&:first)

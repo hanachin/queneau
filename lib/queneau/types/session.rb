@@ -24,7 +24,11 @@ module Queneau
       def compare(packet, path, before, after, rejection)
         inputs = Lean::Inputs.identify(path, before, after)
         question = @checker.conditions(packet, inputs)
-        return rejection.with(evidence: { status: 'unsupported' }) unless question['status'] == 'pending'
+        unless question['status'] == 'pending'
+          return rejection if rejection.evidence.is_a?(Lean::Pending)
+
+          return rejection.with(evidence: { status: 'unsupported' })
+        end
 
         sites = question.fetch('conditions')
         versions = workspace.versions(path, before, after)

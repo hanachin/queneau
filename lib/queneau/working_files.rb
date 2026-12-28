@@ -63,7 +63,7 @@ module Queneau
     end
 
     def record(*)
-      {}
+      @pool.explainer&.take || {}
     end
 
     def summary
@@ -76,7 +76,7 @@ module Queneau
       @pool.map(edits) do |(path, versions), worker|
         raise Error, "changed during analysis: #{path}" unless read(path) == versions.first
 
-        Verifier.verify_steps!(versions, path, worker, **@options.fetch(:verification))
+        Verifier.verify_steps!(versions, path, worker, explain: @pool.explainer, **@options.fetch(:verification))
       end
     end
 

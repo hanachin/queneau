@@ -61,12 +61,14 @@ module Queneau
     end
 
     # Consecutive edits can match by different methods, even within one cop.
-    def self.verify_steps!(versions, path, worker, **)
+    def self.verify_steps!(versions, path, worker, explain: nil, **)
       raise Error, "missing edit for #{path}" if versions.size < 2
 
       match = nil
+      record = explain&.verification(path)
       versions.each_cons(2) do |before, after|
         result = worker.verifier(before, path, **).compare(after)
+        record&.call(before, after, result)
         raise Error, "verification failed for #{path}: #{result.reason}" if result.reason
 
         match = result.matched_by
@@ -86,9 +88,7 @@ module Queneau
       @warnings = warnings(@original) if @policy[:compare_warnings]
     end
 
-    def difference(candidate)
-      compare(candidate).reason
-    end
+    def difference(candidate) = compare(candidate).reason
 
     def compare(candidate)
       other = self.class.parse(candidate, @path)

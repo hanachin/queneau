@@ -9,6 +9,8 @@ import BodyStandard
 import BodyDispatch
 import BodyReadRuntime
 import CallOmission
+import Differences
+import SiteDetails
 import BodyIdentityRuntime
 import BodyGlobals
 import BodyProjection
@@ -19,6 +21,9 @@ import Evidence
 import StringConversion
 import Flow
 #print axioms Flow.sound
+#print axioms Flow.Differences.earliest
+#print axioms Flow.Differences.different
+#print axioms Site.Details.checked
 #print axioms Flow.Scoped.complete
 #print axioms Flow.Scoped.location
 #print axioms Flow.Scoped.agreement

@@ -24,9 +24,9 @@ module Queneau
       end
     end
 
-    attr_reader :mode, :types
+    attr_reader :mode, :types, :explainer
 
-    def initialize(jobs = 1, lean: nil, assume: [], types: nil)
+    def initialize(jobs = 1, lean: nil, assume: [], types: nil, explain: false)
       raise Error, 'type evidence requires --lean' if types&.enabled? && !lean
 
       @mode = {}
@@ -34,10 +34,11 @@ module Queneau
       @mode[:assume] = assume.uniq.freeze if assume.any?
       unless @mode.empty?
         binary = lean.is_a?(String) ? lean : Lean::Build.binary
-        @checker = Lean::Checker.new(binary, assume: assume)
+        @checker = Lean::Checker.new(binary, assume: assume, explain: explain)
       end
       @jobs = jobs
       @workers = []
+      @explainer = Explanation.new(binary, assume) if explain
       configure_types(types) if types&.enabled?
     end
 
@@ -63,6 +64,7 @@ module Queneau
       @workers.each(&:close)
     ensure
       @checker&.close
+      @explainer&.close
     end
 
     private

@@ -31,17 +31,22 @@ module Queneau
       validate(args)
       @options[:verification] = checked_policy
       VerificationPool.open(@options[:jobs], lean: @comparison.lean, assume: @comparison.assume,
-                                             types: @comparison.types) do |pool|
+                                             types: @comparison.types, explain: @options[:explain]) do |pool|
         execute(pool)
       end
       0
     rescue StandardError, SyntaxError, LoadError => e
-      @err.puts "queneau: #{e.message}"
-      @err.puts e.full_message if ENV['QUENEAU_DEBUG']
+      report_error(e)
       2
     end
 
     private
+
+    def report_error(error)
+      @err.puts JSON.generate(error.row) if error.is_a?(Explanation::Rejected)
+      @err.puts "queneau: #{error.message}"
+      @err.puts error.full_message if ENV['QUENEAU_DEBUG']
+    end
 
     def checked_policy
       policy = @comparison.policy
@@ -100,6 +105,7 @@ module Queneau
     end
 
     def add_modes(cli)
+      cli.on('--explain', 'Explain accepted and held changes in JSON reports') { @options[:explain] = true }
       cli.on('--preview', '--dry-run', 'Report decisions without writing files') { @options[:preview] = true }
       cli.on('--diff', 'Preview a patch on stdout and report decisions on stderr') { @options[:diff] = true }
       cli.on('--stdin PATH', 'Read stdin as PATH and write corrected source to stdout') { |v| @options[:stdin] = v }

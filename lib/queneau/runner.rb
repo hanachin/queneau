@@ -57,16 +57,22 @@ module Queneau
         if cops
           cops.each { |cop| plan[cop] << path }
         else
-          @skipped << path
-          @report.call(event: 'skipped', path: path, reason: reason)
+          skip(path, reason)
         end
       end
       plan
     end
 
+    def skip(path, reason)
+      @skipped << path
+      trace = Explanation.skipped(reason) if @pool.explainer
+      @report.call(event: 'skipped', path: path, reason: reason, **Explanation.fields(trace))
+    end
+
     def selections(cop, paths)
       @pool.map(paths.lazy) do |path, worker, index|
-        selector = Selector.new(@inspectors.fetch(index), @options.fetch(:max_attempts), **@verification)
+        selector = Selector.new(@inspectors.fetch(index), @options.fetch(:max_attempts),
+                                explain: @pool.explainer, **@verification)
         [path, selector.select(path, @work.read(path), cop, worker: worker)]
       end
     end
@@ -79,7 +85,7 @@ module Queneau
 
         @report.call(event: 'decision', pass: @pass, cop: cop, path: path, status: result.status,
                      unsafe: result.unsafe, pending: result.pending, attempts: result.attempts,
-                     reason: result.reason, matched_by: result.matched_by)
+                     reason: result.reason, matched_by: result.matched_by, **Explanation.fields(result.explanation))
         next unless result.text
 
         edits[path] = result.versions

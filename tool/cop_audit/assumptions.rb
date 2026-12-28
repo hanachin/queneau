@@ -23,15 +23,15 @@ module CopAudit
   # Compare the same versions under two production policies. Keep every
   # outcome so a lost match cannot disappear into an aggregate delta.
   class Assumptions
-    def self.run(files, output, lean: nil, replay: nil, assume: %w[string-conversion])
-      self.open(lean: lean, assume: assume) do |audit|
+    def self.run(files, output, replay: nil, **)
+      self.open(**) do |audit|
         replay ? audit.modes(files, output, replay) : audit.pairs(files, output)
       end
     end
 
-    def self.open(lean:, assume:)
-      Queneau::VerificationPool.open(1, lean: lean) do |baseline|
-        Queneau::VerificationPool.open(1, lean: lean, assume: assume) do |assumed|
+    def self.open(lean: nil, assume: %w[string-conversion], explain: false)
+      Queneau::VerificationPool.open(1, lean: lean, explain: explain) do |baseline|
+        Queneau::VerificationPool.open(1, lean: lean, assume: assume, explain: explain) do |assumed|
           yield new(baseline, assumed, lean: lean)
         end
       end
@@ -81,11 +81,12 @@ module CopAudit
     end
 
     def compare(pair)
-      before = decision(@baseline, pair)
-      after = decision(@assumed, pair)
+      explanation = {} if @baseline.explainer
+      before = decision(@baseline, pair) { |step| explanation[:before] = step }
+      after = decision(@assumed, pair) { |step| explanation[:after] = step }
       raise "lost match: #{before}" if before.start_with?('prism_') && before != after
 
-      { before: before, after: after }
+      { before: before, after: after, **Queneau::Explanation.fields(explanation) }
     end
 
     public
@@ -106,8 +107,10 @@ module CopAudit
     def decision(pool, pair)
       pool.map([pair]) do |item, worker|
         result = worker.verifier(item.before, item.path, **@policy).compare(item.after)
+        yield pool.explainer.step(item.path, item.before, item.after, result) if block_given? && pool.explainer
         result.matched_by || result.reason
       rescue Queneau::Unsupported, SyntaxError
+        yield Queneau::Explanation.skipped('unsupported').first if block_given? && pool.explainer
         'unsupported'
       end.first
     end
@@ -117,7 +120,8 @@ end
 if $PROGRAM_NAME == __FILE__
   options = {}
   parser = OptionParser.new do |cli|
-    cli.banner = 'Usage: ruby assumptions.rb [--lean] [--assume LIST] [--replay PATH] FILE.jsonl [...]'
+    cli.banner = 'Usage: ruby assumptions.rb [--lean] [--explain] [--assume LIST] [--replay PATH] FILE.jsonl [...]'
+    cli.on('--explain') { options[:explain] = true }
     cli.on('--lean') { options[:lean] = true }
     cli.on('--assume LIST') { |list| options[:assume] = Queneau::Lean::Assumptions.parse(list) }
     cli.on('--replay PATH') { |path| options[:replay] = path }

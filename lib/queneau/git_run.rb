@@ -62,12 +62,13 @@ module Queneau
       elsif @target
         commit = commit_tree("Fix #{cop}", files, unsafe.size)
       end
-      { tree: @state, commit: commit }
+      { tree: @state, commit: commit, **(@pool.explainer&.take || {}) }
     end
 
     def summary
       result = { tree: @state, branch: @commits.positive? ? @target.name : nil, commits: @commits }
       result[:commit] = @tip if @single && @commits.positive?
+      result.merge!(@pool.explainer.take) if result[:commit] && @pool.explainer
       result
     end
 
@@ -75,6 +76,10 @@ module Queneau
 
     def verify_commit
       @work.verify_trees(@tip, @state, pool: @pool, **@verification)
+    rescue Explanation::Rejected => e
+      mode = @single ? 'all' : 'cop'
+      raise Explanation::Rejected.new("combined changes fail verification for --commit=#{mode}: #{e.message}",
+                                      **e.row, mode: mode, base: @tip, tree: @state)
     rescue Error => e
       raise Error, "combined changes fail verification for --commit=#{@single ? 'all' : 'cop'}: #{e.message}"
     end

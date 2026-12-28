@@ -62,7 +62,7 @@ module CopAudit
       File.foreach(File.join(FIXTURES, "#{name}.jsonl")).map { |line| JSON.parse(line, symbolize_names: true) }
     end
 
-    def self.each(binary:, observe: false)
+    def self.each(binary:, observe: false, check_explanations: false)
       inputs = rows('core')
       cases = inputs.to_h { |row| [row.fetch(:id), row] }
       raise 'missing or duplicate cases' if cases.empty? || cases.size != inputs.size
@@ -70,14 +70,15 @@ module CopAudit
       rows('observations').each do |info|
         row = cases.delete(info.fetch(:id)) || raise("unknown or duplicate id: #{info[:id]}")
         Dir.mktmpdir('queneau-case-') do |dir|
-          Dir.chdir(dir) { yield new(binary, row.merge(info)).run(observe) }
+          Dir.chdir(dir) { yield new(binary, row.merge(info), check_explanations: check_explanations).run(observe) }
         end
       end
       raise "missing observations: #{cases.keys}" unless cases.empty?
     end
 
-    def initialize(binary, row)
+    def initialize(binary, row, check_explanations: false)
       @lean = ["--lean=#{binary}", '--sources=iseq,flow,guards']
+      @check_explanations = check_explanations
       @row = row
       @cop = row.fetch(:cop)
       @source, @corrected = row.fetch(:versions)
@@ -118,12 +119,40 @@ module CopAudit
     end
 
     def check(flags)
+      plain, result = execute(flags)
+      if @check_explanations
+        detailed, = execute([*flags, '--explain'])
+        check_reports(plain, detailed)
+        unless plain == execute(flags, 2).first && detailed == execute([*flags, '--explain'], 2).first
+          raise "worker count changed the report for #{@row[:id]}"
+        end
+      end
+      result
+    end
+
+    def check_reports(plain, detailed)
+      unless detailed.map { |row| row.except(:explanation) } == plain
+        raise "explanation changed the report for #{@row[:id]}"
+      end
+
+      detailed.each do |row|
+        next unless %w[decision skipped].include?(row[:event])
+
+        steps = row.fetch(:explanation)
+        next if steps.any? && steps.none? { |step| step.fetch(:proof).fetch(:kind) == 'unavailable' }
+
+        raise "missing explanation for #{@row[:id]}"
+      end
+    end
+
+    def execute(flags, jobs = 1)
       File.write(FILE, @source)
       log = StringIO.new
-      status = Queneau::CLI.run(['-j', '1', '--only', @cop, *flags, FILE], out: log, err: log)
+      status = Queneau::CLI.run(['-j', jobs.to_s, '--only', @cop, *flags, FILE], out: log, err: log)
       raise "#{@row[:id]} #{flags}: #{log.string}" unless status.zero?
 
-      decision(log.string.lines.map { |line| JSON.parse(line, symbolize_names: true) })
+      events = log.string.lines.map { |line| JSON.parse(line, symbolize_names: true) }
+      [events, decision(events)]
     end
 
     def decision(events)
@@ -151,10 +180,12 @@ end
 
 if $PROGRAM_NAME == __FILE__
   observe = ARGV.delete('--observe')
-  abort 'usage: counterexamples.rb [--observe] FLOW_CHECK' unless ARGV.size == 1
+  check = ARGV.delete('--check-explanations')
+  abort 'usage: counterexamples.rb [--observe] [--check-explanations] FLOW_CHECK' unless ARGV.size == 1
 
   $stdout.sync = true
-  CopAudit::Counterexamples.each(binary: File.expand_path(ARGV.first), observe: observe) do |record|
+  CopAudit::Counterexamples.each(binary: File.expand_path(ARGV.first), observe: observe,
+                                 check_explanations: check) do |record|
     puts JSON.generate(record)
   end
 end

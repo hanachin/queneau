@@ -100,6 +100,7 @@ jobs:
       - run: bundle exec ruby test/lean_conditions_check.rb
       - run: bundle exec ruby test/lean_evidence_check.rb
       - run: bundle exec ruby test/lean_omission_check.rb
+      - run: bundle exec ruby test/lean_explanation_check.rb
       - name: Check optional signature and inference adapters
         run: |
           gem install --no-document rbs:4.2.0 typeprof:0.33.2

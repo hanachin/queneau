@@ -3,7 +3,7 @@
 module Queneau
   # Select a deterministic subset of a single cop's proposed edits.
   class Selector
-    Result = Data.define(:versions, :unsafe, :attempts, :pending, :reason, :matched_by) do
+    Result = Data.define(:versions, :unsafe, :attempts, :pending, :reason, :matched_by, :explanation) do
       def text
         versions.last if versions.size > 1
       end
@@ -15,10 +15,44 @@ module Queneau
       end
     end
 
-    def initialize(inspector, max_attempts, **verification)
+    # Keep accepted edits and the last unresolved batch. Individual
+    # alternatives explored while picking an edit are not proof steps.
+    class Progress
+      def initialize(path, original, explain)
+        @path = path
+        @versions = [original]
+        @explain = explain
+        @steps = [] if explain
+        @attempts = 0
+        @unsafe = false
+      end
+
+      def attempt(risky)
+        @unsafe ||= risky
+        @attempts += 1
+      end
+
+      def current
+        @versions.last
+      end
+
+      def record(batch, picked, comparison)
+        @steps << @explain.step(@path, current, picked || batch.text, comparison) if @steps && comparison
+        unless picked
+          return Result.new(@versions, @unsafe, @attempts, batch.pending, comparison&.reason, @matched_by, @steps)
+        end
+
+        @matched_by = comparison.matched_by
+        @versions << picked
+        nil
+      end
+    end
+
+    def initialize(inspector, max_attempts, explain: nil, **verification)
       @inspector = inspector
       @max_attempts = max_attempts
       @verification = verification
+      @explain = explain
     end
 
     # Rejected alternatives share a verifier. An accepted edit invalidates
@@ -26,23 +60,17 @@ module Queneau
     def select(path, original, cop, worker: VerificationPool::Local)
       propose = ->(text) { @inspector.propose(path, text, cop) }
       seen = Set[original]
-      versions = [original]
-      attempts = 0
+      progress = Progress.new(path, original, @explain)
       start = 0
-      unsafe = false
-      matched_by = nil
       loop do
-        batch = propose.call(versions.last)
-        verifier = prepare(worker, batch, versions.last, path)
+        batch = propose.call(progress.current)
+        verifier = prepare(worker, batch, progress.current, path)
         picked, comparison, start = pick(batch, verifier, start, seen, propose) do |candidate, risky|
-          unsafe ||= risky
-          attempts += 1
-          check_candidate!(candidate, seen, attempts, path, cop)
+          check_candidate!(candidate, seen, progress.attempt(risky), path, cop)
         end
-        return Result.new(versions, unsafe, attempts, batch.pending, comparison&.reason, matched_by) unless picked
+        result = progress.record(batch, picked, comparison)
+        return result if result
 
-        matched_by = comparison.matched_by
-        versions << picked
         seen << picked
       end
     end

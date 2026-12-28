@@ -61,15 +61,25 @@ class LeanOmissionTest < RepoTest
       project({ 'session.rb' => SESSION, 'sig/session.rbs' => SIG }) do
         flags = [LEAN, '--only', COP, '-j1']
         assert_empty cli(*flags, '--diff', GRANT)
+        preview = cli(*flags, '--preview', GRANT, '--explain')
+        failure = preview.find { |row| row[:event] == 'decision' }
+        assert_equal 'held', failure[:status]
+        needed = failure.dig(:explanation, 0, :proof, :hypothesis, :sites, 0)
+        assert_equal 'current_user', needed[:subject]
+        assert_equal [FIRST, SECOND], needed[:requires].sort
+        assert_equal 0, preview.last[:type_processes]
         assert_empty cli(*flags, '--diff', GRANT, "--assume=#{FIRST}")
         laws = "--assume=#{FIRST},#{SECOND}"
-        rows = cli(*flags, "--commit=#{mode}", laws)
+        rows = cli(*flags, "--commit=#{mode}", laws, '--explain')
         row = rows.find { |r| r[:event] == 'decision' }
         assert row[:unsafe]
         assert_equal 'prism_repeated_read', row[:matched_by]
+        assert_equal [FIRST, SECOND], row.dig(:explanation, 0, :proof, :assume)
         assert_equal TARGET, File.read('session.rb')
         verify = [LEAN, "--verify=#{mode}", 'HEAD^..HEAD']
         assert_equal 'verified', cli(*verify, laws).first[:event]
+        history = cli(*verify, laws, '--explain').first
+        assert_equal row[:explanation], history.dig(:explanation, :'session.rb')
         [GRANT, "--assume=#{FIRST}", "--assume=#{SECOND}"].each do |arg|
           assert_includes cli(*verify, arg, exit_code: 2), 'verification failed'
         end

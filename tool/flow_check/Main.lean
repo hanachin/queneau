@@ -17,6 +17,8 @@ import StringConversion
 import ReturnLaw
 import Evidence
 import GuardDetails
+import ContractDetails
+import Differences
 import YieldGuards
 
 open Lean Flow
@@ -114,6 +116,36 @@ private def serve (input output : IO.FS.Stream) : IO Unit := do
     pending := none
     let policy := bound
     bound := none
+    if let seq::"sites"::flag::sa::ha::sb::hb::args := fields then
+      let some [id,mode,sizeA,hashA,sizeB,hashB] := [seq,flag,sa,ha,sb,hb].mapM String.toNat?
+        | throw (IO.userError "invalid sites query")
+      if sizeA ≥ 2^32 || sizeB ≥ 2^32 then throw (IO.userError "invalid sites header")
+      let a ← readBytes input sizeA
+      let b ← readBytes input sizeB
+      let response := ContractDetails.report mode args ⟨a,hashA⟩ ⟨b,hashB⟩
+      output.putStrLn s!"{id}:{response.compress}"
+      output.flush
+      continue
+    if let [seq,"hypothesis",sa,ha,sb,hb] := fields then
+      let some [id,sizeA,hashA,sizeB,hashB] := [seq,sa,ha,sb,hb].mapM String.toNat?
+        | throw (IO.userError "invalid hypothesis query")
+      if sizeA ≥ 2^32 || sizeB ≥ 2^32 then throw (IO.userError "invalid hypothesis header")
+      let a ← readBytes input sizeA
+      let b ← readBytes input sizeB
+      let response := Site.Details.hypothetical ⟨a,hashA⟩ ⟨b,hashB⟩
+      output.putStrLn s!"{id}:{response.compress}"
+      output.flush
+      continue
+    if let [seq,"delta",flag,sa,ha,sb,hb] := fields then
+      let some [id,mode,sizeA,hashA,sizeB,hashB] := [seq,flag,sa,ha,sb,hb].mapM String.toNat?
+        | throw (IO.userError "invalid difference query")
+      if mode > 3 || sizeA ≥ 2^32 || sizeB ≥ 2^32 then throw (IO.userError "invalid difference header")
+      let a ← readBytes input sizeA
+      let b ← readBytes input sizeB
+      let response := Differences.report mode ⟨a,hashA⟩ ⟨b,hashB⟩
+      output.putStrLn s!"{id}:{response.compress}"
+      output.flush
+      continue
     if let [seq,"paths",keep,sa,ha,sb,hb] := fields then
       let some [id,mode,sizeA,hashA,sizeB,hashB] := [seq,keep,sa,ha,sb,hb].mapM String.toNat?
         | throw (IO.userError "invalid guard query")

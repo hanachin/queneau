@@ -242,7 +242,7 @@ def Deleted (a b : IBF.Raw) : Prop :=
         observe a.literals (Linear.execute xs (step a.literals rt) n (some 0) s) =
         observe a.literals (Linear.execute ys (linked a.literals b.literals rt) n (some 0) s)
 
-private def deleted (a b : IBF.Raw) (idx : Nat) : Option (PLift (Deleted a b)) := do
+def deleted (a b : IBF.Raw) (idx : Nat) : Option (PLift (Deleted a b)) := do
   match left : a.records[idx]?, right : b.records[idx]? with
   | some x, some y =>
     if ok : a.records.set idx y = b.records ∧

@@ -38,13 +38,15 @@ class LeanTypesTest < RepoTest
     project({ 'session.rb' => code, 'sig/session.rbs' => SIGNATURE }.merge(extra), &)
   end
 
-  def with_pool(*args, jobs: 1)
+  def with_pool(*args, jobs: 1, explain: false)
     options = Queneau::ComparisonOptions.new
     parser = OptionParser.new
     options.register(parser)
     parser.parse(['--lean', *args])
     policy = options.policy
-    Queneau::VerificationPool.open(jobs, lean: CHECKER, types: options.types) { |pool| yield pool, policy }
+    Queneau::VerificationPool.open(jobs, lean: CHECKER, types: options.types, explain: explain) do |pool|
+      yield pool, policy
+    end
   end
 
   def compare(pool, policy, before = SESSION, after = before.sub('&.', '.'))
@@ -152,13 +154,18 @@ class LeanTypesTest < RepoTest
     origins << SPINEL if ENV['QUENEAU_TEST_SPINEL']
     origins.each do |grant|
       fixture do
-        with_pool(grant) do |pool, policy|
+        with_pool(grant, explain: true) do |pool, policy|
           positive = compare(pool, policy)
           assert_equal 'prism_scoped', positive.matched_by, positive.evidence.inspect
           assert_equal grant.split('=').last.split(':').first, positive.evidence.dig(:conditions, 0, :grant, :origin)
+          step = pool.explainer.step('session.rb', SESSION, SESSION.delete('&'), positive)
+          assert_equal 'inference', step.dig(:proof, :conditions, 0, :source)
           File.write('guest.rb', GUEST)
           negative = compare(pool, policy)
           assert_equal 'ISeq', negative.reason
+          held = pool.explainer.step('session.rb', SESSION, SESSION.delete('&'), negative)
+          assert_equal 'unresolved', held.dig(:proof, :kind)
+          assert_nil held.dig(:proof, :conditions, 0, :grant)
           refute_equal positive.evidence[:contexts], negative.evidence[:contexts]
           with_default = SESSION.sub('current_user&.name', 'current_user&.name || "guest"')
           assert_equal 'ISeq', compare(pool, policy, with_default).reason
@@ -190,11 +197,17 @@ class LeanTypesTest < RepoTest
           assert_equal 'ISeq', compare(pool, policy, code, code.delete('&')).reason
         end
       end
-      with_pool(GRANT, other) do |pool, policy|
+      with_pool(GRANT, other, '--trust=rbs:Unused#unused:truthy', explain: true) do |pool, policy|
         result = compare(pool, policy, code, code.delete('&'))
         assert_equal 'prism_scoped', result.matched_by, result.evidence.inspect
         uses = result.evidence[:conditions].to_h { |c| [c[:owner], c.dig(:grant, :origin)] }
         assert_equal({ 'Session' => 'rbs', 'Other' => 'typeprof' }, uses)
+        starts = pool.stats
+        step = pool.explainer.step('session.rb', code, code.delete('&'), result)
+        assert_equal starts, pool.stats
+        assert_equal 'scoped', step.dig(:proof, :kind)
+        sources = step.dig(:proof, :conditions).to_h { |c| [c[:owner], c[:source]] }
+        assert_equal({ 'Session' => 'signature', 'Other' => 'inference' }, sources)
         File.write('guest.rb', GUEST.sub('Session', 'Other'))
         assert_equal 'ISeq', compare(pool, policy, code, code.delete('&')).reason
       end
@@ -252,15 +265,25 @@ class LeanTypesCliTest < RepoTest
       assert_includes preview, '+    run if current_user.respond_to?(:name)'
       assert_equal preview, cli(*FLAGS, GRANT, '--diff', '-j2')
       assert_empty cli(*FLAGS, '--types=rbs', '--diff')
+      report = cli(*FLAGS, '--types=rbs', '--explain', '--preview')
+      held = report.find { |r| r[:event] == 'decision' }
+      flag = held.dig(:explanation, 0, :proof, :conditions, 0)
+      assert_equal 'held', held[:status]
+      assert_nil flag[:grant]
+      assert_equal 'no applicable grant', flag[:reason]
+      assert_equal ['truthy'], flag.dig(:considered, :rbs, 0, :values)
       assert_empty cli(*FLAGS, '--diff')
       assert_equal SOURCE, File.read('session.rb')
       File.write('session.rb', 'unrelated code')
       out = StringIO.new
       err = StringIO.new
-      status = Queneau::CLI.run([*FLAGS, GRANT, '--stdin', 'session.rb'], input: StringIO.new(SOURCE),
-                                                                          out: out, err: err)
+      status = Queneau::CLI.run([*FLAGS, GRANT, '--explain', '--stdin', 'session.rb'], input: StringIO.new(SOURCE),
+                                                                                       out: out, err: err)
       assert_equal 0, status, err.string
       assert_equal SOURCE.delete('&'), out.string
+      row = err.string.lines.map { |line| JSON.parse(line) }.find { |r| r['event'] == 'decision' }
+      assert_equal 'signature', row.dig('explanation', 0, 'proof', 'conditions', 0, 'source')
+      assert_equal Digest::SHA256.hexdigest(SOURCE), row.dig('explanation', 0, 'before')
       assert_equal 'unrelated code', File.read('session.rb')
     end
   end
@@ -268,7 +291,7 @@ class LeanTypesCliTest < RepoTest
   def test_history_uses_historical_signatures_and_rejects_a_changed_signature
     trees = %w[cop all].map do |mode|
       project({ 'session.rb' => SOURCE, 'sig/session.rbs' => SIG }) do
-        decisions = cli(*FLAGS, GRANT, "--commit=#{mode}", '-j2')
+        decisions = cli(*FLAGS, GRANT, "--commit=#{mode}", '--explain', '-j2')
         row = decisions.find { |r| r[:event] == 'decision' }
         assert_equal true, row[:unsafe]
         assert_equal 'prism_scoped', row[:matched_by]
@@ -278,8 +301,13 @@ class LeanTypesCliTest < RepoTest
         verify = [LEAN, "--verify=#{mode}", 'HEAD^..HEAD']
         File.write('sig/session.rbs', SIG.sub('User', 'User?'))
         File.write('untracked.rb', "class Session; def current_user = nil; end\n")
-        history = cli(*verify, GRANT)
+        history = cli(*verify, GRANT, '--explain')
         assert_equal 'prism_scoped', history.first.dig(:matched_by, :'session.rb')
+        assert_equal row[:explanation], history.first.dig(:explanation, :'session.rb')
+        assert_equal(cli(*verify, GRANT), history.map { |r| r.except(:explanation) })
+        used = row.dig(:explanation, 0, :proof)
+        assert_equal 'signature', used.dig(:conditions, 0, :source)
+        assert_equal 'non-nil', used.dig(:conditions, 0, :grant, :property)
         assert_includes cli(*verify, exit_code: 2), 'ISeq'
         File.write('session.rb', SOURCE)
         git('add', '--', 'session.rb', 'sig/session.rbs')
@@ -287,7 +315,14 @@ class LeanTypesCliTest < RepoTest
         File.write('session.rb', SOURCE.delete('&'))
         git('commit', '-qam', 'unverified change')
         File.write('sig/session.rbs', SIG)
-        assert_includes cli(*verify, GRANT, exit_code: 2), 'ISeq'
+        err = cli(*verify, GRANT, '--explain', exit_code: 2)
+        assert_includes err, 'ISeq'
+        failure = JSON.parse(err.lines.first, symbolize_names: true)
+        proof = failure.dig(:explanation, :'session.rb', 0, :proof)
+        assert_equal 'pending', proof[:status]
+        assert_equal 'unresolved', proof[:kind]
+        assert_nil proof.dig(:conditions, 0, :grant)
+        refute_equal used[:contexts], proof[:contexts]
         original_tree
       end
     end
@@ -303,6 +338,94 @@ class LeanTypesCliTest < RepoTest
       rows = results.select { |row| row[:event] == 'decision' }
       assert_equal(1, rows.count { |row| row[:matched_by] == 'prism_scoped' })
       assert_equal 1, results.last[:type_processes]
+    end
+  end
+
+  def test_the_blocking_file_can_be_outside_the_correction_targets
+    project({ 'session.rb' => SOURCE, 'sig/session.rbs' => SIG, 'other.rb' => "\ndef utility = 1\n" }) do
+      flags = [*FLAGS, GRANT, '--preview', 'session.rb']
+      plain = cli(*flags)
+      detailed = cli('--explain', *flags)
+      assert_equal(plain, detailed.map { |row| row.except(:explanation) })
+      row = detailed.find { |r| r[:event] == 'decision' }
+      assert_equal 'held', row[:status]
+      proof = row.dig(:explanation, 0, :proof)
+      assert_equal 'pending', proof[:status]
+      assert_equal 'other.rb:2: non-member definition', proof[:reason]
+      assert_equal 'current_user', proof.dig(:conditions, 0, :site, :method)
+      assert_equal 0, detailed.last[:type_processes]
+    end
+  end
+end
+
+# A file-level decision knows only its own proposed edit. The next proof
+# must use the tree containing *all* files updated by this cop or commit.
+class LeanMixedHistoryTest < RepoTest
+  FLAGS = [LeanTypesCliTest::LEAN, '--sources=iseq,flow,guards', '--assume=hash-key-alias', '--explain', '-j2'].freeze
+  COPS = [LeanTypesTest::COP, 'Style/PreferredHashMethods', 'Style/StringLiterals'].join(',').freeze
+
+  def sample
+    template = LeanTypesTest::REAL.lines.drop(4).join
+    guard = "if (who = current_user)\n      run if who&.respond_to?(:name)\n    end"
+    guarded = template.gsub('Session', 'Guarded').sub('run if current_user&.respond_to?(:name)', guard)
+    { 'session.rb' => LeanTypesTest::REAL, 'sig/session.rbs' => LeanTypesTest::SIGNATURE,
+      'other.rb' => template.gsub('Session', 'Other'), 'guarded.rb' => guarded,
+      'keys.rb' => "class Keys\n  def name = { id: 1 }.has_key?(:id)\nend\nKeys.new.name\n" }
+  end
+
+  def test_signatures_inference_and_other_proofs_are_rebuilt_for_each_tree
+    providers = %w[typeprof]
+    providers << 'spinel' if ENV['QUENEAU_TEST_SPINEL']
+    trees = providers.map do |origin|
+      flags = [*FLAGS, LeanTypesTest::GRANT, "--trust=#{origin}:Other#current_user:non-nil"]
+      cop = project(sample) { verify_modes('cop', flags) }
+      all = project(sample) { verify_modes('all', flags) }
+      assert_equal cop, all
+      all.first
+    end
+    assert_equal 1, trees.uniq.size
+  end
+
+  private
+
+  def verify_modes(mode, flags)
+    start = git('rev-parse', 'HEAD')
+    reports = cli(*flags, "--only=#{COPS}", "--commit=#{mode}")
+    steps = reports.select { |r| r[:event] == 'step' }.map { |r| r.fetch(:explanation) }
+    assert_equal 3, steps.size
+    assert_equal(mode == 'cop' ? 3 : 1, reports.last.fetch(:commits))
+    assert_bindings(reports, steps)
+
+    # Both the new caller and the nullable signature would invalidate
+    # these premises if the verifier used the working directory.
+    File.write('untracked.rb', "Other.new(nil).label\n")
+    File.write('sig/session.rbs', LeanTypesTest::SIGNATURE.sub('User', 'User?'))
+    direct = cli(*flags, '--verify=all', "#{start}..HEAD").fetch(0).fetch(:explanation)
+    if mode == 'cop'
+      history = cli(*flags, '--verify=cop', "#{start}..HEAD")
+      assert_equal(steps.reverse, history.map { |r| r.fetch(:explanation) })
+    else
+      assert_equal reports.last.fetch(:explanation), direct
+    end
+    refute_equal steps.first.dig(:'session.rb', 0, :proof, :contexts), direct.dig(:'session.rb', 0, :proof, :contexts)
+    [git('rev-parse', 'HEAD^{tree}'), direct]
+  end
+
+  def assert_bindings(reports, steps)
+    one, two, three = steps
+    assert_equal 'internal', one.dig(:'guarded.rb', 0, :proof, :kind)
+    assert_equal 'signature', one.dig(:'session.rb', 0, :proof, :conditions, 0, :source)
+    assert_equal 'inference', one.dig(:'other.rb', 0, :proof, :conditions, 0, :source)
+    assert_equal %w[hash-key-alias], two.dig(:'keys.rb', 0, :proof, :assume)
+    assert_equal 'iseq', three.dig(:'session.rb', 0, :proof, :source)
+    contexts = one.dig(:'session.rb', 0, :proof, :contexts)
+    assert_equal contexts, one.dig(:'other.rb', 0, :proof, :contexts)
+    sites = reports.select { |r| r[:event] == 'decision' && r[:matched_by] == 'prism_scoped' }
+    assert_equal 2, sites.size
+    sites.each do |row|
+      before, after = row.dig(:explanation, 0, :proof, :contexts)
+      assert_equal before, contexts.first
+      refute_equal after, contexts.last
     end
   end
 end

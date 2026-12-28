@@ -13,6 +13,7 @@ module Queneau
 
     Pending = Data.define(:before, :after, :flags, :sources)
     Shifted = Data.define(:original_at_new_lines, :candidate_at_old_lines, :sources)
+    RejectedProjection = Data.define(:first, :second)
 
     # Verifier still handles source-level requirements such as comments
     # and __LINE__. Only Lean decides whether the compiled images match.
@@ -119,14 +120,23 @@ module Queneau
       # The specialized and generic images must come from the same pair.
       def shifted(pair, text)
         first = projected(@source, pair.candidate_at_old_lines, pair.sources)
-        return first if first.reason
+        return rejected_projection(first) if first.reason
 
         second = projected(pair.original_at_new_lines, text, pair.sources)
-        return second if second.reason || second.matched_by == first.matched_by
+        return rejected_projection(first, second) if second.reason || second.matched_by != first.matched_by
+        return second unless first.evidence
 
-        Verifier::Result.new('ISeq', nil)
+        second.with(evidence: first.evidence + second.evidence)
       rescue SyntaxError
         Verifier::Result.new('compilation failed', nil)
+      end
+
+      def rejected_projection(first, second = nil)
+        result = second || first
+        result = Verifier::Result.new('ISeq', nil) unless result.reason
+        return result unless first.evidence
+
+        result.with(evidence: RejectedProjection.new(first, second))
       end
 
       def projected(left, right, sources)

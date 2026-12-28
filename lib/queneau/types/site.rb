@@ -39,8 +39,6 @@ module Queneau
         @definitions = {}
         @inherited = Set.new
         files.each { |path, text| index(path, text) }
-      rescue Unsupported
-        raise Unavailable, 'unsupported Ruby input'
       end
 
       def locate(path, site, side)
@@ -62,11 +60,17 @@ module Queneau
         root = Verifier.parse(text, path).value
         root.statements.body.each do |node|
           register(node, path) if node.type == :class_node
+        rescue Unavailable => e
+          raise Unavailable, "#{path}:#{node.location.start_line}: #{e.message}"
         end
         root.breadth_first_search do |node|
           check_node(node, path)
           false
+        rescue Unavailable => e
+          raise Unavailable, "#{path}:#{node.location.start_line}: #{e.message}"
         end
+      rescue Unsupported
+        raise Unavailable, "#{path}: unsupported Ruby input"
       end
 
       def register(node, path)

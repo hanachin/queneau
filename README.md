@@ -78,6 +78,14 @@ queneau --diff
 
 An empty patch can still leave offenses unresolved. Even a correction marked safe can fail Queneau’s checks.
 
+### See why a correction passed or was held
+
+```sh
+queneau --preview --explain
+```
+
+`--explain` adds an `explanation` to the decision log. Each step shows which comparison passed or where the check stopped. With `--lean`, it can also show facts established by branches and which assumptions the proof used. With `--diff` or `--stdin`, the log goes to stderr. [Examples and field reference](doc/explain.md)
+
 <details>
 <summary>Decision logs, exit codes and troubleshooting</summary>
 
@@ -165,7 +173,7 @@ The base is excluded. The range must be a straight line of commits with no merge
 
 Each commit can pass on its own while the combined diff fails. One edit might preserve the syntax tree and the next might preserve bytecode. Conversely, a later edit can undo a change that failed an earlier check. After squashing, Git only retains the combined diff in that commit, so both modes check the same pair of versions.
 
-Each successful comparison produces a JSON line with the two commit IDs and the result for each file. Verification stops at the first failure with exit status `2`.
+Each successful comparison produces a JSON line with the two commit IDs and the result for each file. Verification stops at the first failure with exit status `2`. Add `--explain` to see the evidence checked against the stored versions of each file.
 
 ## Comparison options
 
@@ -268,7 +276,7 @@ queneau --lean --sources=iseq,flow,guards --diff
 ### Consult type information (experimental)
 
 ```sh
-queneau --lean --types=rbs --diff
+queneau --lean --types=rbs --preview --explain
 queneau --lean --trust=rbs:Session#current_user:non-nil --diff
 ```
 
