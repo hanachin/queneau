@@ -1,6 +1,6 @@
 # RuboCop 1.93.0 で `rubocop -a` の前後に差が出た例
 
-[English](safe-autocorrection.md) · [Queneau](../README.ja.md)
+[English](safe-autocorrection.md) · [Queneau](../README.ja.md) · [62 例の再検査と Lean の判定](evidence-progress.ja.md)
 
 RuboCop 本体の **35 Cop、62 例**を記録しています。Queneau の既定設定では 50 例を保留し、11 例を採用、1 例をスキップしました。拡張の結果は [RSpec と Rails の検証記録](extensions.ja.md)にまとめました。
 
@@ -569,7 +569,7 @@ p(String === value)
 
 `String === value` は `false` を出力しました。修正後の `value.is_a?(String)` は `value` に定義したメソッドを呼び、`true` を出力しました。
 
-[標準ライブラリの `pp.rb` でも確認した例](stdlib-observations.ja.md#ruby-同梱のテストでの確認)では、`::Delegator === obj` が `obj.is_a?(::Delegator)` に変わりました。`BasicObject` のインスタンスは `is_a?` を持たず、Ruby 同梱の `test_basic_object` が `NoMethodError` になりました。この観測は上の 42 例とは別に集計しています。
+[標準ライブラリの `pp.rb` でも確認した例](stdlib-observations.ja.md#ruby-同梱のテストでの確認)では、`::Delegator === obj` が `obj.is_a?(::Delegator)` に変わりました。`BasicObject` のインスタンスは `is_a?` を持たず、Ruby 同梱の `test_basic_object` が `NoMethodError` になりました。この観測は冒頭の 62 例とは別に集計しています。
 
 ### Style/NegatedIf
 

@@ -1,0 +1,160 @@
+# frozen_string_literal: true
+
+require 'stringio'
+require_relative '../../lib/queneau'
+
+module CopAudit
+  # Execute only the reviewed fixtures, in fresh Ruby processes. This is
+  # separate from the Queneau verifier, which never runs the target files.
+  class Observation
+    RUBY = RbConfig.ruby
+    TRACE = <<~RUBY
+      lines = []
+      trace = TracePoint.new(:line) { |e| lines << e.lineno if e.path.end_with?('example.rb') }
+      trace.enable { load './example.rb' }
+      p lines
+    RUBY
+    COVERAGE = <<~RUBY
+      Coverage.start(branches: true)
+      load './example.rb'
+      p Coverage.result.values.first[:branches]
+    RUBY
+
+    def initialize(id)
+      @id = id
+    end
+
+    def observe(text, version)
+      File.write('example.rb', text)
+      case @id
+      when 'trace' then command(RUBY, '-e', TRACE)
+      when 'coverage' then command(RUBY, '-rcoverage', '-e', COVERAGE)
+      when 'splat' then Ruby::Prism.parse(text).comments.map { |comment| comment.location.slice }
+      when 'rdoc' then documentation?(version)
+      else command(RUBY, 'example.rb')
+      end
+    end
+
+    private
+
+    def documentation?(dir)
+      command(RUBY, '-S', 'rdoc', '-q', '--no-search-index', '-o', dir, 'example.rb')
+      File.exist?(File.join(dir, 'Example.html'))
+    end
+
+    def command(*)
+      output, error, status = Open3.capture3({ 'RUBYOPT' => nil }, *)
+      exception = error[/\(([A-Z][\w:]*Error)\)/, 1]
+      raise "observation failed for #{@id}: #{error}" unless status.success? || exception
+
+      { output: output.lines(chomp: true), exception: exception }.compact
+    end
+  end
+
+  # Recreate the one-cop edits and run the actual CLI. A partial match
+  # must not be counted as acceptance of the complete RuboCop correction.
+  class Counterexamples
+    FIXTURES = File.expand_path('../../test/fixtures/autocorrection', __dir__).freeze
+    CONFIG = "AllCops:\n  TargetRubyVersion: 4.1\n  NewCops: enable\n"
+    FILE = 'example.rb'
+
+    def self.rows(name)
+      File.foreach(File.join(FIXTURES, "#{name}.jsonl")).map { |line| JSON.parse(line, symbolize_names: true) }
+    end
+
+    def self.each(binary:, observe: false)
+      inputs = rows('core')
+      cases = inputs.to_h { |row| [row.fetch(:id), row] }
+      raise 'missing or duplicate cases' if cases.empty? || cases.size != inputs.size
+
+      rows('observations').each do |info|
+        row = cases.delete(info.fetch(:id)) || raise("unknown or duplicate id: #{info[:id]}")
+        Dir.mktmpdir('queneau-case-') do |dir|
+          Dir.chdir(dir) { yield new(binary, row.merge(info)).run(observe) }
+        end
+      end
+      raise "missing observations: #{cases.keys}" unless cases.empty?
+    end
+
+    def initialize(binary, row)
+      @lean = ["--lean=#{binary}", '--sources=iseq,flow,guards']
+      @row = row
+      @cop = row.fetch(:cop)
+      @source, @corrected = row.fetch(:versions)
+    end
+
+    def run(observe)
+      File.write('.rubocop.yml', CONFIG + @row.fetch(:extra, ''))
+      raise "RuboCop output changed for #{@row[:id]}" unless correct == @corrected
+
+      result = modes
+      raise "#{@row[:id]} expected #{@row[:expected]}, got #{result}" unless result == @row.fetch(:expected)
+
+      result[:observations] = observations if observe
+      @row.slice(:id, :cop).merge(result)
+    end
+
+    private
+
+    def modes
+      result = { default: check([]), lean: check(@lean) }
+      result[:declared] = check(@lean + ["--assume=#{@row[:assume]}"]) if @row[:assume]
+      result[:control] = check([@row[:control]]) if @row[:control]
+      result
+    end
+
+    def correct
+      RuboCop::PathUtil.reset_pwd
+      File.write(FILE, @source)
+      args = ['-a', '--only', @cop, '--no-parallel', '--format', 'json', '--out', 'report.json',
+              '--cache', 'false', FILE]
+      status = RuboCop::CLI.new.run(args)
+      edits = JSON.parse(File.read('report.json')).fetch('files').first.fetch('offenses')
+      edits.select! { |offense| offense['corrected'] }
+      safe = edits.all? { |edit| edit['cop_name'] == @cop && edit.dig('correction', 'safe') }
+      raise "expected safe edit for #{@row[:id]}" unless [0, 1].include?(status) && !edits.empty? && safe
+
+      File.read(FILE)
+    end
+
+    def check(flags)
+      File.write(FILE, @source)
+      log = StringIO.new
+      status = Queneau::CLI.run(['-j', '1', '--only', @cop, *flags, FILE], out: log, err: log)
+      raise "#{@row[:id]} #{flags}: #{log.string}" unless status.zero?
+
+      decision(log.string.lines.map { |line| JSON.parse(line, symbolize_names: true) })
+    end
+
+    def decision(events)
+      row = events.find { |event| %w[decision skipped].include?(event[:event]) }
+      status = row.fetch(:status, 'skipped')
+      expected = { 'matched' => @corrected, 'held' => @source, 'skipped' => @source }.fetch(status)
+      raise "unexpected output for #{@row[:id]}" unless File.read(FILE) == expected
+
+      { status: status, by: row[:matched_by] || row.fetch(:reason),
+        engine: events.last.fetch(:lean_checks, 0).positive? ? 'lean' : 'ruby' }
+    end
+
+    def observations
+      observer = Observation.new(@row[:id])
+      before = observer.observe(@source, 'before')
+      after = observer.observe(@corrected, 'after')
+      if before == after || [before, after] != @row.fetch(:observations)
+        raise "unexpected observations for #{@row[:id]}: #{[before, after]}"
+      end
+
+      [before, after]
+    end
+  end
+end
+
+if $PROGRAM_NAME == __FILE__
+  observe = ARGV.delete('--observe')
+  abort 'usage: counterexamples.rb [--observe] FLOW_CHECK' unless ARGV.size == 1
+
+  $stdout.sync = true
+  CopAudit::Counterexamples.each(binary: File.expand_path(ARGV.first), observe: observe) do |record|
+    puts JSON.generate(record)
+  end
+end

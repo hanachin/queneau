@@ -2,9 +2,24 @@
 
 require_relative 'test_helper'
 require_relative '../tool/flow_check/experiments/effects'
+require_relative '../tool/cop_audit/counterexamples'
 
 # Development audit. The ordinary gem suite does not require the Lean targets.
 class LeanEffectsTest < Minitest::Test
+  def test_safe_corrections_and_their_observation_boundaries
+    rows = []
+    CopAudit::Counterexamples.each(binary: EffectAudit::CHECKER) { |row| rows << row }
+    assert_equal 62, rows.size
+    assert_equal 35, rows.map { |row| row.fetch(:cop) }.uniq.size
+    default = rows.select { |row| row.dig(:default, :status) == 'matched' }
+    assert_equal 11, default.size
+    default.each { |row| assert_equal 'held', row.dig(:control, :status), row.fetch(:id) }
+    assert_equal(['data'], rows.filter_map { |row| row[:id] if row.dig(:lean, :status) == 'skipped' })
+    additional = rows.filter_map { |row| row[:id] if row.dig(:declared, :status) == 'matched' }
+    assert_equal %w[condition_result early_read inspect_number nested_modifier nested_sole nil_compare
+                    non_nil repeated_value subclass_array subclass_hash void], additional.sort
+  end
+
   def test_guards_add_no_matches_among_observed_differences
     file = File.join(__dir__, 'fixtures', 'autocorrection', 'core.jsonl')
     rows = Dir.mktmpdir { |dir| EffectAudit::Survey.new(dir).run([file]) }

@@ -1,6 +1,17 @@
 # RuboCop の修正例で判定を調べる
 
-Queneau の開発用ツールです。RuboCop が作ったソースの組と Queneau の判定を JSON Lines で保存します。修正例のコードを評価する処理はありません。抽出時には RuboCop の RSpec 自体を実行するので、信頼できるチェックアウトを使います。結果やログは調査対象のツリーの外に置きます。
+Queneau の開発用ツールです。RuboCop が作ったソースの組と Queneau の判定を JSON Lines で保存します。抽出時には RuboCop の RSpec 自体を実行するので、信頼できるチェックアウトを使います。結果やログは調査対象のツリーの外に置きます。
+
+## 本体の反例を再検査する
+
+`counterexamples.rb` は[固定した 62 例](../../test/fixtures/autocorrection/core.jsonl)について、1 Cop ずつ `-a` の修正を再生成し、Queneau の既定と Lean の採否を[記録済みの結果](../../test/fixtures/autocorrection/observations.jsonl)と照合します。`assume` があれば対応する宣言を Lean に追加した場合、`control` があれば既定に比較条件を追加した場合も調べます。
+
+```sh
+(cd tool/flow_check && lake build flow-check)
+bundle exec ruby tool/cop_audit/counterexamples.rb tool/flow_check/.lake/build/bin/flow-check
+```
+
+`--observe` を加えた場合に限り、この検査で固定した例を別プロセスで実行して出力や例外も調べます。環境と結果は[検証記録](../../doc/evidence-progress.ja.md)にあります。
 
 ## 公式 spec の抽出
 
@@ -253,7 +264,7 @@ bundle exec ruby tool/cop_audit/policies.rb "$out/parser_prism.jsonl" "$out/pars
 
 - 公式 spec は `benchmark_sources.rb` と同じ条件で重複を除き、最初と最後のソースを比較します。`path` を持つ観測例は 1 行を 1 組として保持します。`total` は入力対象外を含む組数です。
 - `accepted` は一致数、`safe` と `unsafe` は分類のある組の一致数です。`added` は既定で保留し、その条件では一致した組数です。`removed` はその逆です。両方向の変化を同じ入力の添字で数えます。`options` は `Verifier` の既定値に追加した指定です。`all_checks` では `node-ids` と `trace-events` があるため、CLI と同じく ISeq だけで比較します。
-- [本体の 42 例](../../test/fixtures/autocorrection/core.jsonl)と[拡張の 16 例](../../test/fixtures/autocorrection/extensions.jsonl)は、[本体](../../doc/safe-autocorrection.ja.md)と[拡張](../../doc/extensions.ja.md)の検証時に保存した修正前後のソースです。拡張には出力が同じだった対照例も含みます。テストでは Queneau の採否を調べます。RuboCop の修正の再生成や、コードを実行して出力を観測する手順は各検証記録にあります。
+- [本体の 62 例](../../test/fixtures/autocorrection/core.jsonl)と[拡張の 16 例](../../test/fixtures/autocorrection/extensions.jsonl)は、[本体](../../doc/safe-autocorrection.ja.md)と[拡張](../../doc/extensions.ja.md)の検証時に保存した修正前後のソースです。拡張には出力が同じだった対照例も含みます。テストでは Queneau の採否を調べます。RuboCop の修正の再生成や、コードを実行して出力を観測する手順は各検証記録にあります。
 
 ## 情報源とパーサーの組み合わせを計測する
 

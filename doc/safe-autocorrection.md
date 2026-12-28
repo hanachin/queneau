@@ -1,6 +1,6 @@
 # What changed after `rubocop -a` in RuboCop 1.93.0
 
-[日本語](safe-autocorrection.ja.md) · [Queneau](../README.md)
+[日本語](safe-autocorrection.ja.md) · [Queneau](../README.md) · [Rechecking the 62 examples with Lean (Japanese)](evidence-progress.ja.md)
 
 This record covers **62 examples across 35 RuboCop core cops**. With default settings, Queneau held back 50 edits, accepted 11 and skipped one file. See also [the RSpec and Rails results](extensions.md).
 
@@ -569,7 +569,7 @@ p(String === value)
 
 `String === value` printed `false`. The replacement `value.is_a?(String)` called the method on `value` and printed `true`.
 
-In a [separate standard library run (Japanese)](stdlib-observations.ja.md#ruby-同梱のテストでの確認), `::Delegator === obj` in `pp.rb` became `obj.is_a?(::Delegator)`. Ruby’s `test_basic_object` then raised `NoMethodError` because instances of `BasicObject` have no `is_a?` method. The 42 examples above exclude this separate measurement.
+In a [separate standard library run (Japanese)](stdlib-observations.ja.md#ruby-同梱のテストでの確認), `::Delegator === obj` in `pp.rb` became `obj.is_a?(::Delegator)`. Ruby’s `test_basic_object` then raised `NoMethodError` because instances of `BasicObject` have no `is_a?` method. The 62 examples above exclude this separate measurement.
 
 ### Style/NegatedIf
 
