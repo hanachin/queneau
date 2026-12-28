@@ -1,6 +1,6 @@
 # 命令から分かることを増やす
 
-[計画と完了条件](plan.ja.md#次の工程) · [検証の手順](development-cycle.ja.md) · [工程 0〜5 の点検](progress-review.ja.md)
+[計画と完了条件](plan.ja.md#工程-6-から-11-の計画) · [検証の手順](development-cycle.ja.md) · [工程 0〜5 の点検](progress-review.ja.md)
 
 同じ修正が、同じ前提で新しく通ったか、以前必要だった前提を外しても通ったかを調べる。前提の追加と置き換え、採用の減少、実行すると差が出た例も分けて記録する。
 
