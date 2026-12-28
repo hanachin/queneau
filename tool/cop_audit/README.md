@@ -397,6 +397,43 @@ for mode in safe_mode all_mode; do
 done
 ```
 
+## 説明に出た宣言だけで再検査する
+
+上の `pairs.jsonl` から `-a` と `-A` の入力を 1 行ずつ取り出します。両方に現れる組は 2 行です。`laws` は測定に使うカンマ区切りの宣言です。`--explain` なしの出力と比べ、どの組の採否や規則が変わったかを調べられます。
+
+```sh
+jq -c 'input_line_number as $i | . as $r |
+  ("safe_mode","all_mode") as $m | select($r[$m]) |
+  {id:($i-1), line:$m, cop:$r.cop, path:$r.path, versions:$r[$m]}' pairs.jsonl > inputs.jsonl
+bundle exec ruby "$tool/assumptions.rb" --lean --assume="$laws" inputs.jsonl > plain.jsonl
+bundle exec ruby "$tool/assumptions.rb" --lean --assume="$laws" --explain inputs.jsonl > explained.jsonl
+jq -c 'del(.explanation)' explained.jsonl > stripped.jsonl
+cmp plain.jsonl stripped.jsonl
+bundle exec ruby "$tool/recheck_explanations.rb" "$checker" inputs.jsonl explained.jsonl
+```
+
+`explanation.before` が宣言なし、`explanation.after` が指定した宣言を使った場合です。[再検査](recheck_explanations.rb)では、追加採用された組ごとに元の入力の SHA-256 と照合し、`proof.assume` の組み合わせごとに検査器を起動し直します。宣言を使う検査が同じ規則で成功することを調べます。入力と出力を一対として複数渡すこともできます。宣言が実行時に正しいかはこの検査からは分かりません。
+
+## コミット時と履歴の説明を比べる
+
+`mri` は MRI 4.1.0preview2 の配布物を展開したディレクトリです。[再現スクリプト](check_history.sh)は Bash、Git、jq を使い、出力先を最初に表示します。入力の `lib/*.rb` を一時ディレクトリにコピーして `rubocop -a` を一度かけ、コピーから一時リポジトリを 4 個作成します。元のリポジトリにはコミットしません。
+
+```sh
+(cd tool/flow_check && lake build flow-check)
+bash tool/cop_audit/check_history.sh "$mri" 1
+```
+
+[測定用の 66 宣言](stdlib-assumptions.txt)を固定し、`--commit=all` と `--commit=cop` を `--explain` の有無で 2 回ずつ実行します。比較のために Git の日時と著者を固定しています。入力と最終ツリー、判定、各コミットと親の `--verify=cop`、両端の `--verify=all` を照合します。最後の引数で並列数を変えられます。この測定には[実際の入力で崩れる前提](../../doc/stdlib-observations.ja.md)も含まれます。
+
+`audit` を最初に表示されたディレクトリに設定すると、[説明に残った宣言を外した場合](../../doc/evidence-progress.ja.md#表示した宣言を一つずつ外す)を再検査できます。`withhold.rb` は `verified` の記録から使った宣言を取り出し、履歴を `-j1` で検査し直します。最初の行では取り出した宣言をすべて渡します。続く各行の `removed` はその回に外した宣言で、依存する宣言も含みます。設定の不備や検査器の通信エラーは集計せずに停止します。
+
+```sh
+for mode in all cop; do
+  bundle exec ruby tool/cop_audit/withhold.rb "$audit" "$mode" > "$audit/$mode-withheld.jsonl"
+  jq -s 'group_by(.status) | map([.[0].status, length])' "$audit/$mode-withheld.jsonl"
+done
+```
+
 ## 同じ修正案で外部の根拠を比べる
 
 [型解析の費用](../../doc/evidence-progress.ja.md#型解析の費用)の固定例では、クラス、呼び出し元、RBS の宣言を一時ディレクトリに置きます。[照合したツールの版と入れ方](../../doc/type-evidence.ja.md#どの情報を使うか)に合わせて、測る出典を選べます。

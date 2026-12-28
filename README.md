@@ -173,7 +173,7 @@ The base is excluded. The range must be a straight line of commits with no merge
 
 Each commit can pass on its own while the combined diff fails. One edit might preserve the syntax tree and the next might preserve bytecode. Conversely, a later edit can undo a change that failed an earlier check. After squashing, Git only retains the combined diff in that commit, so both modes check the same pair of versions.
 
-Each successful comparison produces a JSON line with the two commit IDs and the result for each file. Verification stops at the first failure with exit status `2`. Add `--explain` to see the evidence checked against the stored versions of each file.
+Successful verification produces one JSON line per pair of commits with both IDs and the result for each file. Verification stops at the first failure with exit status `2`. When using Lean, Queneau prints success records only after the entire range passes. Add `--explain` to see the evidence checked against the stored versions of each file.
 
 ## Comparison options
 
