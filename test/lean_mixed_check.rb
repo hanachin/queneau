@@ -193,12 +193,29 @@ class LeanMixedFileTest < RepoTest
       verified = cli(*flags, '--verify=cop', "#{base}..HEAD")
       assert_equal(explanations(steps).reverse, verified.map { |r| r.fetch(:explanation) })
       assert_equal(%w[prism_iseq prism_hash_key_alias prism_scoped], verified.map { |r| r[:matched_by][:'session.rb'] })
+      check_grants_separately(verified)
       error = cli(*flags, '--verify=all', "#{base}..HEAD", exit_code: 2)
       assert_includes error, 'verification failed for session.rb'
     end
   end
 
   private
+
+  def check_grants_separately(verified)
+    exact, alias_step, typed = verified
+    law = '--assume=hash-key-alias'
+    args = [LEAN, SOURCES, '--verify=cop', '--explain', '-j1']
+    [[exact, nil, nil], [alias_step, law, DECLARED], [typed, DECLARED, law]].each do |row, needed, other|
+      range = "#{row.fetch(:base)}..#{row.fetch(:commit)}"
+      repeated = cli(*args, *Array(needed), range).fetch(0)
+      assert_equal row.fetch(:matched_by), repeated.fetch(:matched_by)
+      assert_equal row.fetch(:explanation), repeated.fetch(:explanation)
+      next unless other
+
+      error = cli(*args, other, range, exit_code: 2)
+      assert_includes error, 'verification failed for session.rb'
+    end
+  end
 
   def explanations(reports)
     reports.select { |r| r[:event] == 'step' }.map { |r| r.fetch(:explanation) }
