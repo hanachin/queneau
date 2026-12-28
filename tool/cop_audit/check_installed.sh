@@ -94,3 +94,58 @@ else
 fi
 grep -q 'verification failed' "$dir/missing"
 echo "Installed executable verified both histories at $(git rev-parse 'HEAD^{tree}')"
+
+# The installed checker also needs the frame and branch proofs. Use a
+# fresh history so the type test's deliberately modified files cannot
+# participate in this check.
+mkdir "$dir/frames"
+cp .rubocop.yml "$dir/frames/"
+cd "$dir/frames"
+git init -q --object-format=sha1 -b main
+git config core.hooksPath .git/local-hooks
+git config user.name Probe
+git config user.email fixture@example.invalid
+git config commit.gpgsign false
+cat > frames.rb <<'RUBY'
+def copy(x, y)
+  value = nil
+  2.times do
+    local, value = x, y
+    observe(local, value)
+  end
+  return value
+end
+
+def choose(flag, left)
+  if flag
+    return left
+  else
+    return nil
+  end
+end
+
+def protected_return
+  return true
+rescue Interrupt
+  :caught
+end
+RUBY
+git add .rubocop.yml frames.rb
+git commit -qm original
+start=$(git rev-parse HEAD)
+only=--only=Style/GuardClause,Style/ParallelAssignment,Style/RedundantReturn
+"${q[@]}" -j1 "$only" --stdin frames.rb < frames.rb > "$dir/frames-selected" 2> "$dir/frames-stdin.log"
+"${q[@]}" -j2 "$only" --commit=all > "$dir/frames-all"
+cmp "$dir/frames-selected" frames.rb
+grep -q 'local = x' frames.rb
+grep -q 'return true' frames.rb
+grep -q 'return left if flag' frames.rb
+test "$(git rev-list --count "$start..HEAD")" = 1
+test -z "$(git status --porcelain)"
+"${q[@]}" -j1 --verify=all "$start..HEAD" > "$dir/frames-verify"
+jq -c 'select(.event=="complete")|.explanation' "$dir/frames-all" > "$dir/frames-ends"
+cmp "$dir/frames-ends" <(jq -c '.explanation' "$dir/frames-verify")
+jq -e '.["frames.rb"][0].proof | .kind == "internal" and .source == "guards" and
+       (.paths | any(.producer == "getlocal_WC_1" and .parent == .nextWrite.record)) and
+       ([.paths[] | select(.change == "unreachable-tail")] | length >= 2)' "$dir/frames-ends" > /dev/null
+echo "Installed executable verified the composed frame edits at $(git rev-parse 'HEAD^{tree}')"

@@ -5,14 +5,16 @@
 class FrameMoves
   PATH = '<queneau-vm-test>'
   PAIR = ['a,b=read(x),y', 'a=read(x); b=y'].freeze
+  CHOICE = ['if take?; return a; else; return nil; end', 'return a if take?; nil'].freeze
   BODIES = {
     allocation: 'ASSIGN; factory.new(@log,a,b); RETURN[a,b]',
     twice: 'while more?; ASSIGN; visit(a,b); end; RETURN[a,b]',
     outer: 'b=nil; remember(binding); 2.times { ASSIGN; visit(a,b) }; RETURNb',
+    choice: 'ASSIGN; CHOICE',
     handler: 'begin; ASSIGN; visit(a,b); rescue Again; recovered; retry; ensure; save(a,b); end'
   }.freeze
   INPUTS = { allocation: %i[normal override fail], twice: %i[normal fail], outer: %i[normal update fail],
-             handler: %i[normal retry fail] }.freeze
+             handler: %i[normal retry fail], choice: %i[yes no] }.freeze
   POINTS = %w[none branch1 branch2 method-leave rescue-miss rescue-pop ensure-pop method-pop
               block-leave second-leave block-pop].freeze
 
@@ -42,6 +44,7 @@ class FrameMoves
 
   def self.source(kind, side)
     body = BODIES.fetch(kind).sub('ASSIGN', PAIR.fetch(side)).sub('RETURN', side.zero? ? 'return ' : '')
+    body = body.sub('CHOICE', CHOICE.fetch(side))
     "class FrameMoves; def probe(x,y,factory); #{body}; end; end"
   end
 
@@ -66,6 +69,11 @@ class FrameMoves
 
   def more?
     @count < 2
+  end
+
+  def take?
+    @log << :test
+    @input == :yes
   end
 
   def recovered
@@ -131,6 +139,8 @@ class FrameMoves
       %i[outer normal] => 'R [false, [:read, [:visit, 8, false], :read, [:visit, 9, false]]]',
       %i[outer update] => 'R [nil, [:read, [:visit, 8, false], :read, [:visit, 9, nil]]]',
       %i[outer fail] => 'R ["ArgumentError", [:read, [:visit, 8, false], :read, [:visit, 9, false]]]',
+      %i[choice yes] => 'R [8, [:read, :test]]',
+      %i[choice no] => 'R [nil, [:read, :test]]',
       %i[handler retry] => 'R [false, [:read, [:visit, 8, false], :recovered, ' \
                            ':read, [:visit, 9, false], [:ensure, 9, false]]]',
       %i[handler fail] => 'R ["ArgumentError", [:read, [:visit, 8, false], [:ensure, 8, false]]]'

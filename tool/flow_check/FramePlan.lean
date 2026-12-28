@@ -34,9 +34,23 @@ private def shift (a : Body) (i : Nat) : Option (Load × Nat) := do
   let ⟨"setlocal_WC_0",0,[.word (k+3)]⟩ := (← a.code[i+2]?).label | none
   return (q,k)
 
+-- No extra roots inside a proposed region, even from dead instructions,
+-- an optional argument, or an inactive handler's range or continuation.
+def isolated (a : Body) (x u : Nat) : Bool :=
+  let inside := fun k => decide (x < k ∧ k < u)
+  !(entries a).any inside && !(a.code.any fun op => op.dest.any inside) &&
+    (table a.frame.handlers.toList).any (fun rows => rows.all fun h =>
+      !(inside h.start || inside h.stop || inside h.cont))
+
+-- A branch may enter the putnil on just one side. In that case the
+-- pair is live there, even if the adjacent labels on both sides match.
+-- Propose a deletion only on the isolated side. checkUsing independently
+-- validates the original PC ranges, handlers and actual leave words.
 private def tail (a : Body) (i : Nat) (event : Nat) := Id.run do
+  let some op := a.code[i]? | return false
   return (a.code[i+1]?.map Op.label == some (plain "putnil")) &&
-    (a.code[i+2]?.map Op.label == some (plain "leave" event))
+    (a.code[i+2]?.map Op.label == some (plain "leave" event)) &&
+    isolated a op.pc (op.pc+3)
 
 private def candidate (a b : Body) (i j : Nat) (x y : Label) : Option (Change × Nat × Nat) := do
   if x == y then
@@ -63,14 +77,6 @@ def propose (a b : Body) : Option (List Span) := do
     plan := plan.push (Span.mk x.pc y.pc (← pcAt a i) (← pcAt b j) part)
   guard (i == a.code.size && j == b.code.size)
   return (plan.push ⟨a.size,b.size,a.size,b.size,.endPC⟩).toList
-
--- No extra roots inside a proposed region, even from dead instructions,
--- an optional argument, or an inactive handler's range or continuation.
-def isolated (a : Body) (x u : Nat) : Bool :=
-  let inside := fun k => decide (x < k ∧ k < u)
-  !(entries a).any inside && !(a.code.any fun op => op.dest.any inside) &&
-    (table a.frame.handlers.toList).any (fun rows => rows.all fun h =>
-      !(inside h.start || inside h.stop || inside h.cont))
 
 def safeOp (op : Op) : Bool :=
   match op.label with

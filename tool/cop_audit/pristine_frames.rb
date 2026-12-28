@@ -26,14 +26,15 @@ module CopAudit
         File.write(TOOL, @files.fetch(TOOL))
         @project.comparisons do |compare|
           CASES.each { |entry| check(compare, *entry) }
+          combined(compare)
         end
       end
     end
 
     private
 
-    def correction(path, cop, line)
-      rows = InitialOffenses.new(only: [cop]).enum_for(:each_source, path, @files.fetch(path))
+    def correction(path, cop, line, source = @files.fetch(path))
+      rows = InitialOffenses.new(only: [cop]).enum_for(:each_source, path, source)
       hits = rows.select { |row| row.fetch(:location).first == line }
       raise "expected one safe correction at #{path}:#{line}" unless hits.one? && hits.first.fetch(:safe)
 
@@ -77,6 +78,39 @@ module CopAudit
 
       hashes = pair.map { |s| Digest::SHA256.hexdigest(s) }
       puts JSON.generate(row.except(:versions).merge(paths: [first], hashes: hashes))
+    end
+
+    def versions(path)
+      revisions = [@files.fetch(path)]
+      [['Style/GuardClause', 1242], [RETURN, 1245], [RETURN, 116]].each do |cop, line|
+        revisions << correction(path, cop, line, revisions.last).fetch(:versions).last
+      end
+      revisions
+    end
+
+    def positions(paths, reverse)
+      keys = reverse ? %i[record pcAfter pcBefore] : %i[record pcBefore pcAfter]
+      paths.map { |entry| entry.fetch_values(*keys) }
+    end
+
+    # In single? the right-hand putnil is the destination of the earlier
+    # branch. Another edited method makes the whole image require guards.
+    def combined(compare)
+      path = 'lib/resolv.rb'
+      revisions = versions(path)
+      steps = revisions.each_cons(2).map { |pair| compare.call(path, *pair).fetch(:lean).fetch(:matched_by) }
+      raise 'different steps' unless steps == %w[prism_flow prism_flow prism_guards]
+
+      paths, reverse = endpoints(compare, path, revisions.first, revisions.last)
+      expected = [[10, 13, 13], [152, 20, 20], [152, 24, 22]]
+      raise 'lost a branch' unless positions(paths, false) == expected && positions(reverse, true) == expected
+
+      hashes = revisions.map { |version| Digest::SHA256.hexdigest(version) }
+      puts JSON.generate(id: 'resolv-combined', path: path, steps: steps, paths: paths, hashes: hashes)
+    end
+
+    def endpoints(compare, path, left, right)
+      [[left, right], [right, left]].map { |pair| internal(compare.call(path, *pair).fetch(:lean)) }
     end
   end
 end

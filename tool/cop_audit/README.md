@@ -465,7 +465,7 @@ bundle exec ruby tool/cop_audit/pristine_frames.rb "$mri" "$checker" > frames.js
 jq -c '[.id,.paths[0].change,.paths[0].beforeOps,.paths[0].afterOps]' frames.jsonl
 ```
 
-`pristine_frames.rb` は[採用した多重代入と末尾の return](../../doc/frame-moves.ja.md)を配布時のファイル全体から再生成します。`tool/test-coverage.rb` も含め、修正前と修正後を入れ替えても同じ命令の組が対応することを確かめます。
+`pristine_frames.rb` は[採用した多重代入と末尾の return](../../doc/frame-moves.ja.md)を配布時のファイル全体から再生成します。`tool/test-coverage.rb` も含め、修正前と修正後を入れ替えても同じ命令の組が対応することを確かめます。`resolv-combined` では `resolv.rb` に 3 回の修正を加え、[分岐先が移った区間](../../doc/frame-moves.ja.md#工程-15-分岐先に同じ命令が並ぶ場合)も含めて両端を直接検査します。
 
 [`pristine_fileutils.rb`](pristine_fileutils.rb) は `FileUtils::Entry_` の 8 か所を 1 件ずつ調べます。`steps` は宣言なし、`non-false:lstat!` だけ、`unobserved-repeat:lstat!` だけ、両方の順です。`outcomes` は配布時の `fileutils.rb` と RuboCop で 1 か所だけ直した版を別プロセスで読み込んだ結果です。各組の 2 要素目は試験用に置き換えた `lstat!` の呼び出し回数です。
 
@@ -743,3 +743,5 @@ XDG_CACHE_HOME=$(mktemp -d) bash tool/cop_audit/check_installed.sh
 ```
 
 空のキャッシュを指定すると、インストール先のソースから Lean の検査器を組み立てます。実行時は Bundler を外し、同じ `mixed` に対して標準入力、二つのコミット方式、作業ツリーの署名と呼び出し元を変えた状態での履歴検証、許可を一つ外した場合の拒否を調べます。測定用のリポジトリとログは最初に表示したディレクトリに残ります。
+
+別のリポジトリでは、親の変数を使う多重代入と、分岐を含む `return` の削除をまとめます。標準入力と `--commit=all` の結果、`--verify=all` で得た命令位置と根拠を照合します。`Interrupt` を捕捉する範囲が変わる `return` が残ることも確認します。

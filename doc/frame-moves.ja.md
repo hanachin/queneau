@@ -89,3 +89,26 @@ MRI の [`getlocal` と `setlocal`](https://github.com/ruby/ruby/blob/30054fe83a
 [`fileutils.rb` の 7 件](guard-laws.ja.md#同じ値を使う場合ともう一度呼ぶ場合)は `non-false:lstat!` が必要なまま。配布時の `stat!` を加えた 8 件で、宣言なし、`non-false:lstat!` だけ、`unobserved-repeat:lstat!` だけ、両方を比較した。採用はそれぞれ 0、7、0、7 件。`stat!` は 4 通りとも保留である。
 
 [工程 13a](#工程-13a-の実測)と同じ 3,177 件を 724.3 秒で再検査し、`optparse.rb` の 1 件だけが保留から採用に変わった。採用数は 2,277 件で、`correction_safe=true` が 2,158 件、`false` が 119 件。工程 12 に比べて 89 件増、採用減と宣言の削減は 0。公式 spec と `-a` 後の 347 件は採否と根拠が全入力で同じだった。本体、Rails、RSpec、標準ライブラリの順に 162.4、36.0、24.1、313.5 秒。これらは他の測定と並行して実行した時間で、検査器の速度差を示す値ではない。
+
+## 工程 15 分岐先に同じ命令が並ぶ場合
+
+`resolv.rb` の `Resolv::DNS::Config#single?` では、次の 2 か所の修正を順に検査できた。ところが別のメソッドの `return` も一緒に削ると、3 回とも親子の比較に通るのに、最初と最後を直接比較すると保留になった。
+
+```ruby
+if @nameserver_port.length == 1
+  return @nameserver_port[0]
+else
+  return nil
+end
+```
+
+```ruby
+return @nameserver_port[0] if @nameserver_port.length == 1
+nil
+```
+
+ISeq 152 の PC 20 はどちらも `leave`。その直後の PC 21 には両版とも `putnil` がある。修正前はこの `putnil` に到達せず、条件が偽のときは PC 12 から 23 に飛ぶ。修正後は 12 から **21 に飛ぶ**。従って対応させるのは修正前の 23 と修正後の 21 である。
+
+[対応表の候補を作る処理](../tool/flow_check/FramePlan.lean)が同じ命令を順番に並べると、21 同士を対応させてしまう。そこで `leave` の直後が分岐先や別の入口に当たるかを候補作成時にも調べ、入口のない側だけを削除候補にする。対応表の検査条件は変えていない。分岐先を `leave` に移したり、`nil` を別の値に変えたりする[対照例](../tool/flow_check/FrameTests.lean)は保留する。
+
+[配布時からの 3 回の修正](../tool/cop_audit/pristine_frames.rb)をまとめて比較すると、正方向と逆方向で同じ 3 区間が対応した。計測用 MRI の試験には、条件が成立して値を返す場合と成立せず `nil` を返す場合を追加した。入力 13 通り、修正前後、命令の特殊化の有無、割り込みなしを含む 11 通りの組み合わせで 572 回実行し、各組で記録が一致した。指定した割り込み位置まで到達しない実行も含む。

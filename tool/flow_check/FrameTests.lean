@@ -135,4 +135,25 @@ private def wrongKind := {parent.frame with metadata := parent.frame.metadata.se
 #guard !anotherStore (word "setlocal_WC_0" 5)
 #guard !anotherStore (word "getlocal_WC_0" 3)
 
+-- The first two pairs have identical text. Only the branch decides
+-- which putnil is live. This is the shape of Resolv::DNS::Config#single?.
+private def choose (pc : Nat) : Op := ⟨plain "branchunless",2,some pc⟩
+private def choice (long : Bool) : Body :=
+  let f := {frame 0 0 1 with handlers := #[], optional := .empty}
+  let start := #[Op.mk takeOne 0 none,choose (if long then 9 else 7),
+    ⟨word "getlocal_WC_0" 3,4,none⟩,Terminal.op 6 16,⟨plain "putnil",7,none⟩,Terminal.op 8 16]
+  let rest := #[Op.mk (plain "putnil") 9 none,Terminal.op 10 16,⟨plain "putnil",11,none⟩,Terminal.op 12 16]
+  ⟨#[],f,if long then start ++ rest else start,if long then 13 else 9⟩
+
+private def many := choice true
+private def few := choice false
+#guard okBody pool many few
+#guard okBody pool few many
+#guard (points (proposal many few)).map (fun p => (p.x,p.y)) =
+  [(0,0),(2,2),(4,4),(6,6),(9,7),(10,8),(13,9)]
+#guard !okBody pool many (change few 1 (choose 8))
+#guard !okBody pool many (change few 1 (choose 4))
+#guard !okBody pool (change many 4 ⟨plain "putself",7,none⟩) few
+#guard !okBody pool (change many 6 ⟨plain "putself",9,none⟩) few
+
 end FrameTests
