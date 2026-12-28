@@ -24,9 +24,11 @@ module Queneau
       end
     end
 
-    attr_reader :mode
+    attr_reader :mode, :types
 
-    def initialize(jobs = 1, lean: nil, assume: [])
+    def initialize(jobs = 1, lean: nil, assume: [], types: nil)
+      raise Error, 'type evidence requires --lean' if types&.enabled? && !lean
+
       @mode = {}
       @mode[:lean] = true if lean
       @mode[:assume] = assume.uniq.freeze if assume.any?
@@ -36,6 +38,7 @@ module Queneau
       end
       @jobs = jobs
       @workers = []
+      configure_types(types) if types&.enabled?
     end
 
     def map(items, &block)
@@ -45,11 +48,15 @@ module Queneau
     end
 
     def finish!
+      return if @finished
+
+      @types&.workspace&.check!
       @checker&.finish!
+      @finished = true
     end
 
     def stats
-      @checker ? @checker.stats : {}
+      (@checker&.stats || {}).merge(@types&.stats || {})
     end
 
     def close
@@ -60,8 +67,14 @@ module Queneau
 
     private
 
+    def configure_types(options)
+      require_relative 'types/session'
+      @types = Types::Session.new(@checker, options)
+      @mode.merge!(options.mode)
+    end
+
     def checked(worker)
-      @checker ? Lean::Worker.new(worker, @checker, strict: @mode[:lean]) : worker
+      @checker ? Lean::Worker.new(worker, @checker, strict: @mode[:lean], types: @types) : worker
     end
 
     # Fibers stay on the main Ractor. A file yields while awaiting a

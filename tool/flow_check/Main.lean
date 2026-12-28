@@ -15,7 +15,7 @@ import BodySelected
 import Wire
 import StringConversion
 import ReturnLaw
-import ScopeWire
+import Evidence
 import GuardDetails
 import YieldGuards
 
@@ -92,11 +92,18 @@ private def verdict (flags : Nat) (args : List String) (a b : IBF.Input)
     | _ => (Images.decideIBF flags a b,prior)
   (describe flags result.1,result.2)
 
+private def readText (input : IO.FS.Stream) (size : String) : IO String := do
+  let some n := size.toNat? | throw (IO.userError "invalid answer")
+  if n > 2^20 then throw (IO.userError "oversize answer")
+  let some text := String.fromUTF8? (← readBytes input n) | throw (IO.userError "invalid answer")
+  return text
+
 private def serve (input output : IO.FS.Stream) : IO Unit := do
   output.putStrLn ("ibf-v1 " ++ String.intercalate " " IBF.names.toList)
   output.flush
   let mut previous := none
   let mut pending : Option Scoped.Pending := none
+  let mut bound : Option Scoped.External.Bound := none
   repeat
     let line ← input.getLine
     if line.isEmpty then break
@@ -105,6 +112,8 @@ private def serve (input output : IO.FS.Stream) : IO Unit := do
     -- let an answer for another comparison select a cached proof.
     let current := pending
     pending := none
+    let policy := bound
+    bound := none
     if let [seq,"paths",keep,sa,ha,sb,hb] := fields then
       let some [id,mode,sizeA,hashA,sizeB,hashB] := [seq,keep,sa,ha,sb,hb].mapM String.toNat?
         | throw (IO.userError "invalid guard query")
@@ -115,14 +124,23 @@ private def serve (input output : IO.FS.Stream) : IO Unit := do
       output.putStrLn s!"{id}:{response.compress}"
       output.flush
       continue
-    if let [seq,"confirm",size] := fields then
-      let some [id,n] := [seq,size].mapM String.toNat? | throw (IO.userError "invalid answer")
-      if n > 2^20 then throw (IO.userError "oversize answer")
-      let some text := String.fromUTF8? (← readBytes input n) | throw (IO.userError "invalid answer")
-      let response := match Scoped.confirm current text with
-        | some count => s!"scoped:{count}"
-        | none => "no"
-      output.putStrLn s!"{id}:{response}"
+    if let [seq,command,size] := fields then
+      let some id := seq.toNat? | throw (IO.userError "invalid sequence")
+      let text ← readText input size
+      if command == "bind" then
+        bound := Scoped.External.bindPolicy current text
+        output.putStrLn (if bound.isSome then s!"{id}:bound" else s!"{id}:no")
+      else if command == "submit" then
+        let answer := Scoped.External.submit policy text
+        output.putStrLn (match answer with
+          | some n => s!"{id}:trusted:{n}"
+          | none => s!"{id}:no")
+      else if command == "confirm" then
+        let answer := Scoped.confirm current text
+        output.putStrLn (match answer with
+          | some n => s!"{id}:scoped:{n}"
+          | none => s!"{id}:no")
+      else throw (IO.userError "unknown command")
       output.flush
       continue
     if let [seq,"ask",sa,ha,sb,hb,scope] := fields then

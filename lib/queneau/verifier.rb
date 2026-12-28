@@ -3,7 +3,9 @@
 module Queneau
   # Use MRI's own parsers for validation, independent of the gem used by RuboCop.
   class Verifier
-    Result = Data.define(:reason, :matched_by)
+    Result = Data.define(:reason, :matched_by, :evidence) do
+      def initialize(reason:, matched_by:, evidence: nil) = super
+    end
 
     DEFAULT_SOURCES = %w[ast iseq].freeze
     SOURCES = (DEFAULT_SOURCES + %w[flow]).freeze

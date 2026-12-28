@@ -396,3 +396,16 @@ for mode in safe_mode all_mode; do
   jq -s 'group_by(.status) | map([.[0].status,length])' "$mode-conditions.jsonl"
 done
 ```
+
+## 同じ修正案で外部の根拠を比べる
+
+[型解析の費用](../../doc/evidence-progress.ja.md#型解析の費用)の固定例では、クラス、呼び出し元、RBS の宣言を一時ディレクトリに置きます。[照合したツールの版と入れ方](../../doc/type-evidence.ja.md#どの情報を使うか)に合わせて、測る出典を選べます。
+
+```sh
+checker=tool/flow_check/.lake/build/bin/flow-check
+for origin in none rbs spinel typeprof; do
+  bundle exec ruby tool/cop_audit/type_evidence.rb "$checker" "$origin"
+done
+```
+
+各行は入力、変更した箇所、RuboCop の各モードの結果、判定に使った条件、起動数と時間を含む JSON です。最後の行で一連の比較の時間と、Linux で測った最大 RSS を確認できます。`none` は外部の解析を使わない場合です。

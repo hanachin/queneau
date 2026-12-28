@@ -265,6 +265,17 @@ queneau --lean --sources=iseq,flow,guards --diff
 
 `guards` tracks what each branch tells us about a value. For example, immediately inside `if x`, Queneau can accept `x.foo` in place of `x&.foo` when both reads refer to the same local variable. It makes no assumptions about the return value of a Ruby method. The model excludes changes to locals from line tracing. [Conditions and measurements (Japanese)](doc/guard-flow.ja.md)
 
+### Consult type information (experimental)
+
+```sh
+queneau --lean --types=rbs --diff
+queneau --lean --trust=rbs:Session#current_user:non-nil --diff
+```
+
+`--types` asks RBS, Spinel or TypeProf about conditions left open by the bytecode check. Looking up a type alone never authorizes an edit.
+
+`--trust` grants permission for a specific provider, method and return property. The second command assumes that calls to `current_user` on `self` inside `Session` reach the declared implementation and return a non-`nil` value on normal completion. The grant does not cover methods of the same name in other classes. [Supported versions, signature examples and limits (Japanese)](doc/type-evidence.ja.md#使い方と適用範囲)
+
 ### Make assumptions about Ruby behavior (experimental)
 
 With `--assume`, Lean 4 rechecks edits that the usual comparisons held back. All assumptions are off by default.

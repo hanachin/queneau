@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require_relative 'types/options'
+
 module Queneau
   # Preserve first occurrence order across repeated lists.
   class ComparisonOptions
@@ -12,9 +14,10 @@ module Queneau
       @checks = []
       @ignored = []
       @assume = []
+      @types = Types::Options.new
     end
 
-    attr_reader :lean, :assume
+    attr_reader :lean, :assume, :types
 
     def register(cli)
       cli.on('--lean[=PATH]', 'Require Lean for every match (Prism, local names, __LINE__ and VCALL)',
@@ -28,6 +31,7 @@ module Queneau
              *Lean::Assumptions::HELP) do |list|
         @assume |= Lean::Assumptions.parse(list)
       end
+      @types.register(cli)
       register_sources(cli)
     end
 
@@ -78,6 +82,7 @@ module Queneau
       extra.merge!(lean_policy) if @lean
       result = Verifier.policy(compare_vcall: !@ignored.include?('vcall'), **extra)
       validate_assumptions(result) if @assume.any?
+      @types.validate(@lean, result)
       result
     end
 

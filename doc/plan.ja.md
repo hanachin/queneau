@@ -10,7 +10,7 @@
 
 `dev/lean` の [d81dfd2](https://github.com/hanachin/queneau/commit/d81dfd220decf3428b704f4736fa70bcba25c62a) を出発点にする。通常の既定は Prism の AST または ISeq の一致。`--lean` は MRI のバイナリを直接比較し、分岐などを検査できる。[開発用の解析](../tool/flow_check/experiments/SiteInventory.lean)では、採用した修正の多くで必要な条件を ISeq の入口までたどれる。
 
-[工程 0〜2](evidence-progress.ja.md)では、保留した修正に必要な条件を命令位置ごとに取り出し、代入後の値や分岐から導いた根拠を記録できるようにした。各工程は既定の採用条件を変更しない前提で進める。
+[工程 0〜3](evidence-progress.ja.md)では、保留した修正に必要な条件を命令位置ごとに取り出し、代入後の値や分岐から導いた根拠を記録できるようにした。RBS、Spinel、TypeProf の根拠は、出典と対象と性質を明示した呼び出しに限って使える。各工程は既定の採用条件を変更しない前提で進める。
 
 ### 最初に比較する四つの例
 
@@ -20,7 +20,7 @@
 | --- | --- |
 | `x&.name if x` | 呼び出しに進む時点で `x` は真。今も追加の宣言なしで採用できる。 |
 | `if x; audit; x&.name; end` | 現状は保留。`audit` をまたいでも同じスロットの値が保たれる根拠が要る。 |
-| `current_user&.name` | 現状は保留。`--assume=non-nil:current_user` で採用できる。この呼び出しだけに根拠を限定したい。 |
+| `current_user&.name` | 追加の根拠がなければ保留。`--trust=rbs:Session#current_user:non-nil` で、両版でその実装への呼び出しと署名が確認できた箇所に前提を限定できる。 |
 | `current_user && current_user.name` → `current_user&.name` | 最初の値が真なら呼び出しが 1 回減る。正常に戻るときの型が `User` でも、2 回目に別の人を返す、記録を残す、例外を投げる可能性がある。 |
 
 ## Ruby と Lean の分担
@@ -94,6 +94,6 @@ RBS と少なくとも一つの推論ツールで共通形式を試し、個別�
 ## 引き継ぎ
 
 - **出発点**　[公式 spec の再集計](spec-entries.ja.md#型に関係する宣言を使った組)と[標準ライブラリの記録](branch-polls.ja.md#条件を省いた呼び出しを元の版と比べる)は別の測定。外部の前提が減った組と、採用が増減した組を別に数える。
-- **進行中**　工程 3。工程 2 の[検証記録](evidence-progress.ja.md#工程-2-命令から値の性質を導く)に採用と保留の境界、MRI・公式 spec・両 Git モードでの結果を残した。
-- **次の作業**　`Session#current_user` の非 nil 性が必要な一箇所に、両版で有効な署名と推論を別々に照合する。`Session.new(nil)` を呼ぶ別ファイルと、同名メソッドを持つ別クラスを対照にする。
-- **未完了**　工程 3〜5。これまでの検査では外部の署名と推論に依存して採用する経路はない。
+- **進行中**　工程 4。[工程 3 の結果](evidence-progress.ja.md#工程-3-呼び出しごとに外部の根拠を検査する)と[外部の根拠を使う範囲](type-evidence.ja.md#使い方と適用範囲)を記録した。
+- **次の作業**　`current_user && current_user.name` を `current_user&.name` に変えるとき、読み直しの契約がない場合の保留と、実行時に契約が破られた場合の差を分けて調べる。
+- **未完了**　工程 4・5。型に依存する根拠と使った条件の内訳を CLI で表示する機能はまだない。

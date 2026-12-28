@@ -100,7 +100,7 @@ private theorem atCall (r : Return) (left : g.lookup pc = some ⟨l,[dst]⟩)
   intro H rt alloc start req s t reached stepOk n enough
   obtain ⟨v,vs,top,ok⟩ := req s t reached stepOk
   have holds : Holds (post r) t := by
-    refine ⟨?_, (Facts.empty t).2⟩
+    refine ⟨?_, (Facts.empty t).2, by simp [post]⟩
     simp [post,top,Fits,ok]
   exact tail rt alloc t holds n n (by omega) (by omega)
 

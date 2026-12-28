@@ -98,6 +98,11 @@ jobs:
       - run: bundle exec ruby test/lean_strings_check.rb
       - run: bundle exec ruby test/lean_contracts_check.rb
       - run: bundle exec ruby test/lean_conditions_check.rb
+      - run: bundle exec ruby test/lean_evidence_check.rb
+      - name: Check optional signature and inference adapters
+        run: |
+          gem install --no-document rbs:4.2.0 typeprof:0.33.2
+          bundle exec ruby test/lean_types_check.rb
       - run: bundle exec ruby test/lean_guard_paths_check.rb
       - run: bundle exec ruby test/lean_laws_check.rb
       - run: bundle exec ruby test/lean_branch_check.rb

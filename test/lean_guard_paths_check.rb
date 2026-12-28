@@ -71,6 +71,24 @@ class LeanGuardPathsTest < Minitest::Test
     end
   end
 
+  def test_a_test_of_an_assignment_uses_the_actual_copy_not_the_return_type
+    with_checker do |checker|
+      ['if y = current_user; y&.name; end', 'if y = x; y&.name; end',
+       'if y = current_user; z=y; z&.name; end'].each do |expr|
+        pair = packet(expr)
+        assert_equal 'prism_guards', checker.compare(pair).matched_by, expr
+        fact = checker.guard_paths(pair).fetch(0)
+        assert_equal 'truthy', fact['value']
+        ops = fact.fetch('path').map { |hop| hop['op'] }
+        assert_includes ops.each_cons(3).to_a, %w[dup setlocal_WC_0 branchunless]
+      end
+      ['if y = current_user; audit; y&.name; end', 'if y = x; y = nil; y&.name; end',
+       'if x; y = a; y&.name; end', 'if y = current_user; current_user&.name; end'].each do |expr|
+        assert_equal 'ISeq', checker.compare(packet(expr)).reason, expr
+      end
+    end
+  end
+
   def test_both_edges_reach_the_same_guard_at_the_join
     with_checker('preserved-stack') do |checker|
       guarded = packet('y=x ? a : b; y&.name if y')

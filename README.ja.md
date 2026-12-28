@@ -265,6 +265,17 @@ queneau --lean --sources=iseq,flow,guards --diff
 
 `guards` は、分岐を通った時点で分かる値の性質を使います。たとえば `if x` の直後の `x&.foo` は、同じローカル変数を読み直すだけなら `x.foo` に変えられます。未知のメソッドの戻り値は推測しません。行トレースから変数を変更する処理などは対象外です。[判定の条件と実測結果](doc/guard-flow.ja.md)
 
+### 型情報を参照する（実験的機能）
+
+```sh
+queneau --lean --types=rbs --diff
+queneau --lean --trust=rbs:Session#current_user:non-nil --diff
+```
+
+`--types` は、命令列の検査で足りない条件を RBS、Spinel、TypeProf に問い合わせます。型情報を参照しただけでは修正を採用しません。
+
+`--trust` は、出典、メソッド、戻り値の性質を指定して前提を許可します。2 行目では、`Session` 内で `self` に送る `current_user` が該当する実装を呼び、署名のとおり正常に戻るときは `nil` を返さないと仮定します。別のクラスの同名メソッドには適用しません。[対応する版、署名の例、検査の範囲](doc/type-evidence.ja.md#使い方と適用範囲)
+
 ### Ruby の振る舞いに前提を置く（実験的機能）
 
 `--assume` で前提を選ぶと、通常の比較で保留した修正を Lean 4 がその前提の下で再検査します。既定ではどの前提も使いません。

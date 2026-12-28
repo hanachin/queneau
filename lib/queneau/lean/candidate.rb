@@ -74,10 +74,11 @@ module Queneau
     # Workers never own a subprocess or a pipe. The main Ractor checks every
     # packet before returning a usable match to the selector or Git verifier.
     class Worker
-      def initialize(worker, checker, strict:)
+      def initialize(worker, checker, strict:, types: nil)
         @verifier_class = strict ? Candidate : Fallback
         @worker = worker
         @checker = checker
+        @types = types
       end
 
       def parse(...)
@@ -97,10 +98,13 @@ module Queneau
         return result if result.is_a?(Verifier::Result)
         return shifted(result, text) if result.is_a?(Shifted)
 
-        @checker.compare(result) do
+        decision = @checker.compare(result) do
           @generic ||= Binary.compile(@source, @path, specialized_instruction: false)
           [@generic, Binary.compile(text, @path, specialized_instruction: false)]
         end
+        return decision unless decision.reason && @types && result.flags.nobits?(3)
+
+        @types.compare(result, @path, @source, text, decision)
       rescue Error => e
         raise Error, "#{@path}: #{e.message}"
       end

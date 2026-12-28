@@ -5,17 +5,26 @@
 class GuardPaths
   PATH = '<queneau-vm-test>'
   INTERNAL = { test: 'x&.to_s if x', copy: 'if x; y=x; y&.to_s; end',
-               write: '(y = false)&.to_s', retest: 'y=x ? 1 : nil; y&.to_s if y' }.freeze
+               write: '(y = false)&.to_s', retest: 'y=x ? 1 : nil; y&.to_s if y',
+               assignment: 'if (y = read(x)); y&.to_s; end',
+               transferred: 'if (y = read(x)); z=y; z&.to_s; end' }.freeze
   SUSPENDED = { join: 'y=x ? false : 1; y&.to_s', direct: '(x ? false : 1)&.to_s',
                 raises: 'y=x ? false : 1; y&.missing_name' }.freeze
   HOLD = { left_nil: 'y=x ? nil : 1; y&.to_s', right_nil: 'y=x ? false : nil; y&.to_s',
            capture: 'if x; audit { x=nil }; x&.to_s; end',
            binding: 'if x; @env=binding; replace; x&.to_s; end',
+           overwritten: 'if (y = read(x)); y=nil; y&.to_s; end',
+           second_read: 'if (y = read(x)); read(nil)&.to_s; end',
            retry: 'begin; y=x&.to_s; again; y; rescue Again; x=nil; retry; end' }.freeze
   FORMS = INTERNAL.merge(SUSPENDED, HOLD).freeze
   INPUTS = { yes: true, no: false, none: nil }.freeze
 
   class Again < StandardError; end
+
+  def read(value)
+    @log << :read
+    value
+  end
 
   def audit
     @log << :audit
@@ -92,6 +101,7 @@ class GuardPaths
       old, new_result = [0, 1].map { |side| rows.fetch([kind, side, input]).last }
       abort "unexpected control #{kind}" unless old.first == 'nil' && new_result.first == '""'
       abort 'retry path missing' if kind == :retry && old.last != 'again,again'
+      abort 'expected a second call' if kind == :second_read && old.last != 'read,read'
     end
   end
 end

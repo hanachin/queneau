@@ -53,7 +53,7 @@ def Inputs (args : List String) (visit : String) (p : Pool) (x : IBF.Body) (s : 
 
 theorem initial {s : State H} (ok : Inputs args visit p x s) :
     Facts.Holds (entry args visit p x) s := by
-  refine ⟨trivial,?_⟩
+  refine ⟨trivial,?_,by simp [entry]⟩
   intro i
   cases h : parameter p x i with
   | none => simp [entry,h,Facts.Info.ok]

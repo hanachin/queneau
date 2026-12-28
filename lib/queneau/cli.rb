@@ -30,7 +30,8 @@ module Queneau
 
       validate(args)
       @options[:verification] = checked_policy
-      VerificationPool.open(@options[:jobs], lean: @comparison.lean, assume: @comparison.assume) do |pool|
+      VerificationPool.open(@options[:jobs], lean: @comparison.lean, assume: @comparison.assume,
+                                             types: @comparison.types) do |pool|
         execute(pool)
       end
       0

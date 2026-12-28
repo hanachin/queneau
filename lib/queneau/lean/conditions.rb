@@ -32,15 +32,21 @@ module Queneau
       end
 
       def confirm_conditions(ticket, answers)
-        data = JSON.generate(ticket: ticket, answers: answers)
-        return false if data.bytesize > LIMIT
+        deliver('confirm', "scoped:#{answers.size}", ticket: ticket, answers: answers) && answers.any?
+      end
 
-        id = @sequence += 1
-        case exchange([id, 'confirm', data.bytesize], data)
-        when "#{id}:no" then false
-        when "#{id}:scoped:#{answers.size}" then answers.any?
-        else raise Error, 'invalid Lean discharge reply'
-        end
+      # The adapter cannot add a destination or issue its own grants.
+      def bind_evidence(ticket, **policy)
+        deliver('bind', 'bound', ticket: ticket, **policy)
+      end
+
+      def accept_evidence?(ticket, claims)
+        @checks += 1
+        accepted = deliver('submit', "trusted:#{claims.size}", ticket: ticket, claims: claims)
+        return false unless accepted && claims.any?
+
+        @changed += claims.size
+        true
       end
 
       # Optional details, never a replacement for a verdict. Lean keeps a
@@ -54,6 +60,18 @@ module Queneau
       end
 
       private
+
+      def deliver(command, expected, **details)
+        data = JSON.generate(details)
+        return false if data.bytesize > LIMIT
+
+        id = @sequence += 1
+        case exchange([id, command, data.bytesize], data)
+        when "#{id}:no" then false
+        when "#{id}:#{expected}" then true
+        else raise Error, 'invalid Lean discharge reply'
+        end
+      end
 
       def parse_paths(raw, id)
         token, json = raw.split(':', 2)

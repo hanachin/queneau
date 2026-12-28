@@ -35,6 +35,7 @@ module Queneau
     def targets(inspector)
       @original = @stdin ? read_input : read_files(inspector)
       @current = @original.dup
+      @pool.types&.workspace&.directory(@current)
       @digests = @current.transform_values { |text| Digest::SHA256.digest(text) }
       return [] if @stdin && !inspector.stdin_target?(@stdin, @original.fetch(@stdin))
 
@@ -46,10 +47,10 @@ module Queneau
     end
 
     def stage(edits)
-      @pool.map(edits) do |(path, versions), worker|
-        raise Error, "changed during analysis: #{path}" unless read(path) == versions.first
-
-        Verifier.verify_steps!(versions, path, worker, **@options.fetch(:verification))
+      if @pool.types
+        @pool.types.workspace.staging(edits) { verify_edits(edits) }
+      else
+        verify_edits(edits)
       end
       edits.each do |path, versions|
         @current[path] = versions.last
@@ -70,6 +71,14 @@ module Queneau
     end
 
     private
+
+    def verify_edits(edits)
+      @pool.map(edits) do |(path, versions), worker|
+        raise Error, "changed during analysis: #{path}" unless read(path) == versions.first
+
+        Verifier.verify_steps!(versions, path, worker, **@options.fetch(:verification))
+      end
+    end
 
     def read_input
       { @stdin => @input.read.dup.force_encoding(Encoding::UTF_8) }

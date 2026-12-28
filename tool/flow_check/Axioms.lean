@@ -14,7 +14,7 @@ import BodyProjection
 import BodySelected
 import YieldGuards
 import ReturnLaw
-import ScopeWire
+import Evidence
 import StringConversion
 import Flow
 #print axioms Flow.sound
@@ -23,6 +23,9 @@ import Flow
 #print axioms Flow.Scoped.agreement
 #print axioms Flow.Scoped.discharged
 #print axioms Flow.Scoped.checked
+#print axioms Flow.Scoped.External.origin
+#print axioms Flow.Scoped.External.certified
+#print axioms Flow.Scoped.External.checked
 #print axioms Flow.manifest
 #print axioms Flow.graph_complete
 #print axioms Flow.Strong.trans
@@ -61,6 +64,7 @@ import Flow
 #print axioms Flow.GuardIBF.guarded_sound
 #print axioms Flow.Facts.Fits.detach
 #print axioms Flow.Facts.Holds.write
+#print axioms Flow.Facts.Fits.linked
 #print axioms Flow.Facts.Holds.resume_ok
 #print axioms Flow.Facts.protected_stack
 #print axioms Flow.GuardFlow.explained

@@ -111,8 +111,10 @@ module Queneau
     def verify_trees(before, after, expected = nil, pool: VerificationPool.new, **verification, &report)
       raw = git('diff-tree', '--no-commit-id', '--no-renames', '--no-abbrev',
                 '--raw', '-r', '-z', before, after, '--')
-      matches = pool.map(raw.split("\0").each_slice(2)) do |(header, path), worker|
-        [path, verify_file(header, path, expected, worker, **verification)]
+      matches = with_versions(pool, before, after) do
+        pool.map(raw.split("\0").each_slice(2)) do |(header, path), worker|
+          [path, verify_file(header, path, expected, worker, **verification)]
+        end
       end
       paths = matches.map(&:first)
       raise Error, 'empty change' if paths.empty?
@@ -123,6 +125,12 @@ module Queneau
     end
 
     private
+
+    def with_versions(pool, before, after, &)
+      return yield unless pool.types
+
+      pool.types.workspace.comparing(self, before, after, &)
+    end
 
     def verify_file(header, path, expected, worker, **verification)
       old_mode, new_mode, old_id, new_id, status = header.delete_prefix(':').split
