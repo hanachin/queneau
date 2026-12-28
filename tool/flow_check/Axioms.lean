@@ -14,9 +14,15 @@ import BodyProjection
 import BodySelected
 import YieldGuards
 import ReturnLaw
+import ScopeWire
 import StringConversion
 import Flow
 #print axioms Flow.sound
+#print axioms Flow.Scoped.complete
+#print axioms Flow.Scoped.location
+#print axioms Flow.Scoped.agreement
+#print axioms Flow.Scoped.discharged
+#print axioms Flow.Scoped.checked
 #print axioms Flow.manifest
 #print axioms Flow.graph_complete
 #print axioms Flow.Strong.trans

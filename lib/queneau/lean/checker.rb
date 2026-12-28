@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative 'controls'
+require_relative 'conditions'
 
 module Queneau
   module Lean
@@ -8,6 +9,7 @@ module Queneau
     # header followed by two length-delimited strings from ISeq#to_binary.
     class Checker
       include Controls
+      include Conditions
 
       STRING_CONVERSION = 16
       RETURNS = 32

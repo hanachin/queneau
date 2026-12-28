@@ -15,6 +15,7 @@ import BodySelected
 import Wire
 import StringConversion
 import ReturnLaw
+import ScopeWire
 import YieldGuards
 
 open Lean Flow
@@ -92,10 +93,37 @@ private def serve (input output : IO.FS.Stream) : IO Unit := do
   output.putStrLn ("ibf-v1 " ++ String.intercalate " " IBF.names.toList)
   output.flush
   let mut previous := none
+  let mut pending : Option Scoped.Pending := none
   repeat
     let line ← input.getLine
     if line.isEmpty then break
     let fields := line.trim.splitOn " "
+    -- A reply must be the very next packet, including on failure. Do not
+    -- let an answer for another comparison select a cached proof.
+    let current := pending
+    pending := none
+    if let [seq,"confirm",size] := fields then
+      let some [id,n] := [seq,size].mapM String.toNat? | throw (IO.userError "invalid answer")
+      if n > 2^20 then throw (IO.userError "oversize answer")
+      let some text := String.fromUTF8? (← readBytes input n) | throw (IO.userError "invalid answer")
+      let response := match Scoped.confirm current text with
+        | some count => s!"scoped:{count}"
+        | none => "no"
+      output.putStrLn s!"{id}:{response}"
+      output.flush
+      continue
+    if let [seq,"ask",sa,ha,sb,hb,scope] := fields then
+      let some [id,sizeA,hashA,sizeB,hashB] := [seq,sa,ha,sb,hb].mapM String.toNat?
+        | throw (IO.userError "invalid question")
+      if sizeA ≥ 2^32 || sizeB ≥ 2^32 || scope.length != 64 then
+        throw (IO.userError "invalid question header")
+      let a ← readBytes input sizeA
+      let b ← readBytes input sizeB
+      let (response,next) := Scoped.ask ⟨id,scope⟩ ⟨a,hashA⟩ ⟨b,hashB⟩
+      pending := next
+      output.putStrLn s!"{id}:{response.compress}"
+      output.flush
+      continue
     let some [id, flags, sizeA, hashA, sizeB, hashB] := (fields.take 6).mapM String.toNat?
       | throw (IO.userError "invalid IBF packet")
     let args := fields.drop 6

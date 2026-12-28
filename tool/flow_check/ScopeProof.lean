@@ -1,0 +1,270 @@
+import ReturnLaw
+
+/-!
+A sufficient condition for each changed method. The request and its
+proof are constructed together from the two binary inputs. An answer
+only supplies a postcondition for a retained call at that position.
+-/
+namespace Flow.Scoped
+open Machine Contracts
+
+structure Address where
+  record : Nat
+  pc : Nat
+  route : List Nat
+  rootBefore : Nat
+  rootAfter : Nat
+  nodeBefore : Nat
+  nodeAfter : Nat
+  method : String
+  flags : Nat
+  argc : Nat
+  deriving DecidableEq
+
+structure Question where
+  atCall : Address
+  required : Return
+  deriving DecidableEq
+
+structure Answer where
+  atCall : Address
+  given : Return
+  deriving DecidableEq
+
+-- The IBF reader has already checked widths, count and minimal encodings.
+-- MRI starts from zero and stores signed deltas, one per instruction.
+def nodeAt (raw : IBF.Raw) (index pc : Nat) : Option Nat := do
+  let body ← raw.records[index]?
+  let nodes ← raw.nodes[index]?
+  let starts := Linear.starts 0 (← Linear.decode body)
+  let target := starts.findIdx (· == pc)
+  guard (target < starts.length)
+  let mut ordinal := 0
+  let mut shift := 0
+  let mut delta := 0
+  let mut value : Int := 0
+  for byte in nodes.deltas.data do
+    delta := delta + ((byte.toNat % 128) <<< shift)
+    if byte < 128 then
+      value := value + (if delta % 2 == 0 then ((delta/2 : Nat) : Int) else -((delta/2 : Nat) : Int) - 1)
+      if ordinal == target then
+        guard (value > 0)
+        return value.toNat
+      shift := 0
+      delta := 0
+      ordinal := ordinal+1
+    else
+      shift := shift+7
+  none
+
+-- The method entry and the actual word offsets on the common prefix.
+inductive Route (g h : Graph) (goal : Nat) : Nat → List Nat → Prop where
+  | stop : Route g h goal goal [goal]
+  | next {pc j l rest} : g.lookup pc = some ⟨l,[j]⟩ → h.lookup pc = some ⟨l,[j]⟩ →
+      Route g h goal j rest → Route g h goal pc (pc :: rest)
+
+def traceTo (g h : Graph) (goal : Nat) :
+    Nat → (pc : Nat) → Option {ps // Route g h goal pc ps}
+  | 0, _ => none
+  | fuel+1, pc => do
+    if done : pc = goal then return ⟨[goal],done.symm ▸ Route.stop⟩
+    match first : g.lookup pc with
+    | some ⟨l,[j]⟩ =>
+      if other : h.lookup pc = some ⟨l,[j]⟩ then
+        let ⟨ps,tail⟩ ← traceTo g h goal fuel j
+        return ⟨pc::ps,.next first other tail⟩
+      else none
+    | _ => none
+
+def RouteAt (a b : IBF.Raw) (r : Report) (route : List Nat) :=
+  ∃ g h, (a.records[r.index]?.bind Linear.graph) = some g ∧
+    (b.records[r.index]?.bind Linear.graph) = some h ∧ Route g h r.need.pc 0 route
+
+def routeAt (a b : IBF.Raw) (r : Report) : Option {ps // RouteAt a b r ps} := do
+  match hg : a.records[r.index]?.bind Linear.graph, hh : b.records[r.index]?.bind Linear.graph with
+  | some g, some h =>
+    let ⟨route,ok⟩ ← traceTo g h r.need.pc limit 0
+    return ⟨route,g,h,hg,hh,ok⟩
+  | _, _ => none
+
+def question (a b : IBF.Raw) (r : Report) : Option Question := do
+  let ⟨"opt_send_without_block",_,[.call (id+1) flags argc []]⟩ := r.need.label | none
+  guard (ReturnLaw.simple flags argc 0)
+  let method ← ReturnLaw.method a.literals id
+  let x ← nodeAt a r.index r.need.pc
+  let y ← nodeAt b r.index r.need.pc
+  let aRoot := (← a.nodes[r.index]?).root
+  let bRoot := (← b.nodes[r.index]?).root
+  let route ← routeAt a b r
+  return ⟨⟨r.index,r.need.pc,route.val,aRoot,bRoot,x,y,method,flags,argc⟩, r.need.result⟩
+
+abbrev Row := (IBF.Body × IBF.Body) × Nat
+
+def Pair (a b : IBF.Raw) (t : Row) (q : Question) : Prop :=
+  ∃ r, r.index = t.2 ∧ Evidence a (ReturnLaw.isolated a t.2 t.1.2) r ∧ question a b r = some q
+
+def Covers (a b : IBF.Raw) (rows : List Row) (qs : List Question) : Prop :=
+  (∀ t ∈ rows, t.1.1 = t.1.2 ∨ ∃ q ∈ qs, Pair a b t q) ∧
+  (∀ q ∈ qs, ∃ t ∈ rows, Pair a b t q)
+
+def gather (a b : IBF.Raw) : (rows : List Row) → Option {qs // Covers a b rows qs}
+  | [] => some ⟨[],by simp [Covers]⟩
+  | t :: rest => do
+    if same : t.1.1 = t.1.2 then
+      let ⟨qs,all,real⟩ ← gather a b rest
+      return ⟨qs, by
+        constructor
+        · simpa only [List.forall_mem_cons] using And.intro
+            (Or.inl same : t.1.1 = t.1.2 ∨ ∃ q ∈ qs, Pair a b t q) all
+        · intro q h
+          obtain ⟨u,mem,proof⟩ := real q h
+          exact ⟨u,List.mem_cons_of_mem _ mem,proof⟩⟩
+    guard (!GuardIBF.guarded a.literals t.1.1 t.1.2)
+    let ⟨r,ok⟩ ← provePair a (ReturnLaw.isolated a t.2 t.1.2) t.2
+    if idx : r.index = t.2 then
+      match h : question a b r with
+      | some q =>
+        let pair : Pair a b t q := ⟨r,idx,ok,h⟩
+        let ⟨qs,all,real⟩ ← gather a b rest
+        return ⟨q::qs,by
+          constructor
+          · intro u mem
+            rcases List.mem_cons.mp mem with rfl | old
+            · exact .inr ⟨_,List.mem_cons_self,pair⟩
+            rcases all u old with eq | ⟨p,inside,proof⟩
+            · exact .inl eq
+            · exact .inr ⟨_,List.mem_cons_of_mem _ inside,proof⟩
+          · intro p mem
+            rcases List.mem_cons.mp mem with rfl | old
+            · exact ⟨_,List.mem_cons_self,pair⟩
+            obtain ⟨u,inside,proof⟩ := real p old
+            exact ⟨_,List.mem_cons_of_mem _ inside,proof⟩⟩
+      | none => none
+    else none
+
+def Complete (left right : IBF.Input) (qs : List Question) :=
+  ∃ a b, IBF.decode left = .ok a ∧ IBF.decode right = .ok b ∧
+    a.literals = b.literals ∧ a.records.length = b.records.length ∧
+    a.records ≠ b.records ∧ qs ≠ [] ∧ Covers a b (a.records.zip b.records).zipIdx qs
+
+-- Unsupported programs have no requests. In particular we never issue
+-- one answerable request for only a subset of the changed methods.
+def prepare (left right : IBF.Input) : Option {qs // Complete left right qs} := do
+  match ha : IBF.decode left, hb : IBF.decode right with
+  | .ok a, .ok b =>
+    if h : a.literals = b.literals ∧ a.records.length = b.records.length ∧ a.records ≠ b.records then
+      let ⟨qs,covered⟩ ← gather a b (a.records.zip b.records).zipIdx
+      if someQ : qs ≠ [] then
+        return ⟨qs,a,b,ha,hb,h.1,h.2.1,h.2.2,someQ,covered⟩
+      else none
+    else none
+  | _, _ => none
+
+def diagnose (left right : IBF.Input) := (prepare left right).map Subtype.val
+
+theorem complete {left right qs} (ok : diagnose left right = some qs) :
+    Complete left right qs := by
+  obtain ⟨found,_,rfl⟩ := Option.map_eq_some_iff.mp ok
+  exact found.property
+
+def responds (qs : List Question) (answers : List Answer) : Bool :=
+  qs.length == answers.length && (qs.zip answers).all fun (q,r) =>
+    decide (q.atCall = r.atCall) && r.given.covers q.required
+
+theorem answered {qs answers} (ok : responds qs answers) :
+    ∀ q ∈ qs, ∃ r ∈ answers, q.atCall = r.atCall ∧ r.given.covers q.required := by
+  induction qs generalizing answers with
+  | nil => simp
+  | cons q qs ih =>
+    cases answers with
+    | nil => simp [responds] at ok
+    | cons r rs =>
+      simp [responds] at ok
+      obtain ⟨size,⟨addr,supply⟩,tail⟩ := ok
+      intro p mem
+      rcases List.mem_cons.mp mem with rfl | old
+      · exact ⟨r,List.mem_cons_self,addr,supply⟩
+      obtain ⟨s,inside,proof⟩ := ih (answers := rs) (by simp [responds,size]; exact tail) p old
+      exact ⟨s,List.mem_cons_of_mem _ inside,proof⟩
+
+-- Conditional on reaching this particular call in the original method.
+-- An exception at that call has no obligation on a nonexistent return.
+def AtReturn {H : Type} (p : Pool) (g : Graph) (rt : Runtime H)
+    (s : State H) (r : Answer) (op : Label) : Prop :=
+  ∀ before after, Reached p g rt s r.atCall.pc before →
+    (step p rt op before).2 = .take 0 after →
+    ∃ v rest, after.stack = v :: rest ∧ r.given.info.ok v
+
+def Agreement (p : Pool) (x y : IBF.Body) (i : Nat) (answers : List Answer) :=
+  x = y ∨ ∃ r ∈ answers, r.atCall.record = i ∧
+    ∃ xs ys g h l j, Linear.Program x xs ∧ Linear.Program y ys ∧
+      Linear.graph x = some g ∧ Linear.graph y = some h ∧
+      g.lookup r.atCall.pc = some (Node.mk l [j]) ∧ h.lookup r.atCall.pc = some (Node.mk l [j]) ∧
+      ReturnLaw.matchesCall p (ReturnLaw.key r.atCall.method r.atCall.argc 0) l ∧
+      ∀ {H : Type} (rt : Runtime H), Facts.Allocations p rt → ∀ s,
+        AtReturn p g rt s r l → ∀ n, 2*GuardIBF.depth + limit < n →
+          GuardFlow.effects (Linear.execute xs (step p rt) n (some 0) s) =
+          GuardFlow.effects (Linear.execute ys (step p rt) n (some 0) s)
+
+theorem points {a b r q} (ok : question a b r = some q) :
+    q.atCall.record = r.index ∧ q.atCall.pc = r.need.pc ∧ q.required = r.need.result ∧
+    ReturnLaw.matchesCall a.literals (ReturnLaw.key q.atCall.method q.atCall.argc 0) r.need.label := by
+  simp only [question] at ok
+  split at ok
+  · rename_i id flags argc h
+    simp [guard,Option.bind_eq_some_iff] at ok
+    obtain ⟨flag,name,mid,x,_,y,_,_,_,_,_,_,_,rfl⟩ := ok
+    simp [h,ReturnLaw.matchesCall,ReturnLaw.target,guard,flag,mid]
+  · contradiction
+
+theorem location {a b r q} (ok : question a b r = some q) :
+    RouteAt a b r q.atCall.route ∧
+    nodeAt a r.index r.need.pc = some q.atCall.nodeBefore ∧
+    nodeAt b r.index r.need.pc = some q.atCall.nodeAfter ∧
+    ∃ event id, r.need.label = ⟨"opt_send_without_block",event,
+      [.call (id+1) q.atCall.flags q.atCall.argc []]⟩ ∧
+      ReturnLaw.method a.literals id = some q.atCall.method := by
+  simp only [question] at ok
+  split at ok
+  · rename_i id flags argc h
+    simp [guard,Option.bind_eq_some_iff] at ok
+    obtain ⟨_,name,mid,x,hx,y,hy,_,_,_,_,route,rh,rfl⟩ := ok
+    obtain ⟨steps,_,rfl⟩ := Option.map_eq_some_iff.mp (show (routeAt a b r).map Subtype.val = some route from rh)
+    exact ⟨steps.property,hx,hy,_,id,h,mid⟩
+  · contradiction
+
+theorem agreement {left right qs answers}
+    (plan : Complete left right qs) (ok : responds qs answers) :
+    ∃ a b, IBF.decode left = .ok a ∧ IBF.decode right = .ok b ∧
+      a.literals = b.literals ∧ a.records.length = b.records.length ∧
+      ∀ t ∈ (a.records.zip b.records).zipIdx, Agreement a.literals t.1.1 t.1.2 t.2 answers := by
+  obtain ⟨a,b,ha,hb,pool,len,_,_,covered,_⟩ := plan
+  refine ⟨a,b,ha,hb,pool,len,?_⟩
+  rintro ⟨⟨x,y⟩,i⟩ mem
+  rcases covered _ mem with same | ⟨q,inq,r,idx,proof,atCall⟩
+  · exact .inl same
+  obtain ⟨reply,inr,whereAt,post⟩ := answered ok q inq
+  obtain ⟨row,pc,req,method⟩ := points atCall
+  change r.index = i at idx
+  rw [whereAt,idx] at row
+  rw [whereAt] at pc method
+  obtain ⟨_,x',y',xs,ys,g,h,lft,rgt,_,_,_,_,_,px,py,gx,hy,site,same⟩ := proof
+  obtain ⟨_,j,old,new⟩ := site
+  obtain ⟨here,_⟩ := List.getElem?_zip_eq_some.mp (List.mk_mem_zipIdx_iff_getElem?.mp mem)
+  rw [idx] at lft rgt
+  have inside := (List.getElem?_eq_some_iff.mp here).1
+  have ex : x = x' := Option.some.inj (here.symm.trans lft)
+  have ey : y = y' := by simpa [ReturnLaw.isolated,inside] using rgt
+  subst x' y'
+  refine .inr ⟨reply,inr,row,xs,ys,g,h,r.need.label,j,px,py,gx,hy,?_,?_,method,?_⟩
+  · rw [pc]; exact old
+  · rw [pc]; exact new
+  intro H rt alloc s law n plenty
+  apply same rt alloc s _ n plenty
+  intro u v reach normal
+  rw [← pc] at reach
+  obtain ⟨value,rest,stack,meets⟩ := law u v reach normal
+  rw [req] at post
+  exact ⟨value,rest,stack,(covers_iff _ _).mp post value meets⟩
+
+end Flow.Scoped

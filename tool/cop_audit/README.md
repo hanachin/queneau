@@ -367,3 +367,32 @@ jq -c 'select(.bisimulation.mode) | {path, cop, count, mode: .bisimulation.mode}
 - `vcall` は `--ignore=vcall` での一致です。`unoptimized` は MRI の最適化 6 項目を無効にした場合の一致、`desugared` は Prism の `DesugarCompiler` を通した AST の一致、`without_comments` はコメント条件だけを外したときの一致です。後者 3 つは実験専用です。`optimizations.rb` は既定で有効な最適化を一つずつ無効にし、一致があった組だけを書き出します。実験用の比較を CLI の採用条件には加えていません。
 
 `flow_audit.rb` は以前の実験との比較用に、既定で保留した組だけを対象にして、ローカル変数名を保持したまま実ソースの命令列を比較します。CLI の `--sources=flow` では強い双模倣だけを使い、ローカル変数名や `__LINE__` には `iseq` と同じ設定が適用されます。実際の CLI の判定を測る場合は `benchmark_sources.rb --flow` が利用できます。
+
+## 保留した組の十分条件を調べる
+
+[条件の読み方と測定結果](../../doc/evidence-progress.ja.md#工程-1-どの呼び出しにどんな条件が要るか)を参照。`conditions.rb` は標準入力から `path` と `versions` のある JSONL を読み、隣り合う版を `iseq,flow,guards` で照合します。宣言は渡しません。出力は `matched`、`blocked`、`pending`、`unsupported` を区別します。
+
+```sh
+root=$PWD
+tool="$root/tool/cop_audit"
+checker="$root/tool/flow_check/.lake/build/bin/flow-check"
+(cd tool/flow_check && lake build flow-check)
+bundle exec ruby "$tool/conditions.rb" "$checker" < test/fixtures/autocorrection/core.jsonl
+```
+
+公式 spec は [160 宣言の再現手順](../../doc/spec-entries.ja.md#160-宣言の再現手順)の `NewCops: enable` のディレクトリで、同じ 4 ファイルを使います。`out` は抽出した JSONL のディレクトリです。Rails と RSpec では拡張を有効にした測定環境で `app/models/example.rb` と `spec/example_spec.rb` を指定し、それぞれの 2 ファイルを渡します。
+
+```sh
+export BUNDLE_GEMFILE="$root/Gemfile"
+bundle exec ruby -r"$tool/assumptions" -e '
+  $VERBOSE = nil
+  CopAudit::ModePairs.new(ARGV.shift).run(ARGV, $stdout)
+' example.rb "$out/parser_prism.jsonl" "$out/parser_whitequark.jsonl" \
+  "$out/index-parser_prism.jsonl" "$out/index-parser_whitequark.jsonl" > pairs.jsonl
+
+for mode in safe_mode all_mode; do
+  jq -c --arg m "$mode" 'select(.[$m]) | {id,path,versions:.[$m]}' pairs.jsonl |
+    bundle exec ruby "$tool/conditions.rb" "$checker" > "$mode-conditions.jsonl"
+  jq -s 'group_by(.status) | map([.[0].status,length])' "$mode-conditions.jsonl"
+done
+```

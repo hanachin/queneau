@@ -97,6 +97,7 @@ jobs:
       - run: bundle exec ruby test/lean_effects_check.rb
       - run: bundle exec ruby test/lean_strings_check.rb
       - run: bundle exec ruby test/lean_contracts_check.rb
+      - run: bundle exec ruby test/lean_conditions_check.rb
       - run: bundle exec ruby test/lean_laws_check.rb
       - run: bundle exec ruby test/lean_branch_check.rb
       - run: bundle exec ruby test/lean_handler_check.rb
