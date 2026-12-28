@@ -1,0 +1,96 @@
+#!/usr/bin/env bash
+# Build HEAD and exercise the installed executable outside the source tree.
+# Dependencies (including RBS and TypeProf) must already be available to RubyGems.
+set -euo pipefail
+root=$(cd "$(dirname "$0")/../.." && pwd)
+cd "$root"
+dir=$(mktemp -d)
+echo "Package audit in $dir"
+mkdir "$dir/src" "$dir/repo" "$dir/repo/sig"
+umask 0022
+git -c tar.umask=0022 archive HEAD | tar -xf - -C "$dir/src"
+(
+  cd "$dir/src"
+  BUNDLE_GEMFILE="$PWD/Gemfile" bundle exec ruby -r./tool/cop_audit/mixed_evidence - "$dir" <<'RUBY'
+dir = ARGV.fetch(0)
+text, calls, signature = CopAudit::MixedEvidence::CASES.fetch(:mixed)
+File.write("#{dir}/repo/.rubocop.yml", "AllCops:\n  TargetRubyVersion: 4.1\n  NewCops: disable\n")
+File.write("#{dir}/repo/session.rb", text)
+File.write("#{dir}/repo/calls.rb", calls)
+File.write("#{dir}/repo/sig/session.rbs", signature)
+File.write("#{dir}/original", text)
+File.write("#{dir}/full", text.gsub('&.', '.'))
+prefix = CopAudit::MixedFiles::SESSION + CopAudit::MixedFiles::DIRECTORY
+File.write("#{dir}/partial", prefix + text.delete_prefix(prefix).gsub('&.', '.'))
+RUBY
+)
+unset BUNDLE_GEMFILE BUNDLE_FROZEN RUBYLIB RUBYOPT
+cd "$dir/src"
+gem build queneau.gemspec --output "$dir/queneau.gem"
+gem install --local --ignore-dependencies --no-document --install-dir "$dir/gems" "$dir/queneau.gem"
+export GEM_PATH="$dir/gems:$(gem env path)"
+export XDG_CACHE_HOME="${XDG_CACHE_HOME:-$dir/cache}"
+cd "$dir/repo"
+ruby -rrubygems/package -rqueneau - "$dir" <<'RUBY'
+dir = ARGV.fetch(0)
+artifact = Gem::Package.new("#{dir}/queneau.gem")
+artifact.verify
+spec = artifact.spec
+root = Gem.loaded_specs.fetch('queneau').gem_dir
+abort 'wrong installation' unless root == "#{dir}/gems/gems/#{spec.full_name}"
+spec.files.each do |path|
+  abort "different contents: #{path}" unless File.binread("#{dir}/src/#{path}") == File.binread("#{root}/#{path}")
+end
+files = Queneau::Lean::Build::FILES.map { |f| "tool/flow_check/#{f}" }
+abort 'missing Lean files' unless (files - spec.files).empty?
+puts "#{spec.full_name}, #{spec.files.size} files, #{files.size} checker inputs"
+RUBY
+
+git init -q --object-format=sha1 -b main
+git config core.hooksPath .git/local-hooks
+git config user.name Probe
+git config user.email fixture@example.invalid
+git config commit.gpgsign false
+git add .rubocop.yml session.rb calls.rb sig/session.rbs
+git commit -qm start
+start=$(git rev-parse HEAD)
+
+q=("$dir/gems/bin/queneau" --lean --sources=iseq,flow,guards --explain)
+nav=Lint/RedundantSafeNavigation
+grants=('--trust=rbs:Session#lookup/1/block:non-nil' '--trust=typeprof:Directory#find/0/kw/key:non-nil')
+"${q[@]}" -j1 --only="$nav" --stdin session.rb < session.rb > "$dir/local.rb" 2> "$dir/local.log"
+cmp "$dir/partial" "$dir/local.rb"
+"${q[@]}" "${grants[@]}" -j1 --only="$nav" --stdin session.rb < session.rb > "$dir/typed.rb" 2> "$dir/typed.log"
+cmp "$dir/full" "$dir/typed.rb"
+cmp "$dir/original" session.rb
+
+both="--only=$nav,Style/StringLiterals"
+"${q[@]}" "${grants[@]}" -j1 "$both" --commit=all --branch single > "$dir/all"
+test "$(git rev-parse HEAD)" = "$start"
+test "$(git rev-list --count "$start..single")" = 1
+"${q[@]}" "${grants[@]}" -j2 "$both" --commit=cop > "$dir/cop"
+test "$(git rev-list --count "$start..HEAD")" = 2
+git diff --exit-code single HEAD --
+test -z "$(git status --porcelain)"
+
+# A dirty worktree must neither override nor supply evidence for a history.
+printf '\nDirectory.new.label(nil)\n' >> calls.rb
+ruby -pi -e 'sub(/-> User$/, "-> User?")' sig/session.rbs
+"${q[@]}" "${grants[@]}" -j1 --verify=cop "$start..HEAD" > "$dir/cop.verify"
+"${q[@]}" "${grants[@]}" -j2 --verify=all "$start..single" > "$dir/all.verify"
+"${q[@]}" "${grants[@]}" -j1 --verify=all "$start..HEAD" > "$dir/direct"
+jq -sc 'map(select(.event=="step"))|reverse[]|.explanation' "$dir/cop" > "$dir/steps"
+jq -c 'select(.event=="complete")|.explanation' "$dir/all" > "$dir/endpoints"
+jq -e '.["session.rb"] | any(.proof.internal==[12,14] and
+       [.proof.conditions[].site.record]==[9,11])' "$dir/endpoints" > /dev/null
+cmp "$dir/steps" <(jq -c '.explanation' "$dir/cop.verify")
+cmp "$dir/endpoints" <(jq -c '.explanation' "$dir/all.verify")
+cmp "$dir/endpoints" <(jq -c '.explanation' "$dir/direct")
+if "${q[@]}" "${grants[0]}" -j1 --verify=all "$start..HEAD" > "$dir/missing" 2>&1; then
+  echo 'Unexpectedly accepted missing grant' >&2
+  exit 1
+else
+  test "$?" = 2
+fi
+grep -q 'verification failed' "$dir/missing"
+echo "Installed executable verified both histories at $(git rev-parse 'HEAD^{tree}')"

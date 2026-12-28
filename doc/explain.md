@@ -88,7 +88,7 @@ For `lookup(id) { :missing }`, the grant names `Session#lookup/1/block`. For `lo
 
 With `--sources=iseq,flow,guards`, Lean can prove some method changes from their instructions and ask for type evidence only where it still needs a condition. In [a file with four `&.` removals](../test/lean_mixed_check.rb), `proof.internal` is `[12, 14]`. The two entries in `proof.conditions` use RBS for record 9 and TypeProf for record 11. Records 12 and 14 require no external grant.
 
-The `proof.internal` list appears only for a mix of local proofs and outstanding conditions. It can also appear in a held decision. The decision’s `status` applies to the whole candidate. A single missing condition holds the edit for that file.
+The `proof.internal` list appears only for a mix of local proofs and outstanding conditions. It can also appear in a held decision. If one condition is missing, the combined proposal fails. During correction, Queneau then tries individual edits. Without either grant in the example, it fixes records 12 and 14. The first `decision` has `status: "partial"` and `pending: 2`. When checking a history that already contains all four edits, `--verify=all` compares the endpoints directly and fails without the grants.
 
 ## When a return type is insufficient
 

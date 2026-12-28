@@ -626,4 +626,28 @@ done
 bundle exec ruby test/lean_mixed_check.rb
 ```
 
-同じファイルの複数の修正を合わせて 1 組と数えます。`edits` は置き換えた `&.` の数です。`inputs` の順番は引数の実験と同じです。工程 10c で再現するには、`2cb7697` の別のチェックアウトに `tool/cop_audit/mixed_evidence.rb` だけを同じパスに置き、その版の Ruby 側のコードと Lean の検査器を使います。最後の結合テストは工程 11 の検査器用です。
+同じファイルの複数の修正を合わせて 1 組と数えます。`edits` は置き換えた `&.` の数です。`inputs` の順番は引数の実験と同じです。
+
+通常の CLI は、まとめて直せないファイルでも修正を個別に試します。[mixed_history.rb](mixed_history.rb) は同じ入力で `--stdin` が選ぶ行と、`--commit=cop` と `--commit=all` で実際にコミットできる変更を比べます。各入力を一時リポジトリに置き、二つのコミット方式を同じ初版から別ブランチで試します。作成したコミットが標準出力と異なるときや、対応する `--verify` の説明が違うときは失敗します。
+
+```sh
+for policy in none pair extra; do
+  file="$out/history-$policy.jsonl"
+  bundle exec ruby tool/cop_audit/mixed_history.rb "$checker" "$policy" > "$file" || exit 1
+  jq -c '[.id,.input,.selected,.decisions,.commits.cop,.commits.all]' "$file"
+done
+```
+
+`input` は修正前の Git ツリー、`selected` は変更した行番号、`decisions` は各周の判定と残った修正箇所の数です。`commits` の `unchanged` は変更なし、`held` は選んだ変更をまとめて検証できずブランチを作らなかった場合です。成功時は履歴から再検証した `matched_by` を返します。
+
+工程 10c で再現するには、`2cb7697` の別のチェックアウトに `tool/cop_audit/mixed_evidence.rb` と `tool/cop_audit/mixed_history.rb` を同じパスに置き、その版の Ruby 側のコードと Lean の検査器を使います。`test/lean_mixed_check.rb` は工程 11 の検査器用です。
+
+### インストールした gem で再検査する
+
+[check_installed.sh](check_installed.sh) は `git archive HEAD` から gem を作り、一時ディレクトリにインストールします。ビルド元との内容の一致と、検査器の入力がすべて含まれることを調べます。RubyGems から依存 gem、RBS と TypeProf が使える環境と、Lean、Bash、Git、jq が必要です。対象の gem 以外はインストールしません。
+
+```sh
+XDG_CACHE_HOME=$(mktemp -d) bash tool/cop_audit/check_installed.sh
+```
+
+空のキャッシュを指定すると、インストール先のソースから Lean の検査器を組み立てます。実行時は Bundler を外し、同じ `mixed` に対して標準入力、二つのコミット方式、作業ツリーの署名と呼び出し元を変えた状態での履歴検証、許可を一つ外した場合の拒否を調べます。測定用のリポジトリとログは最初に表示したディレクトリに残ります。

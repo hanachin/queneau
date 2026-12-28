@@ -31,7 +31,7 @@
 
 ### 一つのファイルで異なる根拠を使う
 
-`--sources` に `guards` を含めると、[Lean が全 ISeq を同じ番号で対にして](../tool/flow_check/ScopeProof.lean)、変化のないもの、命令から証明できるもの、呼び出し結果に条件が必要なものを分ける。[最後の組だけを型解析に問い合わせる](../lib/queneau/types/session.rb)。一つでも分類できない変更があれば、ほかの条件に答えられてもファイル全体を採用できない。
+`--sources` に `guards` を含めると、[Lean が全 ISeq を同じ番号で対にして](../tool/flow_check/ScopeProof.lean)、変化のないもの、命令から証明できるもの、呼び出し結果に条件が必要なものを分ける。[最後の組だけを型解析に問い合わせる](../lib/queneau/types/session.rb)。一つでも分類できない変更があれば、その組み合わせは採用できない。修正時は [別の組み合わせを試す](../lib/queneau/selector.rb)。
 
 例えば [4 メソッドが変わる修正案](mixed-evidence.ja.md)では、2 メソッドを命令から証明し、残りにそれぞれ RBS と TypeProf の許可を使った。`proof.internal` と `proof.conditions` で[対応をたどれる](explain.ja.md#同じファイルで複数の根拠を使う場合)。型解析に渡すプロジェクトの範囲は変わらない。解析結果に依存する条件が減っても、別ファイルに呼び出しを足せば推論が変わることがある。
 

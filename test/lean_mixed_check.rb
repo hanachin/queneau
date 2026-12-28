@@ -57,6 +57,32 @@ class LeanMixedFileTest < RepoTest
     end
   end
 
+  def test_without_grants_the_cli_commits_just_the_two_independently_proved_changes
+    fixture do
+      start = git('rev-parse', 'HEAD')
+      flags = [LEAN, SOURCES, '--explain', '-j1']
+      nav = "--only=#{CopAudit::BlockEvidence::CALL}"
+      selected = SESSION + DIRECTORY + (LOCAL + GUARDED).gsub('&.', '.')
+      out = StringIO.new
+      log = StringIO.new
+      status = Queneau::CLI.run([*flags, nav, '--stdin', 'session.rb'], input: StringIO.new(FULL), out: out, err: log)
+      assert_equal 0, status, log.string
+      assert_equal selected, out.string
+      assert_equal FULL, File.read('session.rb')
+
+      history = cli(*flags, nav, '--commit=all')
+      decisions = history.select { |row| row[:event] == 'decision' }
+      assert_equal([['partial', 2], ['held', 2]], decisions.map { |row| row.values_at(:status, :pending) })
+      assert_equal(%w[matched matched held], decisions.first[:explanation].map { |s| s.fetch(:status) })
+      assert_equal selected, File.read('session.rb')
+      checked = cli(*flags, '--verify=all', "#{start}..HEAD").first
+      assert_equal history.last.fetch(:explanation), checked.fetch(:explanation)
+      proof = checked.dig(:explanation, :'session.rb', 0, :proof)
+      assert_equal 'internal', proof.fetch(:kind)
+      assert_equal([12, 14], proof.fetch(:paths).map { |path| path.fetch(:record) }.uniq)
+    end
+  end
+
   def test_two_distinct_block_children_and_an_ordinary_branch_need_no_grants
     text = GUARDED + LOCAL + SECOND
     fixture(text, signature: '', calls: '') do
