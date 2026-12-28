@@ -531,6 +531,27 @@ for mode in all cop; do
 done
 ```
 
+### 履歴の途中から途中までを検査する
+
+`check_history.sh` が作った `details-cop` の初版と 20 コミットから、順序を保って 2 版を選びます。`--verify=cop` がすべて成功した履歴でも、途中の区間の両端が一致するかは個別に検査する必要があります。測定用の宣言も比較方法も固定して、210 区間を `--verify=all` で調べます。
+
+```sh
+bundle exec ruby -r./lib/queneau - "$audit" > "$audit/intervals.jsonl" <<'RUBY'
+checker = File.expand_path('tool/flow_check/.lake/build/bin/flow-check')
+laws = File.readlines('tool/cop_audit/stdlib-assumptions.txt', chomp: true)
+flags = ["--lean=#{checker}", '--sources=iseq,flow,guards', "--assume=#{laws.join(',')}", '-j1']
+Dir.chdir(File.join(ARGV.fetch(0), 'details-cop')) do
+  versions = `git rev-list --reverse HEAD`.lines(chomp: true)
+  abort 'unexpected history' unless $?.success? && versions.size == 21
+  versions.combination(2) do |left, right|
+    code = Queneau::CLI.run([*flags, '--verify=all', "#{left}..#{right}"])
+    abort "#{left}..#{right}" unless code.zero?
+  end
+end
+RUBY
+jq -s '[length, (map(.paths | length) | add)]' "$audit/intervals.jsonl"
+```
+
 ### 標準ライブラリのローカル変数に関する宣言を外す
 
 `audit` は上の履歴、`work` は[入力の固定](#同じ入力で二つの検査器を比較する)で使ったディレクトリです。最初の 2 本は対象の Ruby コードを実行せず、個々の修正と履歴を再検査します。最後の 1 本はハッシュが一致した `optparse.rb` と `time.rb` の 3 版をそれぞれ子プロセスで実行し、[`false` と `nil` の結果](../../doc/stdlib-observations.ja.md#ブロックの後とメソッドの入口で値を変える)を照合します。
@@ -641,6 +662,16 @@ done
 `input` は修正前の Git ツリー、`selected` は変更した行番号、`decisions` は各周の判定と残った修正箇所の数です。`commits` の `unchanged` は変更なし、`held` は選んだ変更をまとめて検証できずブランチを作らなかった場合です。成功時は履歴から再検証した `matched_by` を返します。
 
 工程 10c で再現するには、`2cb7697` の別のチェックアウトに `tool/cop_audit/mixed_evidence.rb` と `tool/cop_audit/mixed_history.rb` を同じパスに置き、その版の Ruby 側のコードと Lean の検査器を使います。`test/lean_mixed_check.rb` は工程 11 の検査器用です。
+
+### 同名メソッドの署名と許可を入れ替える
+
+[mixed_subsets.rb](mixed_subsets.rb) は、同じ名前のメソッドを呼ぶ 3 か所と命令から証明できる 2 か所を一つのファイルに置きます。`-a` では変更がなく、`-A` で 5 か所すべてを直せることを確認してから、空集合を除く 31 通りの変更を試します。3 件の RBS 署名と 3 件の許可を独立に切り替えます。
+
+```sh
+bundle exec ruby tool/cop_audit/mixed_subsets.rb tool/flow_check/.lake/build/bin/flow-check
+```
+
+期待する採否は、各変更に必要な署名と許可の組を使って別に計算します。採用時は、命令から証明した位置、外部の根拠を使った位置、クラス名、実際に使った許可も照合します。想定と違う組があればその場で停止し、条件を出力します。[測定結果](../../doc/mixed-evidence.ja.md#同じ名前の呼び出しを区別できるか)
 
 ### インストールした gem で再検査する
 
