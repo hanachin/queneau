@@ -164,8 +164,9 @@ def orderedHandlers : List Nat → Bool
     decide (start ≤ stop) && orderedHandlers rest
   | _ => false
 
-def program (ids : Array Nat) (b : IBF.Body) : Option Body := do
-  guard (orderedHandlers b.frame.handlers.toList)
+-- Preserve the full table, including inactive reversed ensure rows.
+-- Callers which edit ranges must still check their own domain.
+def decodeBody (allowEmptySlots : Bool) (ids : Array Nat) (b : IBF.Body) : Option Body := do
   let mut code := #[]
   let mut i := 0
   let mut j := 0
@@ -207,8 +208,20 @@ def program (ids : Array Nat) (b : IBF.Body) : Option Body := do
           args := args.push (.word v)
     code := code.push (Op.mk ⟨name,event,args.toList⟩ pc dst)
     pc := next
-  guard (i == b.code.size && j == b.calls.size && pc == b.size && calls == b.count)
+  guard (i == b.code.size && pc == b.size)
+  -- MRI may reserve more slots than there are C operands, for example
+  -- after specializing newarray + send. The frame checker also requires
+  -- the two complete original tables and counts to agree.
+  if allowEmptySlots then
+    guard (calls ≤ b.count && j + (b.count-calls) == b.calls.size &&
+      (b.calls.extract j b.calls.size).all (· == 0))
+  else
+    guard (j == b.calls.size && calls == b.count)
   return ⟨#[], ← frame ids b.frame, code, pc⟩
+
+def program (ids : Array Nat) (b : IBF.Body) : Option Body := do
+  guard (orderedHandlers b.frame.handlers.toList)
+  decodeBody false ids b
 
 structure Image where
   pool : Pool
@@ -220,13 +233,15 @@ structure Image where
 
 def rawImage (pool : Pool) (bodies : Array Body) : Image := {pool, bodies}
 
-def buildImage (a : IBF.Raw) (ids : Array Nat) (pool : Pool) : Option Image := do
-  let bodies ← a.records.toArray.mapM (program ids)
+def linkBodies (bodies : Array Body) (pool : Pool) : Option Image := do
   let linked ← bodies.mapM fun b => do
     match b.frame.metadata[11]? with
     | some (i+1) => return {b with outer := (← bodies[i]?).frame.locals}
     | _ => return b
   return rawImage pool linked
+
+def buildImage (a : IBF.Raw) (ids : Array Nat) (pool : Pool) : Option Image := do
+  linkBodies (← a.records.toArray.mapM (program ids)) pool
 
 def image (a : IBF.Raw) (extra keys : Pool := #[]) : Option Image := do
   let (ids,pool) ← slots a.literals extra keys

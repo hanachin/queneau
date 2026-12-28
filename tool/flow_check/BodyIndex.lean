@@ -35,6 +35,11 @@ theorem contains_eq (plan : Plan) : contains (pairs plan) = link plan := by
   apply Bool.eq_iff_iff.mpr
   simp [contains,pairs,HashSet.contains_ofList,link_iff]
 
+def lookup (b : Body) := read (words b.code.toList)
+def relation (plan : Plan) := contains (pairs plan)
+
+theorem lookup_eq (b : Body) : lookup b = fetch b := read_eq b
+theorem relation_eq (plan : Plan) : relation plan = link plan := contains_eq plan
 
 private def protect (rows : List Handler) (pc : Nat) :=
   rows.filter fun h => h.start < pc && pc ≤ h.stop

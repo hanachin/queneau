@@ -45,8 +45,8 @@ module Queneau
                   BodyIndex.lean
                   BodyBlocks.lean BodyIBF.lean
                   BodyBatch.lean BodyImage.lean BodyCalls.lean BodyStack.lean
-                  LocalStates.lean
-                  JumpGraph.lean JumpRows.lean JumpHistory.lean
+                  FrameMove.lean FrameMachine.lean FramePlan.lean FrameCheck.lean FrameFile.lean FrameDetails.lean
+                  LocalStates.lean JumpGraph.lean JumpRows.lean JumpHistory.lean
                   TraceAgreement.lean
                   BranchPaths.lean BranchReturn.lean
                   BranchFork.lean BranchChoice.lean

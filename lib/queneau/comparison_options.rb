@@ -39,7 +39,7 @@ module Queneau
       cli.separator 'Try each source with each parser in order. Stop at the first match.'
       cli.on('--sources=LIST', String, 'Ordered sources: ast, iseq, flow, guards (default: ast,iseq)',
              'flow compares reachable instructions, including jumps (experimental)',
-             'guards tracks nil and false through branches (experimental, requires --lean)') do |list|
+             'guards checks branches, local writes and returns (experimental, requires --lean)') do |list|
         @sources |= names('--sources', list, Verifier::ALL_SOURCES)
       end
       cli.on('--parsers=LIST', String, 'Ordered parsers: prism, parse.y (default: prism)') do |list|

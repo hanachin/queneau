@@ -461,7 +461,11 @@ jq 'map(del(.indices))' delta.json
 checker="$PWD/tool/flow_check/.lake/build/bin/flow-check"
 bundle exec ruby tool/cop_audit/pristine_cases.rb "$mri" "$checker" > cases.jsonl
 jq -c '[.id,.outcome,.checks.default.status,.checks.lean.status]' cases.jsonl
+bundle exec ruby tool/cop_audit/pristine_frames.rb "$mri" "$checker" > frames.jsonl
+jq -c '[.id,.paths[0].change,.paths[0].beforeOps,.paths[0].afterOps]' frames.jsonl
 ```
+
+`pristine_frames.rb` は[採用した多重代入と末尾の return](../../doc/frame-moves.ja.md)を配布時のファイル全体から再生成します。`tool/test-coverage.rb` も含め、修正前と修正後を入れ替えても同じ命令の組が対応することを確かめます。
 
 [オプション登録とクラス定義の例](../../doc/stdlib-observations.ja.md#配布時のコードから始めた追加調査)の 10 通りを検査します。`pp.rb` は 36 テストと `test_basic_object` の単独実行を区別します。読み込みに失敗する例では例外の種類とメッセージを調べます。`checks` は既定と追加前提なしの Lean がファイル全体の変更をどう判定したかを示し、観測した差がある変更を採用した場合は失敗します。
 

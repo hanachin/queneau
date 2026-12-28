@@ -1,0 +1,124 @@
+# frozen_string_literal: true
+
+require_relative 'test_helper'
+require_relative '../tool/flow_check/mri/frame_moves'
+
+class LeanFramesTest < RepoTest
+  BIN = File.expand_path('../tool/flow_check/.lake/build/bin/flow-check', __dir__).freeze
+  LEAN = "--lean=#{BIN}".freeze
+  SOURCES = '--sources=iseq,flow,guards'
+  ONLY = '--only=Style/ParallelAssignment,Style/RedundantReturn'
+  SOURCE = <<~RUBY
+    def f(x, y)
+      a, b = x, y
+      return [a, b]
+    end
+  RUBY
+  DEST = SOURCE.sub('a, b = x, y', "a = x\n  b = y").sub('return ', '').freeze
+
+  def both(left, right)
+    compiled = [left, right].map do |text|
+      Queneau::Lean::Binary.compile("def f(x,y,z=4); #{text}; end", 'a.rb')
+    end
+    checker = Queneau::Lean::Checker.new(BIN)
+    [compiled, compiled.reverse].each do |pair|
+      input = Queneau::Lean::Pending.new(*pair, 8, %w[iseq flow guards])
+      yield checker.compare(input), checker.guard_paths(input)
+    end
+    checker.finish!
+  ensure
+    checker&.close
+  end
+
+  def test_local_writes_and_return_compose_in_either_direction
+    left = 'a,b=x,y; arr << a; m,n=b,z; return [a,b,m,n]'
+    right = 'a=x; b=y; arr << a; m=b; n=z; [a,b,m,n]'
+    reports = []
+    both(left, right) do |result, paths|
+      assert_equal 'prism_guards', result.matched_by
+      assert_equal(%w[local-write local-write unreachable-tail], paths.map { |t| t.fetch('change') })
+      reports << paths
+    end
+    reports.first.zip(reports.last).each do |forward, reverse|
+      assert_equal forward.fetch('beforeOps'), reverse.fetch('afterOps')
+      assert_equal forward.fetch('afterOps'), reverse.fetch('beforeOps')
+      assert_equal forward.fetch('pcBefore'), reverse.fetch('pcAfter')
+      assert_equal forward.fetch('record'), reverse.fetch('record')
+    end
+    first = reports.first.first
+    assert_equal(%w[getlocal_WC_0 swap setlocal_WC_0], first.fetch('beforeOps').map { |op| op.fetch('op') })
+    assert_equal(%w[setlocal_WC_0 getlocal_WC_0], first.fetch('afterOps').map { |op| op.fetch('op') })
+    refute_equal first.fetch('slot'), first.dig('beforeOps', 0, 'slot')
+    assert_equal(%w[leave putnil leave], reports.first.last.fetch('beforeOps').map { |op| op.fetch('op') })
+  end
+
+  def test_retained_calls_loops_and_handlers
+    [
+      'a,b=source(x),y; [a,b]', 'a,b=x,nil; [a,b]', 'a,b=x,y; R.new(a); b',
+      'while go; a,b=x,y; detail(a,b); end; b',
+      'begin; a,b=x,y; detail(a,b); ensure; save(a,b); end',
+      'a,b=x,y; work(a,b); rescue; [a,b]'
+    ].each do |input|
+      output = input.sub(/a,b=([^,]+),(\w+)/, 'a=\1; b=\2')
+      both(input, output) do |result, paths|
+        assert_equal 'prism_guards', result.matched_by, input
+        assert_equal 'local-write', paths.fetch(0).fetch('change')
+      end
+    end
+  end
+
+  def test_the_instrumented_mri_runs_the_accepted_pairs
+    checker = Queneau::Lean::Checker.new(BIN)
+    FrameMoves::BODIES.each_key do |kind|
+      versions = 2.times.map do |side|
+        Queneau::Lean::Binary.compile(FrameMoves.source(kind, side), FrameMoves::PATH)
+      end
+      input = Queneau::Lean::Pending.new(*versions, 8, %w[iseq flow guards])
+      assert_equal 'prism_guards', checker.compare(input).matched_by, kind
+      assert_equal 'local-write', checker.guard_paths(input).first.fetch('change'), kind
+    end
+    checker.finish!
+  ensure
+    checker&.close
+  end
+
+  def test_never_discard_an_old_read_a_result_or_an_observable_operation
+    [
+      ['a=1; a,b=x,a; [a,b]', 'a=1; a=x; b=a; [a,b]'],
+      ['a=1; a,b=x,read; [a,b]', 'a=1; a=x; b=read; [a,b]'],
+      ['a,b=x,y', 'a=x; b=y'],
+      ['a,b=x,y; work(a,b)', 'a=x; b=y; work(b,a)'],
+      ['a,b=x,y; R.new(a); b', 'a=x; b=y; R.new(b); b'],
+      ['a,b=x,y; work; rescue; a', 'a=x; b=y; work; rescue; b'],
+      ['if x; a=y; else; a=z; end; a', 'a=if x; y; else; z; end; a']
+    ].each do |left, right|
+      both(left, right) do |result, paths|
+        assert_equal 'ISeq', result.reason, left
+        assert_nil paths
+      end
+    end
+  end
+
+  def test_the_combined_file_is_verified_from_both_endpoints
+    project({ 'a.rb' => SOURCE }) do
+      flags = [LEAN, SOURCES, '--explain']
+      %w[cop all].each do |mode|
+        run = cli(*flags, ONLY, '-j2', "--commit=#{mode}", "--branch=#{mode}")
+        assert_equal(mode == 'cop' ? 2 : 1, run.last.fetch(:commits))
+        assert_equal DEST.chomp, git('show', "#{mode}:a.rb")
+        verified = cli(*flags, '-j1', "--verify=#{mode}", "main..#{mode}")
+        assert_equal(run.last.fetch(:commits), verified.count { |r| r[:event] == 'verified' })
+        proof = cli(*flags, '--verify=all', "main..#{mode}").first.dig(:explanation, :'a.rb', 0, :proof)
+        assert_equal 'internal', proof.fetch(:kind)
+        refute proof.key?(:assume)
+        assert_equal(%w[local-write unreachable-tail], proof.fetch(:paths).map { |p| p.fetch(:change) })
+      end
+      [[], [SOURCES, '--compare=trace-events'], [SOURCES, '--compare=node-ids']].each do |extra|
+        error = cli(LEAN, *extra, '--verify=all', 'main..all', exit_code: 2)
+        assert_includes error, 'verification failed'
+      end
+      assert_equal SOURCE, File.read('a.rb')
+      assert_empty git('status', '--porcelain')
+    end
+  end
+end

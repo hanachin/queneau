@@ -80,6 +80,7 @@ jobs:
           lake build flow-check ibf-view vm-trace array-effects string-effects call-contracts composition-check branch-check handler-check nested-check repeat-check frame-check omission-check site-inventory
           lake env lean LinearTests.lean
           lake env lean BodyTests.lean
+          lake env lean FrameTests.lean
           lake env lean Axioms.lean > "$RUNNER_TEMP/axioms.txt"
           lake env lean experiments/ArrayEffectsTests.lean >> "$RUNNER_TEMP/axioms.txt"
           lake env lean experiments/StringEffectsTests.lean >> "$RUNNER_TEMP/axioms.txt"
@@ -108,6 +109,7 @@ jobs:
           bundle exec ruby test/lean_arguments_check.rb
           bundle exec ruby test/lean_mixed_check.rb
       - run: bundle exec ruby test/lean_guard_paths_check.rb
+      - run: bundle exec ruby test/lean_frames_check.rb
       - run: bundle exec ruby test/lean_laws_check.rb
       - run: bundle exec ruby test/lean_branch_check.rb
       - run: bundle exec ruby test/lean_handler_check.rb
@@ -123,6 +125,7 @@ jobs:
             https://cache.ruby-lang.org/pub/ruby/4.1/ruby-4.1.0-preview2.tar.xz
           sh mri/build.sh "$archive" "$RUNNER_TEMP/probe"
           bundle exec ruby ../cop_audit/pristine_cases.rb "$RUNNER_TEMP/probe" "$PWD/.lake/build/bin/flow-check"
+          bundle exec ruby ../cop_audit/pristine_frames.rb "$RUNNER_TEMP/probe" "$PWD/.lake/build/bin/flow-check"
           RESOLV_SOURCE="$RUNNER_TEMP/probe/lib/resolv.rb" bundle exec ruby ../../test/lean_composition_check.rb
           IPADDR_SOURCE="$RUNNER_TEMP/probe/lib/ipaddr.rb" bundle exec ruby ../../test/lean_body_check.rb
           sh mri/test.sh "$RUNNER_TEMP/probe/miniruby"

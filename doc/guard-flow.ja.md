@@ -5,7 +5,7 @@ queneau --lean --sources=iseq,flow,guards --diff
 queneau --lean --sources=iseq,flow,guards --verify
 ```
 
-`guards` を加えると、命令列も実行経路も一致しなかった修正について、分岐を省いたり条件を変更したりしても呼び出しと結果が一致するかを検査します。Cop 名は検査に使いません。`--lean` の既定は `iseq,flow` のままです。
+`guards` を加えると、命令列も実行経路も一致しなかった修正について、分岐を省いたり条件を変更したりしても呼び出しと結果が一致するかを検査します。[ローカル変数への代入と末尾の return](frame-moves.ja.md)も別の規則で検査できます。Cop 名は検査に使いません。`--lean` の既定は `iseq,flow` です。
 
 ## 何を根拠に採用できるか
 

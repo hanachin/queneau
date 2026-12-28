@@ -271,7 +271,7 @@ The proofs cover reconstruction of accepted binaries, the fields preserved by no
 queneau --lean --sources=iseq,flow,guards --diff
 ```
 
-`guards` tracks what each branch tells us about a value. For example, immediately inside `if x`, Queneau can accept `x.foo` in place of `x&.foo` when both reads refer to the same local variable. It makes no assumptions about the return value of a Ruby method. The model excludes changes to locals from line tracing. [Conditions and measurements (Japanese)](doc/guard-flow.ja.md)
+`guards` tracks what each branch tells us about a value. For example, immediately inside `if x`, Queneau can accept `x.foo` in place of `x&.foo` when both reads refer to the same local variable. It also checks some changes to [parallel assignments and trailing `return` statements](doc/frame-moves.ja.md). It makes no assumptions about the return value of a Ruby method. The model excludes changes to locals from line tracing. [Conditions and measurements (Japanese)](doc/guard-flow.ja.md)
 
 ### Consult type information (experimental)
 

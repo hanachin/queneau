@@ -1,4 +1,5 @@
 import BodyCompatibility
+import FrameFile
 import BodyRoutes
 import BodyBatch
 import JumpEntry
@@ -26,6 +27,18 @@ import Flow
 #print axioms Site.Details.checked
 #print axioms Flow.Scoped.Call.exact
 #print axioms Flow.ClosedGuards.Local.sound
+#print axioms Site.Exec.Frames.commute
+#print axioms Site.Exec.Frames.slots
+#print axioms Site.Exec.Frames.shift_progress
+#print axioms Site.Exec.Frames.checked
+#print axioms Site.Exec.Frames.no_call
+#print axioms Site.Exec.Frames.execute_pair
+#print axioms Site.Exec.Frames.simulation
+#print axioms Site.Exec.Frames.agreement
+#print axioms Site.Exec.Frames.preserved
+#print axioms Site.Exec.Frames.linked
+#print axioms Site.Exec.Frames.binary
+#print axioms Site.Exec.Frames.guards_sound
 #print axioms Flow.ClosedGuards.binary
 #print axioms Flow.ClosedGuards.binary_effects
 #print axioms Flow.Scoped.linked

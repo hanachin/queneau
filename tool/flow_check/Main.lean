@@ -16,7 +16,7 @@ import Wire
 import StringConversion
 import ReturnLaw
 import Evidence
-import GuardDetails
+import FrameDetails
 import ContractDetails
 import Differences
 import BlockGuards
@@ -92,7 +92,7 @@ private def verdict (flags : Nat) (args : List String) (a b : IBF.Input)
     | 8192 => (YieldLaw.verify args a b,prior)
     | 32 => (ReturnLaw.verify args a b,prior)
     | 16 => (StringConversion.verify a b,prior)
-    | 8 => (ClosedGuards.verify a b,prior)
+    | 8 => (Site.Exec.Frames.guards a b,prior)
     | _ => (Images.decideIBF flags a b,prior)
   (describe flags result.1,result.2)
 
@@ -154,7 +154,7 @@ private def serve (input output : IO.FS.Stream) : IO Unit := do
       if mode > 1 || sizeA ≥ 2^32 || sizeB ≥ 2^32 then throw (IO.userError "invalid guard header")
       let a ← readBytes input sizeA
       let b ← readBytes input sizeB
-      let response := GuardDetails.report (mode == 1) ⟨a,hashA⟩ ⟨b,hashB⟩
+      let response := Site.Exec.Frames.report (mode == 1) ⟨a,hashA⟩ ⟨b,hashB⟩
       output.putStrLn s!"{id}:{response.compress}"
       output.flush
       continue
