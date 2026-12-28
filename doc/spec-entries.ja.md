@@ -1,6 +1,6 @@
 # 修正ごとに使った前提を検査する
 
-[意味論の設計](semantics.ja.md) · [標準ライブラリの測定](semantic-coverage.ja.md) · [実行手順](../tool/cop_audit/README.md#採用した組ごとに前提を取り出す)
+[意味論の設計](semantics.ja.md) · [160 宣言での再集計](#型に関係する宣言を使った組) · [標準ライブラリの測定](semantic-coverage.ja.md) · [実行手順](../tool/cop_audit/README.md#採用した組ごとに前提を取り出す)
 
 RuboCop の spec から採取した入力に、該当する Cop だけをかけ直しました。RuboCop 本体の `-A` で変更のあった 10,232 組のうち、`--lean` が前提なしで採用したのは 3,500 組です。[測定用の前提](../tool/cop_audit/spec-assumptions.txt)を加えると **647 組増えて 4,147 組** になりました。個々のアプリケーションで同じ前提が成り立つかは測定していません。
 
@@ -177,6 +177,73 @@ do_something unless foo&.bar.blank?
 重複を除くと 215 組です。`foo && foo.run` では `foo` が `nil` でもよく、`false` は許せません。`foo&.run` から `&.` を外す場合は `false` でも両方で同じ呼び出しをし、`nil` は許せません。繰り返す呼び出しについても、[最初の呼び出しに作用を許す条件](repeated-reads.ja.md)を別に試しました。
 
 追加が 569 組だった時点で、宣言を 116 個から実際に参照した 63 個に元の順序で絞っても、本体の全入力で採否と最初に成功した判定は同じでした。63 個を辞書順にすると採否は同じで、`to_s` の 33 組、グローバル変数の 3 組で最初に成功する判定が変わりました。見つけた宣言は一つの証明に使った条件で、ほかの証明が存在しないことまでは言えません。
+
+## 型に関係する宣言を使った組
+
+[開発計画](plan.ja.md)の出発点として、147 宣言に[条件をまたぐ読み取り](stable-reads.ja.md)の 13 宣言を加えた測定を再集計しました。RuboCop 1.93.0 の本体で `NewCops: enable`、Queneau は `--lean --sources=iseq,flow,guards` です。「前提なし」はこの指定で `--assume` を使わなかった結果です。
+
+| モード | 修正のあった組 | 前提なし | 160 宣言あり | 増分 |
+| --- | ---: | ---: | ---: | ---: |
+| `-a` | 6,885 | 3,404 | 4,229 | 825 |
+| `-A` | 10,231 | 3,500 | 5,086 | 1,586 |
+
+各モードの増分を、採用時に使った宣言の名前で分類しました。`returns`、`boolean`、`truthy`、`non-nil`、`non-false` を型や値に関する宣言としています。複数の性質をまとめた `string-conversion` などは「その他」に含めました。
+
+| 使用した宣言 | `-a` の増分 | `-A` の増分 |
+| --- | ---: | ---: |
+| 型や値に関するものだけ | 0 | 94 |
+| 型や値に関するものとその他の両方 | 292 | 803 |
+| その他だけ | 533 | 689 |
+
+`-A` の 94 組はすべて `&.` に関する修正です。803 組のうち 276 組は、返り値の厳密なクラスと、メソッドが作用を起こさず自身を返すことの両方を使いました。**RBS を適用して通った件数はこの表からは分かりません。** 署名の有無や適用先は未調査で、通常のクラス型はサブクラスを許します。実行時の前提が成立するかも別の問題です。
+
+### 160 宣言の再現手順
+
+[公式 spec の抽出](../tool/cop_audit/README.md#公式-spec-の抽出)と [project_index の抽出](../tool/cop_audit/README.md#string-conversion)で 4 ファイルを用意します。`out` はそのディレクトリの絶対パスです。Queneau のルートから次を実行します。
+
+```sh
+root=$PWD
+tool="$root/tool/cop_audit"
+(
+  set -eu
+  : "${out:?}"
+  (cd tool/flow_check && lake build flow-check)
+  run=$(mktemp -d "$out/entries.XXXXXXXX")
+  cd "$run"
+  printf 'AllCops:\n  TargetRubyVersion: 4.1\n  NewCops: enable\n' > .rubocop.yml
+  laws="$(paste -sd, "$tool/spec-assumptions.txt"),pure:baz,non-false:baz,non-nil:one/0/block"
+  laws="$laws,pure:[]/1,truthy:[]/1,array-index,pure:arr,literal-interpolation,unobserved-forward-jumps"
+  for group in result navigation branch; do
+    laws="$laws,$(paste -sd, "$tool/$group-assumptions.txt")"
+  done
+  laws="$laws,pure:b,pure:a,pure:x,pure:@b,pure:updated_during,pure:test,pure:do_something,pure:b/1"
+  laws="$laws,$(paste -sd, "$tool/boolean-assumptions.txt"),closed-captures"
+  for name in a bar local:bar '$gvar' const:CONST @@cvar @ivar @errors foo const:FOO::BAR const:::BAR array default; do
+    laws="$laws,stable-read:$name"
+  done
+  BUNDLE_GEMFILE="$root/Gemfile" bundle exec ruby "$tool/entry_report.rb" "$laws" example.rb \
+    "$out/parser_prism.jsonl" "$out/parser_whitequark.jsonl" \
+    "$out/index-parser_prism.jsonl" "$out/index-parser_whitequark.jsonl" > report.json
+  echo "$run/report.json"
+  jq '.summary' report.json
+)
+```
+
+表示されたパスを `report` に指定します。同じ修正が両モードにある場合はそれぞれ 1 組と数えます。
+
+```sh
+jq '
+  def category:
+    (.dependencies | map(split(":")[0]) | unique) as $used |
+    ($used - ["returns","boolean","truthy","non-nil","non-false"]) as $rest |
+    if $rest == [] then "type_only"
+    elif $rest == $used then "other_only"
+    else "both" end;
+  ["safe_mode","all_mode"][] as $mode |
+  {mode: $mode, counts: ([.changes[] | select(.modes | index($mode)) | category] |
+    reduce .[] as $k ({type_only: 0, both: 0, other_only: 0}; .[$k] += 1))}
+' "$report"
+```
 
 ## 測定条件
 

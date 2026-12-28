@@ -4,6 +4,8 @@ Queneau ではプルリクエストを受け付けていません。この文書
 
 Queneau の使い方は [日本語版](README.ja.md) と [英語版](README.md) の README にあります。
 
+Lean の開発を再開するときは、[開発計画と引き継ぎ](doc/plan.ja.md)で次の課題を、[開発サイクル](doc/development-cycle.ja.md)で各工程の完了条件と検証手順を確認できます。
+
 ## 開発環境
 
 Flakes を有効にした Nix では、リポジトリのルートで次のコマンドを実行します。対象は Linux（x86_64、aarch64）と macOS（Apple Silicon）です。初回は `.ruby-version` と同じ MRI 4.1.0-preview2 を公式ソースからビルドします。開発用の gem は `gemset.nix` から用意されるので、シェル内での `bundle install` は不要です。

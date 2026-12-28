@@ -1,6 +1,6 @@
 # Ruby の式を置き換えても後続の処理が変わらない条件
 
-[判定の設計](design.ja.md) · [234 件の検証記録](aliases-and-slices.ja.md) · [Lean 4 の実験](../tool/flow_check/experiments/Contexts.lean) · [文字列生成と例外生成の合成](composition.ja.md)
+[開発計画](plan.ja.md) · [判定の設計](design.ja.md) · [234 件の検証記録](aliases-and-slices.ja.md) · [Lean 4 の実験](../tool/flow_check/experiments/Contexts.lean) · [文字列生成と例外生成の合成](composition.ja.md)
 
 **修正した式の値を次の処理は何に使うのか。値を作る途中で、何が起きるのか。** この二つを分けて考えます。例えば `nil` と `false` は `if` の条件では同じ側に進みます。呼び出し元に返すと区別できます。どちらの場合も、途中で書き込んだ値や起きた例外は残ります。
 
@@ -211,6 +211,8 @@ lstat!&.symlink?           # 修正後の条件
 6. [通常のブロック](repeated-yields.ja.md#通常のブロック)では、ブロックに入った時点での仮引数の条件を分岐の検査に渡し、戻り値と副作用によって次の引数が変わる場合も検証しました。
 
 ## 次に証明するもの
+
+ここでは各実験で残った問いを扱います。実装の順序と、ISeq・RBS・外部の契約から何を導くかは[開発計画](plan.ja.md#工程と完了条件)にまとめています。
 
 [`ipaddr.rb` の 3 本から始めた検証](whole-iseq.ja.md)では、複数箇所を含む本体、異なる規則の組み合わせ、例外処理表と引数の入口を同じ定理で扱えるようになりました。[76 本の集計](semantic-coverage.ja.md)は実行時の条件を明示した上での結果です。
 
