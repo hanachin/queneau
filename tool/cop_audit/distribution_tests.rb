@@ -12,6 +12,7 @@ module CopAudit
     OPT_PROBE = <<~'RUBY'
       require 'optparse'
       raise 'wrong optparse.rb' unless $LOADED_FEATURES.include?(File.realpath('optparse.rb'))
+      puts 'preload complete'
       class Token; end
       %w[--foo=VAL --no-foo=VAL].each do |switch|
         parser = OptionParser.new
@@ -31,9 +32,10 @@ module CopAudit
     def registration(text)
       with_lib(OPT => text) do
         out, status = launch('-e', OPT_PROBE)
-        raise "registration failed: #{out}" unless status.success? && out.lines.size == 2
+        next summary(out, status) unless status.success?
+        raise "registration failed: #{out}" unless out.lines.size == 3 && out.lines.first.chomp == 'preload complete'
 
-        out.lines.map(&:chomp)
+        out.lines.drop(1).map(&:chomp)
       end
     end
 
@@ -45,6 +47,16 @@ module CopAudit
     def suite(files)
       subset = Pristine::LIBS.to_h { |name| ["lib/#{name}.rb", files.fetch("lib/#{name}.rb")] }
       with_lib(subset) { test(Pristine::LIBS, %w[test_ipaddr.rb test_prettyprint.rb test_pp.rb optparse]) }
+    end
+
+    # A load error in the first library may hide independent failures.
+    # Check each file against the installed versions of the other libraries.
+    def separate(files)
+      Pristine::LIBS.to_h do |name|
+        path = "lib/#{name}.rb"
+        args = name == 'optparse' ? ['optparse'] : ["test_#{name}.rb"]
+        [name, with_lib(path => files.fetch(path)) { test([name], args) }]
+      end
     end
 
     private

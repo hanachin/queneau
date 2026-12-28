@@ -465,6 +465,44 @@ jq -c '[.id,.outcome,.checks.default.status,.checks.lean.status]' cases.jsonl
 
 [オプション登録とクラス定義の例](../../doc/stdlib-observations.ja.md#配布時のコードから始めた追加調査)の 10 通りを検査します。`pp.rb` は 36 テストと `test_basic_object` の単独実行を区別します。読み込みに失敗する例では例外の種類とメッセージを調べます。`checks` は既定と追加前提なしの Lean がファイル全体の変更をどう判定したかを示し、観測した差がある変更を採用した場合は失敗します。
 
+## 配布時の初期候補と収束を分けて測る
+
+上の `mri` と `checker` を使い、毎回、同じ配布物の `lib/*.rb` から始めます。`out` はリポジトリ外の新しいディレクトリです。各実行は専用の作業ディレクトリを作るので、同時に走らせても修正が混ざりません。
+
+```sh
+tool="$PWD/tool/cop_audit"
+out=$(mktemp -d)
+bundle exec ruby "$tool/pristine_pairs.rb" extract "$mri" "$checker" "$out/pairs.jsonl.gz"
+bundle exec ruby "$tool/pristine_pairs.rb" check "$mri" "$checker" "$out/pairs.jsonl.gz" > "$out/initial.jsonl"
+jq -c '[.id,.before,.after]' "$out/initial.jsonl" | LC_ALL=C sort | sha256sum
+jq -sc 'group_by(.safe,.default.status,.lean.status)[] |
+  [.[0].safe,.[0].default.status,.[0].lean.status,length,(unique_by(.before,.after)|length)]' "$out/initial.jsonl"
+for mode in original safe all default lean
+do
+  bundle exec ruby "$tool/pristine_run.rb" "$mri" "$checker" "$mode" "$out/$mode" 1 || exit 1
+done
+bundle exec ruby "$tool/pristine_history.rb" "$mri" "$out/safe" "$out/all" "$out/default" "$out/lean"
+```
+
+`extract` は両版の全文を圧縮して保存します。`check` は配布時のファイルと ID ごとの SHA-256 を照合し、同じ 3,177 件を既定と `--lean --sources=iseq,flow,guards` で比較します。ハッシュの一覧の SHA-256 は `ff94c819b8120c5965f448f57ab8f6c439634d3fa7db4c7d152320a419cfef91` です。判定は `default` と `lean` にあり、`proof.difference` は最初に差のあったレコードを示します。
+
+`safe` と `all` は RuboCop の `-a` と `-A`、`default` と `lean` は Queneau の上の 2 設定です。`pristine_run.rb` は変更が止まるか、以前の版に戻るまで各回の全ファイルとレポートを保存します。`result.json` には読み込み、テスト、登録の結果が残ります。読み込みに失敗した場合は個別に試した結果も残します。`pristine_history.rb` は配布時から各版のハッシュをたどり、保存したファイルと照合します。RuboCop の内部の反復は `pristine_iterations.rb` で集計します。Queneau の `passes` は一巡ごとの Cop 数、延べファイル数、採用した版の数です。`pristine_run.rb` の末尾を `2 plain` にすると 2 並列で `--explain` を外せます。このときは版の記録がないため `.summary` の `tree` と最終ファイルを使って比較します。
+
+### 条件を抽出できた組を再検査する
+
+`navigation.jsonl` は[下の 405 件の手順](#複数の配布物で-navigation-の修正案を調べる)で作ります。`gemroots` は `activesupport-8.1.4.1` などを直下に置くディレクトリの配列です。配布時の 35 ファイルと Navigation で計測対象のルートが違います。
+
+```sh
+bundle exec ruby "$tool/pristine_questions.rb" "$mri" "$checker" distribution \
+  "$out/initial.jsonl" "$out/pairs.jsonl.gz" > "$out/distribution-questions.jsonl"
+bundle exec ruby "$tool/pristine_questions.rb" "$mri" "$checker" navigation \
+  navigation.jsonl "$(dirname "$mri")" "${gemroots[@]}" > "$out/navigation-questions.jsonl"
+jq -sc '[length,(map(.starts)|add),([.[].evidence.reason]|group_by(.)|map([.[0],length]))]' \
+  "$out/distribution-questions.jsonl" "$out/navigation-questions.jsonl"
+```
+
+型への質問がある組だけ、元のプロジェクトで `--types=rbs,spinel,typeprof` を加えて再検査します。`--trust` は付けません。元ファイル、修正前後のハッシュ、質問の有無を照合します。`starts` はその組で起動した型解析のプロセス数です。[判定と保留理由](../../doc/pristine-results.ja.md)
+
 ## 同じ入力で二つの検査器を比較する
 
 [本体の公式 spec](#公式-spec-の抽出)と [project_index](#string-conversion) の JSONL を `core`、[Rails と RSpec の抽出](#拡張の修正を再実行する)の JSONL を `extensions` に置きます。`audit` は[履歴の再現](#コミット時と履歴の説明を比べる)で出力したディレクトリです。プラグインと Active Support を読み込める計測用の Ruby で、最初の一度だけ次を実行します。

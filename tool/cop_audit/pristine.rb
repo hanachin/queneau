@@ -44,8 +44,9 @@ module CopAudit
       end
     end
 
-    def rubocop(mode, *args)
-      command = [RbConfig.ruby, Gem.bin_path('rubocop', 'rubocop'), mode, '--cache', 'false',
+    def rubocop(mode, *args, iterations: false)
+      preload = iterations ? ['-r', File.expand_path('pristine_iterations.rb', __dir__)] : []
+      command = [RbConfig.ruby, *preload, Gem.bin_path('rubocop', 'rubocop'), mode, '--cache', 'false',
                  '--no-server', '--no-parallel', '--format', 'json', *args]
       output, errors, status = Open3.capture3(*command)
       raise "RuboCop #{status}: #{errors}" unless [0, 1].include?(status.exitstatus) && errors.empty?
