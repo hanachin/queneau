@@ -87,17 +87,19 @@ module Queneau
         # A branch poll is removable only together with a proof of
         # which edge is taken. It has no stand-alone wire operation.
         projected = checks.delete(Assumptions::BRANCH_POLLS)
+        stack = checks.delete(Assumptions::PRESERVED_STACK)
         checks << COMBINED if projected || (checks - [Assumptions::SYNC_YIELD]).size > 1
         # Prefer proofs that link every changed region to the surrounding
         # frames. The specialized single-record checks remain fallbacks.
         checks.insert(checks.index(RETURNS), RETURN_GUARDS) if checks.include?(RETURNS)
         checks.insert(checks.index(STRING_CONVERSION), CONVERSION_GUARDS) if checks.include?(STRING_CONVERSION)
         checks.unshift(YIELD_GUARDS) if checks.include?(Assumptions::SYNC_YIELD)
+        checks.unshift(stack) if stack
         checks
       end
 
       def generic_instructions?(flag)
-        flag >= 64 && flag != YIELD_GUARDS
+        flag >= 64 && flag != YIELD_GUARDS && flag != Assumptions::PRESERVED_STACK
       end
 
       def modes_for(packet)
@@ -133,7 +135,7 @@ module Queneau
 
         id = @sequence += 1
         header = [id, flags, left.bytes.bytesize, left.stamp, right.bytes.bytesize, right.stamp]
-        header.concat(args) if flags >= 32
+        header.concat(flags == Assumptions::PRESERVED_STACK ? args : args - ['preserved-stack']) if flags >= 32
         @input.write("#{header.join(' ')}\n", left.bytes, right.bytes)
         parse_reply(id, flags, reply(128))
       rescue IO::TimeoutError

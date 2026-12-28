@@ -21,6 +21,7 @@ module Queneau
               'literal-interpolation: ordinary constant formatting with private temporaries and compatible strings',
               'unobserved-branch-polls: unmatched conditional polls are silent',
               '  paired polls deliver the same interrupt independently of a duplicate test operand',
+              'preserved-stack: resuming an interrupt restores suspended operands. Locals can change.',
               'unobserved-forward-jumps: unmatched forward jumps never deliver interrupts or change state',
               '  their extra interrupt checks may be omitted from the observed history',
               'nil-result:method:false or nil-result:method/sym/name:false: on nil, a silent call returns false',

@@ -16,6 +16,7 @@ import Wire
 import StringConversion
 import ReturnLaw
 import ScopeWire
+import GuardDetails
 import YieldGuards
 
 open Lean Flow
@@ -46,6 +47,7 @@ private def describe (flags : Nat) (result : Except String (Option Nat)) : Strin
   | .ok (some 0) => "iseq:0"
   | .ok (some n) =>
     let kind := match flags with
+      | 268435456 => "preserved-stack"
       | 131072 => "method-alias"
       | 262144 => "repeated-read"
       | 524288 => "return-guards"
@@ -78,6 +80,7 @@ private def describe (flags : Nat) (result : Except String (Option Nat)) : Strin
 private def verdict (flags : Nat) (args : List String) (a b : IBF.Input)
     (prior : Option Site.Exec.Batch.Saved) : String × Option Site.Exec.Batch.Saved :=
   let result := match flags with
+    | 268435456 => (GuardIBF.preserved args a b,prior)
     | 64 | 128 | 256 | 512 | 1024 | 2048 | 4096 | 32768 | 65536 | 131072 | 262144
     | 524288 | 1048576 | 2097152 | 4194304 | 8388608 | 16777216 | 33554432 | 67108864 =>
       Site.Exec.Elision.dispatch flags args prior a b
@@ -102,6 +105,16 @@ private def serve (input output : IO.FS.Stream) : IO Unit := do
     -- let an answer for another comparison select a cached proof.
     let current := pending
     pending := none
+    if let [seq,"paths",keep,sa,ha,sb,hb] := fields then
+      let some [id,mode,sizeA,hashA,sizeB,hashB] := [seq,keep,sa,ha,sb,hb].mapM String.toNat?
+        | throw (IO.userError "invalid guard query")
+      if mode > 1 || sizeA ≥ 2^32 || sizeB ≥ 2^32 then throw (IO.userError "invalid guard header")
+      let a ← readBytes input sizeA
+      let b ← readBytes input sizeB
+      let response := GuardDetails.report (mode == 1) ⟨a,hashA⟩ ⟨b,hashB⟩
+      output.putStrLn s!"{id}:{response.compress}"
+      output.flush
+      continue
     if let [seq,"confirm",size] := fields then
       let some [id,n] := [seq,size].mapM String.toNat? | throw (IO.userError "invalid answer")
       if n > 2^20 then throw (IO.userError "oversize answer")
@@ -127,7 +140,7 @@ private def serve (input output : IO.FS.Stream) : IO Unit := do
     let some [id, flags, sizeA, hashA, sizeB, hashB] := (fields.take 6).mapM String.toNat?
       | throw (IO.userError "invalid IBF packet")
     let args := fields.drop 6
-    if (flags > 4 && ![8,16,32,64,128,256,512,1024,2048,4096,8192,16384,32768,65536,131072,262144,524288,1048576,2097152,4194304,8388608,16777216,33554432,67108864].contains flags) || (flags < 32 && !args.isEmpty) ||
+    if (flags > 4 && ![8,16,32,64,128,256,512,1024,2048,4096,8192,16384,32768,65536,131072,262144,524288,1048576,2097152,4194304,8388608,16777216,33554432,67108864,268435456].contains flags) || (flags < 32 && !args.isEmpty) ||
        sizeA ≥ 2^32 || sizeB ≥ 2^32 then throw (IO.userError "invalid IBF header")
     let a ← readBytes input sizeA
     let b ← readBytes input sizeB

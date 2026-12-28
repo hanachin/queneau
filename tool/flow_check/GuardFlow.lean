@@ -1,4 +1,4 @@
-import Facts
+import GuardTrail
 
 /-! A path-sensitive comparison. Success carries a proof for arbitrary
     initial locals and common primitive and interrupt implementations.
@@ -265,23 +265,25 @@ private def skip (p : Pool) (g : Graph) (x : Nat) (f : Env) :
 
 -- Independent fuel on both sides prevents a shared limit from hiding a
 -- longer path. Success is possible only after checking all successor pairs.
-def Valid (p : Pool) (g h : Graph) (depth : Nat) (f : Env) (x y : Nat) : Prop :=
-  ∀ {H : Type} (rt : Runtime H), Allocations p rt → ∀ (s : State H), Holds f s →
+def ValidFor (keep : Bool) (p : Pool) (g h : Graph) (depth : Nat) (f : Env) (x y : Nat) : Prop :=
+  ∀ {H : Type} (rt : Runtime H), Environment keep p rt → ∀ (s : State H), Holds f s →
     ∀ n m, 2*depth < n → 2*depth < m →
     project (Flow.run g (step p rt) n (some x) s) =
     project (Flow.run h (step p rt) m (some y) s)
 
-variable {d : Nat}
+abbrev Valid := ValidFor false
+
+variable {d : Nat} {keep : Bool}
 
 private theorem leftSkip {z : Nat} (sl : Silent p g x z f)
-    (rest : Valid p g h d f z y) : Valid p g h (d+1) f x y := by
+    (rest : ValidFor keep p g h d f z y) : ValidFor keep p g h (d+1) f x y := by
   intro H rt alloc s hs n m hn hm
   obtain ⟨k, rfl⟩ : ∃ k, n = k+2 := ⟨n-2, by omega⟩
   rw [sl rt s hs k]
   exact rest rt alloc s hs k m (by omega) (by omega)
 
 private theorem rightSkip {z : Nat} (sl : Silent p h y z f)
-    (rest : Valid p g h d f x z) : Valid p g h (d+1) f x y := by
+    (rest : ValidFor keep p g h d f x z) : ValidFor keep p g h (d+1) f x y := by
   intro H rt alloc s hs n m hn hm
   obtain ⟨k, rfl⟩ : ∃ k, m = k+2 := ⟨m-2, by omega⟩
   rw [sl rt s hs k]
@@ -289,9 +291,9 @@ private theorem rightSkip {z : Nat} (sl : Silent p h y z f)
 
 private theorem synced {a b : Label} {xs ys : List Nat}
     (first : g.lookup x = some ⟨a,xs⟩) (second : h.lookup y = some ⟨b,ys⟩)
-    (c : Compatible p f a b) (transfer : Transfer p a f)
-    (next : ∀ k : Nat, Option.Rel (Valid p g h d (transfer.val k)) xs[k]? ys[k]?) :
-    Valid p g h (d+1) f x y := by
+    (c : Compatible p f a b) (transfer : Propagate keep p a f)
+    (next : ∀ k : Nat, Option.Rel (ValidFor keep p g h d (transfer.val k)) xs[k]? ys[k]?) :
+    ValidFor keep p g h (d+1) f x y := by
   intro H rt alloc s hs n m hn hm
   cases n with
   | zero => omega
@@ -323,8 +325,37 @@ private theorem synced {a b : Label} {xs ys : List Nat}
             | none => cases n <;> cases m <;> first | omega | rfl
             | some ok => exact ok rt alloc t ht n m (by omega) (by omega)
 
-abbrev Checked (p : Pool) (g h : Graph) (d : Nat) (f : Env) (x y : Nat) :=
-  {_remaining : Nat // Valid p g h d f x y}
+
+private def mark (trace : Option (Path keep p f)) (x y : Nat) (op : Label)
+    (how : String) (tail : List (Finding keep p)) : List (Finding keep p) := Id.run do
+  let some path := trace | return tail
+  if let ⟨"getlocal_WC_0",_,[.word i]⟩ := op then
+    if known : (f.locals (i-3)).nonNil then
+      return ⟨path.steps,x,y,how,.local (i-3),f.locals (i-3),fun rt law s seen =>
+        (path.holds rt law s seen).lookup known⟩ :: tail
+  if op.opcode == "pop" then
+    if slot : (f.stack.head?.bind Cell.slot).isSome then
+      return ⟨path.steps,x,y,how,.alias,{},by
+        intro H rt law s seen
+        have fit := (path.holds rt law s seen).1
+        obtain ⟨i,hi⟩ := Option.isSome_iff_exists.mp slot
+        cases cells : f.stack with
+        | nil => simp [cells] at hi
+        | cons c cs =>
+          simp [cells] at hi
+          rw [cells] at fit
+          cases actual : s.stack with
+          | nil => simp [actual,Fits] at fit
+          | cons v vs =>
+            rw [actual] at fit
+            exact ⟨v,vs,i,actual,fit.2.1 i hi⟩⟩ :: tail
+  if ok : (topInfo f).nonNil ∨ (topInfo f).nonFalse then
+    return ⟨path.steps,x,y,how,.top,topInfo f,fun rt law s seen =>
+      top_ok (path.holds rt law s seen) ok⟩ :: tail
+  return tail
+
+abbrev Checked (keep : Bool) (p : Pool) (g h : Graph) (d : Nat) (f : Env) (x y : Nat) :=
+  {_remaining : Summary keep p // ValidFor keep p g h d f x y}
 
 private def fetch (g : Graph) (x : Nat) : Option {u : Node // g.lookup x = some u} :=
   match g.lookup x with
@@ -333,28 +364,32 @@ private def fetch (g : Graph) (x : Nat) : Option {u : Node // g.lookup x = some 
 
 -- Depth bounds the native recursion stack. The independent work budget
 -- bounds path splitting at diamonds. Both are consumed, never assumed.
-def walk (p : Pool) (g h : Graph) :
-    (d : Nat) → Nat → (f : Env) → (x y : Nat) → Option (Checked p g h d f x y)
-  | 0, _, _, _, _ | _+1, 0, _, _, _ => none
-  | d+1, gas+1, f, x, y => do
+def inspect (keep : Bool) (p : Pool) (g h : Graph) :
+    (d : Nat) → Nat → (f : Env) → (x y : Nat) → Option (Path keep p f) →
+    Option (Checked keep p g h d f x y)
+  | 0, _, _, _, _, _ | _+1, 0, _, _, _, _ => none
+  | d+1, gas+1, f, x, y, trace => do
     let ⟨⟨a,xs⟩,gx⟩ ← fetch g x
     let ⟨⟨b,ys⟩,hy⟩ ← fetch h y
     if let some eq := compatible p f a b then
-      let tr := infer p f a
+      let tr := propagate p f keep a
+      let follow (k : Nat) : Option (Path keep p (tr.val k)) := trace.map (fun t => t.advance x y a b tr k)
       match xs, ys with
       | [], [] =>
-        return ⟨gas, synced gx hy eq.down tr (d := d) (by
+        return ⟨⟨gas,[]⟩, synced gx hy eq.down tr (d := d) (by
           intro k; simp)⟩
       | [i], [j] =>
-        let tail ← walk p g h d gas (tr.val 0) i j
+        let tail ← inspect keep p g h d gas (tr.val 0) i j (follow 0)
         return ⟨tail.val, synced gx hy eq.down tr (d := d) (by
           intro k; cases k
           · exact .some tail.property
           · simp)⟩
       | [i,u], [j,v] =>
-        let taken ← walk p g h d gas (tr.val 0) i j
-        let fall ← walk p g h d taken.val (tr.val 1) u v
-        return ⟨fall.val, synced gx hy eq.down tr (d := d) (by
+        let taken ← inspect keep p g h d gas (tr.val 0) i j (follow 0)
+        let fall ← inspect keep p g h d taken.val.left (tr.val 1) u v (follow 1)
+        let notes := taken.val.facts ++ fall.val.facts
+        let all := if a = b then notes else mark trace x y a "branch" notes
+        return ⟨⟨fall.val.left,all⟩, synced gx hy eq.down tr (d := d) (by
           intro k
           match k with
           | 0 => exact .some taken.property
@@ -362,11 +397,16 @@ def walk (p : Pool) (g h : Graph) :
           | n+2 => simp)⟩
       | _, _ => none
     else if let some sl := skip p g x f then
-      let tail ← walk p g h d gas f sl.val y
-      return ⟨tail.val, leftSkip sl.property tail.property⟩
+      let tail ← inspect keep p g h d gas f sl.val y (trace.map (·.skip x y a true))
+      let notes := mark trace x y a "before" tail.val.facts
+      return ⟨⟨tail.val.left,notes⟩, leftSkip sl.property tail.property⟩
     else
       let sl ← skip p h y f
-      let tail ← walk p g h d gas f x sl.val
-      return ⟨tail.val, rightSkip sl.property tail.property⟩
+      let tail ← inspect keep p g h d gas f x sl.val (trace.map (·.skip x y b false))
+      let notes := mark trace x y b "after" tail.val.facts
+      return ⟨⟨tail.val.left,notes⟩, rightSkip sl.property tail.property⟩
+
+def walk (p : Pool) (g h : Graph) (d gas : Nat) (f : Env) (x y : Nat) :=
+  inspect false p g h d gas f x y none
 
 end Flow.GuardFlow

@@ -2,9 +2,8 @@
 
 module Queneau
   module Lean
-    # Compile a positive and a negative example before trusting a checker
-    # with a requested law. Extra arguments belong only to this probe.
-    module Controls
+    # Fixed examples shared by the control checks.
+    module Probes
       YIELD_PROBE = <<~RUBY
         # frozen_string_literal: true
         def check
@@ -26,6 +25,8 @@ module Queneau
         end
       RUBY
       PAIRS = {
+        'preserved-stack' => ['def f(x); y = x ? false : 1; y&.name; end',
+                              'def f(x); y = x ? false : 1; y.name; end', 'preserved-stack'],
         'returns' => ['def f(x); x.a&.b; end', 'def f(x); x.a.b; end', 'non-nil:a'],
         'exception-construction' => ['raise ArgumentError.new("a")', 'raise ArgumentError, "a"'],
         'numeric-predicates' => ['def f(x); x == 0; end', 'def f(x); x.zero?; end', 'number:x'],
@@ -68,6 +69,12 @@ module Queneau
                          'sync-yield:visit', 'yield-non-false:visit:x'],
         'combined' => ['x.has_key?($0)', 'x.key?($PROGRAM_NAME)', 'program-name-alias', 'hash-key-alias']
       }.transform_values(&:freeze).freeze
+    end
+
+    # Compile a positive and a negative example before trusting a checker
+    # with a requested law. Extra arguments belong only to this probe.
+    module Controls
+      include Probes
 
       private
 

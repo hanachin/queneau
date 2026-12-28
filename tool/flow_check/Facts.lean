@@ -46,10 +46,23 @@ def Env.dup (f : Env) : Env :=
   | [] => {}
   | c :: _ => f.push c
 
--- A write can break any pending stack alias. Drop the stack summary.
+-- Forget which local the value came from. Values still on the operand
+-- stack keep their own facts even when their old local is overwritten.
+def detached (cells : List Cell) := cells.map fun c => {c with slot := none}
+
+theorem Fits.detach {ls ls' : Array Value} {cs : List Cell} {vs : List Value}
+    (fit : Fits ls cs vs) : Fits ls' (detached cs) vs := by
+  induction cs generalizing vs with
+  | nil => trivial
+  | cons c cs ih =>
+    cases vs with
+    | nil => contradiction
+    | cons v vs =>
+      exact ⟨fit.1, by simp, ih fit.2.2⟩
+
 def Env.write (f : Env) (i : Nat) : Env :=
   let info := (f.stack.head?.getD {}).info
-  {locals := fun j => if j = i then info else f.locals j}
+  {stack := detached f.stack.tail, locals := fun j => if j = i then info else f.locals j}
 
 -- On the fall-through edge of branchunless the tested value is truthy.
 -- For branchnil only nil is excluded. Taken edges may run an interrupt.
@@ -89,7 +102,7 @@ theorem Holds.read (hs : Holds f s) {i : Nat} {v : Value} (read : s.locals[i]? =
 theorem Holds.write (hs : Holds f s) {v : Value} {vs : List Value}
     (top : s.stack = v :: vs) {i : Nat} {old : Value} (read : s.locals[i]? = some old) :
     Holds (f.write i) {s with stack := vs, locals := s.locals.setIfInBounds i v} := by
-  refine ⟨trivial, ?_⟩
+  refine ⟨Fits.detach (hs.pop top).1, ?_⟩
   intro j
   simp only [Array.getElem?_setIfInBounds, Env.write]
   by_cases same : j = i

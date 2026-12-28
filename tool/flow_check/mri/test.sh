@@ -10,7 +10,7 @@ for sample in \
   reads read_chain navigation retained_call array_offsets indexed_reads lexical_reads \
   interpolation forward_jumps branch_polls branch_choices boolean_results \
   nil_choices nil_dispatch guarded_dispatch nil_predicates suspended_reads suspended_arguments boolean_paths \
-  redirected_tests shared_tail local_states predicates yield_guards
+  redirected_tests shared_tail guard_paths local_states predicates yield_guards
 do
   ruby "$dir/$sample.rb" "$ruby_path"
 done

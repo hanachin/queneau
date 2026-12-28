@@ -1,4 +1,4 @@
-import Machine
+import GuardIBF
 
 /-! Boundary cases that a compiler is unlikely to produce, including
     corrupted streams. These inputs are never loaded into MRI. -/
@@ -59,3 +59,44 @@ private def interrupted (v : Machine.Value) : Bool :=
 #guard interrupted .nil
 #guard interrupted (.bool false)
 #guard !interrupted (.integer 0)
+
+-- The broad interrupt interface deliberately admits a countermodel:
+-- on a successful jump it can replace a suspended operand with nil.
+-- This is an executable test of the model, not a claim about MRI.
+namespace SuspensionTests
+open Machine
+
+def source : Graph :=
+  [(0,⟨⟨"putobject_INT2FIX_1_",0,[]⟩,[1]⟩),
+   (1,⟨⟨"jump",0,[]⟩,[3]⟩),
+   (3,⟨⟨"dup",0,[]⟩,[4]⟩),
+   (4,⟨⟨"branchnil",0,[]⟩,[8,6]⟩),
+   (6,⟨⟨"opt_send_without_block",0,[.call 1 16 0 []]⟩,[8]⟩),
+   (8,⟨⟨"leave",0,[]⟩,[]⟩)]
+
+def target : Graph :=
+  [(0,⟨⟨"putobject_INT2FIX_1_",0,[]⟩,[1]⟩),
+   (1,⟨⟨"jump",0,[]⟩,[3]⟩),
+   (3,⟨⟨"opt_send_without_block",0,[.call 1 16 0 []]⟩,[5]⟩),
+   (5,⟨⟨"leave",0,[]⟩,[]⟩)]
+
+def mutating : Runtime Nat where
+  interrupt := fun s => .ok {s with stack := s.stack.map fun _ => .nil, locals := #[.nil]}
+  primitive := fun _ _ s => .ok {s with stack := [.bool true], world := s.world + 1}
+
+def result : Log Nat → Option (Value × Nat × Array Value)
+  | .emit _ t => result t
+  | .stop (.returned v s) => some (v,s.world,s.locals)
+  | _ => none
+
+def observe (g : Graph) (rt : Runtime Nat) :=
+  result (Flow.run g (step #[] rt) 20 (some 0) ⟨[],#[.integer 1],.nil,0⟩)
+
+#guard (GuardFlow.walk #[] source target 32 128 {} 0 0).isNone
+#guard (GuardFlow.inspect true #[] source target 32 128 {} 0 0 none).isSome
+#guard observe source mutating == some (.nil,0,#[.nil])
+#guard observe target mutating == some (.bool true,1,#[.nil])
+#guard observe source (Facts.protect mutating) == some (.bool true,1,#[.nil])
+#guard observe target (Facts.protect mutating) == some (.bool true,1,#[.nil])
+
+end SuspensionTests

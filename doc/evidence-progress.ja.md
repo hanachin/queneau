@@ -105,3 +105,82 @@ bundle exec ruby test/lean_conditions_check.rb
 | RSpec | 同じ 193 個 | 79 | 79 | 8.5 秒 |
 
 [標準ライブラリの 35 ファイル](branch-polls.ja.md#条件を省いた呼び出しを元の版と比べる)には `rubocop -a` 適用済みの同一入力に同じ 66 個の宣言を指定し、`--lean --commit=all -j1` を実行した。252.1 秒で 5 周、20 ステップ、18 ファイル変更。Git tree は `ba7bb3f11beee0f323907efa843f10892817456a`。前の測定と全候補の判定ログも一致した。`--verify=all HEAD^..HEAD` は 5.8 秒で成功した。測定用の仮定の中には、[実際に成り立たない例](stdlib-observations.ja.md)もある。
+
+## 工程 2 命令から値の性質を導く
+
+[工程 1 の版](https://github.com/hanachin/queneau/commit/4f8b3c7ae9d2957e78a0db9e5ee6436134958160)では `(x = false)&.name` の安全呼び出しを外す変更を保留した。`dup` が値を複製し、`setlocal` が片方を取り出して変数に代入する。スタックに残るもう片方が `false` だと分かれば、両方で `name` を呼ぶ。メソッドが例外を送出する場合も同じ。
+
+[Facts.lean](../tool/flow_check/Facts.lean) の `Fits.detach` と `Holds.write` で、古いローカル変数との対応を捨てても残った値の性質が維持されることを示した。`nil` に代入し直した場合や `false` を真とみなす必要のある変更は通らない。
+
+### 根拠をたどる
+
+[GuardFlow.lean](../tool/flow_check/GuardFlow.lean) の探索で通った命令を [GuardTrail.lean](../tool/flow_check/GuardTrail.lean) に残す。`explained` は、記録した命令をその経路に沿って正常に実行すると、その地点の値が表示した性質を満たすことを示す。取り除いた命令対については、別途、状態と観測を保つことを検査する。経路を実行する入力が存在することまでは要求しない。表示用の経路は証明に成功した後で取得する。出力用の上限は延べ 4,096 命令・地点で、超過時は詳細を省略する。
+
+次の例はすべて `def f(x,a,b); …; end` の中で `&.` を `.` に変える比較。数値は ISeq 1 の入口から数えた修正前のワード位置。
+
+| 修正前 | 根拠 | 判定 |
+| --- | --- | --- |
+| `x&.name if x` | 位置 2 の `branchunless` を分岐せずに通り、位置 4 で同じスロット 2 を読み直す。位置 6 では真 | `prism_guards` |
+| `if x; y=x; y&.name; end` | 位置 4 でスロット 3 を読み、6 で 0 に代入、8 で 0 を読む。位置 10 では真 | `prism_guards` |
+| `(x = false)&.name` | 位置 0、2、3 で `putobject`、`dup`、`setlocal_WC_0`。位置 5 に残る値は非 nil | `prism_guards` |
+| `y=x ? a : b; y&.name if y` | 両経路が合流後に `y` を検査する。どちらも位置 18 では真 | `prism_guards` |
+| `y=x ? false : 1; y&.name` | 位置 13 に 2 通りで到達。`0 → 2 → 8 → 9 → 11` では真。`0 → 2 → 4 → 6 → 9 → 11` では `jump` を挟む | 通常は保留。`preserved-stack` を指定すると後者も非 nil で `prism_preserved_stack` |
+| `y=x ? nil : 1; y&.name`、`y=x ? false : nil; y&.name` | 片方から `nil` が届く | どちらも保留 |
+| `if x; audit; x&.name; end` | 呼び出しを挟んだため、同じ変数が非 nil である根拠が途切れる | 保留 |
+
+```sh
+checker=tool/flow_check/.lake/build/bin/flow-check
+(cd tool/flow_check && lake build flow-check && lake env lean LinearTests.lean)
+bundle exec ruby tool/cop_audit/conditions.rb "$checker" <<'JSONL'
+{"path":"a.rb","versions":["def f(x,a,b); x&.name if x; end","def f(x,a,b); x.name if x; end"]}
+JSONL
+bundle exec ruby test/lean_guard_paths_check.rb
+```
+
+`Lint/RedundantSafeNavigation` が実際に提案する `work if (y = false)&.respond_to?(:work)` の修正が宣言なしで通った。[三項演算子の後の呼び出し](guard-flow.ja.md#合流点に届く値)は `--assume=preserved-stack` を付けた場合だけ採用・コミットでき、同じ宣言で `--verify=cop` が通った。宣言を外して再検証すると保留に戻った。
+
+### 割り込み確認を残す理由
+
+[Suspension.lean](../tool/flow_check/Suspension.lean) の `Preserved` が求めるのは、割り込みから正常に戻ったときの演算用スタックの一致。`jump` の時点までにローカル変数へ代入済みだった場合、復帰時に変数を読み直して同じ値だとは言えない。ヒープの更新、例外、後続の割り込みも許す。`GuardIBF.preserved_checked` は、利用者が条件を指定しており、宣言なしの検査では通っていないことを要求する。`binary_effects` が比較する呼び出し、割り込み確認、終端は宣言なしの場合と同じ。
+
+[Lean の実行モデル上の対照](../tool/flow_check/LinearTests.lean)では、割り込み処理がローカル変数を変更し、さらに演算用スタックにある `1` を `nil` に変更した。`&.` の除去により呼び出しが 0 回から 1 回に変わった。`protect` でスタックだけ復元すると、ローカル変数が変わっても両方 1 回になった。これは任意の割り込み処理を許すモデルでの例で、実際の MRI がこのようにスタックを書き換えたという観測ではない。
+
+### MRI での照合
+
+[計測用 MRI の作成手順](lean-flow.md#照合の再現)で作った `miniruby` を使った。次の検査は固定した例だけを実行する。
+
+```sh
+ruby tool/flow_check/mri/guard_paths.rb "$probe/miniruby"
+```
+
+[12 通りの式](../tool/flow_check/mri/guard_paths.rb)、3 入力、前後 2 版、専用命令の有無、割り込みを注入しない場合と 1・2 回目の分岐確認で注入する場合で 432 実行。採用例の 7 式は、確認位置の入力、戻り値、例外と記録が対応した。`false` を積んだ `jump` では `false` を直接観測した。実際の OS シグナルは使わず、計測用の処理から `Interrupt` を送出した。
+
+保留した 5 式では、割り込みを注入せず、片側が `nil` の合流 2 式、ブロックでの代入、`Binding#local_variable_set`、`retry` 時の再代入を確認した。いずれも `nil` に対する `&.to_s` から `.to_s` への変更で結果が `nil` から `""` になった。`retry` のケースでは `again` の呼び出し 2 回を記録した。例外処理表を含む変更はこの検査の対象外で、再開後も最初の事実が保たれるとは仮定しない。
+
+### 既存の採否との照合
+
+工程 1 の `4f8b3c7` と同じ入力、設定で修正前後の組ごとに判定を照合した。左は宣言なし、右は工程 1 と同じ本体 160 個、拡張 193 個の宣言を使用。両設定とも採否、判定に使った規則に変化はなかった。[宣言](spec-entries.ja.md#160-宣言の再現手順)はこの測定で選んだもので、利用を推奨する範囲を示すものではない。
+
+| 抽出元 | `-a` 採用数と母数 | `-A` 採用数と母数 | 両設定を合わせた実時間 |
+| --- | ---: | ---: | ---: |
+| 本体 | 3,404 → 4,229 / 6,885 | 3,500 → 5,086 / 10,231 | 72.4 秒 |
+| Rails | 0 → 202 / 652 | 0 → 204 / 1,581 | 17.2 秒 |
+| RSpec | 79 → 79 / 401 | 79 → 79 / 475 | 8.6 秒 |
+
+`--assume=preserved-stack` だけを指定した場合も追加採用は両モードで 0 組（本体 22.2 秒、Rails 5.0 秒、RSpec 4.1 秒）。固定した代入・分岐の例で確認した効果はこの標本には現れなかった。工程 0 の 62 例も再実行し、従来の観測と判定が再現した。
+
+[標準ライブラリ 35 ファイル](branch-polls.ja.md#条件を省いた呼び出しを元の版と比べる)で `rubocop -a` 後の同じ入力に `--lean --sources=iseq,flow,guards -j1`、同じ 66 宣言を使った。`--commit=all` の 325 件の判定はすべて一致。いずれも 5 周、変更 18 ファイル、同じ Git ツリー `ba7bb3f11beee0f323907efa843f10892817456a` になった。
+
+| 検査器 | `--commit=all` | `--verify=all` |
+| --- | ---: | ---: |
+| 工程 1 | 249.50 秒 | 4.27 秒 |
+| 工程 2 | 211.18 秒 | 5.56 秒 |
+| 工程 2 に `preserved-stack` を追加 | 246.15 秒 | 5.45 秒 |
+
+工程 2 の 66 宣言で `--commit=cop` も別の作業ツリーで実行した。20 コミットの作成に 200.28 秒、`--verify=cop` で全親子の再検査に 11.28 秒。325 件の判定と最終ツリーは `--commit=all` と一致した。他の検査も並行しており、実時間は処理量の目安。変更による速度差の推定には使わない。
+
+計測用 MRI と IBF の照合は 35 入力（2,316 本体、51,626 命令）とコーパス 2,466 入力（92,751 本体、1,846,730 命令）で一致した。
+
+`bundle exec rake test` は 243 件、116,841 アサーション、`test/lean_*_check.rb` の 14 本は計 271 件、8,320 アサーションで失敗なし。`bundle exec rubocop` の指摘は 0 件。[CI](../.github/workflows/ci.yml) と同じ Lean のテスト、主要定理の公理の点検、50,625 グラフの総当たり検査も通った。古い実験用の入力で足りていなかった入口位置とキャッシュの項目は [e04d90d](https://github.com/hanachin/queneau/commit/e04d90d) で補った。
+
+開発用の [SiteInventory](../tool/flow_check/experiments/SiteInventory.lean) は `lake -q exe site-inventory` で実行するようにした。両モードに現れる同一組をまとめた本体 1,586 組で、従来の `lake env lean --run` と JSON 出力がバイト単位で一致し、以前の集計の各組と使った宣言の一覧も一致した。

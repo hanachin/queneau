@@ -43,7 +43,32 @@ module Queneau
         end
       end
 
+      # Optional details, never a replacement for a verdict. Lean keeps a
+      # separate size budget for explanations of large, branching methods.
+      def guard_paths(packet, preserve: false)
+        left = packet.before
+        right = packet.after
+        id = @sequence += 1
+        header = [id, 'paths', preserve ? 1 : 0, left.bytes.bytesize, left.stamp, right.bytes.bytesize, right.stamp]
+        parse_paths(exchange(header, left.bytes, right.bytes), id)
+      end
+
       private
+
+      def parse_paths(raw, id)
+        token, json = raw.split(':', 2)
+        raise Error, 'unexpected Lean path request' unless token == id.to_s && json
+
+        message = JSON.parse(json, freeze: true)
+        return if message == { 'status' => 'unavailable' }
+        if message.is_a?(Hash) && message['status'] == 'checked' && message['facts'].is_a?(Array)
+          return message['facts']
+        end
+
+        raise Error, 'invalid Lean guard explanation'
+      rescue JSON::ParserError
+        raise Error, 'malformed Lean guard explanation'
+      end
 
       def exchange(header, *bodies)
         @input.write("#{header.join(' ')}\n", *bodies)

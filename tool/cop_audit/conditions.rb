@@ -20,13 +20,19 @@ module CopAudit
       return base.merge(status: 'blocked', reason: packet.reason) if packet.is_a?(Queneau::Verifier::Result)
 
       result = @checker.compare(packet)
-      return base.merge(status: 'matched', matched_by: result.matched_by) unless result.reason
+      return base.merge(matched(packet, result)) unless result.reason
 
       reply = @checker.conditions(packet, input)
       base.merge(status: reply.fetch('status'), reason: result.reason, origin: 'ibf',
                  unresolved: reply.fetch('conditions', []))
     rescue Queneau::Unsupported => e
       base.merge(status: 'unsupported', reason: e.message)
+    end
+
+    def matched(packet, result)
+      outcome = { status: 'matched', matched_by: result.matched_by }
+      outcome[:facts] = @checker.guard_paths(packet) if result.matched_by == 'prism_guards'
+      outcome
     end
 
     def self.run(binary, stream: $stdin, out: $stdout)

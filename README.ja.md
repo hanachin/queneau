@@ -297,6 +297,7 @@ queneau --assume=string-concatenation,utf8:path --diff
 | [`truthy:local:x`](doc/repeated-reads.ja.md) | 判定する位置でローカル変数 `x` が `nil` でも `false` でもない | `x.run if x` → `x&.run` |
 | [`pure:source,non-false:source`](doc/repeated-reads.ja.md) | `source` を続けて呼んでも副作用がなく同じ値を返し、その値は `false` ではない。`nil` は許す | `source && source.run` → `source&.run` |
 | [`pure:[]/1,truthy:[]/1`](doc/repeated-reads.ja.md#引数を含む呼び出しを読み直す場合) | 引数一つの `[]` に副作用がなく、何度読んでも同じ値を返し、`nil` と `false` を返さない | `x[k].run if x[k]` → `x[k]&.run` |
+| [`preserved-stack`](doc/guard-flow.ja.md#合流点に届く値) | 割り込みから正常に復帰したとき、演算用スタック上の値が保たれる。ローカル変数は変わってもよい | `y = x ? false : 1` の後の `y&.name` → `y.name` |
 | [`unobserved-branch-polls`](doc/branch-polls.ja.md#真偽の両方があり得る場合) | [検査が指定した分岐](doc/branch-polls.ja.md#複数の条件を短絡評価する場合)の割り込み確認は前後とも作用せず、対応づけた確認では値のコピーを観測しない。例の `x` はローカル変数 | `x ? x : fallback` → `x \|\| fallback` |
 | [`non-false:local:x,unobserved-branch-polls`](doc/branch-polls.ja.md#条件を省いた呼び出しを元の版と比べる) | 変数 `x` は `nil` でもよいが `false` にならず、割り込み確認の違いが作用しない | `x.run if x` → `x&.run` |
 | [`nil-result:respond_to?/sym/work:false,unobserved-branch-polls`](doc/branch-polls.ja.md#nil-への呼び出しが増える場合) | `nil.respond_to?(:work)` が観測できる作用を起こさず `false` を返し、省かれる分岐の割り込み確認も作用しない | `if x&.respond_to?(:work)` → `if x.respond_to?(:work)` |

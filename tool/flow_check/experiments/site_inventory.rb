@@ -19,6 +19,7 @@ class SiteInventory
     0 => 'conditional-paths', (NEGATION | NIL_TEST) => 'combined'
   ).freeze
   SITE_MODES = (Queneau::Lean::Checker::KINDS.keys - [4, 8, 16, 32, Queneau::Lean::Assumptions::SYNC_YIELD,
+                                                      Queneau::Lean::Assumptions::PRESERVED_STACK,
                                                       Queneau::Lean::Checker::YIELD_GUARDS]).freeze
 
   def initialize(repo, assumptions)
@@ -92,8 +93,7 @@ class SiteInventory
       return if @rows.empty?
 
       File.write(File.join(@dir, 'pairs'), "#{@lines.join("\n")}\n")
-      output, status = Open3.capture2('lake', 'env', 'lean', '--run', 'experiments/SiteInventory.lean',
-                                      @dir, *@assume, chdir: ROOT)
+      output, status = Open3.capture2('lake', '-q', 'exe', 'site-inventory', @dir, *@assume, chdir: ROOT)
       raise "inventory failed: #{output}" unless status.success?
 
       results = output.lines.map { |line| decode(line) }

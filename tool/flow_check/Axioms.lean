@@ -59,6 +59,12 @@ import Flow
 #print axioms Flow.Facts.infer
 #print axioms Flow.GuardFlow.walk
 #print axioms Flow.GuardIBF.guarded_sound
+#print axioms Flow.Facts.Fits.detach
+#print axioms Flow.Facts.Holds.write
+#print axioms Flow.Facts.Holds.resume_ok
+#print axioms Flow.Facts.protected_stack
+#print axioms Flow.GuardFlow.explained
+#print axioms Flow.GuardIBF.preserved_checked
 #print axioms Flow.GuardIBF.binary
 #print axioms Flow.GuardFlow.effects_project
 #print axioms Flow.GuardIBF.binary_effects

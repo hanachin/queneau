@@ -12,6 +12,7 @@ module Queneau
       POLLS = %w[unobserved-forward-jumps unobserved-branch-polls].freeze
       SYNC_YIELD = 8192
       BRANCH_POLLS = 134_217_728
+      PRESERVED_STACK = 268_435_456
       MODES = { 'string-conversion' => 16, 'returns' => 32, 'exception-construction' => 64,
                 'numeric-predicates' => 128, 'string-concatenation' => 256, 'program-name-alias' => 512,
                 'hash-key-alias' => 1024, 'endless-slice' => 2048, 'sync-yield' => SYNC_YIELD,
@@ -19,7 +20,8 @@ module Queneau
                 'method-alias' => 131_072, 'repeated-read' => 262_144, 'identity' => 2_097_152,
                 'global-alias' => 4_194_304, 'integer-order' => 8_388_608,
                 'array-index' => 16_777_216, 'literal-interpolation' => 33_554_432,
-                'unobserved-forward-jumps' => 67_108_864, 'unobserved-branch-polls' => BRANCH_POLLS }.freeze
+                'unobserved-forward-jumps' => 67_108_864, 'unobserved-branch-polls' => BRANCH_POLLS,
+                'preserved-stack' => PRESERVED_STACK }.freeze
       REQUIRES = { 'exception' => 'exception-construction', 'number' => 'numeric-predicates',
                    'stable-read' => 'unobserved-branch-polls',
                    'utf8' => 'string-concatenation', 'string' => 'string-concatenation' }.freeze

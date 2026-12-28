@@ -14,7 +14,8 @@ module Queneau
       FILES = (%w[lean-toolchain lakefile.toml lake-manifest.json Flow.lean Indexed.lean
                   Compact.lean IBFReader.lean Literals.lean
                   LiteralIndex.lean IBF.lean IBFWriter.lean Roundtrip.lean Linear.lean
-                  Opcodes.lean Images.lean Machine.lean Facts.lean GuardFlow.lean GuardIBF.lean
+                  Opcodes.lean Images.lean Machine.lean Facts.lean Suspension.lean GuardTrail.lean
+                  GuardFlow.lean GuardIBF.lean GuardDetails.lean
                   CallContracts.lean ScopeProof.lean ScopeWire.lean StringConversion.lean ReturnLaw.lean
                   SiteProgram.lean SiteCaches.lean SiteGuard.lean
                   SitePredicates.lean SiteEffects.lean SiteAliases.lean SiteMethods.lean
