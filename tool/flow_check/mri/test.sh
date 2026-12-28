@@ -6,7 +6,7 @@ dir=$(dirname "$0")
 for sample in \
   check live branches handlers nested repeats frames \
   unpack bindings optional_inputs value_paths dispatch_values \
-  aliases cache globals moved ordering ordered_arguments prepared filters identity \
+  aliases cache omission conversion_omission globals moved ordering ordered_arguments prepared filters identity \
   reads read_chain navigation retained_call array_offsets indexed_reads lexical_reads \
   interpolation forward_jumps branch_polls branch_choices boolean_results \
   nil_choices nil_dispatch guarded_dispatch nil_predicates suspended_reads suspended_arguments boolean_paths \

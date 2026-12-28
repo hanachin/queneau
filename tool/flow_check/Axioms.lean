@@ -8,6 +8,7 @@ import BodyFile
 import BodyStandard
 import BodyDispatch
 import BodyReadRuntime
+import CallOmission
 import BodyIdentityRuntime
 import BodyGlobals
 import BodyProjection
@@ -263,6 +264,15 @@ import Flow
 #print axioms Site.Exec.Stack.Getters.tested
 #print axioms Site.Exec.Stack.Getters.conditions
 #print axioms Site.Exec.Stack.Getters.binary
+#print axioms Site.Exec.Omission.all_supplied
+#print axioms Site.Exec.Omission.complete
+#print axioms Site.Exec.Omission.repeat_iff
+#print axioms Site.Exec.Omission.cache
+#print axioms Site.Exec.Omission.conversion
+#print axioms Site.Exec.Omission.identity_iff
+#print axioms Site.Exec.Omission.ran
+#print axioms Site.Exec.Omission.demonstrated
+#print axioms Site.Exec.Omission.reference_is_insufficient
 #print axioms Site.Exec.Terminal.sound
 #print axioms Site.Exec.Skip.through
 #print axioms Site.Exec.Skip.sound

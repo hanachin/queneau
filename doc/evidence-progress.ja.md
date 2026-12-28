@@ -267,3 +267,91 @@ done
 [型の結合テスト](../test/lean_types_check.rb)では、2 つの Git モードで実際に署名を使って同じツリーを作り、作業中の署名を書き換えてから、履歴にある署名で再検査した。履歴側に `User?` を含む別の変更を作ると、作業中の署名が `User` でも再検査は失敗した。
 
 Ruby は 251 件、116,925 アサーション、Lean との結合テストは Spinel を含め 16 本で 287 件、8,510 アサーション。RuboCop の指摘は 0 件。Lean のビルド、実験用テスト、主要定理の公理の点検、50,625 グラフの検査が成功した。計測用 MRI と IBF は工程 2 と同じ 35 入力とコーパス 2,466 入力で一致した。
+
+## 工程 4 呼び出しを省ける条件を分ける
+
+出発点は [a1e72a2](https://github.com/hanachin/queneau/commit/a1e72a2919f915b72e6d09959424f2f6d50086c7)。RuboCop 1.93.0 の `NewCops: enable` で次の修正を再現した。
+
+| 対象 | 修正前 | 修正後 | 提案されたモード |
+| --- | --- | --- | --- |
+| `Style/SafeNavigation` | `current_user && current_user.name` | `current_user&.name` | `-A` |
+| `Lint/RedundantTypeConversion` | `'abc'.to_s` | `'abc'` | `-a` と `-A` |
+
+### 型以外に何が必要か
+
+最初の式で `current_user` が `nil` を返せば、どちらも `nil` で終わる。`false` を返せば、修正後だけが `false.name` を呼ぶ。真と扱う値を返せば、元の式だけがもう一度 `current_user` を呼ぶ。
+
+正常に戻るとき `false` にならないという条件と、読み直しを省けるという条件を分けた。`--lean --sources=iseq,flow,guards` に次の宣言を加え、[同じ修正](../test/lean_omission_check.rb)を検査した。例外処理のないメソッドと、`rescue Interrupt`、`ensure` を含むメソッドで同じ結果になった。
+
+| 与えた前提 | 採否 | 残った条件 |
+| --- | --- | --- |
+| 宣言なし | 保留 | 最初の戻り値と 2 回目の呼び出し |
+| `truthy:current_user` | 保留 | 2 回目の呼び出し |
+| `unobserved-repeat:current_user` | 保留 | `false` を除けない |
+| `non-nil:current_user,unobserved-repeat:current_user` | 保留 | `false` を除けない |
+| `non-false:current_user,unobserved-repeat:current_user` | 採用 | 使用した 2 宣言に依存する |
+| `non-false:current_user,pure:current_user` | 採用 | 初回の正常な戻りでも状態を変えないという、より強い前提を使う |
+
+`--trust=rbs:Session#current_user:truthy` だけでは、署名が `() -> User` でも呼び出し回数の変更は通らない。`--trust` が補えるのは[工程 3](#工程-3-呼び出しごとに外部の根拠を検査する)で扱った、呼び出しが両版に残る場合の性質に限る。この例に対して外部の署名と読み直しの宣言を組み合わせる検査は実装していない。
+
+### 同時に成立する実行
+
+[CallOmission.lean](../tool/flow_check/CallOmission.lean) の `complete` と `repeat_iff` で、[既存の読み直しの規則](../tool/flow_check/BodyReads.lean)が求める一致を次の 4 条件に分解した。
+
+1. 2 回目が正常に戻る。
+2. 積む値が最初の値と一致する。オブジェクトなら同じ参照を返す。
+3. 返した値以外のスタック、ローカル変数、`self`、外部状態が一致する。外部状態には観測対象にした書き込みと作用の順序を含める。
+4. 観測する割り込み確認の履歴が一致する。
+
+`cache` は初回の計算の直後に同じ受け手でキャッシュを引けるモデルからこれらを導く。`nil` のときには読み直しを要求しない。`absent` は与えていない条件を、`violated` は実行結果が満たさない条件を返す。開発用の検査では、成立する実行から条件の記録だけを 1 個ずつ外すと、外したものが 1 個だけ不足した。CLI の `unobserved-repeat:` は 4 個をまとめて要求する。個別に免除する指定はない。
+
+[実行例](../tool/flow_check/experiments/OmissionCheck.lean)では、同じ `def label = ...` を MRI でコンパイルした 2 本の IBF を `witness` に渡した。命令位置は専用命令を無効にした場合のワード単位。`demonstrated` はこの検査の成功から、対象が実際に選択された読み直し区間であること、実行に必要な前提、両版の到達と終了、[実行全体の一致](../tool/flow_check/BodyStack.lean)を導く。
+
+- 両方がメソッドの位置 0 から入り、位置 1 の初回の呼び出しで `fill` を記録し、参照 31 を得た。
+- `branchunless` と `branchnil` がともに位置 5 を通過した。元の側は位置 9 でキャッシュを読み直した。修正前は 7 ステップ後の位置 12、修正後は 4 ステップ後の位置 7 で、同じ参照を積んだまま `name` に到達した。
+- `name` を記録し、`leave` の割り込み確認を経て、9 ステップと 6 ステップで `41` を返した。合流位置、到達時刻、参照、終了時の履歴のいずれかを変えると実行の検査に失敗した。
+
+この具体例の到達確認は有限。`Agreement` 自体にはステップ数の上限はない。両者に同じ実行モデルを使った。宣言を与えても実際の Ruby のメソッドがそのように動くことは証明しない。
+
+### 実行時に条件を一つ変える
+
+[計測用 MRI](../tool/flow_check/mri/omission.rb) で正常例 4 種と対照例 5 種に、2 版、専用命令の有無、分岐での割り込みの有無を掛けて 72 回実行した。専用命令なしでは呼び出し元の各命令の位置とスタック、分岐で確認する値、結果、記録を Lean のモデルと照合した。専用命令ありでは分岐の値、結果、記録を照合した。初回の例外、`name` の例外、`nil` での分岐とその割り込みは両版で一致した。
+
+| 変えた条件 | 修正前 | 修正後 |
+| --- | --- | --- |
+| 初回に `false` を返す | `false` | `NoMethodError` |
+| 同じクラスの別の人を返す | `42` | `41` |
+| 2 回目に記録を追加する | `41`、`fill,write,name` | `41`、`fill,name` |
+| 2 回目に例外を投げる | `ArgumentError` | `41` |
+| `@cached ||= load_user` のキャッシュに当たった分岐で割り込みを確認する | 確認 1 回、注入すると `Interrupt` | 確認 0 回、`41` |
+
+最後の行は注入しなければともに `41` と `fill,name` だった。呼び出しを一つの操作として扱うモデルからは、呼び先の内部の確認は見えない。そこで対照用に呼び先も計測し、この追加分を独立した記録として照合した。実際の OS シグナルやスレッド間の全スケジュールは扱っていない。
+
+### 文字列を返す契約と変換を省く契約
+
+`x.to_s&.strip` → `x.to_s.strip` は呼び出しが残るため、`non-nil:to_s` で通る。`'abc'.to_s` → `'abc'` は `truthy:to_s` でも通らず、`string-conversion` を指定すると通る。`x.to_s` → `x` はその指定でも保留する。
+
+`identity_iff` は、厳密な String がリテラルから積まれるという前提の下で、変換を省ける条件を上の 4 条件に分解する。`reference_is_insufficient` は、変換後も参照を返しながら別の参照を積む具体的な反例を構成する。`Returns` と `Identity` は [StringConversion.lean](../tool/flow_check/StringConversion.lean) の規則。
+
+[別プロセスの MRI](../tool/flow_check/mri/conversion_omission.rb) で `# frozen_string_literal: true` のメソッドを使い、標準の `String#to_s` と 4 通りの差し替えを 40 回照合した。`dup.freeze` を返すと、両方とも `"abc"` で凍結済みでも、同じ凍結リテラルに対する `equal?` が `false` から `true` に変わった。記録を残す、例外を送出する、分岐で割り込みを入れる場合にも元の版だけで差を観測した。これは許可した組み込みの契約を実行環境が破る例。
+
+### 再現と回帰検査
+
+[計測用 MRI のビルド](lean-flow.md#照合の再現)で作った `tmp` を使う。リポジトリのルートから次を実行した。
+
+```sh
+(
+  cd tool/flow_check
+  lake build flow-check omission-check
+  lake env lean Axioms.lean
+  ruby mri/omission.rb "$tmp/ruby/miniruby"
+  ruby mri/conversion_omission.rb "$tmp/ruby/miniruby"
+)
+bundle exec ruby test/lean_omission_check.rb
+```
+
+`Style/SafeNavigation` を単独で指定したプロジェクトで `--commit=cop` と `--commit=all` のツリーが一致し、対応する `--verify` で成功した。2 宣言のどちらかを外すと両方の再検査で失敗した。
+
+採用規則は変えていない。固定した 62 例、[公式 spec](#既存の採否との照合)の延べ 20,225 組、`-a` と `-A`、宣言なしと同じ測定用の宣言ありの記録は工程 3 と組ごとに一致した。公式 spec の再検査は両設定合わせて本体 92.0 秒、Rails 30.5 秒、RSpec 13.3 秒。ほかの試験も同時に実行している。
+
+Ruby は 251 件、116,925 アサーション、Lean との結合テストは 17 本、291 件、8,596 アサーションで失敗なし。RuboCop は 200 ファイルで指摘なし。CI と同じ Lean のビルドとテスト、主要定理の公理の点検、50,625 グラフの総当たりを実施した。計測用 MRI の実行試験、35 入力とコーパス 2,466 入力の IBF 照合も通った。

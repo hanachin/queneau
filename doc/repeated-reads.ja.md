@@ -66,6 +66,8 @@ x.run if x
 
 ## 最初の読み取りで状態が変わる場合
 
+`current_user && current_user.name` で[2 回目の呼び出しを省くための 4 条件](evidence-progress.ja.md#同時に成立する実行)を検査した。最初の計算で書き込みがあっても、同じ参照を読み直して `name` を呼ぶ位置まで実際に両版の命令を進められる。[実行時に各条件が破れる例](evidence-progress.ja.md#実行時に条件を一つ変える)では、読み取り結果、書き込み、例外、割り込みを個別に変えている。
+
 ```sh
 queneau --diff --assume=unobserved-repeat:fetch,non-false:fetch
 ```

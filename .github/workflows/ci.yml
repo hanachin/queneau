@@ -77,7 +77,7 @@ jobs:
       - name: Check proofs and build the executable
         working-directory: tool/flow_check
         run: |
-          lake build flow-check ibf-view vm-trace array-effects string-effects call-contracts composition-check branch-check handler-check nested-check repeat-check frame-check site-inventory
+          lake build flow-check ibf-view vm-trace array-effects string-effects call-contracts composition-check branch-check handler-check nested-check repeat-check frame-check omission-check site-inventory
           lake env lean LinearTests.lean
           lake env lean BodyTests.lean
           lake env lean Axioms.lean > "$RUNNER_TEMP/axioms.txt"
@@ -99,6 +99,7 @@ jobs:
       - run: bundle exec ruby test/lean_contracts_check.rb
       - run: bundle exec ruby test/lean_conditions_check.rb
       - run: bundle exec ruby test/lean_evidence_check.rb
+      - run: bundle exec ruby test/lean_omission_check.rb
       - name: Check optional signature and inference adapters
         run: |
           gem install --no-document rbs:4.2.0 typeprof:0.33.2

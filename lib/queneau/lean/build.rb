@@ -76,7 +76,7 @@ module Queneau
                   FrameShape.lean BodyRequirements.lean BodyRanges.lean
                   BodyConsumers.lean BodyPrepared.lean
                   BodyDelivery.lean BodyRangeInputs.lean BodyFallback.lean BodyMethods.lean BodyAliases.lean
-                  BodyProtocols.lean BodyReadRuntime.lean
+                  BodyProtocols.lean BodyReadRuntime.lean CallOmission.lean
                   BodyDispatch.lean BodyStandard.lean BodyDependencies.lean
                   BodyDestructure.lean BodyDestructureVM.lean BodySelected.lean BodyInitial.lean
                   BodyCompatibility.lean BodyProjection.lean

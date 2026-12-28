@@ -234,6 +234,8 @@ p 'hello'.to_s
 
 この例の `to_s` も `String` を返します。戻り値の型が分かっても、元の文字列と同じ内容か、呼び出しを省いてもよいかは決まりません。[修正ごとに必要な前提](assumptions.ja.md)に、`to_s` を残す修正との違いをまとめました。
 
+2026 年 12 月 28 日には、`# frozen_string_literal: true` を指定した `def label = 'abc'.to_s` からも `-a` と `-A` の両方で `.to_s` が消えることを確認しました。別のプロセスで `String#to_s` を `dup.freeze` に差し替えると、修正前後の文字列は内容も凍結状態も同じで、`label.equal?('abc')` は `false` から `true` に変わりました。[測定条件と別の差し替え](evidence-progress.ja.md#文字列を返す契約と変換を省く契約)を記録しています。この例は Queneau の `--assume=string-conversion` が置く前提からも外れます。
+
 ## 文字列補間と凍結状態
 
 2026 年 12 月 26 日に、[呼び出し箇所が減る修正の調査](effects.ja.md)で `Lint/LiteralInInterpolation` を検証しました。
