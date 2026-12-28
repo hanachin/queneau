@@ -32,7 +32,9 @@ module Queneau
         decl.members.filter_map do |member|
           case member
           when RBS::AST::Members::MethodDefinition
-            next unless member.kind == :instance
+            # A self?. declaration also covers the instance method. Keep
+            # it in the ambiguity check even though we cannot rely on it.
+            next if member.kind == :singleton
 
             signature(path, decl, member)
           when RBS::AST::Members::Public, RBS::AST::Members::Private, RBS::AST::Members::InstanceVariable
@@ -51,6 +53,7 @@ module Queneau
       end
 
       def values(member, types)
+        return unless member.kind == :instance
         return if member.overloading? || types.empty? || !types.all? { |t| t.type.is_a?(RBS::Types::Function) }
 
         combine(types.map { |t| t.type.return_type })

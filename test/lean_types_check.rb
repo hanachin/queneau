@@ -133,6 +133,24 @@ class LeanTypesTest < RepoTest
     end
   end
 
+  def test_rbs_distinguishes_singleton_methods_from_shared_declarations
+    fixture do
+      with_pool(GRANT) do |pool, policy|
+        both = SIGNATURE.sub("end\n", "  def self?.current_user: () -> nil\nend\n")
+        File.write('sig/session.rbs', both.sub('self?.', 'self.'))
+        assert_equal 'prism_scoped', compare(pool, policy).matched_by
+        File.write('sig/session.rbs', both)
+        result = compare(pool, policy)
+        assert_equal 'ISeq', result.reason
+        assert_equal 'missing or ambiguous signature', result.evidence.dig(:conditions, 0, :reason)
+        File.write('sig/session.rbs', SIGNATURE.sub('def current_user', 'def self?.current_user'))
+        assert_equal 'ISeq', compare(pool, policy).reason
+        File.write('sig/session.rbs', both.sub('self?.current_user', 'self?.another'))
+        assert_equal 'prism_scoped', compare(pool, policy).matched_by
+      end
+    end
+  end
+
   def test_a_fact_does_not_imply_another_fact
     fixture do
       before = SESSION.sub('def label = current_user&.name', 'def label; x = current_user; x && x.name; end')
