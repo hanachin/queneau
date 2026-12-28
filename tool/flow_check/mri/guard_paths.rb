@@ -7,7 +7,8 @@ class GuardPaths
   INTERNAL = { test: 'x&.to_s if x', copy: 'if x; y=x; y&.to_s; end',
                write: '(y = false)&.to_s', retest: 'y=x ? 1 : nil; y&.to_s if y',
                assignment: 'if (y = read(x)); y&.to_s; end',
-               transferred: 'if (y = read(x)); z=y; z&.to_s; end' }.freeze
+               transferred: 'if (y = read(x)); z=y; z&.to_s; end',
+               receiver: 'remember(binding); if x; return 42 if x&.respond_to?(audit); end; 0' }.freeze
   SUSPENDED = { join: 'y=x ? false : 1; y&.to_s', direct: '(x ? false : 1)&.to_s',
                 raises: 'y=x ? false : 1; y&.missing_name' }.freeze
   HOLD = { left_nil: 'y=x ? nil : 1; y&.to_s', right_nil: 'y=x ? false : nil; y&.to_s',
@@ -15,6 +16,7 @@ class GuardPaths
            binding: 'if x; @env=binding; replace; x&.to_s; end',
            overwritten: 'if (y = read(x)); y=nil; y&.to_s; end',
            second_read: 'if (y = read(x)); read(nil)&.to_s; end',
+           reread: 'remember(binding); if x; name = audit; return 42 if x&.respond_to?(name); end; 0',
            retry: 'begin; y=x&.to_s; again; y; rescue Again; x=nil; retry; end' }.freeze
   FORMS = INTERNAL.merge(SUSPENDED, HOLD).freeze
   INPUTS = { yes: true, no: false, none: nil }.freeze
@@ -26,9 +28,16 @@ class GuardPaths
     value
   end
 
+  def remember(scope)
+    @env = scope
+  end
+
   def audit
     @log << :audit
-    yield
+    return yield if block_given?
+
+    @env.local_variable_set(:x, nil)
+    :itself
   end
 
   def replace
@@ -92,11 +101,23 @@ class GuardPaths
     INTERNAL.merge(SUSPENDED).each_key do |kind|
       INPUTS.each_key { |input| check_positive(rows, kind, input, inject) }
     end
+    check_receivers(rows, inject)
     check_controls(rows) if inject.zero?
   end
 
+  def self.check_receivers(rows, inject)
+    # audit changes x to nil. The receiver of x.respond_to?(audit)
+    # is already on the stack. A later read sees the new value.
+    called = [[], %w[42 audit]]
+    abort 'wrong saved receiver' unless rows.fetch([:receiver, 0, :yes]) == called
+    abort 'missing call on nil' unless rows.fetch([:reread, 1, :yes]) == called
+
+    before = [[%w[nn n], %w[0 audit]], [%w[nn], %w[Interrupt audit]], [%w[nn n], %w[Interrupt audit]]]
+    abort 'missing poll after reread' unless rows.fetch([:reread, 0, :yes]) == before.fetch(inject)
+  end
+
   def self.check_controls(rows)
-    HOLD.each_key do |kind|
+    HOLD.except(:reread).each_key do |kind|
       input = kind == :right_nil ? :no : :yes
       old, new_result = [0, 1].map { |side| rows.fetch([kind, side, input]).last }
       abort "unexpected control #{kind}" unless old.first == 'nil' && new_result.first == '""'

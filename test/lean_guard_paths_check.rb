@@ -153,4 +153,23 @@ class LeanGuardCommandsTest < RepoTest
       assert_equal 'prism_guards', rows.find { |row| row[:matched_by] }[:matched_by]
     end
   end
+
+  def test_a_receiver_evaluated_before_the_argument_differs_from_a_later_read
+    codes = %i[receiver reread].to_h do |kind|
+      [kind, [0, 1].map { |side| GuardPaths.source(GuardPaths::FORMS.fetch(kind), side) }]
+    end
+    project({ 'first.rb' => codes[:receiver].first, 'later.rb' => codes[:reread].first }) do
+      events = cli(*FLAGS, '--explain', '-j2')
+      rows = events.select { |r| r[:event] == 'decision' && r[:pass] == 1 }.to_h { |r| [r[:path], r] }
+      assert_equal true, rows.fetch('first.rb')[:unsafe]
+      assert_equal true, rows.fetch('later.rb')[:unsafe]
+      assert_equal 'prism_guards', rows['first.rb'][:matched_by]
+      fact = rows['first.rb'].dig(:explanation, 0, :proof, :paths, 0)
+      assert_equal [13, 'truthy'], fact.values_at(:pcBefore, :value)
+      assert_equal 'held', rows['later.rb'][:status]
+      assert_equal 'ISeq', rows['later.rb'][:reason]
+      assert_equal codes[:receiver].last, File.read('first.rb')
+      assert_equal codes[:reread].first, File.read('later.rb')
+    end
+  end
 end
