@@ -129,6 +129,20 @@ class LeanEvidenceTest < Minitest::Test
     refute accepted?(**forwarded(method: 'lookup/1/block'))
   end
 
+  def test_a_grant_cannot_take_over_a_record_proved_with_its_own_branch
+    text = INPUT.sub('; end; end', '; end; def another(x); x&.name if x; end; end')
+    fixture = { source: text, sources: %w[iseq flow guards] }
+    ticket, claims, internal = prepare(**fixture)
+    assert_equal 1, claims.size
+    assert_equal 1, internal.size
+    assert @checker.accept_evidence?(ticket, claims, internal: internal)
+    assert_equal 2, @checker.stats.fetch(:lean_changed_iseqs)
+    forged = claims.first.merge('site' => claims.first.fetch('site').merge('record' => internal.first))
+    [[forged], [*claims, forged], []].each do |wrong|
+      refute @checker.accept_evidence?(prepare(**fixture).first, wrong, internal: internal)
+    end
+  end
+
   private
 
   def forwarded(owner: 'Session', method: 'lookup/1', source: 'lookup(id)')
@@ -143,10 +157,10 @@ class LeanEvidenceTest < Minitest::Test
     @checker.accept_evidence?(ticket, answers)
   end
 
-  def prepare(source: INPUT, owner: 'Session', grants: [GRANT], supplied: GRANT)
+  def prepare(source: INPUT, owner: 'Session', grants: [GRANT], supplied: GRANT, sources: %w[iseq flow])
     text = source.delete('&')
     packet = Queneau::Lean::Candidate.new(source, 'a.rb', compare_line_numbers: true,
-                                                          compare_local_variable_names: true, sources: %w[iseq flow])
+                                                          compare_local_variable_names: true, sources: sources)
                                      .compare(text)
     inputs = Queneau::Lean::Inputs.identify('a.rb', source, text)
     query = @checker.conditions(packet, inputs, snapshot: [LEFT, RIGHT])
@@ -158,6 +172,6 @@ class LeanEvidenceTest < Minitest::Test
       { 'site' => site.dup, 'before' => { 'grant' => supplied.dup, 'context' => LEFT },
         'after' => { 'grant' => supplied.dup, 'context' => RIGHT } }
     end
-    [ticket, replies]
+    [ticket, replies, query.fetch('internal', [])]
   end
 end

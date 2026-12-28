@@ -84,6 +84,12 @@ The supported calls use `self` in an ordinary instance method of a uniquely defi
 
 For `lookup(id) { :missing }`, the grant names `Session#lookup/1/block`. For `lookup(id: id) { :missing }`, it names `Session#lookup/0/block/kw/id`. The `site.block` field identifies the child instruction sequence. The `blockBefore` and `blockAfter` fields under `site.forwarded` identify the two block nodes. This grant covers the method’s normal return, regardless of how many times the method yields. [How the checker handles blocks (Japanese)](argument-evidence.ja.md#10c-ブロック)
 
+## Combining evidence in one file
+
+With `--sources=iseq,flow,guards`, Lean can prove some method changes from their instructions and ask for type evidence only where it still needs a condition. In [a file with four `&.` removals](../test/lean_mixed_check.rb), `proof.internal` is `[12, 14]`. The two entries in `proof.conditions` use RBS for record 9 and TypeProf for record 11. Records 12 and 14 require no external grant.
+
+The `proof.internal` list appears only for a mix of local proofs and outstanding conditions. It can also appear in a held decision. The decision’s `status` applies to the whole candidate. A single missing condition holds the edit for that file.
+
 ## When a return type is insufficient
 
 ```ruby

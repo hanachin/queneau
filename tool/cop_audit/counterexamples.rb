@@ -56,18 +56,19 @@ module CopAudit
   class Counterexamples
     FIXTURES = File.expand_path('../../test/fixtures/autocorrection', __dir__).freeze
     CONFIG = "AllCops:\n  TargetRubyVersion: 4.1\n  NewCops: enable\n"
-    FILE = 'example.rb'
+    CASES = 'core'
+    EXPECTED = 'observations'
 
     def self.rows(name)
       File.foreach(File.join(FIXTURES, "#{name}.jsonl")).map { |line| JSON.parse(line, symbolize_names: true) }
     end
 
     def self.each(binary:, observe: false, check_explanations: false)
-      inputs = rows('core')
+      inputs = rows(self::CASES)
       cases = inputs.to_h { |row| [row.fetch(:id), row] }
       raise 'missing or duplicate cases' if cases.empty? || cases.size != inputs.size
 
-      rows('observations').each do |info|
+      rows(self::EXPECTED).each do |info|
         row = cases.delete(info.fetch(:id)) || raise("unknown or duplicate id: #{info[:id]}")
         Dir.mktmpdir('queneau-case-') do |dir|
           Dir.chdir(dir) { yield new(binary, row.merge(info), check_explanations: check_explanations).run(observe) }
@@ -81,12 +82,14 @@ module CopAudit
       @check_explanations = check_explanations
       @row = row
       @cop = row.fetch(:cop)
+      @file = row.fetch(:path)
       @source, @corrected = row.fetch(:versions)
     end
 
     def run(observe)
-      File.write('.rubocop.yml', CONFIG + @row.fetch(:extra, ''))
-      raise "RuboCop output changed for #{@row[:id]}" unless correct == @corrected
+      FileUtils.mkdir_p(File.dirname(@file))
+      File.write('.rubocop.yml', self.class::CONFIG + @row.fetch(:extra, ''))
+      check_corrections
 
       result = modes
       raise "#{@row[:id]} expected #{@row[:expected]}, got #{result}" unless result == @row.fetch(:expected)
@@ -104,18 +107,30 @@ module CopAudit
       result
     end
 
-    def correct
-      RuboCop::PathUtil.reset_pwd
-      File.write(FILE, @source)
-      args = ['-a', '--only', @cop, '--no-parallel', '--format', 'json', '--out', 'report.json',
-              '--cache', 'false', FILE]
-      status = RuboCop::CLI.new.run(args)
-      edits = JSON.parse(File.read('report.json')).fetch('files').first.fetch('offenses')
-      edits.select! { |offense| offense['corrected'] }
-      safe = edits.all? { |edit| edit['cop_name'] == @cop && edit.dig('correction', 'safe') }
-      raise "expected safe edit for #{@row[:id]}" unless [0, 1].include?(status) && !edits.empty? && safe
+    def check_corrections
+      correct('-a')
+    end
 
-      File.read(FILE)
+    def correct(flag)
+      RuboCop::PathUtil.reset_pwd
+      File.write(@file, @source)
+      args = [flag, '--only', @cop, '--no-parallel', '--format', 'json', '--out', 'report.json',
+              '--cache', 'false', @file]
+      status = RuboCop::CLI.new.run(args)
+      expected = @row.fetch(:safe) || flag == '-A'
+      unless [0, 1].include?(status) && corrections_match?(expected)
+        raise "unexpected #{flag} corrections for #{@row[:id]}"
+      end
+
+      raise "RuboCop output changed for #{@row[:id]}" unless File.read(@file) == (expected ? @corrected : @source)
+    end
+
+    def corrections_match?(expected)
+      offenses = JSON.parse(File.read('report.json')).fetch('files').fetch(0).fetch('offenses')
+      edits = offenses.select { |offense| offense.fetch('corrected') }
+      edits.any? == expected && edits.all? do |edit|
+        edit['cop_name'] == @cop && edit.dig('correction', 'safe') == @row.fetch(:safe)
+      end
     end
 
     def check(flags)
@@ -146,9 +161,9 @@ module CopAudit
     end
 
     def execute(flags, jobs = 1)
-      File.write(FILE, @source)
+      File.write(@file, @source)
       log = StringIO.new
-      status = Queneau::CLI.run(['-j', jobs.to_s, '--only', @cop, *flags, FILE], out: log, err: log)
+      status = Queneau::CLI.run(['-j', jobs.to_s, '--only', @cop, *flags, @file], out: log, err: log)
       raise "#{@row[:id]} #{flags}: #{log.string}" unless status.zero?
 
       events = log.string.lines.map { |line| JSON.parse(line, symbolize_names: true) }
@@ -159,7 +174,7 @@ module CopAudit
       row = events.find { |event| %w[decision skipped].include?(event[:event]) }
       status = row.fetch(:status, 'skipped')
       expected = { 'matched' => @corrected, 'held' => @source, 'skipped' => @source }.fetch(status)
-      raise "unexpected output for #{@row[:id]}" unless File.read(FILE) == expected
+      raise "unexpected output for #{@row[:id]}" unless File.read(@file) == expected
 
       { status: status, by: row[:matched_by] || row.fetch(:reason),
         engine: events.last.fetch(:lean_checks, 0).positive? ? 'lean' : 'ruby' }

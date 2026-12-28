@@ -1,6 +1,6 @@
 # 外部の戻り値の前提をどの呼び出しに使えるか
 
-[工程 10](plan.ja.md#10-引数のある呼び出しに根拠を限定する) · [出典と許可](type-evidence.ja.md) · [測定手順](../tool/cop_audit/README.md#引数のある呼び出し)
+[工程 10](plan.ja.md#10-引数のある呼び出しに根拠を限定する) · [出典と許可](type-evidence.ja.md) · [測定手順](../tool/cop_audit/README.md#引数のある呼び出し) · [複数の変更を合わせる](mixed-evidence.ja.md)
 
 `lookup` が正常に戻るときに `nil` を返さないと分かれば、`lookup(id)&.respond_to?(:name)` の `&.` を外せる。`lookup` に何を渡したかによって戻り値が変わるときは、同名の別の呼び出しで分かったことを流用できない。
 

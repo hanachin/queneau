@@ -14,7 +14,8 @@ module Queneau
       end
     end
 
-    # One question per changed method. A request never counts as a match.
+    # One question per changed method still needing a postcondition.
+    # A request never counts as a match.
     # The caller is responsible for establishing the returned premises.
     module Conditions
       LIMIT = 1 << 20
@@ -25,9 +26,11 @@ module Queneau
         right = packet.after
         scope = inputs.scope(snapshot)
         id = @sequence += 1
-        header = [id, 'ask', left.bytes.bytesize, left.stamp, right.bytes.bytesize, right.stamp, scope]
+        guards = packet.sources.include?('guards')
+        header = [id, guards ? 'ask-guards' : 'ask', left.bytes.bytesize, left.stamp,
+                  right.bytes.bytesize, right.stamp, scope]
         raw = exchange(header, left.bytes, right.bytes)
-        parse_conditions(raw, id, scope)
+        parse_conditions(raw, id, scope, guards: guards)
       end
 
       def confirm_conditions(ticket, answers)
@@ -39,12 +42,12 @@ module Queneau
         deliver('bind', 'bound', ticket: ticket, **policy)
       end
 
-      def accept_evidence?(ticket, claims)
+      def accept_evidence?(ticket, claims, internal: [])
         @checks += 1
         accepted = deliver('submit', "trusted:#{claims.size}", ticket: ticket, claims: claims)
         return false unless accepted && claims.any?
 
-        @changed += claims.size
+        @changed += claims.size + internal.size
         true
       end
 
@@ -96,19 +99,32 @@ module Queneau
         raise Error, "Lean checker failed: #{e.message}"
       end
 
-      def parse_conditions(raw, id, scope)
+      def parse_conditions(raw, id, scope, guards: false)
         token, json = raw.split(':', 2)
         raise Error, 'unexpected Lean request number' unless token == id.to_s && json
 
         message = JSON.parse(json, freeze: true)
         ticket = { 'request' => id, 'scope' => scope }
         return message if message == { 'status' => 'unsupported', 'ticket' => ticket }
-        return message if message.is_a?(Hash) && message['ticket'] == ticket &&
-                          message['status'] == 'pending' && valid_questions?(message['conditions'])
+        return message if message.is_a?(Hash) && message['ticket'] == ticket && valid_pending?(message, guards)
 
         raise Error, 'invalid Lean conditions'
       rescue JSON::ParserError
         raise Error, 'malformed Lean conditions'
+      end
+
+      def valid_pending?(message, guards)
+        questions = message['conditions']
+        return false unless message['status'] == 'pending' && valid_questions?(questions)
+        return true unless message.key?('internal')
+
+        guards && valid_internal?(message['internal'], questions)
+      end
+
+      def valid_internal?(rows, questions)
+        return false unless rows.is_a?(Array) && !rows.empty? && rows.all? { |i| CallSite.index?(i) }
+
+        rows.each_cons(2).all? { |a, b| a < b } && !rows.intersect?(questions.map { |q| q['site']['record'] })
       end
 
       def valid_questions?(questions)

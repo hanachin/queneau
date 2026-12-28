@@ -210,6 +210,8 @@ p [Unit.new.day, Unit.new.days] # [:day, :days]
 
 ## 測定方法
 
+本文の例と対照例から [16 組を固定](../test/fixtures/autocorrection/extensions.jsonl)し、[実際の修正と実行結果を再検査](../tool/cop_audit/README.md#rails-と-rspec-の反例と対照例を再検査する)しました。2026 年 12 月 28 日の検査で、出力またはテスト結果が変わった 10 組（`-a` で 4 組、`-A` でのみ直るものが 6 組）は、既定でも `--lean --sources=iseq,flow,guards` でもすべて保留しました。残る 6 組はこの入力では差を観測せず、両設定で空行の修正 1 組を採用しました。これらは冒頭の公式 spec の集計とは別に数えました。
+
 MRI 4.1.0preview2（Prism 2.1.0）、RuboCop 1.93.0、rubocop-ast 1.54.0、RSpec 3.13.2、rspec-core 3.13.7、rspec-expectations 3.13.6 を使用しました。
 
 ```yaml

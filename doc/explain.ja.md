@@ -82,6 +82,12 @@ queneau --preview --explain --lean --trust=rbs:Session#current_user:non-nil --on
 
 呼び出しの解決は解析対象の他のファイルにも依存する。たとえば別ファイル `other.rb` の 2 行目に `def utility = 1` があると、この例は `other.rb:2: non-member definition` で保留になる。解析対象にクラス外のメソッド定義が含まれるため、型を問い合わせる前に止まる。
 
+## 同じファイルで複数の根拠を使う場合
+
+`--sources=iseq,flow,guards` を指定すると、一部のメソッドは命令から証明し、残りのメソッドで必要な条件だけを型解析に問い合わせられる。たとえば、[一つのファイルで 4 か所の `&.` を外す例](../test/lean_mixed_check.rb)では、`proof.internal` が `[12, 14]` で、`proof.conditions` にあるのは ISeq 番号 9 の RBS と 11 の TypeProf の 2 件。12 と 14 には外部の許可を使っていない。
+
+`proof.internal` はこの組み合わせがあるときだけ表示する。保留の説明にも現れる。ファイル全体の採否は `status` で分かる。一つでも条件が足りなければ、同じ修正案に含まれるほかのメソッドが通っても保留する。
+
 ## 戻り値の型だけでは足りない場合
 
 ```ruby

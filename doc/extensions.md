@@ -210,6 +210,8 @@ In a separate Git repository we combined those 214 expressions into one file and
 
 ## Method
 
+We saved [16 examples and controls](../test/fixtures/autocorrection/extensions.jsonl) and [replayed the edits and checked the results](../tool/cop_audit/README.md#rails-と-rspec-の反例と対照例を再検査する) on 28 December 2026. Ten pairs changed the output or the test result. Four were corrected by `-a` and another six only by `-A`. Both the default checks and `--lean --sources=iseq,flow,guards` held all ten. Of the six pairs with equal observations on these inputs, both configurations accepted one blank-line edit. We counted these fixtures separately from the upstream specs above.
+
 We used MRI 4.1.0preview2 (Prism 2.1.0), RuboCop 1.93.0, rubocop-ast 1.54.0, RSpec 3.13.2, rspec-core 3.13.7 and rspec-expectations 3.13.6.
 
 ```yaml

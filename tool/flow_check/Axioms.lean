@@ -25,6 +25,7 @@ import Flow
 #print axioms Flow.Differences.different
 #print axioms Site.Details.checked
 #print axioms Flow.Scoped.Call.exact
+#print axioms Flow.ClosedGuards.Local.sound
 #print axioms Flow.ClosedGuards.binary
 #print axioms Flow.ClosedGuards.binary_effects
 #print axioms Flow.Scoped.linked
@@ -37,6 +38,10 @@ import Flow
 #print axioms Flow.Scoped.External.arguments
 #print axioms Flow.Scoped.External.actuals
 #print axioms Flow.Scoped.complete
+#print axioms Flow.Scoped.local_record
+#print axioms Flow.Scoped.External.internal_record
+#print axioms Flow.Scoped.External.external_record
+#print axioms Flow.Scoped.External.partition
 #print axioms Flow.Scoped.location
 #print axioms Flow.Scoped.agreement
 #print axioms Flow.Scoped.discharged

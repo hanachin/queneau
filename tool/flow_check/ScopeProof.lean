@@ -1,4 +1,5 @@
 import FormalArguments
+import ClosedGuards
 
 /-!
 A sufficient condition for each changed method. The request and its
@@ -108,19 +109,31 @@ abbrev Row := (IBF.Body × IBF.Body) × Nat
 def Pair (a b : IBF.Raw) (t : Row) (q : Question) : Prop :=
   ∃ r, r.index = t.2 ∧ EvidenceWith Linear.blockGraph a (ReturnLaw.isolated a t.2 t.1.2) r ∧ question a b r = some q
 
-def Covers (a b : IBF.Raw) (rows : List Row) (qs : List Question) : Prop :=
-  (∀ t ∈ rows, t.1.1 = t.1.2 ∨ ∃ q ∈ qs, Pair a b t q) ∧
+-- An unchanged record needs no evidence. Local proof search in a mixed
+-- file is enabled only when the caller explicitly selected guards.
+def Internal (guards : Bool) (a b : IBF.Raw) (t : Row) : Prop :=
+  t.1.1 = t.1.2 ∨ guards = true ∧ ClosedGuards.Local a b t.2 t.1.1 t.1.2
+
+def internalProof (guards : Bool) (a b : IBF.Raw) (t : Row) : Option (PLift (Internal guards a b t)) := do
+  if same : t.1.1 = t.1.2 then return ⟨.inl same⟩
+  if allowed : guards = true then
+    let cert ← ClosedGuards.localProof a b t.2 t.1.1 t.1.2
+    return ⟨.inr ⟨allowed,cert.down⟩⟩
+  none
+
+def Covers (guards : Bool) (a b : IBF.Raw) (rows : List Row) (qs : List Question) : Prop :=
+  (∀ t ∈ rows, Internal guards a b t ∨ ∃ q ∈ qs, Pair a b t q) ∧
   (∀ q ∈ qs, ∃ t ∈ rows, Pair a b t q)
 
-def gather (a b : IBF.Raw) : (rows : List Row) → Option {qs // Covers a b rows qs}
+def gather (guards : Bool) (a b : IBF.Raw) : (rows : List Row) → Option {qs // Covers guards a b rows qs}
   | [] => some ⟨[],by simp [Covers]⟩
   | t :: rest => do
-    if same : t.1.1 = t.1.2 then
-      let ⟨qs,all,real⟩ ← gather a b rest
+    if let some same := internalProof guards a b t then
+      let ⟨qs,all,real⟩ ← gather guards a b rest
       return ⟨qs, by
         constructor
         · simpa only [List.forall_mem_cons] using And.intro
-            (Or.inl same : t.1.1 = t.1.2 ∨ ∃ q ∈ qs, Pair a b t q) all
+            (Or.inl same.down : Internal guards a b t ∨ ∃ q ∈ qs, Pair a b t q) all
         · intro q h
           obtain ⟨u,mem,proof⟩ := real q h
           exact ⟨u,List.mem_cons_of_mem _ mem,proof⟩⟩
@@ -130,7 +143,7 @@ def gather (a b : IBF.Raw) : (rows : List Row) → Option {qs // Covers a b rows
       match h : question a b r with
       | some q =>
         let pair : Pair a b t q := ⟨r,idx,ok,h⟩
-        let ⟨qs,all,real⟩ ← gather a b rest
+        let ⟨qs,all,real⟩ ← gather guards a b rest
         return ⟨q::qs,by
           constructor
           · intro u mem
@@ -147,30 +160,42 @@ def gather (a b : IBF.Raw) : (rows : List Row) → Option {qs // Covers a b rows
       | none => none
     else none
 
-def Complete (left right : IBF.Input) (qs : List Question) :=
+-- The internal part of the receipt is derived from the actual images
+-- and checked sites, never from a provider's report.
+def unasked (rows : List Row) (qs : List Question) :=
+  rows.filterMap fun t =>
+    if t.1.1 ≠ t.1.2 ∧ ∀ q ∈ qs, q.atCall.record ≠ t.2 then some t.2 else none
+
+def Complete (guards : Bool) (left right : IBF.Input) (qs : List Question) (internal : List Nat) :=
   ∃ a b, IBF.decode left = .ok a ∧ IBF.decode right = .ok b ∧
     a.literals = b.literals ∧ a.records.length = b.records.length ∧
-    a.records ≠ b.records ∧ qs ≠ [] ∧ Covers a b (a.records.zip b.records).zipIdx qs
+    a.records ≠ b.records ∧ qs ≠ [] ∧
+    internal = unasked (a.records.zip b.records).zipIdx qs ∧
+    Covers guards a b (a.records.zip b.records).zipIdx qs
 
 -- Unsupported programs have no requests. In particular we never issue
 -- one answerable request for only a subset of the changed methods.
-def prepare (left right : IBF.Input) : Option {qs // Complete left right qs} := do
+def prepare (guards : Bool) (left right : IBF.Input) :
+    Option {plan : List Question × List Nat // Complete guards left right plan.1 plan.2} := do
   match ha : IBF.decode left, hb : IBF.decode right with
   | .ok a, .ok b =>
     if h : a.literals = b.literals ∧ a.records.length = b.records.length ∧ a.records ≠ b.records then
-      let ⟨qs,covered⟩ ← gather a b (a.records.zip b.records).zipIdx
+      let ⟨qs,covered⟩ ← gather guards a b (a.records.zip b.records).zipIdx
       if someQ : qs ≠ [] then
-        return ⟨qs,a,b,ha,hb,h.1,h.2.1,h.2.2,someQ,covered⟩
+        let result := (qs,unasked (a.records.zip b.records).zipIdx qs)
+        return ⟨result,a,b,ha,hb,h.1,h.2.1,h.2.2,someQ,rfl,covered⟩
       else none
     else none
   | _, _ => none
 
-def diagnose (left right : IBF.Input) := (prepare left right).map Subtype.val
+def diagnose (guards : Bool) (left right : IBF.Input) := (prepare guards left right).map Subtype.val
 
-theorem complete {left right qs} (ok : diagnose left right = some qs) :
-    Complete left right qs := by
-  obtain ⟨found,_,rfl⟩ := Option.map_eq_some_iff.mp ok
-  exact found.property
+theorem complete {guards left right qs internal} (ok : diagnose guards left right = some (qs,internal)) :
+    Complete guards left right qs internal := by
+  obtain ⟨found,_,eq⟩ := Option.map_eq_some_iff.mp ok
+  have proof := found.property
+  rw [eq] at proof
+  exact proof
 
 def responds (qs : List Question) (answers : List Answer) : Bool :=
   qs.length == answers.length && (qs.zip answers).all fun (q,r) =>
@@ -217,7 +242,7 @@ def AtReturn {H : Type} (p : Pool) (g : Graph) (rt : Runtime H)
     ∃ v rest, after.stack = v :: rest ∧ r.given.info.ok v
 
 def Agreement (p : Pool) (x y : IBF.Body) (i : Nat) (answers : List Answer) :=
-  x = y ∨ ∃ r ∈ answers, r.atCall.record = i ∧
+  GuardIBF.Agreement false p x y ∨ ∃ r ∈ answers, r.atCall.record = i ∧
     ∃ xs ys g h l j, Linear.Program x xs ∧ Linear.Program y ys ∧
       Linear.blockGraph x = some g ∧ Linear.blockGraph y = some h ∧
       g.lookup r.atCall.pc = some (Node.mk l [j]) ∧ h.lookup r.atCall.pc = some (Node.mk l [j]) ∧
@@ -260,16 +285,37 @@ theorem forwarded {a b r q info} (ok : question a b r = some q)
   obtain ⟨_,_,_,_,_,_,_,_,_,_,_,_,_,rfl⟩ := ok
   exact Forward.bound sent
 
-theorem agreement {left right qs answers}
-    (plan : Complete left right qs) (ok : responds qs answers) :
+theorem local_record {guards left right qs internal i}
+    (plan : Complete guards left right qs internal) (mem : i ∈ internal) :
+    guards = true ∧ (∀ q ∈ qs, q.atCall.record ≠ i) ∧
+    ∃ a b x y, IBF.decode left = .ok a ∧ IBF.decode right = .ok b ∧
+      a.literals = b.literals ∧ a.records[i]? = some x ∧ b.records[i]? = some y ∧
+      x ≠ y ∧ ClosedGuards.Local a b i x y := by
+  obtain ⟨a,b,ha,hb,pool,_,_,_,rfl,covered,_⟩ := plan
+  obtain ⟨⟨⟨x,y⟩,j⟩,within,hit⟩ := List.mem_filterMap.mp mem
+  split at hit
+  · rename_i h
+    obtain ⟨diff,unused⟩ := h
+    cases Option.some.inj hit
+    obtain ⟨hx,hy⟩ := List.getElem?_zip_eq_some.mp (List.mk_mem_zipIdx_iff_getElem?.mp within)
+    rcases covered _ within with localRow | ⟨q,inq,r,index,_,query⟩
+    · obtain ⟨on,proof⟩ := localRow.resolve_left diff
+      exact ⟨on,unused,a,b,x,y,ha,hb,pool,hx,hy,diff,proof⟩
+    exact False.elim (unused q inq ((points query).1.trans index))
+  · contradiction
+
+theorem agreement {guards left right qs internal answers}
+    (plan : Complete guards left right qs internal) (ok : responds qs answers) :
     ∃ a b, IBF.decode left = .ok a ∧ IBF.decode right = .ok b ∧
       a.literals = b.literals ∧ a.records.length = b.records.length ∧
       ∀ t ∈ (a.records.zip b.records).zipIdx, Agreement a.literals t.1.1 t.1.2 t.2 answers := by
-  obtain ⟨a,b,ha,hb,pool,len,_,_,covered,_⟩ := plan
+  obtain ⟨a,b,ha,hb,pool,len,_,_,_,covered,_⟩ := plan
   refine ⟨a,b,ha,hb,pool,len,?_⟩
   rintro ⟨⟨x,y⟩,i⟩ mem
   rcases covered _ mem with same | ⟨q,inq,r,idx,proof,atCall⟩
-  · exact .inl same
+  · rcases same with eq | ⟨_,proof⟩
+    · exact .inl (.inl eq)
+    · exact .inl proof.sound
   obtain ⟨reply,inr,whereAt,post⟩ := answered ok q inq
   obtain ⟨row,pc,req,method⟩ := points atCall
   change r.index = i at idx

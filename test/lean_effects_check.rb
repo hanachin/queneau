@@ -30,6 +30,23 @@ class LeanEffectsTest < Minitest::Test
     assert_equal({ to_s: 1 }, interpolation.fetch(:fewer))
   end
 
+  def test_rails_and_rspec_examples_match_the_observed_decisions_without_loading_plugins
+    files = CopAudit::Counterexamples
+    observations = files.rows('extension_observations')
+    inputs = File.join(files::FIXTURES, 'extensions.jsonl')
+    rows = Dir.mktmpdir { |dir| EffectAudit::Survey.new(dir).run([inputs]) }
+    assert_equal(observations.map { |r| r[:id] }, rows.map { |r| r[:id] })
+    assert_equal(10, observations.count { |r| r[:observations].uniq.size > 1 })
+    observations.zip(rows).each do |expected, actual|
+      lean = expected.fetch(:expected).fetch(:lean)
+      assert_equal lean.fetch(:by), actual.fetch(:status), expected[:id]
+      next if expected[:observations].uniq.one?
+
+      assert_equal 'held', lean.fetch(:status), expected[:id]
+      assert_equal 'ISeq', actual.fetch(:status), expected[:id]
+    end
+  end
+
   def test_conditional_proofs_do_not_accept_corrections
     pairs = %w[length size count].map { |name| ["self[#{name} - 1]", 'self[-1]'] }
     pairs << ['self[length - 2]', 'self[-2]']

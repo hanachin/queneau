@@ -138,6 +138,71 @@ theorem certified {b report answers} (ok : verify b report = some answers) :
   obtain ⟨ticket,proof⟩ := discharged permitted
   exact ⟨b.pinned.symm.trans ticket,evidence made,proof⟩
 
+-- A provider cannot answer on behalf of a row proved locally. Each
+-- displayed local index is a changed pair from these very images.
+theorem internal_record {b report answers} (ok : verify b report = some answers)
+    {i} (mem : i ∈ b.pending.internal) :
+    b.pending.guards = true ∧ (∀ r ∈ answers, r.atCall.record ≠ i) ∧
+    ∃ a c x y, IBF.decode b.pending.left = .ok a ∧ IBF.decode b.pending.right = .ok c ∧
+      a.literals = c.literals ∧ a.records[i]? = some x ∧ c.records[i]? = some y ∧
+      x ≠ y ∧ GuardIBF.Agreement false a.literals x y := by
+  obtain ⟨on,unused,a,c,x,y,ha,hc,pool,hx,hy,diff,localProof⟩ := local_record b.pending.valid mem
+  refine ⟨on,?_,a,c,x,y,ha,hc,pool,hx,hy,diff,localProof.sound⟩
+  simp [verify,guard,Option.bind_eq_some_iff,authorize] at ok
+  intro r h
+  obtain ⟨q,within,eq⟩ := requested ok.2.2 r h
+  rw [←eq]
+  exact unused q within
+
+-- A receipt accounts for every changed record in the same decoded pair.
+-- In particular an omitted answer cannot silently drop a changed row.
+theorem partition {b report answers} (ok : verify b report = some answers) :
+    ∃ a c, IBF.decode b.pending.left = .ok a ∧ IBF.decode b.pending.right = .ok c ∧
+      a.literals = c.literals ∧ a.records.length = c.records.length ∧
+      ∀ t ∈ (a.records.zip c.records).zipIdx, t.1.1 ≠ t.1.2 →
+        (t.2 ∈ b.pending.internal ↔ ∀ r ∈ answers, r.atCall.record ≠ t.2) := by
+  obtain ⟨a,c,ha,hc,pool,len,_,_,ids,_⟩ := b.pending.valid
+  refine ⟨a,c,ha,hc,pool,len,?_⟩
+  intro t within changed
+  constructor
+  · intro mem
+    exact (internal_record ok mem).2.1
+  · intro unused
+    have permitted := ok
+    simp [verify,guard,Option.bind_eq_some_iff,authorize] at permitted
+    have missing : ∀ q ∈ b.pending.conditions, q.atCall.record ≠ t.2 := by
+      intro q mem
+      obtain ⟨r,inside,eq,_⟩ := answered permitted.2.2 q mem
+      rw [eq]
+      exact unused r inside
+    rw [ids]
+    exact List.mem_filterMap.mpr ⟨t,within,by rw [if_pos ⟨changed,missing⟩]⟩
+
+-- Every accepted answer refers to a real change, even though its
+-- individual method was checked in an isolated copy of the left image.
+theorem external_record {b report answers} (ok : verify b report = some answers)
+    {r} (mem : r ∈ answers) :
+    r.atCall.record ∉ b.pending.internal ∧
+    ∃ a c x y, IBF.decode b.pending.left = .ok a ∧ IBF.decode b.pending.right = .ok c ∧
+      a.literals = c.literals ∧ a.records[r.atCall.record]? = some x ∧
+      c.records[r.atCall.record]? = some y ∧ x ≠ y := by
+  refine ⟨fun h => (internal_record ok h).2.1 r mem rfl,?_⟩
+  simp [verify,guard,Option.bind_eq_some_iff,authorize] at ok
+  obtain ⟨q,inside,eq⟩ := requested ok.2.2 r mem
+  obtain ⟨a,c,ha,hc,pool,_,_,_,_,_,real⟩ := b.pending.valid
+  obtain ⟨⟨⟨x,y⟩,i⟩,within,req,idx,body,query⟩ := real q inside
+  obtain ⟨hx,hy⟩ := List.getElem?_zip_eq_some.mp (List.mk_mem_zipIdx_iff_getElem?.mp within)
+  have row : r.atCall.record = i := by rw [← eq]; exact (points query).1.trans idx
+  rw [row]
+  refine ⟨a,c,x,y,ha,hc,pool,hx,hy,?_⟩
+  obtain ⟨_,u,v,_,_,_,_,left,right,diff,_⟩ := body
+  change req.index = i at idx
+  rw [idx] at left right
+  have ex : x = u := Option.some.inj (hx.symm.trans left)
+  have bound := (List.getElem?_eq_some_iff.mp hx).1
+  have ey : y = v := by simpa [ReturnLaw.isolated,bound] using right
+  exact ex ▸ ey ▸ diff
+
 -- Even if the provider is wrong, each authorized answer with arguments
 -- names the exact IBF reads and both method definitions we inspected.
 theorem arguments {b report answers} (ok : verify b report = some answers)
@@ -153,7 +218,7 @@ theorem arguments {b report answers} (ok : verify b report = some answers)
   obtain ⟨info,atCall,owner⟩ := Option.map_eq_some_iff.mp mapped
   simp [verify,guard,Option.bind_eq_some_iff,authorize] at ok
   obtain ⟨q,inQ,eq⟩ := requested ok.2.2 a mem
-  obtain ⟨x,y,hx,hy,_,_,_,_,_,real⟩ := b.pending.valid
+  obtain ⟨x,y,hx,hy,_,_,_,_,_,_,real⟩ := b.pending.valid
   obtain ⟨_,_,_,_,_,sent⟩ := real q inQ
   refine ⟨x,y,g,info,hx,hy,granted,owner.symm,scope,atCall,?_⟩
   rw [← eq]
@@ -182,7 +247,7 @@ theorem blocks {b report answers} (ok : verify b report = some answers)
   have submitted := ok
   simp [verify,guard,Option.bind_eq_some_iff,authorize] at submitted
   obtain ⟨q,inQ,eq⟩ := requested submitted.2.2 a mem
-  obtain ⟨x,y,hx,hy,_,_,_,_,_,real⟩ := b.pending.valid
+  obtain ⟨x,y,hx,hy,_,_,_,_,_,_,real⟩ := b.pending.valid
   obtain ⟨_,_,_,_,_,sent⟩ := real q inQ
   have same := linked sent
   rw [eq] at same

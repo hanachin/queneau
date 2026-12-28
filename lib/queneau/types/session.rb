@@ -34,22 +34,24 @@ module Queneau
         versions = workspace.versions(path, before, after)
         contexts = versions.map { |project| analysis.context(project, @options) }
         resolutions = sites.map { |q| Resolution.new(q, versions, Project.relative(path)) }
-        authorize(question.fetch('ticket'), resolutions, contexts, rejection)
+        authorize(question, resolutions, contexts, rejection)
       rescue Unavailable => e
-        rejection.with(evidence: { status: 'pending', reason: e.message, conditions: sites })
+        rejection.with(evidence: { status: 'pending', reason: e.message, conditions: sites,
+                                   internal: question['internal'] }.compact)
       end
 
       private
 
-      def authorize(ticket, resolutions, contexts, rejection)
+      def authorize(question, resolutions, contexts, rejection)
+        ticket = question.fetch('ticket')
         policy = { grants: @options.grants, before: contexts.first, after: contexts.last,
                    targets: resolutions.map(&:target) }
         raise Error, 'Lean rejected the type policy' unless @checker.bind_evidence(ticket, **policy)
 
         resolutions.each { |r| r.resolve(analysis, @options, contexts) }
-        details = { contexts: contexts, conditions: resolutions.map(&:detail) }
+        details = { contexts: contexts, conditions: resolutions.map(&:detail), internal: question['internal'] }.compact
         claims = resolutions.map(&:claim)
-        if claims.all? && @checker.accept_evidence?(ticket, claims)
+        if claims.all? && @checker.accept_evidence?(ticket, claims, internal: question.fetch('internal', []))
           Verifier::Result.new(nil, 'prism_scoped', details.merge(status: 'conditional'))
         else
           rejection.with(evidence: details.merge(status: 'pending'))

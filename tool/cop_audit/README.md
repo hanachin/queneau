@@ -13,6 +13,20 @@ bundle exec ruby tool/cop_audit/counterexamples.rb tool/flow_check/.lake/build/b
 
 `--observe` を加えた場合に限り、この検査で固定した例を別プロセスで実行して出力や例外も調べます。環境と結果は[検証記録](../../doc/evidence-progress.ja.md)にあります。
 
+## Rails と RSpec の反例と対照例を再検査する
+
+[固定した 16 例](../../test/fixtures/autocorrection/extensions.jsonl)をそれぞれ元の版に戻してから `-a` と `-A` を実行します。Cop 名、Safe の区分、実際の変更、Queneau の既定と Lean の採否を照合します。`--observe` を付けると、修正前後を別々の Ruby プロセスで実行し、出力または RSpec の個々の成否と例外のクラスを[記録](../../test/fixtures/autocorrection/extension_observations.jsonl)と照合します。実行差のない対照例も含みます。
+
+拡張は開発用の Gemfile に含めていません。[拡張の計測環境](#拡張の修正を再実行する)で、リポジトリのルートから実行します。観測時の rspec-core は 3.13.7、rspec-expectations は 3.13.6 です。
+
+```sh
+(cd tool/flow_check && lake build flow-check)
+ruby tool/cop_audit/extension_counterexamples.rb --observe --check-explanations \
+  tool/flow_check/.lake/build/bin/flow-check
+```
+
+両方の検査で `--check-explanations` を指定すると、`-j1` と `-j2` で出力が一致し、`--explain` の有無で `explanation` 以外が変わらないことも確認します。拡張を導入しない CI では [Lean の結合テスト](../../test/lean_effects_check.rb)が保存した 16 組のソースを直接検査します。
+
 ## 公式 spec の抽出
 
 Queneau のルートから実行する例です。`rc` はタグ `v1.93.0` の RuboCop ソースで、gem の配布物には spec が含まれません。抽出用の依存関係と Queneau の依存関係は別々に管理します。抽出先には新しいファイル名が必要です。
@@ -593,3 +607,23 @@ done
 キーワードの実験には `keyword_evidence.rb`、ブロックの実験には `block_evidence.rb` を使います。後者に `--without-block-grants` を付けると、同じ入力で `lookup`、`lookup/1`、`lookup/0/kw/id` だけを許可した結果が得られます。工程 10b の版での再現には `block_evidence.rb` だけをその版の `tool/cop_audit` にコピーし、同じオプションを付けます。
 
 `inputs` は順に、修正前、修正後、呼び出し元、RBS の SHA-256 です。`modes` の両方に現れる組も 1 件です。`prism_guards` は外部の前提を使わずに通った組、`prism_scoped` は指定した出典の前提を使った組です。最後の行の `ms` は一時ディレクトリを用意してから、RuboCop の提案の生成、型の照合、検査器の終了と後片付けまでの実時間です。`peak_rss_kib` は Linux の `/proc` で採取した Ruby 本体と `Process::Waiter` で待つ直接の子プロセスの RSS の合計の最大値です。開始、終了と約 10 ms ごとに測ります。共有ページはプロセスごとに数え、短時間のピークと孫プロセスは取りこぼすことがあります。
+
+### 一つのファイルにある複数の修正
+
+[mixed_evidence.rb](mixed_evidence.rb) は `Lint/RedundantSafeNavigation` の `-a` と `-A` を同じ元コードから実行し、`-A` がファイル内の対象をすべて直したことを確認してから採否を測ります。`none` は型連携なし。`pair` は `rbs:Session#lookup/1/block:non-nil` と `typeprof:Directory#find/0/kw/key:non-nil` を許可します。`extra` では `rbs:Guarded#lookup/1/block:non-nil` も許可します。[観測と判断の境界](../../doc/mixed-evidence.ja.md)
+
+```sh
+checker=tool/flow_check/.lake/build/bin/flow-check
+out=$(mktemp -d)
+for policy in none pair extra; do
+  file="$out/$policy.jsonl"
+  bundle exec ruby tool/cop_audit/mixed_evidence.rb "$checker" "$policy" > "$file" || exit 1
+  jq -c 'select(.id) | [.id,.modes,.inputs]' "$file" | sha256sum
+  jq -c 'select(.id) | [.id,.matched_by,.reason,.evidence.internal,
+    [.evidence.conditions[]? | [.site.record,.owner,.grant.origin,.reason]]]' "$file"
+  tail -1 "$file"
+done
+bundle exec ruby test/lean_mixed_check.rb
+```
+
+同じファイルの複数の修正を合わせて 1 組と数えます。`edits` は置き換えた `&.` の数です。`inputs` の順番は引数の実験と同じです。工程 10c で再現するには、`2cb7697` の別のチェックアウトに `tool/cop_audit/mixed_evidence.rb` だけを同じパスに置き、その版の Ruby 側のコードと Lean の検査器を使います。最後の結合テストは工程 11 の検査器用です。

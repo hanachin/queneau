@@ -155,6 +155,33 @@ class LeanConditionsTest < Minitest::Test
     assert answer(ask)
   end
 
+  def test_only_unproved_records_may_receive_an_answer
+    text = "#{QUERY}; def g(x); x&.name if x; end; def h; other&.age; end; def i(x); x&.age if x; end"
+    msg = ask(text)
+    assert_equal [2, 4], msg.fetch('internal')
+    assert_equal([1, 3], msg.fetch('conditions').map { |q| q.dig('site', 'record') })
+    assert answer(msg)
+    replies = answers(msg)
+    forged = replies.first.merge('site' => replies.first['site'].merge('record' => 2))
+    [[forged, replies.last], [replies.first, forged, replies.last], replies.take(1)].each do |wrong|
+      refute @checker.confirm_conditions(ask(text).fetch('ticket'), wrong)
+    end
+    guarded = 'def g(x); x&.name if x; end; def h(y); y&.name if y; end'
+    assert_equal 'unsupported', ask(guarded).fetch('status')
+  end
+
+  def test_internal_records_must_be_ordered_and_disjoint_from_pending_sites
+    msg = ask("#{QUERY}; def g(x); x&.name if x; end")
+    id, scope = msg.fetch('ticket').values_at('request', 'scope')
+    assert_raises(Queneau::Error) { @checker.send(:parse_conditions, "#{id}:#{msg.to_json}", id, scope) }
+    [nil, [], [false], ['2'], [2.0], [-1], [2, 2], [3, 2], [1], [1, 2]].each do |bad|
+      invalid = msg.merge('internal' => bad)
+      assert_raises(Queneau::Error) do
+        @checker.send(:parse_conditions, "#{id}:#{invalid.to_json}", id, scope, guards: true)
+      end
+    end
+  end
+
   def test_the_scope_binds_both_sources_the_path_and_the_snapshot
     tickets = [ask, ask, ask(" #{QUERY}"), ask(QUERY, " #{QUERY.delete('&')}"), ask(path: 'other.rb'),
                ask(snapshot: 'updated')].map { |message| message.fetch('ticket') }

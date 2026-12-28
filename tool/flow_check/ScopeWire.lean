@@ -34,8 +34,10 @@ structure Pending where
   ticket : Ticket
   left : IBF.Input
   right : IBF.Input
+  guards : Bool
   conditions : List Question
-  valid : Complete left right conditions
+  internal : List Nat
+  valid : Complete guards left right conditions internal
 
 structure Reply where
   ticket : Ticket
@@ -63,18 +65,19 @@ def readReply (input : String) : Except String Reply := do
   let answers ← j.getObjValAs? (List Json) "answers"
   return ⟨ticket, ← answers.mapM readAnswer⟩
 
-def openRequest (ticket : Ticket) (left right : IBF.Input) : Option Pending := do
-  let ⟨qs,proof⟩ ← prepare left right
-  return ⟨ticket,left,right,qs,proof⟩
+def openRequest (guards : Bool) (ticket : Ticket) (left right : IBF.Input) : Option Pending := do
+  let ⟨(qs,internal),proof⟩ ← prepare guards left right
+  return ⟨ticket,left,right,guards,qs,internal,proof⟩
 
-def ask (ticket : Ticket) (left right : IBF.Input) : Json × Option Pending :=
-  match openRequest ticket left right with
+def ask (guards : Bool) (ticket : Ticket) (left right : IBF.Input) : Json × Option Pending :=
+  match openRequest guards ticket left right with
   | none => (.mkObj [("ticket",toJson ticket),("status",.str "unsupported")],none)
   | some p =>
     let questions := p.conditions.map fun q => Json.mkObj [
       ("site",toJson q.atCall),("required",.str (describe q.required))]
-    (.mkObj [("ticket",toJson ticket),("status",.str "pending"),
-             ("conditions",toJson questions)],some p)
+    let localRows := if p.internal.isEmpty then [] else [("internal",toJson p.internal)]
+    (.mkObj ([("ticket",toJson ticket),("status",.str "pending"),
+             ("conditions",toJson questions)] ++ localRows),some p)
 
 def confirm (p : Option Pending) (s : String) : Option Nat := do
   let plan ← p

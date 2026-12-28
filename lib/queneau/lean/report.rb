@@ -57,7 +57,8 @@ module Queneau
         unless packet.flags&.anybits?(3)
           answer = reader.conditions(packet, inputs)
           if answer['status'] == 'pending'
-            return { kind: 'unresolved', status: 'pending', conditions: answer['conditions'] }
+            return { kind: 'unresolved', status: 'pending', conditions: answer['conditions'],
+                     internal: answer['internal'] }.compact
           end
           # Only strict Lean comparisons use the two original inputs
           # directly. A fallback can be a projection of __LINE__.
