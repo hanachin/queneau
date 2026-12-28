@@ -33,7 +33,7 @@ private def vm : Runtime Unit := ⟨fun _ _ _ => .error .invalid,fun s => .ok s�
 private def host : Host Unit := ⟨fun _ => vm,fun _ _ _ => .error,fun _ v _ => v,
   fun _ v s => .ok (.raised v s),fun _ _ _ _ => (),fun _ _ _ s _ => (s.locals,()),{}⟩
 private def s : State Unit := ⟨[],#[],.nil,()⟩
-private def bad := FrameVisits.check [] ⟨#[],#[]⟩ (fun _ => []) host
+private def bad := FrameVisits.check [] {pool := #[], bodies := #[]} (fun _ => []) host
 
 #guard !bad 0 (start 0 0 s)
 #guard !bad 40 (start 0 0 s)

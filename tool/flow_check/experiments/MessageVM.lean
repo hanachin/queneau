@@ -233,7 +233,7 @@ def allowed : Demand → Bool
 def laws := ["exception-construction","exception:Problem","string-concatenation","string:arg"]
 
 theorem claimed (a : Image) (s : S) (arg : s.locals[0]? = some (.ref a.pool.size))
-    (i : Nat) (r : Demand) (yes : allowed r) : Context.values.requires laws a host s i r := by
+    (i : Nat) (r : Demand) (yes : allowed r) : Context.values.requires laws a host s 0 i r := by
   unfold allowed at yes
   split at yes
   · exact ⟨registry laws a i⟩
