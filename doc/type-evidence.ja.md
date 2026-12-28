@@ -1,6 +1,6 @@
 # 外部の型情報をどこまで信頼するか
 
-[開発計画](plan.ja.md)の工程 3。**型情報を得ることと、それを仮定として採用することを分ける。** `--lean` を使う場合に限り、RBS、Spinel、TypeProf による照合を選べる。外部連携の既定は無効。[測定方法と結果](evidence-progress.ja.md#工程-3-呼び出しごとに外部の根拠を検査する)では、既存の入力と署名を加えた実験用の入力を別々に扱った。
+[開発計画](plan.ja.md)の工程 3 と [工程 10](argument-evidence.ja.md)。**型情報を得ることと、それを仮定として採用することを分ける。** `--lean` を使う場合に限り、RBS、Spinel、TypeProf による照合を選べる。外部連携の既定は無効。[測定方法と結果](evidence-progress.ja.md#工程-3-呼び出しごとに外部の根拠を検査する)では、既存の入力と署名を加えた実験用の入力を別々に扱った。
 
 ## `--sources` との関係
 
@@ -20,7 +20,7 @@
 
 ## 証明器との境界
 
-各ツールの起動と出力の読み取りは [Ruby 側](../lib/queneau/types/providers.rb)で行う。現在使うのは RBS のパーサーと、Spinel、TypeProf の CLI。言語サーバーは[更新費用の実験](#起動と更新の費用)で使った。Lean には [MRI のバイナリ（IBF）](../lib/queneau/lean/candidate.rb) と、許可や両版の回答を[共通の形式](../tool/flow_check/Evidence.lean)で渡す。対象は引数のない呼び出しが正常に戻ったときの `non-nil`、`non-false`、`truthy`。
+各ツールの起動と出力の読み取りは [Ruby 側](../lib/queneau/types/providers.rb)で行う。現在使うのは RBS のパーサーと、Spinel、TypeProf の CLI。言語サーバーは[更新費用の実験](#起動と更新の費用)で使った。Lean には [MRI のバイナリ（IBF）](../lib/queneau/lean/candidate.rb) と、許可や両版の回答を[共通の形式](../tool/flow_check/Evidence.lean)で渡す。対象は検査した呼び出しが正常に戻ったときの `non-nil`、`non-false`、`truthy`。
 
 1. **Lean が不足している条件を指定する。** 修正前後の入力、どちらの版か、ISeq、命令位置、対象の値、呼び出し形式、経路、必要な性質を結び付ける。例えば「修正前の `Session#label` 内のこの送信が正常に戻ったとき、スタック上の結果が非 nil」。同じ名前の全呼び出しに広げない。
 2. **Ruby が適用先を特定する。** 両版のノード ID から呼び出しを探し、受け手と実装の候補、プロジェクトの識別子、利用者の許可を解析器に問い合わせる前に Lean に渡す。解析器の出力から必要な性質を読み取り、同じ行にある別の送信や別クラスの定義と区別する。
@@ -75,9 +75,11 @@ queneau --lean --trust=rbs:Session#current_user:non-nil --diff
 
 [`--explain` の出力例](explain.ja.md#署名を参照した場合と信頼した場合)では、保留時の `considered` と採用時の `grant` を区別できる。たとえば対象外の `other.rb` の 2 行目にクラス外の定義があれば、対象を `session.rb` に絞っても `other.rb:2: non-member definition` として保留する。
 
+引数のない `Session#lookup` と位置引数が 1 個の `Session#lookup/1` の許可は別々に指定する。後者の例は `queneau --lean --trust=rbs:Session#lookup/1:non-nil --diff`。署名の入力型を満たさない呼び出しも含め、この形で正常に戻るたびに非 `nil` だと仮定する。[検査する引数と残る前提](argument-evidence.ja.md)
+
 ### どの情報を使うか
 
-- `rbs` は `sig/**/*.rbs` のクラス宣言。任意の引数やキーワードを持つオーバーロードも含め、引数とブロックがなくても選べる候補をすべて調べる。`untyped`、未知の型、未対応の署名、複数定義からは結論を出さない。たとえば `User?` は非 `nil` の根拠にならない。単純なクラス名は組み込みの一部と対象ソースに現れるクラスに絞った。`Object` からは非 `nil` を導かない。
+- `rbs` は `sig/**/*.rbs` のクラス宣言。省略可能な引数を含め、実際の渡し方に当てはまる候補をすべて調べる。位置引数の数で絞っても、個々の値が仮引数の型を満たすことまでは示さない。`untyped`、未知の型、未対応の署名、複数定義からは結論を出さない。たとえば `User?` は非 `nil` の根拠にならない。単純なクラス名は組み込みの一部と対象ソースに現れるクラスに絞った。`Object` からは非 `nil` を導かない。
 - `typeprof` はプロジェクトの `.rb` 群を別のディレクトリに複製し、`--no-collection --show-source-locations --show-errors` で解析する。手書きの署名を混ぜず、出力の定義位置を Prism と照合する。診断、版の相違、位置の欠落があれば使わない。
 - `spinel` は同じ `.rb` 群をパス順に `require_relative` する解析用の入口を用意し、`--emit-types` の出力を読む。生成プログラムは実行しない。開始・終了行とバイト列位置が合う式と定義の両方を求める。診断、同一箇所の複数候補、`nullable` や `return_nullable` の欠落は保留する。この解析用の順序が実際のロード順を表す保証はない。
 
@@ -90,7 +92,7 @@ gem install typeprof:0.33.2
 
 ### どこで保留するか
 
-現在の範囲はトップレベルで一度だけ定義したクラスと、その直下の通常のインスタンスメソッド。`current_user`、`current_user()`、`self.current_user` を扱う。`other.current_user`、引数付きの呼び出し、ブロックを渡す場合、再定義、refinement、継承で対象が変わり得る場合などは対象外。モジュール、動的定義、`require` のように、同じ解析範囲内にあるだけで保留する構文もある。実行時に別の実装へ差し替えられないことまでは証明できない。
+現在の範囲はトップレベルで一度だけ定義したクラスと、その直下の通常のインスタンスメソッド。`current_user`、`current_user()`、`self.current_user` のほか、[必須の引数を順に渡す呼び出し](argument-evidence.ja.md)を扱う。`other.current_user`、任意の式を引数にする場合、ブロックを渡す場合、再定義、refinement、継承で対象が変わり得る場合などは対象外。モジュール、動的定義、`require` のように、同じ解析範囲内にあるだけで保留する構文もある。実行時に別の実装へ差し替えられないことまでは証明できない。
 
 RBS の `def self.current_user` はクラスメソッドだけを表す。`def self?.current_user` はインスタンス側も含む。この形式だけからは根拠を得ず、同名の `def current_user` もある場合は[どの署名を使うか決められないため保留する](evidence-progress.ja.md#インスタンスメソッドにも当てはまる宣言)。
 

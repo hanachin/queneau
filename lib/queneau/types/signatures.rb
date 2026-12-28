@@ -46,25 +46,22 @@ module Queneau
       end
 
       def signature(path, decl, member)
-        types = member.overloads.map(&:method_type).select { |t| applicable?(t) }
         { file: path, line: member.location.start_line, owner: decl.name.to_s.delete_prefix('::'),
           name: member.name, defined: member.comment&.string&.strip,
-          results: types.map(&:to_s), values: values(member, types) }
+          complete: member.kind == :instance && !member.overloading?,
+          overloads: member.overloads.map { |item| overload(item.method_type) } }
       end
 
-      def values(member, types)
-        return unless member.kind == :instance
-        return if member.overloading? || types.empty? || !types.all? { |t| t.type.is_a?(RBS::Types::Function) }
-
-        combine(types.map { |t| t.type.return_type })
-      end
-
-      def applicable?(signature)
+      # The same cached declaration can serve several different sites.
+      # Keep every candidate until the exact call shape is known.
+      def overload(signature)
         params = signature.type
-        return true unless params.is_a?(RBS::Types::Function)
-        return false if signature.block&.required
+        return { text: signature.to_s, values: nil } unless params.is_a?(RBS::Types::Function)
 
-        params.required_positionals.empty? && params.trailing_positionals.empty? && params.required_keywords.empty?
+        min = params.required_positionals.size + params.trailing_positionals.size
+        max = min + params.optional_positionals.size unless params.rest_positionals
+        { text: signature.to_s, values: possible(params.return_type), min: min, max: max,
+          plain: !signature.block&.required && params.required_keywords.empty? }
       end
 
       def possible(type)

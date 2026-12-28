@@ -3,13 +3,17 @@
 require_relative 'assumptions'
 
 module CopAudit
-  # Sample aggregate resident memory of this process and its live children
-  # on Linux. Shared pages count once per process, short peaks can be missed.
+  # On Linux, sum the resident sets of this Ruby and the live direct
+  # children managed by Open3 / Process.detach. These benchmarks use one
+  # worker. Shared pages count per process and brief peaks can be missed.
   class ProcessMemory
     def self.sample
-      return yield unless File.directory?('/proc/self/task')
+      unless File.readable?('/proc/self/status')
+        yield
+        return nil
+      end
 
-      peak = 0
+      peak = rss
       done = false
       thread = Thread.new do
         until done
@@ -17,32 +21,22 @@ module CopAudit
           sleep 0.01
         end
       end
-      yield
-      peak
-    ensure
-      done = true
-      thread&.join
+      begin
+        yield
+      ensure
+        done = true
+        thread.join
+      end
+      [peak, rss].max
     end
 
     def self.rss
-      memory = {}
-      children = Hash.new { |h, k| h[k] = [] }
-      Dir.glob('/proc/[0-9]*/status').each do |path|
-        status = File.read(path)
-        pid = status[/^Pid:\s*(\d+)/, 1].to_i
-        children[status[/^PPid:\s*(\d+)/, 1].to_i] << pid
-        memory[pid] = status[/^VmRSS:\s*(\d+)/, 1].to_i
+      children = Thread.list.grep(Process::Waiter).select(&:alive?).map(&:pid)
+      [Process.pid, *children].uniq.sum do |pid|
+        File.read("/proc/#{pid}/status")[/^VmRSS:\s*(\d+)/, 1].to_i
       rescue SystemCallError
-        next
+        0
       end
-      total = 0
-      todo = [Process.pid]
-      until todo.empty?
-        pid = todo.pop
-        total += memory.fetch(pid, 0)
-        todo.concat(children.delete(pid) || [])
-      end
-      total
     end
   end
 
@@ -86,9 +80,7 @@ module CopAudit
       parser = OptionParser.new
       @options.register(parser)
       flags = %w[--lean --sources=iseq,flow,guards]
-      if origin != 'none'
-        flags << "--trust=#{origin}:Session#current_user:truthy,#{origin}:Session#current_user:non-nil"
-      end
+      flags << "--trust=#{grants(origin).join(',')}" unless origin == 'none'
       parser.parse(flags)
       @policy = @options.policy
     end
@@ -104,6 +96,10 @@ module CopAudit
     end
 
     private
+
+    def grants(origin)
+      ["#{origin}:Session#current_user:truthy", "#{origin}:Session#current_user:non-nil"]
+    end
 
     def cases
       File.write('.rubocop.yml', CONFIG)

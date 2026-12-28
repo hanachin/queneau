@@ -9,7 +9,7 @@ module Queneau
     # Querying a provider does not imply permission to rely on it.
     class Options
       ORIGINS = %w[rbs spinel typeprof].freeze
-      GRANT = /\A([a-z]+):([A-Z]\w*)#([a-zA-Z_]\w*[?!]?):(non-nil|non-false|truthy)\z/
+      GRANT = %r{\A([a-z]+):([A-Z]\w*)#([a-zA-Z_]\w*[?!]?(?:/[1-9]\d*)?):(non-nil|non-false|truthy)\z}
 
       attr_reader :origins, :grants, :hints
 
@@ -26,6 +26,7 @@ module Queneau
         end
         cli.on('--trust=LIST', String, 'Allow a return premise at calls to the selected method on self',
                'Example: rbs:Session#current_user:non-nil (enables rbs, requires --lean)',
+               'Forwarded positional arguments: rbs:Session#lookup/1:non-nil',
                'Properties: non-nil, non-false, truthy') do |list|
           entries(list).each { |item| allow(item) }
         end

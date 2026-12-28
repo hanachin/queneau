@@ -24,6 +24,13 @@ import Flow
 #print axioms Flow.Differences.earliest
 #print axioms Flow.Differences.different
 #print axioms Site.Details.checked
+#print axioms Flow.Scoped.Forward.predecessor
+#print axioms Flow.Scoped.Forward.actual
+#print axioms Flow.Scoped.Forward.bound
+#print axioms Flow.Scoped.forwarded
+#print axioms Flow.Scoped.requested
+#print axioms Flow.Scoped.External.arguments
+#print axioms Flow.Scoped.External.actuals
 #print axioms Flow.Scoped.complete
 #print axioms Flow.Scoped.location
 #print axioms Flow.Scoped.agreement

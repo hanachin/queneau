@@ -1,0 +1,234 @@
+import ReturnLaw
+import SiteReads
+
+/-! Conditions on a retained call with actual arguments. Only direct
+    reads of required method parameters in the original order qualify.
+    Check both sides independently in the IBF. No RBS enters the VM. -/
+namespace Flow.Scoped.Forward
+open Machine Contracts
+
+-- Reached only follows single-successor instructions. Check the reverse
+-- direction as well, so there is no alternate predecessor of a read.
+def prior (g : Graph) (pc : Nat) (prev : Option Nat) : Bool :=
+  g.all fun row => row.2.edges != [pc] || some row.1 == prev
+
+variable {g : Graph} {pc i : Nat} {p : Pool} {H : Type} {rt : Runtime H}
+  {start s : State H} {prev : Option Nat}
+
+theorem predecessor {op : Label} (ok : prior g pc prev)
+    (edge : g.lookup i = some ⟨op,[pc]⟩) : some i = prev := by
+  have mem : (i,Node.mk op [pc]) ∈ g := by
+    obtain ⟨xs,ys,eq,_⟩ := List.lookup_eq_some_iff.mp edge
+    simp [eq]
+  simpa using List.all_eq_true.mp ok _ mem
+
+theorem first (ok : prior g 0 none) (path : Reached p g rt start 0 s) : s = start := by
+  cases path with
+  | entry => rfl
+  | next _ edge _ => cases predecessor ok edge
+
+theorem last {l : Label} (ok : prior g pc (some i)) (pos : 0 < pc)
+    (edge : g.lookup i = some ⟨l,[pc]⟩) (path : Reached p g rt start pc s) :
+    ∃ t, Reached p g rt start i t ∧ (step p rt l t).2 = .take 0 s := by
+  cases path with
+  | entry => omega
+  | next rest lookup stepOk =>
+    cases Option.some.inj (predecessor ok lookup)
+    rw [edge] at lookup
+    cases lookup
+    exact ⟨_,rest,stepOk⟩
+
+-- Slots are listed from the top of the stack, in reverse source order.
+inductive Pushes (g : Graph) : Nat → List Nat → Prop where
+  | receiver {event dst} : prior g 0 none → prior g dst (some 0) → 0 < dst →
+      g.lookup 0 = some ⟨⟨"putself",event,[]⟩,[dst]⟩ → Pushes g dst []
+  | read {atPc event dst slot slots} : Pushes g atPc slots →
+      prior g dst (some atPc) → 0 < dst →
+      g.lookup atPc = some ⟨⟨"getlocal_WC_0",event,[.word (slot+3)]⟩,[dst]⟩ →
+      Pushes g dst (slot::slots)
+
+theorem read_ok {slot event : Nat} {t : State H}
+    (go : (step p rt ⟨"getlocal_WC_0",event,[.word (slot+3)]⟩ t).2 = .take 0 s) :
+    ∃ v, t.locals[slot]? = some v ∧ s = {t with stack := v :: t.stack} := by
+  change localSlot true (slot+3) t = _ at go
+  simp only [localSlot,show ¬ slot+3 < 3 by omega, if_false, Nat.add_sub_cancel] at go
+  cases h : t.locals[slot]? with
+  | none => simp [h] at go
+  | some v =>
+    simp [h] at go
+    exact ⟨v,rfl,go.symm⟩
+
+theorem actual {slots : List Nat} (reads : Pushes g pc slots)
+    (path : Reached p g rt start pc s) :
+    ∃ values, slots.mapM (fun i => start.locals[i]?) = some values ∧
+      s = {start with stack := values ++ start.self :: start.stack} := by
+  induction reads generalizing s with
+  | receiver noBack only pos edge =>
+    obtain ⟨t,before,go⟩ := last only pos edge path
+    cases first noBack before
+    refine ⟨[],rfl,?_⟩
+    change Action.take 0 {start with stack := start.self :: start.stack} = (Action.take 0 s : Move H) at go
+    cases go
+    rfl
+  | read _ only pos edge ih =>
+    obtain ⟨t,before,go⟩ := last only pos edge path
+    obtain ⟨values,seen,rfl⟩ := ih before
+    obtain ⟨v,found,rfl⟩ := read_ok go
+    refine ⟨v::values,?_,rfl⟩
+    simp [List.mapM_cons,found,seen]
+
+def push (g : Graph) : (slots : List Nat) → Option {j // Pushes g j slots}
+  | [] => do
+    match edge : g.lookup 0 with
+    | some ⟨⟨"putself",_,[]⟩,[j]⟩ =>
+      if ok : prior g 0 none ∧ prior g j (some 0) ∧ 0 < j then
+        return ⟨j,.receiver ok.1 ok.2.1 ok.2.2 edge⟩
+      none
+    | _ => none
+  | i::rest => do
+    let ⟨k,done⟩ ← push g rest
+    match edge : g.lookup k with
+    | some ⟨⟨"getlocal_WC_0",_,[.word n]⟩,[j]⟩ =>
+      if ok : prior g j (some k) ∧ 0 < j ∧ n = i+3 then
+        return ⟨j,.read done ok.1 ok.2.1 (by rw [← ok.2.2]; exact edge)⟩
+      none
+    | _ => none
+
+-- A site describes both the caller reads and the destination declaration
+-- in the same top-level class. rootBefore/rootAfter are Prism node IDs.
+structure Layout where
+  owner : String
+  klass : Nat
+  caller : String
+  inputs : List String
+  slots : List Nat
+  definition : Nat
+  parameters : List String
+  deriving DecidableEq
+
+structure Binding extends Layout where
+  rootBefore : Nat
+  rootAfter : Nat
+  deriving DecidableEq
+
+def methodRef (op : _root_.Site.Op) : Option (Nat × Nat) := do
+  let ⟨"definemethod",_,[.word name,.word (index+1)]⟩ := op.label | none
+  return (name,index)
+
+def classRef (op : _root_.Site.Op) : Option (Nat × Nat) := do
+  let ⟨"defineclass",_,[.word name,.word (index+1),.word 0]⟩ := op.label | none
+  return (name,index)
+
+def program (a : IBF.Raw) (i : Nat) (kind : Nat) : Option _root_.Site.Body := do
+  let body ← a.records[i]?
+  guard (body.frame.metadata[0]? == some kind)
+  _root_.Site.program (Array.range a.literals.size) body
+
+-- A uniquely named class in this file and its ordinary instance methods.
+-- The project adapter independently checks reopening and inheritance.
+def locate (a : IBF.Raw) (index : Nat) (name : String) :
+    Option (String × Nat × String × Nat) := do
+  let top ← program a 0 0
+  let mut found := none
+  for (id,k) in top.code.toList.filterMap classRef do
+    let klass ← program a k 3
+    let methods := klass.code.toList.filterMap methodRef
+    if !methods.any (·.2 == index) then continue
+    let [(label,_)] := methods.filter (·.2 == index) | none
+    let owner ← ReturnLaw.method a.literals id
+    let caller ← ReturnLaw.method a.literals label
+    let [(_,dest)] := methods.filter (fun r => ReturnLaw.method a.literals r.1 == some name) | none
+    guard (found.isNone && dest != index)
+    found := some (owner,k,caller,dest)
+  found
+
+def names (a : IBF.Raw) (body : IBF.Body) (label : String) (n : Nat) : Option (List String) := do
+  let f := body.frame
+  guard (f.metadata[0]? == some 1 && f.metadata[1]? == some 1 &&
+    f.metadata[2]? == some n && f.metadata[3]? == some n && f.locals.size ≥ n &&
+    f.keywords.isEmpty && f.optional.isEmpty)
+  guard ((← ReturnLaw.method a.literals (← f.metadata[9]?)) == label)
+  let values ← (f.locals.toList.take n).mapM (ReturnLaw.method a.literals)
+  guard (values.eraseDups.length == n)
+  return values
+
+def layout (a : IBF.Raw) (index : Nat) (name : String) (n : Nat) : Option Layout := do
+  let (owner,k,caller,dest) ← locate a index name
+  let body ← a.records[index]?
+  let returned ← a.records[dest]?
+  let inputs ← names a body caller n
+  let parameters ← names a returned name n
+  let slots := (List.range n).map fun i => body.frame.locals.size-1-i
+  return ⟨owner,k,caller,inputs,slots,dest,parameters⟩
+
+def Valid (a b : IBF.Raw) (index pc : Nat) (name : String) (n : Nat) (info : Binding) :=
+  0 < n ∧ n < Contracts.limit ∧
+  layout a index name n = some info.toLayout ∧ layout b index name n = some info.toLayout ∧
+  a.records[info.definition]? = b.records[info.definition]? ∧
+  (a.nodes[info.definition]?).map (·.root) = some info.rootBefore ∧
+  (b.nodes[info.definition]?).map (·.root) = some info.rootAfter ∧
+  ∃ g h, a.records[index]?.bind Linear.graph = some g ∧
+    b.records[index]?.bind Linear.graph = some h ∧
+    Pushes g pc info.slots.reverse ∧ Pushes h pc info.slots.reverse
+
+def inspect (a b : IBF.Raw) (index pc : Nat) (name : String) (n : Nat) :
+    Option {info // Valid a b index pc name n info} := do
+  if size : 0 < n ∧ n < Contracts.limit then
+    match left : layout a index name n with
+    | some data =>
+      if ok : layout b index name n = some data ∧
+          a.records[data.definition]? = b.records[data.definition]? then
+        let some u := a.nodes[data.definition]? | none
+        let some v := b.nodes[data.definition]? | none
+        match hg : a.records[index]?.bind Linear.graph, hh : b.records[index]?.bind Linear.graph with
+        | some g,some h =>
+          let ⟨j,p⟩ ← push g data.slots.reverse
+          let ⟨k,q⟩ ← push h data.slots.reverse
+          if good : j = pc ∧ k = pc ∧
+              (a.nodes[data.definition]?).map (·.root) = some u.root ∧
+              (b.nodes[data.definition]?).map (·.root) = some v.root then
+            return ⟨⟨data,u.root,v.root⟩,size.1,size.2,left,ok.1,ok.2,good.2.2.1,good.2.2.2,
+              g,h,hg,hh,good.1 ▸ p,good.2.1 ▸ q⟩
+          none
+        | _,_ => none
+      none
+    | none => none
+  none
+
+def binding (a b : IBF.Raw) (index pc : Nat) (name : String) (n : Nat) : Option Binding :=
+  (inspect a b index pc name n).map Subtype.val
+
+theorem bound {a b index pc name n info}
+    (ok : binding a b index pc name n = some info) : Valid a b index pc name n info := by
+  obtain ⟨hit,_,rfl⟩ := Option.map_eq_some_iff.mp ok
+  exact hit.property
+
+-- On every modeled path to this call, all argument operands still have
+-- their values at method entry, including on the post-correction side.
+def Delivered (a : IBF.Raw) (index pc : Nat) (name : String) (n : Nat) (info : Layout) : Prop :=
+  ∃ body target g, a.records[index]? = some body ∧ a.records[info.definition]? = some target ∧
+    locate a index name = some (info.owner,info.klass,info.caller,info.definition) ∧
+    names a body info.caller n = some info.inputs ∧ names a target name n = some info.parameters ∧
+    info.slots = (List.range n).map (fun i => body.frame.locals.size-1-i) ∧
+    Linear.graph body = some g ∧
+    ∀ {H : Type} {p : Pool} {rt : Runtime H} {start s : State H}, Reached p g rt start pc s →
+      ∃ vs, info.slots.reverse.mapM (fun i => start.locals[i]?) = some vs ∧
+        s = {start with stack := vs ++ start.self :: start.stack}
+
+theorem delivered {a index name n info pc g}
+    (built : layout a index name n = some info)
+    (decoded : a.records[index]?.bind Linear.graph = some g)
+    (reads : Pushes g pc info.slots.reverse) :
+    Delivered a index pc name n info := by
+  simp [layout,Option.bind_eq_some_iff] at built
+  obtain ⟨owner,k,caller,dest,binding,body,hb,target,ht,inputs,hc,params,hd,rfl⟩ := built
+  rw [hb] at decoded
+  exact ⟨body,target,g,hb,ht,binding,hc,hd,rfl,decoded,fun path => actual reads path⟩
+
+theorem Valid.delivered {a b index pc name n info}
+    (ok : Valid a b index pc name n info) :
+    Delivered a index pc name n info.toLayout ∧ Delivered b index pc name n info.toLayout := by
+  obtain ⟨_,_,left,right,_,_,_,g,h,x,y,u,v⟩ := ok
+  exact ⟨Forward.delivered left x u,Forward.delivered right y v⟩
+
+end Flow.Scoped.Forward

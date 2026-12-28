@@ -1,12 +1,13 @@
 # frozen_string_literal: true
 
 require_relative 'project'
+require_relative 'arguments'
 
 module Queneau
   module Types
     # The class enclosing the method supplies a *candidate* implementation.
     # A runtime dispatch to it remains a premise, even for an implicit self.
-    Site = Data.define(:path, :owner, :caller, :name, :span, :definition, :source) do
+    Site = Data.define(:path, :owner, :caller, :name, :span, :definition, :source, :arguments) do
       def self.locate(project, path, site, side)
         project.index.locate(path, site, side)
       end
@@ -42,16 +43,17 @@ module Queneau
       end
 
       def locate(path, site, side)
-        owner, caller = @roots.fetch([path, site.fetch("root#{side}")]) { raise Unavailable, 'unknown method body' }
+        root = @roots.fetch([path, site.fetch("root#{side}")]) { raise Unavailable, 'unknown method body' }
+        owner, caller = root
         raise Unavailable, 'inherited receiver' if @inherited.include?(owner)
 
         send = call(caller, site.fetch("node#{side}"))
         check_send(send, site)
         name = send.name.to_s
         source, definition = @definitions.fetch([owner, name]) { raise Unavailable, 'unknown dispatch' }
-        raise Unavailable, 'unsupported parameters' if definition.parameters
+        args = Arguments.at(site, side, root, send, definition)
 
-        Site.new(path, owner, caller.name.to_s, name, Site.span(send), Site.span(definition), source)
+        Site.new(path, owner, caller.name.to_s, name, Site.span(send), Site.span(definition), source, args)
       end
 
       private
@@ -129,14 +131,9 @@ module Queneau
       end
 
       def check_send(node, site)
-        unless node.name.to_s == site['method'] && (node.receiver.nil? || node.receiver.type == :self_node)
-          raise Unavailable, 'unresolved receiver'
-        end
+        return if node.name.to_s == site['method'] && (node.receiver.nil? || node.receiver.type == :self_node)
 
-        flags = node.variable_call? ? 28 : 20
-        return if site['flags'] == flags && site['argc'].zero? && !node.arguments && !node.block
-
-        raise Unavailable, 'unsupported calling convention'
+        raise Unavailable, 'unresolved receiver'
       end
     end
   end

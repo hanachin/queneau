@@ -25,6 +25,9 @@ class TypesTest < RepoTest
                  options.types.grants
     parser.parse(%w[--trust=typeprof:Session#current_user:truthy])
     assert_equal 2, options.types.grants.size
+    parser.parse(%w[--trust=typeprof:Session#current_user/1:truthy])
+    assert_equal(%w[current_user current_user current_user/1], options.types.grants.map { |g| g[:method] })
+    assert_equal %w[iseq flow], options.policy[:sources]
   end
 
   def test_an_explicit_scope_is_required
@@ -32,7 +35,8 @@ class TypesTest < RepoTest
     assert_includes cli('--lean', '--types=x', exit_code: 2), '--types'
     assert_includes cli('--lean', '--types=rbs', '--compare=node-ids', exit_code: 2), 'node-ids'
     %w[Session#current_user rbs rbs:current_user rbs:*#current_user:truthy rbs:Session#current_user:unknown
-       other:Session#current_user:truthy].each do |grant|
+       other:Session#current_user:truthy rbs:Session#lookup/0:truthy rbs:Session#lookup/01:truthy
+       rbs:Session#lookup/*:truthy].each do |grant|
       assert_includes cli('--lean', "--trust=#{grant}", exit_code: 2), '--trust'
     end
   end

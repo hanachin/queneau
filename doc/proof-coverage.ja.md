@@ -234,3 +234,9 @@ jq -e 'all(.changes[];
 `bundle exec rake test` 264 件、RuboCop 220 ファイル、結合テスト 18 本 322 件、本体の反例 62 例、計測用 MRI の全試験、Lean のテスト、50,625 組のグラフの全探索が通った。2,466 入力 92,751 ISeq を使った MRI 内部との照合で差は 0。[追加した定理](../tool/flow_check/Axioms.lean)の依存は `propext`、`Classical.choice`、`Quot.sound` の範囲だった。
 
 標準ライブラリで 66 個の前提を指定した履歴の作成・再検証には `-j 2` で 21 分 10 秒かかった。`cop` の 20 コミットと `all` の 1 コミットで最終ツリーと理由が一致し、通常表示、詳細表示、再検証、直接比較の記録は工程 8 とバイト単位で同じだった。
+
+## 工程 10 引数と外部の根拠
+
+[実験と残る前提](argument-evidence.ja.md)では、どの入力で契約を使えるかを出典別に測った。型解析を有効にする実験では、公式 spec の断片に不足する実装、呼び出し元、署名をそろえている。公式 spec での増加とは区別する。
+
+[10a の位置引数](argument-evidence.ja.md#10a-位置引数)では、`684711a` と比較して、工程 6 で固定した 20,225 件と標準ライブラリ 347 件の採否、根拠、説明に変更はなかった。`bundle exec rake test` 265 件、RuboCop 225 ファイル、結合テスト 19 本 332 件、本体の反例 62 例、計測用 MRI の全試験、Lean のテスト、50,625 組のグラフの全探索が通った。`Flow.Scoped.External.actuals` の公理は `propext`、`Classical.choice`、`Quot.sound`。

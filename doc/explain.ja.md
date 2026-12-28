@@ -76,6 +76,8 @@ queneau --preview --explain --lean --trust=rbs:Session#current_user:non-nil --on
 
 `record` は IBF の ISeq 番号、`pc` はその中の命令位置で、どちらも 0 始まり。`before.span` と `after.span` は呼び出しの開始行・開始列・終了行・終了列。行は 1 始まり、列は 0 始まりのバイト位置。`definition` は候補のメソッド定義、`file` はその定義のファイル。`contexts` は両版の解析入力と設定の識別子。TypeProf と Spinel の場合は `source` が `inference` になる。許可していない回答だけで採用することはない。
 
+引数のない `lookup` と `lookup(id)` では許可が異なる。後者では `grant.method` に `lookup/1` が入り、`site.forwarded` に呼び出し元の仮引数、渡す順に並べたローカル変数の位置、呼び先の仮引数を記録する。実際に渡した値で戻り値の契約が成り立つことは[前提として残る](argument-evidence.ja.md)。
+
 呼び出しの解決は解析対象の他のファイルにも依存する。たとえば別ファイル `other.rb` の 2 行目に `def utility = 1` があると、この例は `other.rb:2: non-member definition` で保留になる。解析対象にクラス外のメソッド定義が含まれるため、型を問い合わせる前に止まる。
 
 ## 戻り値の型だけでは足りない場合

@@ -575,3 +575,19 @@ done
 ```
 
 各行は入力、変更した箇所、RuboCop の各モードの結果、判定に使った条件、起動数と時間を含む JSON です。最後の行で一連の比較の時間と、Linux で測った最大 RSS を確認できます。`none` は外部の解析を使わない場合です。
+
+### 引数のある呼び出し
+
+[仮引数を渡す実験](../../doc/argument-evidence.ja.md)では、同一の Ruby ソース、呼び出し元、署名に対して出典だけを切り替えます。計測するたびに新しいプロセスで検査器を 1 個使います。
+
+```sh
+checker=tool/flow_check/.lake/build/bin/flow-check
+for origin in none rbs spinel typeprof; do
+  bundle exec ruby tool/cop_audit/argument_evidence.rb "$checker" "$origin" > "$origin.jsonl"
+  jq -c 'select(.id) | [.id,.modes,.inputs]' "$origin.jsonl" | sha256sum
+  jq -sc '[.[] | select(.matched_by) | [.id,.matched_by]]' "$origin.jsonl"
+  tail -1 "$origin.jsonl"
+done
+```
+
+`inputs` は順に、修正前、修正後、呼び出し元、RBS の SHA-256 です。`modes` の両方に現れる組も 1 件です。`prism_guards` は外部の前提を使わずに通った組、`prism_scoped` は指定した出典の前提を使った組です。最後の行の `ms` は一時ディレクトリを用意してから、RuboCop の提案の生成、型の照合、検査器の終了と後片付けまでの実時間です。`peak_rss_kib` は Linux の `/proc` で採取した Ruby 本体と `Process::Waiter` で待つ直接の子プロセスの RSS の合計の最大値です。開始、終了と約 10 ms ごとに測ります。共有ページはプロセスごとに数え、短時間のピークと孫プロセスは取りこぼすことがあります。

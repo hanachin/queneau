@@ -282,7 +282,7 @@ queneau --lean --trust=rbs:Session#current_user:non-nil --diff
 
 `--types` asks RBS, Spinel or TypeProf about conditions left open by the bytecode check. Looking up a type alone never authorizes an edit.
 
-`--trust` grants permission for a specific provider, method and return property. The second command assumes that calls to `current_user` on `self` inside `Session` reach the declared implementation and return a non-`nil` value on normal completion. The grant does not cover methods of the same name in other classes. [Supported versions, signature examples and limits (Japanese)](doc/type-evidence.ja.md#使い方と適用範囲)
+`--trust` grants permission for a specific provider, method and return property. The second command assumes that calls to `current_user` on `self` inside `Session` reach the declared implementation and return a non-`nil` value on normal completion. The grant covers zero-argument calls in that class only. A call that passes on one required parameter, such as `lookup(id)`, needs a separate grant such as `rbs:Session#lookup/1:non-nil`. [Supported versions, signature examples and limits (Japanese)](doc/type-evidence.ja.md#使い方と適用範囲)
 
 ### Make assumptions about Ruby behavior (experimental)
 

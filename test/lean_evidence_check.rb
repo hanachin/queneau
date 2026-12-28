@@ -70,7 +70,37 @@ class LeanEvidenceTest < Minitest::Test
     end
   end
 
+  def test_the_grant_and_the_target_must_match_the_real_argument_site
+    assert accepted?(**forwarded)
+    refute accepted?(**forwarded(owner: 'Other'))
+    refute accepted?(**forwarded(method: 'lookup'))
+    refute accepted?(**forwarded(method: 'lookup/2'))
+    refute accepted?(**forwarded(method: 'other/1'))
+    refute accepted?(**forwarded(source: 'id = 1; lookup(id)'))
+    refute accepted?(**forwarded(source: 'lookup(42)'))
+    refute accepted?(**forwarded(source: 'lookup(self)'))
+  end
+
+  def test_a_forged_argument_witness_cannot_replace_the_instructions
+    { 'klass' => 99, 'definition' => 0, 'owner' => 'Other', 'caller' => 'wrong',
+      'inputs' => ['x'], 'parameters' => ['other'], 'slots' => [1],
+      'rootBefore' => 0, 'rootAfter' => 0 }.each do |key, forged|
+      altered = accepted?(**forwarded) do |reply|
+        site = reply.fetch('site')
+        site['forwarded'] = site.fetch('forwarded').merge(key => forged)
+      end
+      refute altered, key
+    end
+    refute(accepted?(**forwarded) { |reply| reply['site'].delete('forwarded') })
+  end
+
   private
+
+  def forwarded(owner: 'Session', method: 'lookup/1', source: 'lookup(id)')
+    grant = GRANT.merge('owner' => owner, 'method' => method)
+    input = "class Session; def lookup(id); id; end; def label(id); #{source}&.name; end; end"
+    { owner: owner, grants: [grant], supplied: grant, source: input }
+  end
 
   def accepted?(**)
     ticket, answers = prepare(**)
@@ -78,7 +108,7 @@ class LeanEvidenceTest < Minitest::Test
     @checker.accept_evidence?(ticket, answers)
   end
 
-  def prepare(source: INPUT, owner: 'Session', grants: [GRANT])
+  def prepare(source: INPUT, owner: 'Session', grants: [GRANT], supplied: GRANT)
     text = source.delete('&')
     packet = Queneau::Lean::Candidate.new(source, 'a.rb', compare_line_numbers: true,
                                                           compare_local_variable_names: true, sources: %w[iseq flow])
@@ -90,8 +120,8 @@ class LeanEvidenceTest < Minitest::Test
     destinations = sites.map { |site| { site: site, owner: owner } }
     @checker.bind_evidence(ticket, before: LEFT, after: RIGHT, targets: destinations, grants: grants)
     replies = sites.map do |site|
-      { 'site' => site.dup, 'before' => { 'grant' => GRANT.dup, 'context' => LEFT },
-        'after' => { 'grant' => GRANT.dup, 'context' => RIGHT } }
+      { 'site' => site.dup, 'before' => { 'grant' => supplied.dup, 'context' => LEFT },
+        'after' => { 'grant' => supplied.dup, 'context' => RIGHT } }
     end
     [ticket, replies]
   end

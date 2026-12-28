@@ -46,12 +46,31 @@ module Queneau
 
         row = matches.first
         validate_location(row, site) if @inferred
-        detail = row.slice('results', 'file', 'line')
+        cases = applicable(row.fetch('overloads'), site.arguments)
+        detail = row.slice('file', 'line').merge('results' => cases.map { |entry| entry.fetch('text') })
         detail = detail.merge('defined' => row['defined']) if @inferred
-        Finding.new(row.fetch('values'), detail)
+        Finding.new(possible(row, cases), detail)
       end
 
       private
+
+      # An unknown overload remains a candidate. Never discard one by
+      # assuming a nominal type for a value read from an argument.
+      def applicable(rows, args)
+        rows.select do |entry|
+          next true unless entry.key?('min')
+
+          max = entry.fetch('max')
+          entry.fetch('plain') && entry.fetch('min') <= args.count && (!max || args.count <= max)
+        end
+      end
+
+      def possible(row, cases)
+        return unless row.fetch('complete') == true && cases.any?
+
+        values = cases.map { |entry| entry.fetch('values') }
+        values.flatten.uniq if values.all? { |list| list.is_a?(Array) && !list.empty? }
+      end
 
       def infer(runner, dir, paths)
         options = %w[-q --no-collection --show-source-locations --show-errors]
@@ -109,7 +128,7 @@ module Queneau
         raise Unavailable, 'Spinel definition mismatch' unless definition['owner'] == site.owner
         raise Unavailable, 'Spinel receiver mismatch' if expr.key?('owner') && expr['owner'] != site.owner
 
-        check_shape(expr, definition)
+        check_shape(expr, definition, site.arguments)
         finding(expr, definition)
       end
 
@@ -122,7 +141,7 @@ module Queneau
                               return_nullable: definition['return_nullable'] })
       end
 
-      def check_shape(expr, definition)
+      def check_shape(expr, definition, args)
         unless [expr['nullable'], definition['return_nullable']].all? { |value| [true, false].include?(value) }
           raise Unavailable, 'missing Spinel nullability'
         end
@@ -131,10 +150,19 @@ module Queneau
         signature = definition['signature']
         unless name.is_a?(String) && name.match?(/\A[A-Z]\w*\z/) &&
                !%w[Object BasicObject FalseClass NilClass].include?(name) &&
-               ["() -> #{name}", "() -> #{name}?"].include?(signature) &&
+               signature.is_a?(String) && matches?(signature, name, args) &&
                signature.end_with?('?') == definition['return_nullable']
           raise Unavailable, 'unsupported Spinel result'
         end
+      end
+
+      def matches?(signature, name, args)
+        parameters, _, result = signature.partition(' -> ')
+        return false unless [name, "#{name}?"].include?(result)
+        return false unless parameters.start_with?('(') && parameters.end_with?(')')
+
+        items = parameters[1...-1].split(', ', -1)
+        items.size == args.count && items.all? { |item| /\A(?:[A-Z]\w*|bool)\??\z/.match?(item) }
       end
 
       def one(kind, name, path, span)

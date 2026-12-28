@@ -282,7 +282,7 @@ queneau --lean --trust=rbs:Session#current_user:non-nil --diff
 
 `--types` は、命令列の検査で足りない条件を RBS、Spinel、TypeProf に問い合わせます。型情報を参照しただけでは修正を採用しません。
 
-`--trust` は、出典、メソッド、戻り値の性質を指定して前提を許可します。2 行目では、`Session` 内で `self` に送る `current_user` が該当する実装を呼び、署名のとおり正常に戻るときは `nil` を返さないと仮定します。別のクラスの同名メソッドには適用しません。[対応する版、署名の例、検査の範囲](doc/type-evidence.ja.md#使い方と適用範囲)
+`--trust` は、出典、メソッド、戻り値の性質を指定して前提を許可します。2 行目では、`Session` 内で `self` に送る `current_user` が該当する実装を呼び、署名のとおり正常に戻るときは `nil` を返さないと仮定します。この許可は同じクラスの引数なしの呼び出しに限ります。`lookup(id)` のように必須の引数を 1 個そのまま渡す場合は `rbs:Session#lookup/1:non-nil` と指定します。[対応する版、署名の例、検査の範囲](doc/type-evidence.ja.md#使い方と適用範囲)
 
 ### Ruby の振る舞いに前提を置く（実験的機能）
 

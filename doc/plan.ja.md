@@ -152,16 +152,17 @@ RBS と少なくとも一つの推論ツールで共通形式を試し、個別�
 - **完了**　[工程 6 の基準値と再現手順](proof-coverage.ja.md)、[工程 7 の命令・定理・実測](proof-coverage.ja.md#工程-7-代入と分岐)。`dev/lean` の `861157e` と比べ、条件式 576 組中 32 組を新たに採用、8 組で宣言が不要になった。434 は採用、146 を含む実行差のある 344 組は保留。公式 spec と標準ライブラリでの採用増減は 0。
 - **調査済み**　[工程 8](proof-coverage.ja.md#工程-8-実コードで前提を外す)。`ef9e34b` を基準に、`optparse.rb` と `time.rb` の宣言を一つずつ外した。どちらにも [`false` を受け取る反例](stdlib-observations.ja.md#ブロックの後とメソッドの入口で値を変える)があり、保留からの新規採用と前提削減は 0。別に RDoc の読み取りエラーを解消し、69 件を検査でき、57 件を採用した。
 - **完了**　[工程 9](proof-coverage.ja.md#工程-9-ブロックの前に読んだ受け手)。`7c6d6c3` に比べ、`sync-yield:audit` で先読みの 6 件を新たに採用し、読み直しを含む 3 件を保留。1,764 組の MRI の記録が一致した。固定した公式 spec と標準ライブラリでの増減は 0。
-- **次の作業**　工程 10a。メソッドの仮引数 `id` をそのまま `lookup(id)` に渡す例で、両版の命令と定義、要求した呼び出しに対する署名と推論結果を照合する。
-- **未完了**　工程 10a〜11。位置引数、キーワード、ブロックを別々に測る。
+- **完了**　[工程 10a](argument-evidence.ja.md#10a-位置引数)。`684711a` と比べ、位置引数の固定例 11 組で、追加採用は RBS 4 組、Spinel 4 組、TypeProf 5 組。実際に渡す値に戻り値の前提が当てはまることは許可した範囲で仮定する。
+- **次の作業**　工程 10b。`lookup(id: id)` においてキーワードの名前と値の対応、適用できるオーバーロードのすべてを確かめる。
+- **未完了**　工程 10b〜11。キーワードとブロックを別々に測り、履歴と配布物で再検査する。
 
 ```sh
 git status --short --branch
 git log -1 --oneline
 bundle check
 (cd tool/flow_check && lake build flow-check)
-bundle exec ruby test/lean_guard_paths_check.rb
-bundle exec ruby tool/cop_audit/guard_matrix.rb tool/flow_check/.lake/build/bin/flow-check 146 434
+bundle exec ruby test/lean_arguments_check.rb
+bundle exec ruby tool/cop_audit/argument_evidence.rb tool/flow_check/.lake/build/bin/flow-check rbs
 ```
 
 ### 持続モードに渡す依頼文

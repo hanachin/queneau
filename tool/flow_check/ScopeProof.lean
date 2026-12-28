@@ -1,4 +1,4 @@
-import ReturnLaw
+import FormalArguments
 
 /-!
 A sufficient condition for each changed method. The request and its
@@ -19,6 +19,7 @@ structure Address where
   method : String
   flags : Nat
   argc : Nat
+  forwarded? : Option Forward.Binding := none
   deriving DecidableEq
 
 structure Question where
@@ -96,7 +97,7 @@ def question (a b : IBF.Raw) (r : Report) : Option Question := do
   let aRoot := (← a.nodes[r.index]?).root
   let bRoot := (← b.nodes[r.index]?).root
   let route ← routeAt a b r
-  return ⟨⟨r.index,r.need.pc,route.val,aRoot,bRoot,x,y,method,flags,argc⟩, r.need.result⟩
+  return ⟨⟨r.index,r.need.pc,route.val,aRoot,bRoot,x,y,method,flags,argc,Forward.binding a b r.index r.need.pc method argc⟩, r.need.result⟩
 
 abbrev Row := (IBF.Body × IBF.Body) × Nat
 
@@ -187,6 +188,22 @@ theorem answered {qs answers} (ok : responds qs answers) :
       obtain ⟨s,inside,proof⟩ := ih (answers := rs) (by simp [responds,size]; exact tail) p old
       exact ⟨s,List.mem_cons_of_mem _ inside,proof⟩
 
+theorem requested {qs answers} (ok : responds qs answers) :
+    ∀ r ∈ answers, ∃ q ∈ qs, q.atCall = r.atCall := by
+  induction qs generalizing answers with
+  | nil => cases answers <;> simp_all [responds]
+  | cons q qs ih =>
+    cases answers with
+    | nil => simp
+    | cons r rs =>
+      simp [responds] at ok
+      obtain ⟨size,⟨addr,_⟩,tail⟩ := ok
+      intro a mem
+      rcases List.mem_cons.mp mem with rfl | old
+      · exact ⟨q,List.mem_cons_self,addr⟩
+      obtain ⟨s,inside,eq⟩ := ih (answers := rs) (by simp [responds,size]; exact tail) a old
+      exact ⟨s,List.mem_cons_of_mem _ inside,eq⟩
+
 -- Conditional on reaching this particular call in the original method.
 -- An exception at that call has no obligation on a nonexistent return.
 def AtReturn {H : Type} (p : Pool) (g : Graph) (rt : Runtime H)
@@ -231,6 +248,16 @@ theorem location {a b r q} (ok : question a b r = some q) :
     obtain ⟨_,name,mid,x,hx,y,hy,_,_,_,_,route,rh,rfl⟩ := ok
     obtain ⟨steps,_,rfl⟩ := Option.map_eq_some_iff.mp (show (routeAt a b r).map Subtype.val = some route from rh)
     exact ⟨steps.property,hx,hy,_,id,h,mid⟩
+  · contradiction
+
+theorem forwarded {a b r q info} (ok : question a b r = some q)
+    (sent : q.atCall.forwarded? = some info) :
+    Forward.Valid a b q.atCall.record q.atCall.pc q.atCall.method q.atCall.argc info := by
+  simp only [question] at ok
+  split at ok
+  · simp [guard,Option.bind_eq_some_iff] at ok
+    obtain ⟨_,_,_,_,_,_,_,_,_,_,_,_,_,rfl⟩ := ok
+    exact Forward.bound sent
   · contradiction
 
 theorem agreement {left right qs answers}

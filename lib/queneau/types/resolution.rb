@@ -52,14 +52,16 @@ module Queneau
 
       def check_binding!
         return if @before.owner == @after.owner && @before.caller == @after.caller &&
-                  @before.source == @after.source && @before.name == @after.name
+                  @before.source == @after.source && @before.name == @after.name &&
+                  @before.arguments == @after.arguments
 
         raise Unavailable, 'receiver or definition changed'
       end
 
       def applicable(options)
+        key = @before.arguments.key(@before.name)
         options.grants.select do |g|
-          g[:owner] == @before.owner && g[:method] == @before.name && [@need, 'truthy'].include?(g[:property])
+          g[:owner] == @before.owner && g[:method] == key && [@need, 'truthy'].include?(g[:property])
         end
       end
 

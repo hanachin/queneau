@@ -59,14 +59,25 @@ def bindPolicy (p : Option Pending) (input : String) : Option Bound := do
     return ⟨plan,cfg,pinned⟩
   else none
 
--- Only an argument-free send to self in the forms checked by the adapter.
+-- An unqualified method name authorizes only the zero-argument case.
+-- For forwarding require a shape-specific grant, a matching class and
+-- the operand witness from the checker. Validate it again on submission.
+def permitted (g : Grant) (site : Address) : Prop :=
+  g.method = ReturnLaw.key site.method site.argc 0 ∧
+    ((site.argc = 0 ∧ (site.flags = 28 ∨ site.flags = 20)) ∨
+      (0 < site.argc ∧ site.flags = 20 ∧ site.forwarded?.map (·.owner) = some g.owner))
+
+instance (g : Grant) (site : Address) : Decidable (permitted g site) := by
+  unfold permitted
+  infer_instance
+
 -- Both sides must supply the *same* selected grant. The authorization
 -- belongs to the user, not to the parser of the external tool's output.
 def allowed (cfg : Policy) (r : Claim) : Bool :=
   let g := r.before.grant
   decide (r.before.context = cfg.before ∧ r.after.context = cfg.after ∧
     r.after.grant = g ∧ g ∈ cfg.grants ∧ (⟨r.site,g.owner⟩ : Target) ∈ cfg.targets ∧
-    g.method = r.site.method ∧ r.site.argc = 0 ∧ (r.site.flags = 28 ∨ r.site.flags = 20))
+    permitted g r.site)
 
 def convert (cfg : Policy) (r : Claim) : Option Answer := do
   guard (allowed cfg r)
@@ -75,8 +86,7 @@ def convert (cfg : Policy) (r : Claim) : Option Answer := do
 
 theorem origin {cfg r a} (ok : convert cfg r = some a) :
     ∃ g ∈ cfg.grants, (⟨a.atCall,g.owner⟩ : Target) ∈ cfg.targets ∧
-      g.method = a.atCall.method ∧ a.atCall.argc = 0 ∧
-      (a.atCall.flags = 28 ∨ a.atCall.flags = 20) ∧
+      permitted g a.atCall ∧
       r.site = a.atCall ∧ r.before = ⟨cfg.before,g⟩ ∧ r.after = ⟨cfg.after,g⟩ ∧
       parseReturn g.property = .ok a.given := by
   have permitted : allowed cfg r = true := by
@@ -91,8 +101,8 @@ theorem origin {cfg r a} (ok : convert cfg r = some a) :
     simp [convert,guard,permitted,hp,Except.toOption] at ok
     subst a
     simp only [allowed,decide_eq_true_eq] at permitted
-    obtain ⟨l,r',both,grant,target,m,n,k⟩ := permitted
-    refine ⟨_,grant,target,m,n,k,rfl,?_,?_,hp⟩
+    obtain ⟨l,r',both,grant,target,scope⟩ := permitted
+    refine ⟨_,grant,target,scope,rfl,?_,?_,hp⟩
     · rw [←l]
     · rw [←r',←both]
 
@@ -127,6 +137,37 @@ theorem certified {b report answers} (ok : verify b report = some answers) :
   obtain ⟨made,permitted⟩ := ok
   obtain ⟨ticket,proof⟩ := discharged permitted
   exact ⟨b.pinned.symm.trans ticket,evidence made,proof⟩
+
+-- Even if the provider is wrong, each authorized answer with arguments
+-- names the exact IBF reads and both method definitions we inspected.
+theorem arguments {b report answers} (ok : verify b report = some answers)
+    {a} (mem : a ∈ answers) (args : 0 < a.atCall.argc) :
+    ∃ x y g info, IBF.decode b.pending.left = .ok x ∧ IBF.decode b.pending.right = .ok y ∧
+      g ∈ b.policy.grants ∧ g.owner = info.owner ∧ permitted g a.atCall ∧
+      a.atCall.forwarded? = some info ∧
+      Forward.Valid x y a.atCall.record a.atCall.pc a.atCall.method a.atCall.argc info := by
+  have ⟨_,issued,_⟩ := certified ok
+  obtain ⟨r,_,converted⟩ := issued a mem
+  obtain ⟨g,granted,_,scope,_⟩ := origin converted
+  have mapped := (scope.2.resolve_left (fun h => Nat.ne_of_gt args h.1)).2.2
+  obtain ⟨info,atCall,owner⟩ := Option.map_eq_some_iff.mp mapped
+  simp [verify,guard,Option.bind_eq_some_iff,authorize] at ok
+  obtain ⟨q,inQ,eq⟩ := requested ok.2.2 a mem
+  obtain ⟨x,y,hx,hy,_,_,_,_,_,real⟩ := b.pending.valid
+  obtain ⟨_,_,_,_,_,sent⟩ := real q inQ
+  refine ⟨x,y,g,info,hx,hy,granted,owner.symm,scope,atCall,?_⟩
+  rw [← eq]
+  exact forwarded sent (eq ▸ atCall)
+
+theorem actuals {b report answers} (ok : verify b report = some answers)
+    {a} (mem : a ∈ answers) (args : 0 < a.atCall.argc) :
+    ∃ x y g info, IBF.decode b.pending.left = .ok x ∧ IBF.decode b.pending.right = .ok y ∧
+      g ∈ b.policy.grants ∧ g.owner = info.owner ∧ permitted g a.atCall ∧
+      a.atCall.forwarded? = some info ∧
+      Forward.Delivered x a.atCall.record a.atCall.pc a.atCall.method a.atCall.argc info.toLayout ∧
+      Forward.Delivered y a.atCall.record a.atCall.pc a.atCall.method a.atCall.argc info.toLayout := by
+  obtain ⟨x,y,g,info,hx,hy,hg,owner,perm,atCall,valid⟩ := arguments ok mem args
+  exact ⟨x,y,g,info,hx,hy,hg,owner,perm,atCall,valid.delivered⟩
 
 def submit (bound : Option Bound) (input : String) : Option Nat := do
   let b ← bound
