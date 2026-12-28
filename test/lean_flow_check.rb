@@ -458,6 +458,30 @@ class LeanImagesTest < RepoTest
     end
   end
 
+  def test_the_break_handler_must_target_the_block_and_the_actual_resume_pc
+    source = 'def f(x); if x; return 42 if x&.respond_to?(audit { x = nil; break :itself }); end; 0; end'
+    left = compile(source)
+    right = compile(source.sub('&.', '.'))
+    flag = Queneau::Lean::Checker::BLOCK_GUARDS
+    with_checker(assume: ['sync-yield:audit']) do
+      assert_equal 1, @checker.send(:query, left, right, flag)
+      [left, right].each_with_index do |image, index|
+        start = index.zero? ? 9 : 6
+        row = [3, 9, start, start + 4, start + 4, 1].map { |i| (2 * i) + 1 }.pack('C*')
+        pos = image.bytes.index(row)
+        assert pos
+        assert_equal pos, image.bytes.rindex(row)
+        [2, 3, start + 1, start + 3, start + 5, 0].each_with_index do |value, field|
+          bytes = image.bytes.dup
+          bytes.setbyte(pos + field, (2 * value) + 1)
+          pair = [left, right]
+          pair[index] = image.with(bytes: bytes)
+          assert_nil @checker.send(:query, *pair, flag), [index, field].inspect
+        end
+      end
+    end
+  end
+
   def test_rejects_a_redundant_event_header_even_on_identical_inputs
     # MRI emits an extended instruction header for the initial LINE event.
     # Clear its payload while leaving the marker and length intact. The

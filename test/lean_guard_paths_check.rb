@@ -4,6 +4,7 @@ require_relative 'test_helper'
 require_relative '../tool/cop_audit/conditions'
 require_relative '../tool/cop_audit/guard_matrix'
 require_relative '../tool/flow_check/mri/guard_paths'
+require_relative '../tool/flow_check/mri/receiver_fixtures'
 
 class LeanGuardPathsTest < Minitest::Test
   BINARY = File.expand_path('../tool/flow_check/.lake/build/bin/flow-check', __dir__).freeze
@@ -291,5 +292,104 @@ class LeanGuardCommandsTest < RepoTest
       assert_equal codes[:receiver].last, File.read('first.rb')
       assert_equal codes[:reread].first, File.read('later.rb')
     end
+  end
+end
+
+class LeanReceiverGuardsTest < RepoTest
+  FLAGS = LeanGuardCommandsTest::FLAGS
+  SYNC = '--assume=sync-yield:audit'
+  OTHER = '--assume=sync-yield:other'
+  MATCH = 'prism_block_guards'
+
+  def test_only_the_synchronous_call_preserves_the_proof_for_the_already_read_receiver
+    files = ReceiverFixtures::FORMS.keys.to_h { |form| ["#{form}.rb", ReceiverFixtures.source(form)] }
+    project(files) do
+      [[], [OTHER], ['--assume=preserved-stack']].each do |args|
+        assert_equal 0, cli(*FLAGS, *args, '--preview', '-j2').last.fetch(:changed)
+      end
+      decisions = cli(*FLAGS, SYNC, OTHER, '--explain', '--preview', '-j2')
+                  .select { |r| r[:event] == 'decision' && r[:pass] == 1 }.to_h { |r| [r[:path], r] }
+      ReceiverFixtures::FORMS.each_key do |form|
+        row = decisions.fetch("#{form}.rb")
+        assert row[:unsafe], form
+        if ReceiverFixtures::ACCEPT.include?(form)
+          assert_equal MATCH, row[:matched_by]
+          check_explanation(row, form)
+        else
+          assert_equal 'held', row[:status], form
+        end
+      end
+      files.each { |file, source| assert_equal source, File.read(file) }
+    end
+  end
+
+  def test_each_commit_mode_checks_the_parent_and_child_from_the_selected_revisions
+    %w[cop all].each do |mode|
+      files = %i[break simple reread].to_h { |form| ["#{form}.rb", ReceiverFixtures.source(form)] }
+      project(files) do
+        report = cli(*FLAGS, SYNC, '--explain', "--commit=#{mode}", '-j2')
+        assert_equal 1, report.last.fetch(:commits)
+        %i[break simple].each do |form|
+          assert_equal ReceiverFixtures.source(form, after: true), File.read("#{form}.rb")
+        end
+        assert_equal files.fetch('reread.rb'), File.read('reread.rb')
+        verify = [FLAGS.first, FLAGS[1], "--verify=#{mode}", '--explain', 'HEAD~1..HEAD']
+        assert_includes cli(*verify, OTHER, exit_code: 2), 'verification failed'
+        assert_includes cli(*verify, exit_code: 2), 'verification failed'
+        assert_equal({ 'break.rb': MATCH, 'simple.rb': MATCH }, cli(*verify, SYNC).first[:matched_by])
+      end
+    end
+  end
+
+  def test_cannot_change_the_block_or_use_the_wrong_parent
+    before = ReceiverFixtures.source(:simple)
+    after = ReceiverFixtures.source(:simple, after: true)
+    # Each of these tests changes one instruction, capture, or surrounding
+    # definition while keeping the removal of the guard identical.
+    changes = [after.sub('x = nil', 'x = true'), after.sub('x = nil', 'y = nil'),
+               after.sub(':itself', ':foo'), after.sub('audit', 'other'), after.sub('42', '43'),
+               "#{after}def other; end\n"]
+    pairs = changes.map { |candidate| [before, candidate] }
+    ['|arg| x = nil', 'yield', 'return :itself'].each do |body|
+      pairs << [before, after].map { |source| source.sub('x = nil', body) }
+    end
+    Queneau::VerificationPool.open(1, lean: LeanGuardPathsTest::BINARY, assume: ['sync-yield:audit']) do |pool|
+      results = pool.map(pairs) do |(left, right), worker|
+        verifier = worker.verifier(left, 'example.rb', sources: %w[iseq flow guards], parsers: %w[prism],
+                                                       compare_line_numbers: true, compare_local_variable_names: true,
+                                                       compare_vcall: true)
+        verifier.compare(right).matched_by
+      end
+      assert_equal Array.new(pairs.size), results
+    end
+  end
+
+  def test_a_saved_block_is_outside_the_synchronous_contract
+    source = "def audit(&block); @later = block; :itself; end\n#{ReceiverFixtures.source(:simple)}"
+    project({ 'deferred.rb' => source }) do
+      # This definition violates the promise. The checker cannot infer
+      # a synchronous dispatch from the sender or catch a false premise.
+      assert_equal 0, cli(*FLAGS, '--preview', '-j1').last[:changed]
+      rows = cli(*FLAGS, SYNC, '--preview', '--explain', '-j1')
+      row = rows.find { |event| event[:matched_by] == MATCH }
+      proof = row.dig(:explanation, 0, :proof)
+      assert_equal ['conditional', ['sync-yield:audit']], proof.values_at(:kind, :assume)
+      assert_equal source, File.read('deferred.rb')
+    end
+  end
+
+  private
+
+  def check_explanation(row, form)
+    proof = row.dig(:explanation, 0, :proof)
+    assert_equal ['conditional', 'block-guards', ['sync-yield:audit']], proof.values_at(:kind, :source, :assume)
+    site = proof.fetch(:sites).fetch(0)
+    assert_equal [1, 'audit', 2, 0, 4], site.values_at(:record, :subject, :child, :argc, :flags)
+    assert_equal [10, 7, 13, 10], site.values_at(:pcBefore, :pcAfter, :resumeBefore, :resumeAfter)
+    assert_equal ['sync-yield:audit'], site[:requires]
+    assert_equal ['x', 0], site[:captures].first.values_at(:name, :slot)
+    assert_equal true, site[:catchesBreak] if form == :break
+    assert_equal false, site[:catchesBreak] if form == :simple
+    assert_equal 'truthy', site.dig(:facts, 0, :value)
   end
 end

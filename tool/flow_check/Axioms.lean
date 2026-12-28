@@ -15,7 +15,7 @@ import BodyIdentityRuntime
 import BodyGlobals
 import BodyProjection
 import BodySelected
-import YieldGuards
+import BlockGuards
 import ReturnLaw
 import Evidence
 import StringConversion
@@ -428,3 +428,14 @@ import Flow
 #print axioms YieldGuards.initial
 #print axioms YieldGuards.compose
 #print axioms YieldGuards.binary
+#print axioms Flow.Linear.block_graph_sound
+#print axioms Flow.Linear.block_program
+#print axioms BlockGuards.Driver.suffix
+#print axioms BlockGuards.Driver.interrupted
+#print axioms BlockGuards.Driver.recorded
+#print axioms BlockGuards.Dispatch.target
+#print axioms BlockGuards.directed_break
+#print axioms BlockGuards.propagate
+#print axioms BlockGuards.compose
+#print axioms BlockGuards.binary
+#print axioms BlockGuards.binary_effects

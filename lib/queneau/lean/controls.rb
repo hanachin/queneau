@@ -4,6 +4,7 @@ module Queneau
   module Lean
     # Fixed examples shared by the control checks.
     module Probes
+      BLOCK_PROBE = 'def check(x); if x; return 42 if x&.respond_to?(audit { x = nil; :itself }); end; 0; end'
       YIELD_PROBE = <<~RUBY
         # frozen_string_literal: true
         def check
@@ -65,6 +66,7 @@ module Queneau
         'nil-comparison' => ['def f(x); x == nil; end', 'def f(x); x.nil?; end', 'nil-comparison'],
         'yield-guards' => ['xs.map { |x| x && x.foo }', 'xs.map { |x| x&.foo }',
                            'sync-yield:map', 'yield-non-false:map:x'],
+        'block-guards' => [BLOCK_PROBE, BLOCK_PROBE.sub('&.', '.').freeze, 'sync-yield:audit'],
         'sync-yield' => [YIELD_PROBE, YIELD_PROBE.sub('x && x.', 'x&.').freeze,
                          'sync-yield:visit', 'yield-non-false:visit:x'],
         'combined' => ['x.has_key?($0)', 'x.key?($PROGRAM_NAME)', 'program-name-alias', 'hash-key-alias']
@@ -112,14 +114,27 @@ module Queneau
         before, after, *args = PAIRS.fetch(law)
         options = generic_instructions?(flag) ? { specialized_instruction: false } : {}
         a, b, c = [before, after, "#{after}; other"].map { |s| Binary.compile(s, 'probe.rb', **options) }
-        paired = [Assumptions::SYNC_YIELD, Checker::YIELD_GUARDS, Checker::COMBINED].include?(flag)
-        paired ||= args.include?(Assumptions::CAPTURES)
-        if paired && args.size > 1 && args.any? { |arg| query(a, b, flag, args - [arg]) }
-          raise Error, "Lean checker accepted an incomplete #{law} contract"
-        end
+        probe_sync!(a, b) if flag == Checker::BLOCK_GUARDS
+        probe_required!(flag, args, a, b, law)
         return if query(a, b, flag, args) == 1 && !query(a, c, flag, args)
 
         raise Error, "Lean checker failed #{law} controls"
+      end
+
+      def probe_sync!(before, after)
+        [[], ['sync-yield:other']].each do |args|
+          next unless query(before, after, Checker::BLOCK_GUARDS, args)
+
+          raise Error, 'Lean checker accepted a block without its synchronous contract'
+        end
+      end
+
+      def probe_required!(flag, args, before, after, law)
+        paired = [Assumptions::SYNC_YIELD, Checker::YIELD_GUARDS, Checker::COMBINED].include?(flag)
+        paired ||= args.include?(Assumptions::CAPTURES)
+        return unless paired && args.size > 1 && args.any? { |arg| query(before, after, flag, args - [arg]) }
+
+        raise Error, "Lean checker accepted an incomplete #{law} contract"
       end
     end
   end

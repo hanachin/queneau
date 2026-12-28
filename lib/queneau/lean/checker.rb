@@ -19,7 +19,9 @@ module Queneau
       YIELD_GUARDS = 16_384
       RETURN_GUARDS = 524_288
       CONVERSION_GUARDS = 1_048_576
+      BLOCK_GUARDS = 536_870_912
       KINDS = { 4 => 'flow', 8 => 'guards', COMBINED => 'combined',
+                BLOCK_GUARDS => 'block-guards',
                 YIELD_GUARDS => 'yield-guards', RETURN_GUARDS => 'return-guards',
                 CONVERSION_GUARDS => 'conversion-guards' }
               .merge(Assumptions::MODES.invert).freeze
@@ -101,13 +103,13 @@ module Queneau
         # frames. The specialized single-record checks remain fallbacks.
         checks.insert(checks.index(RETURNS), RETURN_GUARDS) if checks.include?(RETURNS)
         checks.insert(checks.index(STRING_CONVERSION), CONVERSION_GUARDS) if checks.include?(STRING_CONVERSION)
-        checks.unshift(YIELD_GUARDS) if checks.include?(Assumptions::SYNC_YIELD)
+        checks.unshift(BLOCK_GUARDS, YIELD_GUARDS) if checks.include?(Assumptions::SYNC_YIELD)
         checks.unshift(stack) if stack
         checks
       end
 
       def generic_instructions?(flag)
-        flag >= 64 && flag != YIELD_GUARDS && flag != Assumptions::PRESERVED_STACK
+        flag >= 64 && ![BLOCK_GUARDS, YIELD_GUARDS, Assumptions::PRESERVED_STACK].include?(flag)
       end
 
       def modes_for(packet)

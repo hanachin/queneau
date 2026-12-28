@@ -183,3 +183,54 @@ Unsafe の 3 件は `Lint/AmbiguousRange` 1 件と `Lint/AssignmentInCondition` 
 同じ入力の公式 spec 延べ 20,225 組と標準ライブラリ 347 件では、宣言なし・測定用の宣言ありの両方とも、採用増減、宣言削減、根拠と保留理由の変更は 0 件だった。本体 265.7 秒、Rails 56.2 秒、RSpec 34.8 秒、標準ライブラリ 284.6 秒。別に上記 405 件の抽出と照合に 221.5 秒かかった。これらの結果から、**保留中の実コードで前提を減らす目標は未達**。RDoc の 57 件は検査できる入力の拡大として記録した。
 
 [履歴の検査](../tool/cop_audit/check_history.sh)は `-j2` で 1,240.0 秒。66 宣言の `cop` と `all` のツリー、作成と再検査の出力が説明まで工程 7 と一致した。`bundle exec rake test` 264 件、RuboCop 218 ファイル、Lean との結合テスト 18 本 317 件、本体の反例 62 例、計測用 MRI、Lean のテストと公理の確認が通った。追加した定理の依存は `propext` と `Quot.sound`。
+
+## 工程 9 ブロックの前に読んだ受け手
+
+[工程 8](https://github.com/hanachin/queneau/commit/7c6d6c3df5b7961c84ae9b4bc6580eb821898053)と同じ条件で、[以前の先読みと読み直し](progress-review.ja.md#ブロックを実行する回数を変える)を含む [9 個のメソッド](../tool/flow_check/mri/receiver_fixtures.rb)を別ファイルにした。`Lint/RedundantSafeNavigation` は `-a` で 0、`-A` で 9 件を修正した。以下は `--lean --sources=iseq,flow,guards` で判定した結果。[指定例と証明範囲](repeated-yields.ja.md#ブロックの前に読んだ受け手)
+
+| `--assume` | 工程 8 | 今回 |
+| --- | ---: | ---: |
+| 指定なし | 0 | 0 |
+| `preserved-stack` | 0 | 0 |
+| `sync-yield:audit` | 0 | 6 |
+
+- **6 件**　引数の評価より前に `x` を読んだ場合。代入だけ、作用のある呼び出し、`ensure`、`retry`、`redo`、`break` で `prism_block_guards` が通る。`sync-yield:other` に変えるとすべて保留する。
+- **1 件**　`audit` の後に `x` を読み直す。初期値 `true` で `audit` がブロックを呼ばなければ修正前後とも `42`。1 回と 2 回では修正前 `0`、修正後 `42`。この違いは同期呼び出しの約束を守っても残る。
+- **2 件**　ブロックからの `return`、ブロック付き呼び出しの入れ子は証明の範囲外。
+
+[計測用 MRI との照合](../tool/flow_check/mri/receiver_guards.rb)では、実際に実行した 9 組の IBF を各設定で読み直した。6 件について、入力 3 通り（`true`・`false`・`nil`）、呼び出し方 7 通り、割り込みの指定 14 通りの **1,764 組**で観測が一致した。うち 309 組は `Interrupt` で終了した。呼び出しは 0・1・2 回、2 回目で例外、2 回目の後処理で例外、再試行も失敗、`rescue` の対象外の例外。割り込みは指定なしのほか、分岐、メソッド・ブロックからの復帰、例外処理表での選択やフレームを取り除くときに注入した。2 回目だけの注入も含む。
+
+親の `dup` と飛ばない `branchnil` は入力が `true` であることを確認して除き、その後の親の PC を 3 語分対応付けた。子・例外処理の PC は動かさず、計測した命令、スタック、親のローカル変数、ポーリング、作用、例外と原因、結果を比較した。計測用 MRI での値の表現は `nil`・真偽値・小整数・その他のオブジェクトの区別まで。シグナルは使わず、該当する割り込み確認位置で例外を発生させた。
+
+[親子と両端](../test/lean_guard_paths_check.rb)は `simple`・`break`・`reread` の 3 ファイルで調べた。`--commit=cop` と `--commit=all` はともに 2 ファイルを 1 コミットにし、対応する `--verify` は `sync-yield:audit` の指定があるときだけ通った。[両側で例外処理表の 6 項目を一つずつ変えた 12 通り](../test/lean_flow_check.rb)も保留した。誤った入力は Lean だけに渡した。
+
+```sh
+(cd tool/flow_check && lake build flow-check)
+bundle exec ruby test/lean_guard_paths_check.rb -n /LeanReceiverGuardsTest/
+bundle exec ruby test/lean_flow_check.rb -n /break_handler_must/
+ruby tool/flow_check/mri/receiver_guards.rb "$instrumented_miniruby"
+```
+
+### 固定した標本と説明の変化
+
+工程 8 と比べた。公式 spec 延べ 20,225 組と標準ライブラリ 347 件の採否、前提、根拠の移動はすべて 0 件。宣言なしと測定用の宣言ありで別々に比較した。`send` を読めるようになり、保留時に `proof.difference.instruction` が加わった。全差分からこの項目だけを除くと各行は同一だった。同じ組を複数の設定で数えている。
+
+| 標本 | 宣言なしで命令を特定できた行の増加 | 宣言ありでの増加 | 計測時間 |
+| --- | ---: | ---: | ---: |
+| 本体 | 591 | 443 | 364.4 秒 |
+| Rails | 68 | 68 | 78.2 秒 |
+| RSpec | 264 | 264 | 33.8 秒 |
+| 標準ライブラリ | 7 | 0 | 270.3 秒 |
+
+[工程 6 の手順](../tool/cop_audit/README.md#同じ入力で二つの検査器を比較する)の比較結果は、次のように検査できる。
+
+```sh
+jq -e 'all(.changes[];
+  .change == "reason" and
+  .from.proof.difference.instruction == null and .to.proof.difference.instruction != null and
+  ((.from | del(.proof.difference.instruction)) == (.to | del(.proof.difference.instruction))))' comparison.json
+```
+
+`bundle exec rake test` 264 件、RuboCop 220 ファイル、結合テスト 18 本 322 件、本体の反例 62 例、計測用 MRI の全試験、Lean のテスト、50,625 組のグラフの全探索が通った。2,466 入力 92,751 ISeq を使った MRI 内部との照合で差は 0。[追加した定理](../tool/flow_check/Axioms.lean)の依存は `propext`、`Classical.choice`、`Quot.sound` の範囲だった。
+
+標準ライブラリで 66 個の前提を指定した履歴の作成・再検証には `-j 2` で 21 分 10 秒かかった。`cop` の 20 コミットと `all` の 1 コミットで最終ツリーと理由が一致し、通常表示、詳細表示、再検証、直接比較の記録は工程 8 とバイト単位で同じだった。

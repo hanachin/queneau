@@ -1,6 +1,6 @@
 import SiteDetails
 import ScopeWire
-import YieldGuards
+import BlockGuards
 
 /-! Block and single-operation proofs use specialized IBF, not the
     generic send instructions of Site.Exec. Report the actual checked
@@ -57,6 +57,7 @@ private def details (m : Nat) (args : List String) (left right : IBF.Input) : Op
   if m == 8192 then return #[← protectedBlock args left right]
   let a ← (IBF.decode left).toOption
   let b ← (IBF.decode right).toOption
+  if m == 536870912 then return #[← BlockGuards.details args a b]
   if m == 16 then
     guard (args.contains "string-conversion")
     return #[← conversion a b]
@@ -69,7 +70,7 @@ private def details (m : Nat) (args : List String) (left right : IBF.Input) : Op
   return rows
 
 def report (m : Nat) (args : List String) (left right : IBF.Input) : Json := Id.run do
-  if ![16,32,8192,16384].contains m then return Site.Details.report m args left right
+  if ![16,32,8192,16384,536870912].contains m then return Site.Details.report m args left right
   let some rows := details m args left right | return unavailable
   let result := Json.mkObj [("status",.str "checked"),("changed",toJson rows.size),("sites",.arr rows)]
   return if result.compress.utf8ByteSize < 1048500 then result else unavailable

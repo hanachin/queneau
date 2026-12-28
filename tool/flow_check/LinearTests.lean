@@ -30,6 +30,21 @@ private def leave := IBF.names.idxOf "leave"
 private def jump := IBF.names.idxOf "jump"
 private def call := #[send, 0, leave, 0]
 
+private def literalSend := IBF.names.idxOf "send"
+private def withBlock := body 4 #[literalSend,0,3,leave,0] 1 #[4,4,0,0]
+
+#guard !valid withBlock
+#guard (blockGraph withBlock).any wellFormed
+-- send's call data is separate from its child operand. Leave the next
+-- opcode and the next call intact, even when the send has keyword keys.
+#guard match one ⟨[literalSend,32,3,7,0],[4,4,1,1,8,9,0,0,0],2⟩ with
+  | some (i,t) => i.width == 3 && i.label == ⟨"send",32,[.call 4 4 1 [8],.word 3]⟩ &&
+    t.code == [7,0] && t.calls == [9,0,0,0] && t.count == 1
+  | none => false
+#guard (one ⟨[literalSend,0,0],[4,4,0,0],1⟩).isNone
+#guard (one ⟨[literalSend,0,3],[4,4,1,2,8],1⟩).isNone
+#guard (one ⟨[literalSend,0,3],[4,4,0,0],0⟩).isNone
+
 #guard valid (body 3 call 1 #[2, 16, 1, 1, 9])
 #guard !valid (body 3 call 1 #[2, 16, 1, 2, 9]) -- missing keyword
 #guard !valid (body 3 call 0 #[2, 16, 1, 1, 9]) -- count underflow

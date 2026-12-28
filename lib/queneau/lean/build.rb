@@ -80,7 +80,7 @@ module Queneau
                   BodyDispatch.lean BodyStandard.lean BodyDependencies.lean
                   BodyDestructure.lean BodyDestructureVM.lean BodySelected.lean BodyInitial.lean
                   BodyCompatibility.lean BodyProjection.lean SiteDetails.lean ContractDetails.lean
-                  YieldLaw.lean YieldGuards.lean Wire.lean Main.lean] + CONTEXTS).freeze
+                  YieldLaw.lean YieldGuards.lean BlockGuards.lean Wire.lean Main.lean] + CONTEXTS).freeze
 
       module_function
 

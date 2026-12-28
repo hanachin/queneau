@@ -19,6 +19,7 @@ inductive Form where
   | relative
   | words (n : Nat)
   | send
+  | block
   deriving DecidableEq
 
 inductive Args where
@@ -26,6 +27,7 @@ inductive Args where
   | relative (off : Nat)
   | words (values : List Nat)
   | send (mid flags argc : Nat) (keys : List Nat)
+  | block (mid flags argc : Nat) (keys : List Nat) (child : Nat)
 
 structure Insn where
   id : Nat
@@ -51,6 +53,7 @@ def form (op types : String) : Option Form := do
   if ["jump", "branchif", "branchunless", "branchnil"].contains op then
     guard (types == "O")
     return .relative
+  if op == "send" && types == "CS" then return .block
   guard (straight op)
   if types == "C" then return .send
   guard (!types.contains 'C' && !types.contains 'O' && !types.contains 'S')
@@ -61,10 +64,12 @@ def Args.form : Args → Form
   | .relative _ => .relative
   | .words xs => .words xs.length
   | .send .. => .send
+  | .block .. => .block
 
 def Args.width : Args → Nat
   | .exit => 0
   | .relative _ | .send .. => 1
+  | .block .. => 2
   | .words xs => xs.length
 
 def Insn.width (i : Insn) := 1 + i.args.width
@@ -73,7 +78,8 @@ def Insn.label (i : Insn) : Label :=
   ⟨i.name, i.event, match i.args with
     | .exit | .relative _ => []
     | .words xs => xs.map Operand.word
-    | .send m f a keys => [.call m f a keys]⟩
+    | .send m f a keys => [.call m f a keys]
+    | .block m f a keys c => [.call m f a keys,.word c]⟩
 
 -- Independently spell out how to reconstruct the original streams.
 def Args.prepend (s : Tape) : Args → Tape
@@ -82,6 +88,8 @@ def Args.prepend (s : Tape) : Args → Tape
   | .words xs => {s with code := xs ++ s.code}
   | .send m f a keys =>
     ⟨s.code, m :: f :: a :: keys.length :: (keys ++ s.calls), s.count + 1⟩
+  | .block m f a keys c =>
+    ⟨c :: s.code, m :: f :: a :: keys.length :: (keys ++ s.calls), s.count + 1⟩
 
 def Insn.prepend (i : Insn) (rest : Tape) : Tape :=
   let s := i.args.prepend rest
@@ -104,6 +112,11 @@ def operands (s : Tape) : Form → Option (Args × Tape)
     let mid :: flags :: argc :: n :: more := s.calls | none
     guard (mid ≠ 0 && s.count > 0 && (more.take n).length == n)
     return (.send mid flags argc (more.take n), ⟨s.code, more.drop n, s.count - 1⟩)
+  | .block => do
+    let child :: code := s.code | none
+    let mid :: flags :: argc :: n :: more := s.calls | none
+    guard (mid ≠ 0 && child ≠ 0 && s.count > 0 && (more.take n).length == n)
+    return (.block mid flags argc (more.take n) child, ⟨code, more.drop n, s.count - 1⟩)
 
 def one (s : Tape) : Option (Insn × Tape) := do
   let id :: event :: code := s.code | none
@@ -146,6 +159,20 @@ private theorem operands_sound {s rest : Tape} {k : Form} {a : Args}
         · simp [operands, guard, failure, Bool.and_eq_true] at h
           split at h <;> simp_all
       | [] | [_] | [_,_] | [_,_,_] => simp [operands] at h
+    | block =>
+      cases code with
+      | nil => simp [operands] at h
+      | cons c more =>
+        match calls with
+        | m :: f :: a :: n :: rest =>
+          by_cases ok : ((m ≠ 0 ∧ c ≠ 0) ∧ count > 0) ∧ (rest.take n).length = n
+          · obtain ⟨⟨⟨hm,hc⟩,hn⟩,len⟩ := ok
+            simp [operands,hm,hc,hn,len,guard] at h
+            rcases h with ⟨rfl, rfl⟩
+            simp [Args.prepend, Args.form, len, Nat.sub_add_cancel hn]
+          · simp [operands, guard, failure, Bool.and_eq_true] at h
+            split at h <;> simp_all
+        | [] | [_] | [_,_] | [_,_,_] => simp [operands] at h
 
 theorem one_sound {s rest : Tape} {i : Insn} (h : one s = some (i, rest)) :
     i.prepend rest = s ∧ i.Typed := by
@@ -269,12 +296,13 @@ def node (pc : Nat) (i : Insn) : Option Node := do
     let tail := if i.name == "jump" then [] else [pc+2]
     return ⟨i.label, dst :: tail⟩
   | .send .. => return ⟨i.label, [pc+2]⟩
+  | .block .. => return ⟨i.label, [pc+3]⟩
   | .words xs => return ⟨i.label, [pc+1+xs.length]⟩
 
 theorem node_correct (pc : Nat) (i : Insn) : node pc i = control pc i := by
   obtain ⟨id, op, event, arg⟩ := i
   cases arg with
-  | exit | send => rfl
+  | exit | send | block => rfl
   | words xs => simp [node, control, Insn.width, Args.width, Nat.add_assoc]
   | relative off =>
     simp only [node, control, Insn.width, Args.width]
@@ -300,9 +328,17 @@ private def lower : Nat → List Insn → Graph → Option Graph
     | none => none
     | some n => lower (pc+i.width) xs ((pc,n) :: acc)
 
-def graph (b : IBF.Body) : Option Graph := do
+def blockGraph (b : IBF.Body) : Option Graph := do
   let xs ← decode b
   lower 0 xs []
+
+-- A send with a literal block needs the child's identity and an explicit
+-- scope for repeated callbacks. Do not admit it through ordinary flow.
+def graph (b : IBF.Body) : Option Graph :=
+  (blockGraph b).filter (fun g => g.all fun x => x.2.label.opcode != "send")
+
+theorem extended {b : IBF.Body} {g : Graph} (ok : graph b = some g) : blockGraph b = some g := by
+  exact (Option.filter_eq_some_iff.mp ok).1
 
 private theorem lower_sound {base : Nat} {xs : List Insn} {acc g : Graph}
     (h : lower base xs acc = some g) :
@@ -326,19 +362,25 @@ private theorem lower_sound {base : Nat} {xs : List Insn} {acc g : Graph}
         simp [fetch, hn]
       · simp [List.lookup_cons, fetch, beq_eq_false_iff_ne.mpr atPc, lookup]
 
-theorem graph_sound {b : IBF.Body} {g : Graph} (ok : graph b = some g) :
+theorem block_graph_sound {b : IBF.Body} {g : Graph} (ok : blockGraph b = some g) :
     ∃ xs, decode b = some xs ∧ encode xs = tape b ∧ words xs = b.size ∧
       (∀ i ∈ xs, i.Typed) ∧ g.map Prod.fst = starts 0 xs ∧
       ∀ pc, g.lookup pc = (fetch pc 0 xs).bind (control pc) := by
   cases hd : decode b with
-  | none => simp [graph, hd] at ok
+  | none => simp [blockGraph, hd] at ok
   | some xs =>
-    simp [graph, hd] at ok
+    simp [blockGraph, hd] at ok
     obtain ⟨rows, eq, startsEq, lookup⟩ := lower_sound ok
     simp at eq
     subst rows
     obtain ⟨back, size, typed⟩ := decode_sound hd
     exact ⟨xs, rfl, back, size, typed, startsEq, lookup⟩
+
+theorem graph_sound {b : IBF.Body} {g : Graph} (ok : graph b = some g) :
+    ∃ xs, decode b = some xs ∧ encode xs = tape b ∧ words xs = b.size ∧
+      (∀ i ∈ xs, i.Typed) ∧ g.map Prod.fst = starts 0 xs ∧
+      ∀ pc, g.lookup pc = (fetch pc 0 xs).bind (control pc) := by
+  exact block_graph_sound (extended ok)
 
 end Flow.Linear
 
@@ -355,9 +397,9 @@ def Program (b : IBF.Body) (xs : List Insn) : Prop :=
   decode b = some xs ∧ encode xs = tape b ∧ words xs = b.size ∧
     (∀ i ∈ xs, i.Typed) ∧ Closed xs
 
-theorem program {b : IBF.Body} {g : Graph} (ok : graph b = some g) (valid : ValidGraph g) :
+theorem block_program {b : IBF.Body} {g : Graph} (ok : blockGraph b = some g) (valid : ValidGraph g) :
     ∃ xs, Program b xs ∧ ∀ pc, g.lookup pc = atWord xs pc := by
-  obtain ⟨xs, dec, back, size, typed, _, lookup⟩ := graph_sound ok
+  obtain ⟨xs, dec, back, size, typed, _, lookup⟩ := block_graph_sound ok
   refine ⟨xs, ⟨dec, back, size, typed, ?_⟩, lookup⟩
   intro pc n here dst edge
   unfold atWord at *
@@ -365,6 +407,10 @@ theorem program {b : IBF.Body} {g : Graph} (ok : graph b = some g) (valid : Vali
   obtain ⟨l, r, eq, _⟩ := List.lookup_eq_some_iff.mp here
   rw [← lookup]
   exact valid.2 (pc,n) (by rw [eq]; simp) dst edge
+
+theorem program {b : IBF.Body} {g : Graph} (ok : graph b = some g) (valid : ValidGraph g) :
+    ∃ xs, Program b xs ∧ ∀ pc, g.lookup pc = atWord xs pc := by
+  exact block_program (extended ok) valid
 
 variable {σ α ε : Type}
 
