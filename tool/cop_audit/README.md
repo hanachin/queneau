@@ -453,6 +453,18 @@ jq 'map(del(.indices))' delta.json
 
 `second.jsonl` は `audit` が 2 回目だけ `nil` を返す固定例です。`resumes.jsonl` は分岐の割り込み確認で `x` または `y` を `nil` にして復帰する試験で、差が出た番号に最初の観測を記録します。MRI に渡すコードは[固定の式](guard_cases.rb)だけです。`delta.json` は[修正された条件式](../../doc/proof-coverage.ja.md#工程-7-代入と分岐)を元の試験、2 回目の戻り値、再開時の書き込みの順で分類し、同じ番号を二重に数えません。実行差がある組を採用したら失敗します。
 
+## 配布時の pp と optparse の回帰テスト
+
+`mri` は MRI 4.1.0preview2 の配布物を展開した絶対パスです。`lib/*.rb` の内容を固定し、元のファイル、個別の修正、同じ Cop の一括修正を別プロセスで比較します。実行するのは検証用の配布物とそのコピーです。
+
+```sh
+checker="$PWD/tool/flow_check/.lake/build/bin/flow-check"
+bundle exec ruby tool/cop_audit/pristine_cases.rb "$mri" "$checker" > cases.jsonl
+jq -c '[.id,.outcome,.checks.default.status,.checks.lean.status]' cases.jsonl
+```
+
+[オプション登録とクラス定義の例](../../doc/stdlib-observations.ja.md#配布時のコードから始めた追加調査)の 10 通りを検査します。`pp.rb` は 36 テストと `test_basic_object` の単独実行を区別します。読み込みに失敗する例では例外の種類とメッセージを調べます。`checks` は既定と追加前提なしの Lean がファイル全体の変更をどう判定したかを示し、観測した差がある変更を採用した場合は失敗します。
+
 ## 同じ入力で二つの検査器を比較する
 
 [本体の公式 spec](#公式-spec-の抽出)と [project_index](#string-conversion) の JSONL を `core`、[Rails と RSpec の抽出](#拡張の修正を再実行する)の JSONL を `extensions` に置きます。`audit` は[履歴の再現](#コミット時と履歴の説明を比べる)で出力したディレクトリです。プラグインと Active Support を読み込める計測用の Ruby で、最初の一度だけ次を実行します。

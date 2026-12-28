@@ -122,6 +122,7 @@ jobs:
           curl -fsSL --retry 3 -o "$archive" \
             https://cache.ruby-lang.org/pub/ruby/4.1/ruby-4.1.0-preview2.tar.xz
           sh mri/build.sh "$archive" "$RUNNER_TEMP/probe"
+          bundle exec ruby ../cop_audit/pristine_cases.rb "$RUNNER_TEMP/probe" "$PWD/.lake/build/bin/flow-check"
           RESOLV_SOURCE="$RUNNER_TEMP/probe/lib/resolv.rb" bundle exec ruby ../../test/lean_composition_check.rb
           IPADDR_SOURCE="$RUNNER_TEMP/probe/lib/ipaddr.rb" bundle exec ruby ../../test/lean_body_check.rb
           sh mri/test.sh "$RUNNER_TEMP/probe/miniruby"
