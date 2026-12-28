@@ -235,6 +235,28 @@ end
 - RBS と推論を同時に使い、片方が `nil` を許す場合には、指定順にかかわらず非 `nil` の根拠として採用しない。
 - 同じファイルの `Session#current_user` に RBS、`Other#current_user` に TypeProf の許可を与えると、両方の修正を一緒に採用できた。片方だけの許可、または `Other.new(nil)` を使う呼び出し元を足した場合には組全体を保留した。
 
+### インスタンスメソッドにも当てはまる宣言
+
+配布用の gem を検査した際に、[b31b892](https://github.com/hanachin/queneau/commit/b31b8929d0ea83ecdc109047e60f0febeaf2649f) の RBS 変換で同名の候補を一つ見落とす例があった。[署名の実例](explain.ja.md#署名を参照した場合と信頼した場合)の `sig/session.rbs` だけを次の内容に置き換えた。
+
+```rbs
+class Session
+  def current_user: () -> User
+  def self?.current_user: () -> nil
+end
+```
+
+```sh
+queneau --lean --preview --explain --only Lint/RedundantSafeNavigation \
+  '--trust=rbs:Session#current_user:non-nil' session.rb
+```
+
+RBS 4.2.0 のパーサーは両方の宣言を読み、いずれも `instance?` が真だった。2 行目の種類は `:instance`、3 行目は `:singleton_instance`。[変換処理](../lib/queneau/types/signatures.rb)が `:instance` だけを拾っていたため、3 行目を無視して `prism_scoped` で採用していた。これは Queneau の変換処理の問題。署名全体が正しい RBS かどうかや、実行時の戻り値についてはこの観測からは分からない。
+
+[修正後](https://github.com/hanachin/queneau/commit/cbc6dbcfb42e84e3cac84452cbd2853b6a5b82dc)の gem では両方の候補を数え、`missing or ambiguous signature` で保留した。3 行目だけを `def self.current_user: () -> nil` に変えると、インスタンス側の宣言は 2 行目だけになり、採用した。[回帰テスト](../test/lean_types_check.rb)には、`self?.` の宣言だけの場合と、別の名前に付いた場合も含めた。
+
+この修正を `--verify=cop` と `--verify=all` でも確かめた。`session.rb` の変更はどの履歴でも同じ。履歴に通常の宣言だけがあり、作業ツリーで `self?.` の行を足すと、両モードとも履歴を使って `prism_scoped` で採用し、コミット時と同じ根拠を返した。逆に、競合する 2 行が履歴にあり、作業ツリーで 3 行目を取り除くと、どちらも `missing or ambiguous signature` で検証に失敗した。終了状態は 2 で、標準出力は空だった。
+
 ### 何をどこで検査するか
 
 [共通の判定](../lib/queneau/types/resolution.rb)は、両版の Prism ノード、メソッド定義、呼び出し形式と解析範囲を確定する。Lean の [Evidence.lean](../tool/flow_check/Evidence.lean) は、解析前に渡した許可と対象の一覧を保持する。解析結果は出典、クラス、メソッド、性質、両版の識別子、命令位置を持つ。解析器ごとの出力形式を Lean には渡さない。
@@ -500,17 +522,21 @@ bundle exec ruby test/lean_guard_paths_check.rb
 
 ## 完了時の確認
 
-[工程 5 の実装](https://github.com/hanachin/queneau/commit/296390573e79e00b602ba5f97c3ec75031e7b39d)に、[受け手を読む順序の回帰テスト](https://github.com/hanachin/queneau/commit/152c3fd1223467972a03781190b0e3ce3a04fdc9)と[履歴を再現するツール](../tool/cop_audit/README.md#コミット時と履歴の説明を比べる)を加えた。以下は工程 0 と同じ環境での結果。
+[工程 5 の実装](https://github.com/hanachin/queneau/commit/296390573e79e00b602ba5f97c3ec75031e7b39d)に、[受け手を読む順序の回帰テスト](https://github.com/hanachin/queneau/commit/152c3fd1223467972a03781190b0e3ce3a04fdc9)と[履歴を再現するツール](../tool/cop_audit/README.md#コミット時と履歴の説明を比べる)を加えた。配布用の gem の検査で見つかった [RBS の変換](#インスタンスメソッドにも当てはまる宣言)は工程 3 に戻って修正した。以下は工程 0 と同じ環境での結果。
 
 | 検査 | 結果 |
 | --- | --- |
 | `bundle exec rake test` | 257 テスト、117,027 アサーション。失敗、エラー、スキップは 0。 |
 | `bundle exec rubocop` | 207 ファイル、指摘 0 件。 |
 | [CI の Lean ビルドと定理の検査](../.github/workflows/ci.yml) | 463 ジョブのビルドに成功。確認した定理の公理依存は `propext`、`Classical.choice`、`Quot.sound` の範囲で、`sorryAx` はなかった。 |
-| `test/lean_*_check.rb` 全 18 ファイル | RBS、Spinel、TypeProf を含む 307 テスト、9,001 アサーション。失敗、エラー、スキップは 0。 |
+| `test/lean_*_check.rb` 全 18 ファイル | RBS、Spinel、TypeProf を含む 308 テスト、9,006 アサーション。失敗、エラー、スキップは 0。 |
 | [有限グラフの照合](../tool/flow_check/exhaustive.rb) | グラフ 50,625 組、関係 405,000 通りを照合した。 |
 | [計測用 MRI での照合](lean-flow.md#照合の再現) | 分岐 648 実行を含む `mri/test.sh` が成功。IBF と内部表現の照合は標準ライブラリ 35 入力とコーパス 2,466 入力で一致。 |
 
 配布用の gem も別ディレクトリにインストールし、空のキャッシュから Lean 検査器をビルドした。`--preview --explain` で、署名を信頼した場合の採用、信頼しない場合の保留、呼び出しを省く条件の候補を確認した。
+
+RBS の変換を修正した後、[公式 spec の全入力](#公式-spec-で表示と採否を照合する)を空の作業ディレクトリで 1 組ずつ比較し直した。宣言なしと測定用の宣言ありの両方で `--types=rbs` 相当の設定を加え、`--trust` は指定していない。本体 17,116 組、Rails 2,233 組、RSpec 876 組の各 JSONL が修正前の型連携なしの結果と一致した。型の解析プロセスは 0 回。所要時間は順に 256.37 秒、49.41 秒、15.32 秒。同時にビルドとテストも実行していたため、速度の比較には使えない。十分条件のあった 15 組は 3 出典を個別に試して、全 45 回とも前の結果と一致した。
+
+[標準ライブラリの履歴](#標準ライブラリのコミットと履歴)でも `--types=rbs -j2` で再検査した。`cop` の 20 組と `all` の 1 組で、型連携の設定を除く検証ログが修正前と一致した。外部の根拠を採用した場合の差は[署名のある履歴](#インスタンスメソッドにも当てはまる宣言)で検査した。
 
 ここで扱った実行例や有限グラフの照合は、モデルと実装のずれを探す検査。定理が保証する観測の範囲と、外部の契約を仮定する箇所は、[実行意味論](semantics.ja.md)と[型情報の扱い](type-evidence.ja.md)に記した。
