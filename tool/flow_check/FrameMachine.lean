@@ -1,4 +1,5 @@
 import BodyStack
+import FrameMove
 
 /-! An execution with explicit frames and an observable input at every
     retained operation outside the local fragment. opt_new has two real
@@ -9,14 +10,18 @@ open Flow Flow.Machine Stack
 
 structure Engine (H : Type) where
   host : Host H
+  parent : Nat → View H
   allocate : Pool → Nat → Label → State H → Bool × Move H
+
+def withParent (view : View H) (rt : Services H) : Services H :=
+  {rt with vm := reading view rt.vm}
 
 -- History already records the poll on leave. A move must have no
 -- attached events. A retained call is always observed, including its
 -- receiver, locals, arguments, world and preceding polls/handlers.
 def localOp (l : Label) : Bool :=
   !GuardFlow.hasCall l &&
-    (l.opcode == "leave" || (l.event == 0 && ["getlocal_WC_0","setlocal_WC_0","swap",
+    (l.opcode == "leave" || (l.event == 0 && ["getlocal_WC_0","getlocal_WC_1","setlocal_WC_0","swap",
       "putnil","putself","putobject","putobject_INT2FIX_0_","putobject_INT2FIX_1_"].contains l.opcode))
 
 theorem no_call {l : Label} (ok : localOp l) : GuardFlow.hasCall l = false := by
@@ -40,7 +45,7 @@ def execute (a : Image) (u : Engine H) (i : Nat) (rest : List (Saved H))
     let (poll,out) := u.allocate a.pool i op.label s
     ⟨i,rest,action (atIndex a i) op (record log ⟨op.label,s.stack,poll⟩) out⟩
   else if !GuardFlow.hasCall op.label || u.host.router.allow a.pool i op.label then
-    ⟨i,rest,tick a.pool (service u.host i) (atIndex a i) ⟨.pc x s,log⟩⟩
+    ⟨i,rest,tick a.pool (withParent (u.parent i) (service u.host i)) (atIndex a i) ⟨.pc x s,log⟩⟩
   else invoke a u.host i rest op s log
 
 def advance (a : Image) (u : Engine H) : Run H → Run H
@@ -56,7 +61,7 @@ def embed (i : Nat) (rest : List (Saved H)) (visits : Journal H) (c : Cursor H) 
   (⟨i,rest,c⟩,visits)
 
 theorem embeds (a : Image) (u : Engine H) (i : Nat) (rest : List (Saved H)) (visits : Journal H) :
-    Embeds a.pool (service u.host i) (atIndex a i) localOp (advance a u) (embed i rest visits) := by
+    Embeds a.pool (withParent (u.parent i) (service u.host i)) (atIndex a i) localOp (advance a u) (embed i rest visits) := by
   intro pc s log op here yes
   simp only [embed,advance,here,execute,yes,no_dispatch yes,no_call yes]
   rfl
@@ -92,12 +97,12 @@ theorem execute_pair (conn : Connections a b maps)
   split
   · exact ⟨rest,action_pair (conn.bodies i).closed dst fall _ _⟩
   split
-  · exact ⟨rest,common a.pool (service u.host i) (conn.bodies i).closed hx hy same dst fall s log⟩
+  · exact ⟨rest,common a.pool (withParent (u.parent i) (service u.host i)) (conn.bodies i).closed hx hy same dst fall s log⟩
   · exact invoke_pair conn u.host rest same fall s log
 
 def Steps (a b : Image) (maps : Maps) : Prop :=
   ∀ {H : Type} (u : Engine H) i j k, links (maps i) j k → ∀ s log,
-    Transit a.pool (service u.host i) (atIndex a i) (atIndex b i) (links (maps i)) localOp j k s log
+    Transit a.pool (withParent (u.parent i) (service u.host i)) (atIndex a i) (atIndex b i) (links (maps i)) localOp j k s log
 
 theorem simulation (conn : Connections a b maps) (checked : Steps a b maps)
     {x y : Run H} (entry : Related maps x y) :
@@ -166,7 +171,7 @@ theorem history_more (x : Run H) : history x <:+ history (advance a u x) := by
     · simp only [record,action,finish]
       repeat' first | split | exact List.suffix_rfl | exact List.suffix_cons _ _
     split
-    · exact Exec.more (p := a.pool) (rt := service u.host i) (a := atIndex a i) ⟨.pc pc s,log⟩
+    · exact Exec.more (p := a.pool) (rt := withParent (u.parent i) (service u.host i)) (a := atIndex a i) ⟨.pc pc s,log⟩
     · simp only [invoke]
       repeat' first | split | exact List.suffix_cons _ _ | exact List.suffix_rfl
   | trap rows v s =>

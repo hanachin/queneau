@@ -467,6 +467,13 @@ jq -c '[.id,.paths[0].change,.paths[0].beforeOps,.paths[0].afterOps]' frames.jso
 
 `pristine_frames.rb` は[採用した多重代入と末尾の return](../../doc/frame-moves.ja.md)を配布時のファイル全体から再生成します。`tool/test-coverage.rb` も含め、修正前と修正後を入れ替えても同じ命令の組が対応することを確かめます。
 
+[`pristine_fileutils.rb`](pristine_fileutils.rb) は `FileUtils::Entry_` の 8 か所を 1 件ずつ調べます。`steps` は宣言なし、`non-false:lstat!` だけ、`unobserved-repeat:lstat!` だけ、両方の順です。`outcomes` は配布時の `fileutils.rb` と RuboCop で 1 か所だけ直した版を別プロセスで読み込んだ結果です。各組の 2 要素目は試験用に置き換えた `lstat!` の呼び出し回数です。
+
+```sh
+bundle exec ruby tool/cop_audit/pristine_fileutils.rb "$mri" "$checker" > entries.jsonl
+jq -c '[.method, [.steps[].status], [.outcomes[] | {value, nil, false, second_nil}]]' entries.jsonl
+```
+
 [オプション登録とクラス定義の例](../../doc/stdlib-observations.ja.md#配布時のコードから始めた追加調査)の 10 通りを検査します。`pp.rb` は 36 テストと `test_basic_object` の単独実行を区別します。読み込みに失敗する例では例外の種類とメッセージを調べます。`checks` は既定と追加前提なしの Lean がファイル全体の変更をどう判定したかを示し、観測した差がある変更を採用した場合は失敗します。
 
 ## 配布時の初期候補と収束を分けて測る

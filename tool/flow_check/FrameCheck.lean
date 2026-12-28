@@ -19,26 +19,27 @@ theorem moved_pos (q : Load) (k : Nat) (l : Bool) :
 
 theorem slots (ok : movedOK p a b t fromLeft q k) :
     (k < a.frame.locals.size ∧ k < b.frame.locals.size) ∧
-    q.inBounds p a.frame.locals.size ∧ q.inBounds p b.frame.locals.size ∧
+    q.inBounds p a ∧ q.inBounds p b ∧
     isolated a t.x t.u ∧ isolated b t.y t.v ∧ q.independent k := by
   simp only [movedOK,Bool.and_eq_true,decide_eq_true_eq] at ok
   obtain ⟨⟨⟨⟨⟨⟨⟨write,left⟩,right⟩,first⟩,last⟩,sep⟩,_⟩,_⟩ := ok
   exact ⟨write,left,right,first,last,sep⟩
 
 theorem shift_progress (closed : Closed r a b) (exitPC : r t.u t.v)
-    (ok : movedOK p a b t fromLeft q k) (rt : Services H) (s : State H) (log : History) :
-    Hop p rt a b r localOp t.x t.y s log := by
+    (ok : movedOK p a b t fromLeft q k) (view : View H) (rt : Services H) (s : State H) (log : History) :
+    Hop p (withParent view rt) a b r localOp t.x t.y s log := by
   simp only [movedOK,Bool.and_eq_true] at ok
   refine straight_progress ok.1.2 ok.2 ⟨moved_pos _ _ _,moved_pos _ _ _⟩ ⟨moved_pass ..,moved_pass ..⟩
     (closed _ _ exitPC) exitPC ?_
-  have same := commute p rt.vm ok.1.1.2 s log
+  have same := commute p view rt.vm ok.1.1.2 s log
   cases fromLeft
   · exact same.symm
   · exact same
 
 theorem transition (closed : Closed r a b)
-    (ok : checkUsing (fetch a) (fetch b) p a b r t) (rt : Services H) (s : State H) (log : History) :
-    Transit p rt a b r localOp t.x t.y s log := by
+    (ok : checkUsing (fetch a) (fetch b) p a b r t) (view : View H) (rt : Services H)
+    (s : State H) (log : History) :
+    Transit p (withParent view rt) a b r localOp t.x t.y s log := by
   unfold checkUsing at ok
   split at ok
   · simp only [Bool.and_eq_true,Option.isNone_iff_eq_none] at ok
@@ -51,12 +52,12 @@ theorem transition (closed : Closed r a b)
   · simp only [Bool.and_eq_true] at ok
     exact .localSteps (Terminal.sound ok.2 (by rfl) s log)
   · simp only [Bool.and_eq_true] at ok
-    exact .localSteps (shift_progress closed ok.1 ok.2 rt s log)
+    exact .localSteps (shift_progress closed ok.1 ok.2 view rt s log)
 
 theorem checked (ok : validate p a b xs) :
     FrameMap a b (points xs) ∧
-    ∀ {H : Type} (rt : Services H) i j, links (points xs) i j → ∀ s log,
-      Transit p rt a b (links (points xs)) localOp i j s log := by
+    ∀ {H : Type} (view : View H) (rt : Services H) i j, links (points xs) i j → ∀ s log,
+      Transit p (withParent view rt) a b (links (points xs)) localOp i j s log := by
   simp only [validate,Index.relation_eq,Index.lookup_eq,Bool.and_eq_true] at ok
   obtain ⟨⟨⟨⟨_,_⟩,frame⟩,rows⟩,each⟩ := ok
   obtain ⟨entry,len,options⟩ := inputs (plan := points xs) frame
@@ -74,10 +75,10 @@ theorem checked (ok : validate p a b xs) :
     · rw [eq]; exact ⟨len,options⟩
     · rw [eq]; exact closed
     · exact same_signature frame
-  intro H rt i j atPC s log
+  intro H view rt i j atPC s log
   rw [eq] at atPC ⊢
   obtain ⟨pt,mem,rfl,rfl⟩ := link_iff.mp atPC
   obtain ⟨row,member,rfl⟩ := List.mem_map.mp mem
-  exact transition closed (List.all_eq_true.mp each row member) rt s log
+  exact transition closed (List.all_eq_true.mp each row member) view rt s log
 
 end Site.Exec.Frames

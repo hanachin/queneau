@@ -2,6 +2,7 @@
 
 require_relative 'test_helper'
 require_relative '../tool/flow_check/mri/frame_moves'
+require_relative '../tool/flow_check/mri/return_interrupt'
 
 class LeanFramesTest < RepoTest
   BIN = File.expand_path('../tool/flow_check/.lake/build/bin/flow-check', __dir__).freeze
@@ -75,7 +76,7 @@ class LeanFramesTest < RepoTest
       end
       input = Queneau::Lean::Pending.new(*versions, 8, %w[iseq flow guards])
       assert_equal 'prism_guards', checker.compare(input).matched_by, kind
-      assert_equal 'local-write', checker.guard_paths(input).first.fetch('change'), kind
+      assert_includes checker.guard_paths(input).map { |step| step.fetch('change') }, 'local-write', kind
     end
     checker.finish!
   ensure
@@ -91,6 +92,35 @@ class LeanFramesTest < RepoTest
       ['a,b=x,y; R.new(a); b', 'a=x; b=y; R.new(b); b'],
       ['a,b=x,y; work; rescue; a', 'a=x; b=y; work; rescue; b'],
       ['if x; a=y; else; a=z; end; a', 'a=if x; y; else; z; end; a']
+    ].each do |left, right|
+      both(left, right) do |result, paths|
+        assert_equal 'ISeq', result.reason, left
+        assert_nil paths
+      end
+    end
+  end
+
+  def test_parent_slots_are_recomputed_at_each_block_entry
+    both('b=nil; 2.times { a,b=x,y; visit(a,b) }; b', 'b=nil; 2.times { a=x; b=y; visit(a,b) }; b') do |result, paths|
+      assert_equal 'prism_guards', result.matched_by
+      read = paths.first
+      assert_equal 'getlocal_WC_1', read.fetch('producer')
+      refute_equal read.fetch('record'), read.fetch('parent')
+      assert_equal read.fetch('parent'), read.fetch('nextWrite').fetch('record')
+      refute_equal read.fetch('readSlot'), read.fetch('nextWrite').fetch('slot')
+    end
+    both('[0].each { |p| a,b=p,x; [a,b] }', '[0].each { |p| a=p; b=x; [a,b] }') do |result, paths|
+      assert_equal 'prism_guards', result.matched_by
+      assert_equal paths.first.fetch('record'), paths.first.fetch('nextWrite').fetch('record')
+    end
+  end
+
+  def test_do_not_move_an_outer_write_or_follow_a_second_parent
+    [
+      ['a=nil; 2.times { a,b=x,y; use(a,b) }', 'a=nil; 2.times { a=x; b=y; use(a,b) }'],
+      ['2.times { 2.times { a,b=x,y; use(a,b) } }', '2.times { 2.times { a=x; b=y; use(a,b) } }'],
+      ['b=nil; 2.times { a,b=x,y; use(a,b) }', 'b=nil; 2.times { a=x; b=z; use(a,b) }'],
+      ['2.times { a,b=x,y }', '2.times { a=x; b=y }']
     ].each do |left, right|
       both(left, right) do |result, paths|
         assert_equal 'ISeq', result.reason, left
@@ -119,6 +149,24 @@ class LeanFramesTest < RepoTest
       end
       assert_equal SOURCE, File.read('a.rb')
       assert_empty git('status', '--porcelain')
+    end
+  end
+
+  def test_return_inside_rescue_may_change_where_an_interrupt_is_handled
+    project({ 'a.rb' => ReturnInterrupt::BEFORE }) do
+      [[], [LEAN, SOURCES]].each do |extra|
+        rows = cli(*extra, '--preview', '--only=Style/RedundantReturn', '-j1')
+        assert_equal 'held', rows.find { |r| r[:event] == 'decision' }.fetch(:status)
+      end
+      RuboCop::PathUtil.reset_pwd
+      options = %w[-a --only Style/RedundantReturn --no-parallel --cache false -f json --out report.json a.rb]
+      assert_equal 0, RuboCop::CLI.new.run(options)
+      edit = JSON.parse(File.read('report.json')).fetch('files').first.fetch('offenses').first
+      assert edit.fetch('corrected')
+      assert edit.fetch('correction').fetch('safe')
+      assert_equal ReturnInterrupt::AFTER, File.read('a.rb')
+      assert_equal :caught, ReturnInterrupt.trace(ReturnInterrupt::BEFORE)
+      assert_equal :escaped, ReturnInterrupt.trace(File.read('a.rb'))
     end
   end
 end

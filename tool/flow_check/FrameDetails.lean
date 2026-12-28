@@ -7,7 +7,10 @@ namespace Site.Exec.Frames
 open Lean Flow
 
 def instruction (op : Op) :=
-  let slot := match GuardDetails.slot op.label with
+  let index := match op.label with
+    | ⟨"getlocal_WC_1",_,[.word (n+3)]⟩ => some n
+    | _ => GuardDetails.slot op.label
+  let slot := match index with
     | some k => [("slot",toJson k)]
     | none => []
   Json.mkObj ([("pc",toJson op.pc),("op",toJson op.label.opcode),("event",toJson op.label.event)] ++ slot)
@@ -15,9 +18,15 @@ def instruction (op : Op) :=
 def instructions (b : Body) (start stop : Nat) :=
   (b.code.filter (fun o => start ≤ o.pc && o.pc < stop)).map instruction
 
-def detail (i : Nat) (a b : Body) (t : Span) : Option Json := do
+def detail (left : Image) (i : Nat) (a b : Body) (t : Span) : Option Json := do
   let (name,subject,extra) ← match t.change with
     | .tail .. => some ("unreachable-tail","return",[])
+    | .shift _ (.parent n) k => do
+      let e ← Parent.find left i t.u n k
+      let next := Json.mkObj [("record",toJson (if e.dest.parent then e.owner else i)),
+        ("slot",toJson e.dest.slot),("pcBefore",toJson t.u),("pcAfter",toJson t.v)]
+      some ("local-write","local",[("slot",toJson k),("producer",toJson "getlocal_WC_1"),
+        ("parent",toJson e.owner),("readSlot",toJson n),("nextWrite",next)])
     | .shift _ q k => some ("local-write","local",[("slot",toJson k),("producer",toJson q.label.opcode)])
     | _ => none
   return .mkObj ([("record",toJson i),("pcBefore",toJson t.x),("pcAfter",toJson t.y),
@@ -33,7 +42,7 @@ def collect (left right : IBF.Input) : Option (Array Json) := do
   let mut result := #[]
   for ((l,r),i) in (a.bodies.zip b.bodies).toList.zipIdx do
     for t in proposal l r do
-      if let some fact := detail i l r t then
+      if let some fact := detail a i l r t then
         guard (result.size < 1024)
         result := result.push fact
   guard (!result.isEmpty)

@@ -10,12 +10,14 @@ open Flow Flow.Machine
 -- Slot numbers in this file are zero-based, unlike MRI's EP offsets.
 inductive Load where
   | slot (n : Nat)
+  | parent (n : Nat)
   | nil | self | zero | one
   | object (id : Nat)
   deriving DecidableEq, Repr
 
 def Load.label : Load → Label
   | .slot i => word "getlocal_WC_0" (i+3)
+  | .parent i => word "getlocal_WC_1" (i+3)
   | .nil => plain "putnil"
   | .self => plain "putself"
   | .zero => plain "putobject_INT2FIX_0_"
@@ -24,6 +26,7 @@ def Load.label : Load → Label
 
 def Load.read : Label → Option Load
   | ⟨"getlocal_WC_0",0,[.word (i+3)]⟩ => some (.slot i)
+  | ⟨"getlocal_WC_1",0,[.word (i+3)]⟩ => some (.parent i)
   | ⟨"putnil",0,[]⟩ => some .nil
   | ⟨"putself",0,[]⟩ => some .self
   | ⟨"putobject_INT2FIX_0_",0,[]⟩ => some .zero
@@ -33,8 +36,24 @@ def Load.read : Label → Option Load
 
 variable {H : Type}
 
-def Load.value (p : Pool) (s : State H) : Load → Option Value
+-- The lexical parent belongs to the current activation. Its contents
+-- may change at any call, callback, retry or interrupt. Only a WC_1 read
+-- is interpreted here. Retained writes still run the shared service
+-- with the entire state (including the old parent and the new value).
+abbrev View (H : Type) := H → Array Value
+
+def reading (view : View H) (vm : Runtime H) : Runtime H :=
+  {vm with primitive := fun pool l s =>
+    match l with
+    | ⟨"getlocal_WC_1",0,[.word (n+3)]⟩ =>
+      match (view s.world)[n]? with
+      | none => .error .invalid
+      | some v => .ok {s with stack := v :: s.stack}
+    | _ => vm.primitive pool l s}
+
+def Load.value (p : Pool) (view : View H) (s : State H) : Load → Option Value
   | .slot i => s.locals[i]?
+  | .parent i => (view s.world)[i]?
   | .nil => some .nil
   | .self => some s.self
   | .zero => some (.integer 0)
@@ -45,8 +64,9 @@ def Load.independent (k : Nat) : Load → Bool
   | .slot i => k != i
   | _ => true
 
-def Load.inBounds (p : Pool) (n : Nat) : Load → Bool
-  | .slot i => decide (i < n)
+def Load.inBounds (p : Pool) (b : Body) : Load → Bool
+  | .slot i => decide (i < b.frame.locals.size)
+  | .parent i => decide (i < b.outer.size)
   | .object i => (literal p i).isSome
   | _ => true
 
@@ -54,18 +74,21 @@ def store (k : Nat) := word "setlocal_WC_0" (k+3)
 def parallel (q : Load) (k : Nat) := #[q.label,plain "swap",store k]
 def sequential (q : Load) (k : Nat) := #[store k,q.label]
 
-variable {k : Nat} {q : Load} (p : Pool) (vm : Runtime H)
+variable {k : Nat} {q : Load} (p : Pool) (view : View H) (vm : Runtime H)
 
 private def push (s : State H) (log : History) : Option Value → Batch H
   | none => .stop .invalid log
   | some v => .live {s with stack := v :: s.stack} log
 
 private theorem load (q : Load) (s : State H) (log : History) :
-    scalar p vm q.label (.live s log) = push s log (q.value p s) := by
+    scalar p (reading view vm) q.label (.live s log) = push s log (q.value p view s) := by
   cases q <;> simp [scalar,step,advance,Load.label,plain,word,localSlot,Load.value,record,push]
   · rename_i i
     rw [if_neg (by omega)]
     cases s.locals[i]? <;> rfl
+  · rename_i i
+    simp [reading]
+    cases (view s.world)[i]? <;> rfl
   · rename_i i
     cases literal p i <;> rfl
 
@@ -89,7 +112,7 @@ private theorem swap (s : State H) (log : History) :
   | cons x xs => cases xs <;> rfl
 
 theorem stable (ok : q.independent k) (s : State H) (tail : List Value) (v : Value) :
-    q.value p {s with locals := s.locals.setIfInBounds k v,stack := tail} = q.value p s := by
+    q.value p view {s with locals := s.locals.setIfInBounds k v,stack := tail} = q.value p view s := by
   cases q <;> try rfl
   simp only [Load.independent,bne_iff_ne] at ok
   exact Array.getElem?_setIfInBounds_ne ok
@@ -97,12 +120,31 @@ theorem stable (ok : q.independent k) (s : State H) (tail : List Value) (v : Val
 -- Equality includes all locals, the remaining stack, self, the world,
 -- the complete poll history and failure on malformed entry states.
 theorem commute (ok : q.independent k) (s : State H) (log : History) :
-    run (scalar p vm) (parallel q k) (.live s log) =
-    run (scalar p vm) (sequential q k) (.live s log) := by
-  change scalar p vm (store k) (scalar p vm (plain "swap") (scalar p vm q.label (.live s log))) =
-    scalar p vm q.label (scalar p vm (store k) (.live s log))
+    run (scalar p (reading view vm)) (parallel q k) (.live s log) =
+    run (scalar p (reading view vm)) (sequential q k) (.live s log) := by
+  let op := scalar p (reading view vm)
+  change op (store k) (op (plain "swap") (op q.label (.live s log))) =
+    op q.label (op (store k) (.live s log))
+  unfold op
   rw [load,write]
-  cases hv : q.value p s <;> cases hs : s.stack <;> cases hk : s.locals[k]? <;>
-    simp only [push,swap,write,load,stable p ok,hv,hs,hk] <;> rfl
+  cases hv : q.value p view s <;> cases hs : s.stack <;> cases hk : s.locals[k]? <;>
+    simp only [push,swap,write,load,stable p view ok,hv,hs,hk] <;> rfl
+
+-- In the outer case the value that reaches the next instruction is
+-- exactly the former parent slot. No hypothesis relates its index to
+-- the write index in the block: both can be EP[-3].
+theorem transfer {n : Nat} (s : State H) (log : History) {v old : Value} {tail : List Value}
+    (stack : s.stack = v :: tail) (has : s.locals[k]? = some old)
+    {read : Value} (found : (view s.world)[n]? = some read) :
+    let out := Batch.live {s with locals := s.locals.setIfInBounds k v,stack := read :: tail} log
+    run (scalar p (reading view vm)) (parallel (.parent n) k) (.live s log) = out ∧
+    run (scalar p (reading view vm)) (sequential (.parent n) k) (.live s log) = out := by
+  rw [commute p view vm (q := .parent n) (k := k) rfl]
+  suffices run (scalar p (reading view vm)) (sequential (.parent n) k) (.live s log) =
+      .live {s with locals := s.locals.setIfInBounds k v,stack := read :: tail} log from ⟨this,this⟩
+  let op := scalar p (reading view vm)
+  change op (Load.parent n).label (op (store k) (.live s log)) = _
+  unfold op
+  simp only [write,stack,has,load,Load.value,found,push]
 
 end Site.Exec.Frames

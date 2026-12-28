@@ -11,6 +11,7 @@ module CopAudit
     TOOL = 'tool/test-coverage.rb'
     SHA = 'a3602905eaf16a558a9d27129fa89dd65601b88d737149b38f523885418ea05d'
     CASES = [[TOOL, ASSIGN, 91, 'getlocal_WC_0'], ['lib/pp.rb', ASSIGN, 487, 'putnil'],
+             ['lib/optparse.rb', ASSIGN, 1767, 'getlocal_WC_1'],
              ['lib/delegate.rb', RETURN, 464, nil], ['lib/ipaddr.rb', RETURN, 109, nil]].freeze
 
     def initialize(project)
@@ -39,18 +40,32 @@ module CopAudit
       hits.first
     end
 
-    def proof(step, producer)
+    def internal(step)
       raise "unexpected comparison #{step}" unless step.fetch(:matched_by) == 'prism_guards'
 
       info = step.fetch(:proof)
       raise 'changed premise' unless info.fetch(:kind) == 'internal' && !info.key?(:assume)
 
-      paths = info.fetch(:paths).map { |path| path.transform_keys(&:to_sym) }
+      info.fetch(:paths).map { |path| path.transform_keys(&:to_sym) }
+    end
+
+    def proof(step, producer)
+      paths = internal(step)
       expected = producer ? 'local-write' : 'unreachable-tail'
       raise 'wrong instruction range' unless paths.one? && paths.first.fetch(:change) == expected
       raise 'wrong producer' unless paths.first[:producer] == producer
 
+      check_parent(paths.first) if producer == 'getlocal_WC_1'
+
       paths.first
+    end
+
+    def check_parent(path)
+      raise 'wrong lexical owner' unless path.values_at(:record, :parent, :readSlot, :slot) == [156, 59, 0, 0]
+
+      store = path.fetch(:nextWrite)
+      raise 'wrong parent store' unless store.fetch_values('record', 'slot') == [59, 1]
+      raise 'wrong store PCs' unless store.fetch_values('pcBefore', 'pcAfter').sort == [196, 197]
     end
 
     def check(compare, path, cop, line, producer)

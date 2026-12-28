@@ -1,4 +1,4 @@
-import FrameCheck
+import FrameParent
 import ClosedGuards
 
 /-! Preserve the original pool, all call data and frame identities. Use
@@ -30,15 +30,17 @@ def edited (xs : List Span) := xs.any fun t =>
   | .shift .. | .tail .. => true
   | _ => false
 
-def okBody (p : Pool) (l r : Body) :=
+def linkedBody (a b : Image) (i : Nat) :=
+  let l := atIndex a i
+  let r := atIndex b i
   if l = r then true
   else
     let xs := proposal l r
-    edited xs && validate p l r xs
+    edited xs && validate a.pool l r xs && xs.all (Parent.checked a b i)
 
 def accept (a b : Image) :=
   decide (a.pool = b.pool ∧ a.bodies.size = b.bodies.size ∧ a.bodies ≠ b.bodies) &&
-    (List.finRange a.bodies.size).all fun i => okBody a.pool (atIndex a i.val) (atIndex b i.val)
+    (List.finRange a.bodies.size).all fun i => linkedBody a b i.val
 
 def inspect (x y : IBF.Raw) : Option (Image × Image) := do
   unless screen x y do none
@@ -80,37 +82,56 @@ theorem accepted (ok : inspect x y = some (a,b)) :
     exact ⟨pass,left,right,h⟩
   · simp [inspect,pass] at ok
 
+def Addresses (a b : Image) :=
+  ∀ i : Fin a.bodies.size, ∀ t ∈ proposal (atIndex a i.val) (atIndex b i.val),
+    ∀ l n k, t.change = .shift l (.parent n) k →
+      ∃ addr, Parent.valid a i.val t.u n k addr ∧ Parent.valid b i.val t.v n k addr
+
+private theorem memberIndex {n : Nat} (i : Fin n) : i ∈ List.finRange n :=
+  List.mem_iff_getElem.mpr ⟨i.val,by simp,by simp⟩
+
+theorem addresses (ok : accept a b) : Addresses a b := by
+  simp only [accept,Bool.and_eq_true,List.all_eq_true] at ok
+  intro i t member l n k moved
+  have valid := ok.2 i (memberIndex i)
+  simp only [linkedBody] at valid
+  split at valid
+  · rename_i eq
+    simp [proposal,eq] at member
+  · simp only [Bool.and_eq_true,List.all_eq_true] at valid
+    exact Parent.same (valid.2 t member) moved
+
 theorem linked (ok : accept a b) :
     Connections a b (maps a b) ∧ Steps a b (maps a b) := by
   simp only [accept,Bool.and_eq_true,decide_eq_true_eq,List.all_eq_true] at ok
   obtain ⟨⟨pool,len,_⟩,all⟩ := ok
   have each (i : Nat) :
       FrameMap (atIndex a i) (atIndex b i) (maps a b i) ∧
-      ∀ {H : Type} (rt : Services H) j k, links (maps a b i) j k → ∀ s log,
-        Transit a.pool rt (atIndex a i) (atIndex b i) (links (maps a b i)) localOp j k s log := by
+      ∀ {H : Type} (view : View H) (rt : Services H) j k, links (maps a b i) j k → ∀ s log,
+        Transit a.pool (withParent view rt) (atIndex a i) (atIndex b i)
+          (links (maps a b i)) localOp j k s log := by
     by_cases eq : atIndex a i = atIndex b i
     · simp only [maps,eq,proposal,if_true,points,List.map_nil]
       have reflPair : Pair 0 [] a.pool (atIndex b i) (atIndex b i) [] := .same
-      exact ⟨reflPair.frameMap,fun rt _ _ found _ _ => reflPair.transit (rt := rt) found (by simp)⟩
+      exact ⟨reflPair.frameMap,fun v rt _ _ found _ _ =>
+        reflPair.transit (rt := withParent v rt) found (by simp)⟩
     have hi : i < a.bodies.size := by
       apply Classical.byContradiction
       intro h
       have hk : b.bodies.size ≤ i := len ▸ Nat.le_of_not_lt h
       apply eq
       simp only [atIndex,Array.getElem?_eq_none (Nat.le_of_not_lt h),Array.getElem?_eq_none hk]
-    have mem : (⟨i,hi⟩ : Fin a.bodies.size) ∈ List.finRange a.bodies.size :=
-      List.mem_iff_getElem.mpr ⟨i,by simpa using hi,by simp⟩
-    have valid := all _ mem
-    simp only [okBody,eq,if_false,Bool.and_eq_true] at valid
-    exact checked valid.2
-  exact ⟨⟨pool,len,fun i => (each i).1⟩,fun u i => (each i).2 (service u.host i)⟩
+    have valid := all _ (memberIndex (⟨i,hi⟩ : Fin a.bodies.size))
+    simp only [linkedBody,eq,if_false,Bool.and_eq_true] at valid
+    exact checked valid.1.2
+  exact ⟨⟨pool,len,fun i => (each i).1⟩,fun u i => (each i).2 (u.parent i) (service u.host i)⟩
 
 def entry (i pc : Nat) (s : State H) : Run H := (Stack.start i pc s,[])
 
 theorem binary {left right : IBF.Input} {n : Nat} (ok : verify left right = .ok (some n)) :
     ∃ x y a b, IBF.decode left = .ok x ∧ IBF.decode right = .ok y ∧
       screen x y ∧ project x = some a ∧ project y = some b ∧ count a b = n ∧ 0 < n ∧
-      Connections a b (maps a b) ∧ Steps a b (maps a b) ∧
+      Addresses a b ∧ Connections a b (maps a b) ∧ Steps a b (maps a b) ∧
       ∀ {H : Type} (u : Engine H) i j k (s : State H),
         ((j = 0 ∧ k = 0) ∨ (j,k) ∈ (entries (atIndex a i)).zip (entries (atIndex b i))) →
         Agreement a b u (entry i j s) (entry i k s) := by
@@ -122,7 +143,7 @@ theorem binary {left right : IBF.Input} {n : Nat} (ok : verify left right = .ok 
   obtain ⟨pass,pa,pb,proof⟩ := accepted found
   obtain ⟨conn,steps⟩ := linked proof
   simp at done
-  refine ⟨x,y,a,b,rfl,rfl,pass,pa,pb,done.2,done.2 ▸ done.1,conn,steps,?_⟩
+  refine ⟨x,y,a,b,rfl,rfl,pass,pa,pb,done.2,done.2 ▸ done.1,addresses proof,conn,steps,?_⟩
   intro H u i j k s h
   apply agreement conn steps
   refine ⟨⟨.nil,.pc ?_⟩,rfl⟩

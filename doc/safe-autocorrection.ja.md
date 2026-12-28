@@ -385,6 +385,22 @@ p f(a).equal?(a)
 
 同じ Cop で `return x` を `x` に変えた場合は、到達可能な命令がどちらも `getlocal_WC_0` と `leave` で、[制御フローの比較](control-flow.md#cli-での再検証)に通りました。
 
+#### メソッドを抜ける時点の例外
+
+2026 年 12 月 28 日の追加実験です。冒頭の 62 例の集計には含めていません。MRI 4.1.0preview2、Prism、RuboCop 1.93.0 で `rubocop -a --only Style/RedundantReturn` は次の `return true` を `true` に変更しました。
+
+```ruby
+def probe
+  return true
+rescue Interrupt
+  :caught
+end
+```
+
+普通に呼ぶと両方とも `true` を返します。`TracePoint.new(:return)` で `probe` の最初の戻りイベントに限って `Interrupt` を発生させると、修正前は `probe` が捕捉して `:caught` を返し、修正後は呼び出し側が捕捉しました。修正前の最初の `leave` は `rescue` の保護区間にあり、修正後の `leave` は区間の外にあります。
+
+[再現用のコード](../tool/flow_check/mri/return_interrupt.rb)と[修正内容の検査](../test/lean_frames_check.rb)では、行トレースを使わずに確認しています。別途、戻りイベントのフックを使わず、計測用 MRI の `leave` の割り込み確認で一度だけ `Interrupt` を送出したときも同じ結果でした。OS からのシグナルの到着頻度を測ったものではありません。Queneau は既定と `--lean --sources=iseq,flow,guards` の両方でこの変更を保留しました。
+
 ### Style/RedundantAssignment
 
 ```ruby

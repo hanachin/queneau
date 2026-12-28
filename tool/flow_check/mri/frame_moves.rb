@@ -8,11 +8,13 @@ class FrameMoves
   BODIES = {
     allocation: 'ASSIGN; factory.new(@log,a,b); RETURN[a,b]',
     twice: 'while more?; ASSIGN; visit(a,b); end; RETURN[a,b]',
+    outer: 'b=nil; remember(binding); 2.times { ASSIGN; visit(a,b) }; RETURNb',
     handler: 'begin; ASSIGN; visit(a,b); rescue Again; recovered; retry; ensure; save(a,b); end'
   }.freeze
-  INPUTS = { allocation: %i[normal override fail], twice: %i[normal fail],
+  INPUTS = { allocation: %i[normal override fail], twice: %i[normal fail], outer: %i[normal update fail],
              handler: %i[normal retry fail] }.freeze
-  POINTS = %w[none branch1 branch2 method-leave rescue-miss rescue-pop ensure-pop method-pop].freeze
+  POINTS = %w[none branch1 branch2 method-leave rescue-miss rescue-pop ensure-pop method-pop
+              block-leave second-leave block-pop].freeze
 
   class Again < StandardError; end
 
@@ -43,9 +45,14 @@ class FrameMoves
     "class FrameMoves; def probe(x,y,factory); #{body}; end; end"
   end
 
+  def remember(scope)
+    @scope = scope
+  end
+
   def read(value)
     @log << :read
     @count += 1
+    @scope.local_variable_set(:y, nil) if @input == :update && @count == 2
     value + @count
   end
 
@@ -95,8 +102,10 @@ class FrameMoves
 
   def self.collect(ruby, point, specialized)
     n = { 'branch1' => 1, 'branch2' => 2 }.fetch(point, 0)
-    env = BranchSamples.environment(n, jumps: true, specialized: specialized, handler_jumps: true)
-                       .merge('QUENEAU_TEST_UNWIND' => point)
+    second = point == 'second-leave'
+    env = BranchSamples.environment(n, jumps: true, specialized: specialized, handler_jumps: true, nested: true)
+                       .merge('QUENEAU_TEST_UNWIND' => second ? 'block-leave' : point,
+                              'QUENEAU_TEST_SECOND' => second ? '1' : nil)
     _, trace, status = Open3.capture3(env, ruby, '--disable-gems', __FILE__, '--samples')
     abort trace unless status.success?
 
@@ -119,6 +128,9 @@ class FrameMoves
       %i[allocation override] => 'R [[8, false], [:read, [:override, 8, false]]]',
       %i[allocation fail] => 'R ["ArgumentError", [:read, [:failure, 8, false]]]',
       %i[twice fail] => 'R ["ArgumentError", [:read, [:visit, 8, false], :read, [:visit, 9, false]]]',
+      %i[outer normal] => 'R [false, [:read, [:visit, 8, false], :read, [:visit, 9, false]]]',
+      %i[outer update] => 'R [nil, [:read, [:visit, 8, false], :read, [:visit, 9, nil]]]',
+      %i[outer fail] => 'R ["ArgumentError", [:read, [:visit, 8, false], :read, [:visit, 9, false]]]',
       %i[handler retry] => 'R [false, [:read, [:visit, 8, false], :recovered, ' \
                            ':read, [:visit, 9, false], [:ensure, 9, false]]]',
       %i[handler fail] => 'R ["ArgumentError", [:read, [:visit, 8, false], [:ensure, 8, false]]]'
@@ -144,6 +156,9 @@ class FrameMoves
       check_traces(rows, point)
       if point == 'none'
         check_basics(rows)
+      elsif point == 'second-leave'
+        expected = 'R ["Interrupt", [:read, [:visit, 8, false], :read, [:visit, 9, nil]]]'
+        abort 'missed the second block exit' unless rows.fetch([:outer, 0, :update]).last == expected
       elsif rows.values.none? { |sample| sample.last.include?('"Interrupt"') }
         abort "injection never fired at #{point}"
       end

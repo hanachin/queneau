@@ -28,6 +28,11 @@ import Flow
 #print axioms Flow.Scoped.Call.exact
 #print axioms Flow.ClosedGuards.Local.sound
 #print axioms Site.Exec.Frames.commute
+#print axioms Site.Exec.Frames.transfer
+#print axioms Site.Exec.Frames.Parent.owner
+#print axioms Site.Exec.Frames.Parent.addresses
+#print axioms Site.Exec.Frames.Parent.same
+#print axioms Site.Exec.Frames.addresses
 #print axioms Site.Exec.Frames.slots
 #print axioms Site.Exec.Frames.shift_progress
 #print axioms Site.Exec.Frames.checked

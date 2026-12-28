@@ -25,6 +25,8 @@ private def after : Body :=
     ⟨plain "putnil",10,none⟩,Terminal.op 11 16],12⟩
 
 private def pool := #[symbol "a",symbol "b"]
+private def okBody (p : Pool) (a b : Body) :=
+  accept (rawImage p #[a]) (rawImage p #[b])
 private def plan := proposal before after
 private def checks (l r : Body) := Frames.validate pool l r plan
 private def change (b : Body) (i : Nat) (op : Op) := {b with code := b.code.setIfInBounds i op}
@@ -83,5 +85,54 @@ private def raw (calls : Array Nat) : IBF.Body :=
 #guard (decodeBody true #[0,1] (raw #[0,0])).isNone
 #guard !compatible (raw #[0]) (raw #[1])
 #guard !compatible (raw #[0]) {raw #[0] with count := 2}
+
+-- Two instances of EP[-3], one in a block and one in the method that
+-- created it. The next write to EP[-4] belongs to the parent.
+private def fullPool := pool ++ #[symbol "target",symbol "source"]
+private def parent : Body :=
+  let f := frame 0 0 1
+  let info := (f.metadata.setIfInBounds 0 1).setIfInBounds 12 1
+  let send : Op := ⟨⟨"send",0,[.call 1 4 0 [],.word 2]⟩,0,none⟩
+  ⟨#[],{f with metadata := info,locals := #[2,3],handlers := #[]},#[send,Terminal.op 3 16],4⟩
+
+private def link (b : Body) : Body :=
+  let info := ((b.frame.metadata.setIfInBounds 0 2).setIfInBounds 11 1).setIfInBounds 12 1
+  {b with outer := #[2,3],frame := {b.frame with metadata := info,captures := #[(2,20),(3,0)]}}
+
+private def get := word "getlocal_WC_1" 3
+private def set := word "setlocal_WC_1" 4
+private def left := link (change (change before 2 ⟨get,4,none⟩) 5 ⟨set,9,none⟩)
+private def right := link (change (change after 3 ⟨get,6,none⟩) 4 ⟨set,8,none⟩)
+private def files (p l r : Body) :=
+  accept (rawImage fullPool #[p,l]) (rawImage fullPool #[p,r])
+private def changing (edit : IBF.Frame → IBF.Frame) :=
+  files parent {left with frame := edit left.frame} {right with frame := edit right.frame}
+private def wrong (i value : Nat) :=
+  changing fun f => {f with metadata := f.metadata.setIfInBounds i value}
+private def anotherStore (l : Label) :=
+  files parent (change left 5 ⟨l,9,none⟩) (change right 4 ⟨l,8,none⟩)
+
+#guard files parent left right
+#guard files parent right left
+#guard anotherStore (store 1)
+#guard changing (fun f => {f with captures := #[(2,20),(3,20)]})
+#guard !changing (fun f => {f with captures := #[(2,0),(3,0)]})
+#guard !changing (fun f => {f with captures := #[(2,20)]})
+#guard !changing (fun f => {f with captures := #[(2,20),(3,0),(3,20)]})
+#guard !wrong 0 4
+#guard !wrong 11 0
+#guard !wrong 11 2
+#guard !wrong 12 2
+#guard !files {parent with code := #[]} left right
+#guard !files {parent with code := parent.code ++ parent.code} left right
+#guard !files {parent with frame := {parent.frame with locals := #[3,2]}} left right
+private def wrongKind := {parent.frame with metadata := parent.frame.metadata.setIfInBounds 0 2}
+#guard !files {parent with frame := wrongKind} left right
+#guard !files parent left (change right 4 ⟨store 1,8,none⟩)
+#guard !anotherStore (word "setlocal_WC_1" 3)
+#guard !anotherStore (word "setlocal_WC_1" 5)
+#guard !anotherStore (word "setlocal_WC_1" 4 8)
+#guard !anotherStore (word "setlocal_WC_0" 5)
+#guard !anotherStore (word "getlocal_WC_0" 3)
 
 end FrameTests

@@ -70,6 +70,25 @@ s and s.file?  # 修正後は s&.file?
 
 `lib/fileutils.rb` では `file?`、`directory?`、`symlink?`、`chardev?`、`blockdev?`、`socket?`、`pipe?` の 7 件がこの形です。調査した `lstat!` は `lstat` を呼び、`SystemCallError` を捕捉すると `nil` を返します。通常は `File::Stat` または `nil` が期待できます。ただし呼び出し側の IBF だけから、実行時のメソッド定義や戻り値の範囲は決まりません。`false` を返すメソッドに置き換えて試すと、修正前は `false`、修正後は `NoMethodError` でした。7 件はすべて保留です。
 
+### 同じ値を使う場合ともう一度呼ぶ場合
+
+[配布時のファイルでの追試](../tool/cop_audit/pristine_fileutils.rb)では 7 件を 1 件ずつ直し、通常のファイル、存在しないパス、`lstat!` を置き換えた場合を確認しました。`File::Stat`、`nil`、`ArgumentError` の場合は元の結果、例外および呼び出し回数が両版で一致しました。`false` では 7 件とも `false` から `NoMethodError` に変わりました。`--assume=non-false:lstat!` を指定した場合だけ 7 件を採用でき、`unobserved-repeat:lstat!` だけでは採用できませんでした。
+
+一方、同じファイルの `stat!` では条件の評価中にも `lstat!` を呼び直します。
+
+```ruby
+lstat! and lstat!.symlink?  # 修正前の条件
+lstat!&.symlink?            # 修正後の条件
+```
+
+| 試験用の `lstat!` | 修正前の `stat!` | 修正後の `stat!` |
+| --- | --- | --- |
+| 通常ファイルの同じ `File::Stat` を返す | 同じオブジェクトを返す。3 回呼ぶ | 同じオブジェクトを返す。2 回呼ぶ |
+| 最初は通常ファイルの `File::Stat`、次は `nil` | `nil.symlink?` で `NoMethodError` | `nil` を返す |
+| 毎回 `nil` | `nil` を返す。2 回呼ぶ | `nil` を返す。2 回呼ぶ |
+
+2 行目では `false` は一度も返りません。2 回目の読み出しを観測できないという前提は、この例では成立しません。3 行目には[割り込み確認の違い](semantics.ja.md)もあります。この修正は両方の宣言を渡しても保留しました。判定を変えるための宣言と、その宣言が実行時にも成り立つ根拠は別に確認する必要があります。
+
 ## 測定結果
 
 2026 年 12 月 26 日、MRI 4.1.0preview2（`30054fe83a`、Prism）、Lean 4.24.0 で測定しました。各入力の初版と最終版を `--lean` の条件で比較し、ソース側の条件を通過して ISeq と flow が両方不一致になった組だけを追加で調べました。

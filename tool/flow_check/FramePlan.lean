@@ -87,7 +87,7 @@ def suffix (get : Nat → Option Op) (x u e : Nat) (extra : Bool) :=
 
 def movedOK (p : Pool) (a b : Body) (t : Span) (fromLeft : Bool) (q : Load) (k : Nat) :=
   decide (k < a.frame.locals.size ∧ k < b.frame.locals.size) &&
-  q.inBounds p a.frame.locals.size && q.inBounds p b.frame.locals.size &&
+  q.inBounds p a && q.inBounds p b &&
   isolated a t.x t.u && isolated b t.y t.v && q.independent k &&
   straight a (active a t.u) t.u t.x (moved fromLeft q k).toList &&
   straight b (active b t.v) t.v t.y (moved (!fromLeft) q k).toList

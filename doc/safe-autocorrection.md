@@ -383,6 +383,22 @@ Changing `return *x` to `x` removed the MRI instruction `splatarray true`. The [
 
 For comparison, the same cop also changed `return x` to `x`. Both versions had the same reachable instructions, `getlocal_WC_0` and `leave`, so that edit passed the [control flow check](control-flow.md#cli-での再検証).
 
+#### An exception at method return
+
+This additional observation from December 28, 2026 is separate from the 62 examples above. On MRI 4.1.0preview2 with Prism and RuboCop 1.93.0, `rubocop -a --only Style/RedundantReturn` changed `return true` to `true` in this method.
+
+```ruby
+def probe
+  return true
+rescue Interrupt
+  :caught
+end
+```
+
+Both versions returned `true` on an ordinary call. A `TracePoint.new(:return)` hook raised `Interrupt` just once, on the first return from `probe`. Before the edit, `probe` caught the exception and returned `:caught`. After the edit, the caller caught it. The original first `leave` was inside the protected range of the rescue handler. The remaining `leave` after the edit was outside it.
+
+The [fixture](../tool/flow_check/mri/return_interrupt.rb) also reproduced this difference without a trace hook by raising a single `Interrupt` at the `leave` interrupt check on an instrumented MRI. This experiment gives no estimate of how often a signal would arrive at that point. [Both Queneau checks](../test/lean_frames_check.rb) held the edit back, with default settings and with `--lean --sources=iseq,flow,guards`.
+
 ### Style/RedundantAssignment
 
 ```ruby
