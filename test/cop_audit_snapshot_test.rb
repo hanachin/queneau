@@ -14,6 +14,10 @@ class CopAuditSnapshotTest < RepoTest
       assert_equal([original, original], rows.map { |row| row[:versions].first })
       corrected = rows.map { |row| row[:versions].last }
       assert_equal ["x if a && b\ny if c and d\n", "x if a and b\ny if c && d\n"], corrected
+      filtered = CopAudit::InitialOffenses.new(only: ['Style/AndOr'])
+      inputs = []
+      filtered.each_source('sample.rb', original) { |row| inputs << row }
+      assert_equal rows, inputs
       assert_equal original, File.read('sample.rb')
     end
   end

@@ -165,6 +165,23 @@ private def constants (count : Nat) : Read (Array Nat) := do
     out := (out.push head) ++ (← refs (head / 2))
   return out
 
+-- MRI can emit an empty, reversed ensure range when it lays out
+-- several returns (rdoc/parser/ruby.rb, visit_def_node). Preserve all
+-- six fields in their original order, even for the unreachable row.
+def handlerBounds (bodies size child kind start stop cont : Nat) : Bool :=
+  decide (child ≤ bodies ∧ start ≤ size ∧ stop ≤ size ∧ cont ≤ size ∧
+    (start ≤ stop ∨ (kind = 5 ∧ 0 < child)))
+
+theorem reversed_ensure {n size child kind start stop cont : Nat}
+    (valid : handlerBounds n size child kind start stop cont = true) (rev : stop < start) :
+    kind = 5 ∧ 0 < child ∧ child ≤ n ∧ start ≤ size ∧ stop ≤ size ∧ cont ≤ size ∧
+      ∀ pc : Nat, ¬ (start < pc ∧ pc ≤ stop) := by
+  simp only [handlerBounds, decide_eq_true_eq] at valid
+  obtain ⟨bound,a,b,c,h⟩ := valid
+  obtain ⟨k,i⟩ := h.resolve_left (Nat.not_le_of_lt rev)
+  exact ⟨k,i,bound,a,b,c,fun _ pair => Nat.not_lt_of_ge (Nat.le_of_lt rev)
+    (Nat.lt_of_lt_of_le pair.1 pair.2)⟩
+
 private def record (off limit : Nat) : Read (Body × Positions × Nodes × Array Bool) := do
   let start ← position
   require (start < off && off < limit) "body"
@@ -194,8 +211,8 @@ private def record (off limit : Nat) : Read (Body × Positions × Nodes × Array
   let handlers ← values (6*f[24]!)
   for j in [:f[24]!] do
     let k := 6*j
-    require (handlers[k]! ≤ (← get).bodies && handlers[k+2]! ≤ handlers[k+3]! &&
-             handlers[k+3]! ≤ f[1]! && handlers[k+4]! ≤ f[1]!) "handler"
+    require (handlerBounds (← get).bodies f[1]! handlers[k]! handlers[k+1]! handlers[k+2]!
+             handlers[k+3]! handlers[k+4]!) "handler"
   atPos (off-f[29]!)
   let callTable ← calls ci
   atPos (off-f[30]!)

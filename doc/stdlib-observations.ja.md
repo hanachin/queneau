@@ -231,6 +231,51 @@ ID 2、4 では `Kernel#loop` が `StopIteration` を捕捉します。ID 16、2
 - ID 155 の `OptionParser.new.getopts([], false)` は `{}` から `NoMethodError`（`scan`）に変わりました。
 - ID 157 は対照例です。`Time.parse("2020-02-02", nil).strftime("%F")` は前後とも `"2020-02-02"` でした。
 
+### ブロックの後とメソッドの入口で値を変える
+
+2026 年 12 月 28 日、MRI 4.1.0preview2 `30054fe83a` と RuboCop 1.93.0 で追加確認しました。ここで試したのは `-A` による変更です。[固定した 3 版](../tool/cop_audit/local_inputs.rb)は、`-a` 適用直後、`Style/SafeNavigation` のコミット直後、[測定用の 66 宣言を使った履歴](proof-coverage.ja.md#工程-8-実コードで前提を外す)の末尾です。値が通常とは異なる場合に、検査で残った宣言が何を除外しているかを調べました。
+
+`lib/optparse.rb` の `OptionParser#make_switch` では `not_style` を初期化した後、オプションの配列を `each` で列挙します。
+
+```diff
+-(not_style.new(not_pattern, not_conv, sdesc, ldesc, nil, desc, block) if not_style),
++(not_style&.new(not_pattern, not_conv, sdesc, ldesc, nil, desc, block)),
+```
+
+次は最後の列挙が終わった時点で、受け取ったブロックの `Binding` を介して変数を更新する入力です。
+
+```ruby
+class Options < Array
+  def each(&work)
+    super
+    work.binding.local_variable_set(:not_style, false)
+  end
+end
+
+p OptionParser.new.make_switch(Options['--flag'])[3]
+```
+
+初版は `nil`、後の 2 版では `false.new` で `NoMethodError` になりました。代入する値を `nil` にすると 3 版とも `nil` でした。通常の配列で同じ結果になるとは限りません。
+
+`lib/time.rb` では `Time.parse('2001-01-01', now)` から渡された `now` を調べます。初版の `and` は、途中で `Style/AndOr` により `&&` になります。その後、`Style/SafeNavigation` と `Lint/RedundantSafeNavigation` が順に次の変更を提案しました。
+
+```ruby
+if now && now.respond_to?(:getlocal)
+if now&.respond_to?(:getlocal)
+if now.respond_to?(:getlocal)
+```
+
+`TracePoint` で対象ファイル内の `now.respond_to?` の回数を数えました。標準の `FalseClass` と `NilClass` では、結果の年はすべて 2001 でした。別に、それぞれに例外を送出する `getlocal` を定義し、同じ入力で試しました。
+
+| 入力と観測 | 初版 | `Style/SafeNavigation` の後 | 履歴の末尾 |
+| --- | --- | --- | --- |
+| `false` での呼び出し回数 | 0 | 1 | 1 |
+| `nil` での呼び出し回数 | 0 | 0 | 1 |
+| `false` に `getlocal` を定義 | 2001 年 | 例外 | 例外 |
+| `nil` に `getlocal` を定義 | 2001 年 | 2001 年 | 例外 |
+
+最初の変更は `now` が `false` でも呼び出すようになり、次の変更は `nil` でも呼び出すようになります。先の ID 157 と同じく、通常の `nil` を渡して日付だけを比べると違いは出ません。クラスの変更は例ごとに独立した子プロセスに閉じています。
+
 ### 引数と添字の読み直しで実行回数が変わる
 
 上の 42 件とは別に、`Style/SafeNavigation` の 4 件を [`read_observations.rb`](../tool/cop_audit/read_observations.rb) で個別に比較しました。`-A` が提案した修正です。ここでは `pure` の仮定が崩れる入力を選びました。

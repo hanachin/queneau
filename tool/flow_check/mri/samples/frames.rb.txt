@@ -18,3 +18,17 @@ module Namespace
     end
   end
 end
+
+# MRI 4.1.0preview2 emits an additional, empty ensure interval
+# whose first PC is greater than its last PC after laying out the jumps.
+def split_ensure(x)
+  case x
+  when B
+    return unless b
+  else
+    return
+  end
+  c
+ensure
+  log
+end

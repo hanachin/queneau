@@ -156,7 +156,16 @@ def frame (ids : Array Nat) (f : IBF.Frame) : Option IBF.Frame := do
   let keywords ← f.keywords.mapM ref
   return {f with metadata := info, paths := table, locals, keywords, captures := captures.qsort (fun a b => a.1 < b.1)}
 
+-- The contextual rules may relocate handler entries. Keep their original
+-- domain. Exact IBF comparison can also read reversed ensure intervals.
+def orderedHandlers : List Nat → Bool
+  | [] => true
+  | _ :: _ :: start :: stop :: _ :: _ :: rest =>
+    decide (start ≤ stop) && orderedHandlers rest
+  | _ => false
+
 def program (ids : Array Nat) (b : IBF.Body) : Option Body := do
+  guard (orderedHandlers b.frame.handlers.toList)
   let mut code := #[]
   let mut i := 0
   let mut j := 0

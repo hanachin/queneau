@@ -433,6 +433,31 @@ class LeanImagesTest < RepoTest
     end
   end
 
+  def test_reversed_ensure_range_from_mri_is_preserved
+    source = 'def f(x);case x;when B;return unless b;else;return;end;c;ensure;log;end'
+    binary = compile(source)
+    # The four small integers are kind, start, end, continuation.
+    row = [5, 30, 12, 38].map { |value| (2 * value) + 1 }.pack('C*')
+    at = binary.bytes.index(row)
+    assert at
+    assert_equal at, binary.bytes.rindex(row)
+    with_checker do
+      assert_equal 'prism_iseq', check(source, "\n#{source}").matched_by
+      assert_equal 'ISeq', check(source, source.sub('log', 'audit')).reason
+      [4, 8].each do |flags|
+        [1, 2, 3].each do |index|
+          other = binary.with(bytes: binary.bytes.dup.tap { |v| v.setbyte(at + index, row.getbyte(index) + 2) })
+          assert_equal 'ISeq', compare(binary, other, flags: flags).reason
+        end
+      end
+      [[0, 3], [1, 120], [2, 120], [3, 120], [-1, 0]].each do |offset, value|
+        bad = binary.bytes.dup
+        bad.setbyte(at + offset, (2 * value) + 1)
+        reject_bad(binary.with(bytes: bad))
+      end
+    end
+  end
+
   def test_rejects_a_redundant_event_header_even_on_identical_inputs
     # MRI emits an extended instruction header for the initial LINE event.
     # Clear its payload while leaving the marker and length intact. The

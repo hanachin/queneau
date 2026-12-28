@@ -106,6 +106,8 @@ import Flow
 #print axioms Site.Exec.linked_image
 #print axioms Site.Exec.Stack.prepare_same
 #print axioms Site.Exec.Stack.entry_at
+#print axioms IBF.reversed_ensure
+#print axioms Site.Exec.reversed_inactive
 #print axioms Site.Exec.Stack.simulation
 #print axioms Site.Exec.Stack.agreement
 #print axioms Site.Exec.Stack.binary

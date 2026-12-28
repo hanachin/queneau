@@ -517,6 +517,52 @@ for mode in all cop; do
 done
 ```
 
+### 標準ライブラリのローカル変数に関する宣言を外す
+
+`audit` は上の履歴、`work` は[入力の固定](#同じ入力で二つの検査器を比較する)で使ったディレクトリです。最初の 2 本は対象の Ruby コードを実行せず、個々の修正と履歴を再検査します。最後の 1 本はハッシュが一致した `optparse.rb` と `time.rb` の 3 版をそれぞれ子プロセスで実行し、[`false` と `nil` の結果](../../doc/stdlib-observations.ja.md#ブロックの後とメソッドの入口で値を変える)を照合します。
+
+```sh
+checker=tool/flow_check/.lake/build/bin/flow-check
+bundle exec ruby tool/cop_audit/local_premises.rb "$checker" "$work/inputs/stdlib/inputs.jsonl"
+bash tool/cop_audit/check_local_history.sh "$audit"
+ruby tool/cop_audit/local_inputs.rb "$audit/details-cop"
+```
+
+### RDoc の ensure を含むファイルを比べる
+
+`rdoc` は rdoc 8.1.0 の `lib/rdoc/parser/ruby.rb` の絶対パスです。検査器のパスを変えて各版で実行すると、同じ入力の `id`、`before`、`after`、`status` を突き合わせられます。`unreadable` は以前の検査器で例外処理表の読み取りに失敗したものです。[計測の内訳](../../doc/proof-coverage.ja.md#rdoc-のファイル全体で検査できた件数)
+
+```sh
+checker=tool/flow_check/.lake/build/bin/flow-check
+bundle exec ruby tool/cop_audit/file_survey.rb "$checker" rdoc "$rdoc" > rdoc.jsonl
+jq -s 'group_by([.safe,.status,.matched_by,.reason]) |
+  map([.[0].safe,.[0].status,(.[0].matched_by // .[0].reason),length])' rdoc.jsonl
+```
+
+履歴の測定では、別々の新しい Git リポジトリに `ruby.rb` としてこのファイルを置き、`AllCops` の `TargetRubyVersion: 4.1` と `NewCops: enable` の 2 項目だけを書いた `.rubocop.yml` と一緒に最初のコミットを作りました。`-j1 --lean --sources=iseq,flow,guards --explain` で上の履歴と同様に両モードを試しました。追加の宣言はありません。
+
+### 複数の配布物で Navigation の修正案を調べる
+
+`navigation` では名前に `Navigation` を含む Cop だけを使います。検査器は RDoc の例と同じ設定で、各指摘を初期状態のファイル全体に適用します。指定するのは `ruby-4.1.0-preview2/lib` と `ruby-4.1.0-preview2/test`、各 gem の `名前-版/lib` です。パスの末尾 2 要素から ID を作るため配布物ごとに別の名前が必要です。UTF-8 で読めて `&.`、`if`、`unless`、`and`、`&&` のいずれかを含む `*.rb` に絞りました。すべての修正を網羅する調査ではありません。
+
+```sh
+bundle exec ruby tool/cop_audit/file_survey.rb "$checker" navigation \
+  "$mri/lib" "$mri/test" "$gemdir"/gems/*/lib > navigation.jsonl
+jq -c '[.id,.before,.after]' navigation.jsonl | LC_ALL=C sort | sha256sum
+```
+
+[工程 8](../../doc/proof-coverage.ja.md#開始位置が終了位置より大きい-ensure) は 405 件、上の SHA-256 が `ba9bf17699f5c8e8a98fede84aecde26e7d29a445c279abf1851ce550f183f4f` です。MRI のほかに指摘のあった配布物は以下のとおりです。
+
+```text
+activesupport-8.1.4.1 concurrent-ruby-1.3.8 debug-1.11.1 drb-2.2.3
+i18n-1.15.2 irb-1.19.0 logger-1.7.0 minitest-6.1.0 net-imap-0.6.8
+net-smtp-0.5.2 parser-3.3.14.0 prism-2.1.0 racc-1.8.1 rack-3.2.9
+rake-13.4.2 rbs-4.2.0 rdoc-8.1.0 regexp_parser-2.13.4 reline-0.7.0
+repl_type_completor-0.1.18 rexml-3.4.4 rinda-0.2.0 rss-0.3.3
+rubocop-ast-1.54.0 ruby-progressbar-1.13.0 test-unit-3.7.9
+typeprof-0.33.2 tzinfo-2.0.6
+```
+
 ## 同じ修正案で外部の根拠を比べる
 
 [型解析の費用](../../doc/evidence-progress.ja.md#型解析の費用)の固定例では、クラス、呼び出し元、RBS の宣言を一時ディレクトリに置きます。[照合したツールの版と入れ方](../../doc/type-evidence.ja.md#どの情報を使うか)に合わせて、測る出典を選べます。

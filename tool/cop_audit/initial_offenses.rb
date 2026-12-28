@@ -6,20 +6,21 @@ module CopAudit
   # Each correction is based on the same post -a revision. A successful
   # comparison here need not imply that a chain of corrections succeeds.
   class InitialOffenses
-    def initialize
-      @inspector = Queneau::Inspector.new([])
+    def initialize(only: [])
+      @inspector = Queneau::Inspector.new(only)
     end
 
     def each(&)
       return enum_for(__method__) unless block_given?
 
-      @inspector.targets.each do |path|
-        source = File.read(path)
-        next unless supported?(path, source)
+      @inspector.targets.each { |path| each_source(path, File.read(path), &) }
+    end
 
-        @inspector.discover(path, source).each do |cop|
-          corrections(path, source, cop, &)
-        end
+    def each_source(path, source, &)
+      return unless supported?(path, source)
+
+      @inspector.discover(path, source).each do |cop|
+        corrections(path, source, cop, &)
       end
     end
 

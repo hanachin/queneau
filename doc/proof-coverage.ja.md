@@ -121,3 +121,65 @@
 [履歴の検査](../tool/cop_audit/check_history.sh)は `-j2` で 1,124.4 秒。66 宣言の `cop` と `all` とも前回と同じツリーになり、コミット作成と再検査の出力が説明まで一致した。宣言なしの既定と Lean でも `-j1` で 4 コミットずつ作り、各親子と両端の検査が通った。作成は順に 173.1 秒、184.2 秒。両方とも工程 6 の各設定と同じ結果だった。
 
 `bundle exec rake test` 264 件、RuboCop 215 ファイル、Lean との結合テスト 18 本 316 件、[本体の反例](../tool/cop_audit/README.md#本体の反例を再検査する) 62 例、[計測用 MRI の試験](../tool/flow_check/mri/test.sh)が通った。Lean のテスト、50,625 組のグラフの全探索、[主要な定理](../tool/flow_check/Axioms.lean)を確認した。依存する公理は `propext`、`Classical.choice`、`Quot.sound` の範囲だった。
+
+## 工程 8 実コードで前提を外す
+
+[工程 7](https://github.com/hanachin/queneau/commit/ef9e34bf6c8e56a5404e22815fae92de4bf6e75a)の検査器から始めた。標準ライブラリの 2 件では宣言を外せなかった。別に調べた RDoc では、以前は IBF の読み取りエラーになった 69 件が判定でき、うち 57 件を追加の宣言なしで採用した。
+
+### どこで外部の値が必要になるか
+
+[最初に選んだ 2 件](#実コードで調べる位置)の `Style/SafeNavigation` の修正を、1 件ずつ元のファイル全体に適用した。`--lean --sources=iseq,flow,guards` で各行の宣言だけを指定し、`prism_combined` の説明と両版の命令位置を照合した。次に元の指定から一つずつ外すと、5 通りすべてで `ISeq` の差が残った。[再現手順](../tool/cop_audit/README.md#標準ライブラリのローカル変数に関する宣言を外す)
+
+| ファイル、レコード、PC | 命令から分かること | 指定して残った前提 |
+| --- | --- | --- |
+| `optparse.rb` 49、333–335 | 条件で読んだ値が真なら同じ値を受け手にできる。`opts.each` から戻った後に `not_style` を読む | `non-false:local:not_style`、`unobserved-branch-polls`、`unobserved-forward-jumps` |
+| `time.rb` 11、335–337 | `make_time` の仮引数 `now` が真のときは、両版で `respond_to?(:getlocal)` を呼ぶ | `non-false:local:now`、`unobserved-branch-polls` |
+
+初期化時の `not_style` は `nil` だが、`each` に渡すブロックから書き換えられる。`now` は `Time.parse` の省略時の値だけで決まらない。[`false` と `nil` を分けた実行結果](stdlib-observations.ja.md#ブロックの後とメソッドの入口で値を変える)では、いずれの `non-false` も反例があった。後続の `Lint/RedundantSafeNavigation` が `now&.respond_to?` の `&.` を外すには、`nil` への呼び出しが観測できる作用なしに `false` を返すという別の宣言も残る。
+
+両ファイルの履歴でも `non-false` 2 個と `nil-result:respond_to?/sym/getlocal:false` を 66 宣言から 1 個ずつ外した。該当する親子の `--verify=cop`、20 コミットの両端と 1 コミットの `--verify=all` の 9 通りすべてで、該当ファイルが保留になった。`proof.difference.record` は最初に異なるレコード。親子では 49 と 11、両端では先に別の修正があるため 37 と 5 だった。これだけから不足した前提の場所は決められない。個別の再検査に 8.4 秒、履歴の 9 通りに 172.6 秒かかった。
+
+### 開始位置が終了位置より大きい ensure
+
+同じ環境の MRI の `lib`・`test`、RuboCop と手元の gem の `lib` から、名前に `Navigation` を含む Cop が作った 405 件を別に調べた。UTF-8 で読み、`TargetRubyVersion: 4.1`、`NewCops: enable` で、指摘 1 件ずつ両版の SHA-256 とファイル全体を比較した。追加の宣言はない。2 件は工程 7 でも今回も採用、402 件は両方で保留だった。残る RDoc の `Style/SafeNavigation` 1 件は以前は読み取りエラーで、今回は比較して保留した。RDoc の下表と重複する。入力の母集団は標準ライブラリ 35 ファイルの測定とも異なる。
+
+RDoc 8.1.0 の `lib/rdoc/parser/ruby.rb` の `visit_def_node` には、計測用 MRI で開始 263、終了 127、継続先 343 の `ensure` 行があった。[短くした例](../tool/flow_check/mri/samples/frames.rb.txt)でも開始 30、終了 12、継続先 38 になる。
+
+```ruby
+def split_ensure(x)
+  case x
+  when B
+    return unless b
+  else
+    return
+  end
+  c
+ensure
+  log
+end
+```
+
+[MRI の `vm.c`](https://github.com/ruby/ruby/blob/30054fe83a/vm.c#L3278-L3288) の選択条件は `start < pc && pc <= end`。この行に該当する PC はない。他の行から同じ `ensure` が呼び出される可能性は残る。[読み取り](../tool/flow_check/IBF.lean)では子 ISeq と位置の上限を検査し、逆転した範囲は子を持つ `ensure` だけに限定した。`IBF.reversed_ensure` と `Site.Exec.reversed_inactive` がこの範囲が選ばれないことを示す。6 項目をすべて同じ順序で保持し、[区間の移動を伴う規則](../tool/flow_check/SiteProgram.lean)には渡さない。[位置を変える試験](../test/lean_flow_check.rb)で一致が崩れること、範囲外・別種・子なしの逆転行は拒否することを確認した。
+
+### RDoc のファイル全体で検査できた件数
+
+[同じ RDoc の 1 ファイル](../tool/cop_audit/README.md#rdoc-の-ensure-を含むファイルを比べる)で、全 Cop の `-A` による初期候補を調べた。表の Safe と Unsafe は各指摘の `correction.safe`。以前からの保留を読み取りエラーと分けた。使用したファイルの SHA-256 は `fa5b9f727ad4cc988195b458d6a35cf13f72b2db8fbb2b2cd37a4be0fd94d2c7`。
+
+| 以前の状態 | 今回の状態 | Safe | Unsafe |
+| --- | --- | ---: | ---: |
+| 読み取りエラー | `prism_iseq` | 52 | 3 |
+| 読み取りエラー | `prism_flow` | 2 | 0 |
+| 読み取りエラー | `ISeq` の差で保留 | 7 | 5 |
+| コメントか変数名の差で保留 | 同じ理由で保留 | 2 | 2 |
+
+Unsafe の 3 件は `Lint/AmbiguousRange` 1 件と `Lint/AssignmentInCondition` 2 件。両 Cop を指定して `rubocop -a` で 0 件、`-A` で 3 件の修正を確認した。比較できるようになった件数は 69、採用は **57 / 73 件**。同じ条件で保留から採用になった件数は **0**。個別比較は工程 6 の検査器で 8.1 秒、今回 16.9 秒。前者は 69 件で比較前に失敗したため処理速度の比較には使えない。
+
+別に `ruby.rb` として Git に入れ、同じ設定で全 Cop を 4 周して収束させた。`--commit=cop` は 35 コミット（63.7 秒）、`--commit=all` は 1 コミット（55.6 秒）。最終ツリーはともに `c5c5f6ee0a1c10890771760bfcf443d7c7cb61cb`。各親子、両端、一括コミットの再検査が通り、それぞれ対応する説明も一致した。
+
+[計測用 MRI](lean-flow.md#照合の再現)との照合で、RDoc と最小例を含むテストファイルの 2 入力 127 ISeq、配布物直下の `lib/*.rb` 35 入力 2,316 ISeq、MRI と RuboCop の 2,466 入力 92,751 ISeq で相違はなかった。これらの標本には重複がある。
+
+### 工程 7 からの増減と再検査
+
+同じ入力の公式 spec 延べ 20,225 組と標準ライブラリ 347 件では、宣言なし・測定用の宣言ありの両方とも、採用増減、宣言削減、根拠と保留理由の変更は 0 件だった。本体 265.7 秒、Rails 56.2 秒、RSpec 34.8 秒、標準ライブラリ 284.6 秒。別に上記 405 件の抽出と照合に 221.5 秒かかった。これらの結果から、**保留中の実コードで前提を減らす目標は未達**。RDoc の 57 件は検査できる入力の拡大として記録した。
+
+[履歴の検査](../tool/cop_audit/check_history.sh)は `-j2` で 1,240.0 秒。66 宣言の `cop` と `all` のツリー、作成と再検査の出力が説明まで工程 7 と一致した。`bundle exec rake test` 264 件、RuboCop 218 ファイル、Lean との結合テスト 18 本 317 件、本体の反例 62 例、計測用 MRI、Lean のテストと公理の確認が通った。追加した定理の依存は `propext` と `Quot.sound`。

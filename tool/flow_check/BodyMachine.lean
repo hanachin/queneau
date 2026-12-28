@@ -25,6 +25,13 @@ def table : List Nat → Option (List Handler)
 def active (b : Body) (pc : Nat) : List Handler :=
   ((table b.frame.handlers.toList).getD []).filter fun h => h.start < pc && pc ≤ h.stop
 
+theorem reversed_inactive (b : Body) (pc : Nat) {h : Handler} (rev : h.stop < h.start) :
+    h ∉ active b pc := by
+  intro mem
+  have test := (List.mem_filter.mp mem).2
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at test
+  omega
+
 def fetch (b : Body) (pc : Nat) : Option Op := b.code.find? (·.pc == pc)
 
 def nextPC (op : Op) : Nat :=

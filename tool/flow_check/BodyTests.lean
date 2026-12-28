@@ -14,6 +14,13 @@ import BodySelected
 namespace BodyTests
 open Flow Flow.Machine Site Site.Exec
 
+#guard IBF.handlerBounds 6 38 5 5 30 12 38
+#guard !IBF.handlerBounds 6 38 5 3 30 12 38
+#guard !IBF.handlerBounds 6 38 0 5 30 12 38
+#guard !IBF.handlerBounds 6 38 5 5 39 12 38
+#guard orderedHandlers [5,5,0,26,38,1,5,5,16,34,38,1]
+#guard !orderedHandlers [5,5,0,26,38,1,5,5,30,12,38,1,5,5,16,34,38,1]
+
 private def pool := atoms ++ #[symbol "n",symbol "condition"]
 private def args := ["numeric-predicates","number:n"]
 
