@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative 'test_helper'
+require_relative '../lib/queneau/types/session'
 require_relative '../tool/cop_audit/keyword_evidence'
 require_relative '../tool/cop_audit/block_evidence'
 

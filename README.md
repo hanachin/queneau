@@ -154,7 +154,7 @@ Queneau checks committed code across the entire repository. It leaves out staged
 
 On the current branch, Queneau updates the checkout after verification. It stops if a file it would change has local edits. A different branch, as in `queneau --commit --branch queneau/style`, leaves the checkout untouched.
 
-Queneau also checks each commit’s full diff against its parent using the same options. If the individual edits pass but the combined diff fails, Queneau stops before updating the branch.
+Queneau also checks each commit’s full diff against its parent using the same options. If [the individual edits pass but the combined diff fails](doc/number-validation.ja.md#65-宣言で履歴を作り直した場合), Queneau stops before updating the branch.
 
 A later cop can make more fixes possible for an earlier cop. In `--commit=cop` mode, the additional fixes go into a separate commit.
 

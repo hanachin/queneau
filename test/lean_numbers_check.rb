@@ -2,6 +2,9 @@
 
 require_relative 'test_helper'
 require_relative '../tool/flow_check/experiments/site_inventory'
+require_relative '../tool/cop_audit/history_bodies'
+require_relative '../tool/cop_audit/number_boundaries'
+require_relative '../tool/cop_audit/verify_groups'
 
 class LeanNumbersTest < RepoTest
   BIN = File.expand_path('../tool/flow_check/.lake/build/bin/flow-check', __dir__).freeze
@@ -245,6 +248,62 @@ class LeanNumbersTest < RepoTest
     assert_held [[input, result]], ['hash-key-alias']
   end
 
+  # In the distributed time.rb, apply_offset and xmlschema change
+  # different bodies. Neither order gives us a proof of their endpoints.
+  def test_independent_guard_and_numeric_steps_do_not_supply_a_joint_proof
+    start = <<~RUBY
+      def pair(a, b)
+        a, b = b.divmod(a)
+        return a, b
+      end
+
+      def empty(xs)
+        n = xs.length
+        n == 0
+      end
+    RUBY
+    guarded = start.sub('return a, b', '[a, b]')
+    numeric = start.sub('n == 0', 'n.zero?')
+    tip = guarded.sub('n == 0', 'n.zero?')
+    rows = compare([[start, guarded], [guarded, tip], [start, numeric], [numeric, tip], [start, tip]], [RULE])
+    assert_equal(%w[prism_guards prism_numeric_predicates prism_numeric_predicates prism_guards],
+                 rows.take(4).map { |row| row[:matched_by] })
+    assert_equal %w[held ISeq], rows.last.values_at(:status, :reason)
+  end
+
+  # Like time.rb after -a, one method needs a different branch-poll
+  # policy. A proof of either step cannot be reused for both endpoints.
+  def test_keeps_new_numeric_evidence_separate_from_branch_poll_projection
+    extras = %w[unobserved-branch-polls non-false:local:x]
+    first = 'def safe(x); x.run if x; end'
+    second = 'def safe(x); x&.run; end'
+    [[BEFORE, AFTER, 'number:i'], [*assigned('n = xs.length'), 'number:n']].each do |a, b, grant|
+      start = "#{first}\n#{a}"
+      mid = "#{first}\n#{b}"
+      tip = "#{second}\n#{b}"
+      direct, numeric, branch = compare([[start, tip], [start, mid], [mid, tip]], POLICY + extras)
+      assert_equal 'held', direct[:status]
+      assert_equal 'prism_numeric_predicates', numeric[:matched_by]
+      assert_equal 'prism_combined', branch[:matched_by]
+      assert_includes branch.dig(:proof, :assume), 'unobserved-branch-polls'
+      broad = compare([[start, tip]], [RULE, grant, *extras]).first
+      assert_equal 'prism_combined', broad[:matched_by]
+      assert_includes broad.dig(:proof, :assume), grant
+    end
+  end
+
+  def test_rejects_observed_differences_across_assignment_and_control_flow_variants
+    samples = []
+    CopAudit::NumberBoundaries.new(BIN).run { |row| samples << row }
+    assert_equal 717, samples.uniq { |row| row.values_at(:before, :after) }.size
+    changed = samples.select { |row| row[:differences].positive? }
+    assert_equal 345, changed.size
+    assert_equal ['held'], changed.map { |row| row[:status] }.uniq
+    accepted = samples.select { |row| row[:status] == 'matched' }
+    refute_empty accepted
+    assert_equal [[RULE]], accepted.map { |row| row.dig(:proof, :assume) }.uniq
+  end
+
   def test_inventory_reports_the_checker_that_verified_the_scoped_or_assigned_number
     pairs = [[BEFORE, AFTER], assigned('n = xs.size'), assigned('n = n.to_i; callback', 'n = 0')]
     rows = compare(pairs, POLICY)
@@ -304,5 +363,94 @@ class LeanNumbersTest < RepoTest
         JSON.parse(JSON.generate(row), symbolize_names: true)
       end
     end
+  end
+end
+
+class LeanNumberHistoryTest < RepoTest
+  BIN = LeanNumbersTest::BIN
+  FLAGS = ["--lean=#{BIN}", '--sources=iseq,flow,guards', '--assume=numeric-predicates', '--explain', '-j1'].freeze
+  ONLY = '--only=Style/NumericPredicate,Style/RedundantReturn'
+  COUNT = "def empty(xs)\n  n = xs.length\n  n == 0\nend\n"
+
+  def test_checks_actual_endpoints_and_rejects_a_replaced_parent
+    histories(COUNT) do |dir, audit|
+      report = audit.run
+      assert_equal 'verified', report[:all]
+      assert_empty report[:prefixes]
+      assert_equal({ steps: 1, files: 2, versions: 2 }, report.fetch(:counts).fetch(1))
+      log = File.join(dir, 'cop', 'verify.jsonl')
+      row = JSON.parse(File.read(log))
+      File.write(log, JSON.generate(row.merge('base' => row.fetch('commit'))))
+      assert_equal 'wrong verification', assert_raises(RuntimeError) { audit.run }.message
+    end
+  end
+
+  # Current limit of the combined checker: a separate method needs flow.
+  # Keep the independent file after the first failure in Git path order.
+  def test_reports_the_later_file_even_when_the_first_combination_is_held
+    histories("#{COUNT}def two\n  return true\nend\n", held: true) do |dir, audit|
+      report = audit.run
+      assert_equal 'held', report[:all]
+      assert_equal({ steps: 2, files: 3, versions: 3 }, report.fetch(:counts).fetch(1))
+      assert_equal 'held', report.dig(:explanation, :'a.rb', 0, :status)
+      assert_equal 'prism_numeric_predicates', report.dig(:explanation, :'z.rb', 0, :matched_by)
+      assert_equal ['a.rb'], report[:prefixes].keys
+      steps = report[:prefixes].fetch('a.rb')
+      assert_equal(%w[matched held], steps.map { |item| item[:status] })
+      assert_equal(%w[prism_numeric_predicates prism_flow], steps.map { |item| item[:parent] })
+      File.write(File.join(dir, 'endpoints.json'), JSON.generate(report))
+      groups = CopAudit::VerifyGroups.new(dir, BIN).run
+      assert_equal([[['z.rb'], true], [['a.rb'], false]], groups.map { |row| row.values_at(:paths, :verified) })
+      bodies = CopAudit::HistoryBodies.new(dir).run.fetch(0)
+      assert_equal ['empty'], bodies[:earlier].values
+      assert_equal ['two'], bodies[:added].values
+      assert_empty bodies[:shared_over_history]
+      assert bodies[:same_final_union]
+    end
+  end
+
+  private
+
+  def histories(source, held: false)
+    Dir.mktmpdir('number-history-') do |dir|
+      laws = File.join(dir, 'laws')
+      File.write(laws, "numeric-predicates\n")
+      project({ 'a.rb' => source, 'z.rb' => "def none(xs) = xs.length == 0\n" }) do
+        %w[cop all].each do |mode|
+          dest = File.join(dir, mode)
+          Dir.mkdir(dest)
+          work = File.join(dest, 'work')
+          # Copy committed objects only. Git can remove maintenance.lock
+          # while a recursive filesystem copy is walking the object store.
+          git('clone', '-q', '--no-local', '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
+              '-c', 'core.hooksPath=.git/local-hooks', '-c', 'commit.gpgsign=false', Dir.pwd, work)
+          Dir.chdir(work) { run_mode(dest, mode, held) }
+        end
+      end
+      yield dir, CopAudit::DeclaredHistory.new(dir, BIN, laws)
+    end
+  end
+
+  def run_mode(dest, mode, held)
+    start = git('rev-parse', 'HEAD')
+    reject = held && mode == 'all'
+    capture(dest, 'create', reject, ONLY, "--commit=#{mode}")
+    return assert_equal(start, git('rev-parse', 'HEAD')) if reject
+
+    capture(dest, 'verify', false, "--verify=#{mode}", "#{start}..HEAD")
+    if mode == 'cop'
+      capture(dest, 'direct', held, '--verify=all', "#{start}..HEAD")
+    else
+      capture(dest, 'parents', false, '--verify=cop', "#{start}..HEAD")
+    end
+  end
+
+  def capture(dest, name, reject, *args)
+    out = StringIO.new
+    err = StringIO.new
+    code = Queneau::CLI.run([*FLAGS, *args], out: out, err: err)
+    assert_equal(reject ? 2 : 0, code, err.string)
+    File.write(File.join(dest, "#{name}.jsonl"), out.string)
+    File.write(File.join(dest, "#{name}.err"), err.string)
   end
 end

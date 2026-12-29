@@ -8,9 +8,11 @@
 
 ## 現在地と次の一手
 
-[工程 12〜15](delivery-results.ja.md)で、**配布時の標準ライブラリで 89 件、別の 30 個の gem で 14 件を新たに採用した。** いずれも外部の前提を加えずに、Cop ごとの履歴と一括コミットの両方で再検証できた。増えたのはすべて RuboCop が Safe とする修正。Unsafe の追加採用も、実コードで外せた前提も 0 件だった。
+[工程 16〜19](number-validation.ja.md)で、**Unsafe の修正 4 件から変数名への宣言を外せた。** `time.rb`、Matrix、OpenStruct、BigDecimal で、変数を読むまでの代入を両版の命令からたどった。数値の動作についての `numeric-predicates` は残る。別に、Open3 のブロックの第 2 引数だけに許可を限定し、同じ名前の引数を持つ PP の修正を 1 件保留に戻せた。
 
-次の目標は、**実際の Unsafe 修正で、利用者が引き受ける前提を減らすこと**。[配布時の 349 件](unsafe-baseline.ja.md)では、名前を指定する宣言を加えると 85 件が新たに通った。その中に `number:i` 一つで `open3.rb` と `pp.rb` の両方に同じ数値の条件が及ぶ例がある。[`pp.rb` ではこの条件が崩れると修正後だけ例外が出た](stdlib-observations.ja.md#二つのブロックが同じ引数名を使う場合)。まず片方のブロックだけに条件を限定し、別に、命令から条件を証明して宣言自体を外せる修正を探す。[工程 16〜19 と完了条件](#次の工程)
+外部の前提なしで増えたのは [工程 12〜15](delivery-results.ja.md)の Safe の修正で、標準ライブラリ 89 件と別の 30 個の gem で 14 件。今回、外部の前提なしで増えた Unsafe の修正は 0 件。
+
+次の課題は、**同じファイルの別々のメソッドを直したとき、初版と最終版から各修正の根拠を取り直すこと**。数値比較と例外生成の組は通ったが、制御の流れと数値比較の組では、各コミットの検証が通っても一括検証で保留になった。[`time.rb` と Matrix で修正が一つ増えて、一括コミットが作れなくなった例](number-validation.ja.md#数値比較の宣言だけで一括コミットが止まる例)がある。[再現する入力と完了条件](#次の工程)
 
 一つのファイルで[命令からの証明と型の回答を併用できる](mixed-evidence.ja.md)。`--trust` と `--assume` の合成は、実際の修正をまとめられない原因がそこにあると分かった時点で進める。[引き継ぎ](#引き継ぎ)に再開用の入力と判断基準がある。
 
@@ -221,7 +223,7 @@ RBS と少なくとも一つの推論ツールで共通形式を試し、個別�
 2. 単独では採用できても収束後や履歴で失う場合は、候補選択、別の修正との干渉、両端の検査のどこで失ったかを特定する。
 3. 採用が増えた場合は、規則を選ぶ際に使わなかった配布物で別の実例と反例を探す。増減がなく前提も外せなかった場合は、工程 12c の未着手の候補から次の入力を選ぶ。
 
-## 次の工程
+## 工程 16 から 19 の計画
 
 基準は `dev/lean` の [`c64c466`](https://github.com/hanachin/queneau/commit/c64c4668ae90827325c2bbed52cfbc3b0a4487b1)。検査器は[工程 15](delivery-results.ja.md)と同じ。既定の比較条件を維持し、`--lean --sources=iseq,flow,guards` で調べる。Cop 名、Safe 区分、対象のファイル名を採用の根拠にしない。
 
@@ -273,6 +275,8 @@ RBS と少なくとも一つの推論ツールで共通形式を試し、個別�
 
 ### 19. 別の配布物と Git 履歴で確かめる
 
+**完了。** [検証用の 10 gem](number-validation.ja.md#検証用の-10-個で見つかった例)で、BigDecimal の 1 件からも変数名への宣言を外せた。合計 4 件と Open3 の 1 件は [4 Cop の履歴](number-validation.ja.md#複数の-cop-を一緒に使う)で一括検証できた。外部の前提なしで新たに通った Unsafe の修正は 0 件。[全 Cop の履歴](number-validation.ja.md#全-cop-を使うと何が残るか)では 59 宣言で親子の検証はすべて通り、両端では 7 ファイルと 4 ファイルを保留した。[新しく通る修正が増えたことで一括コミットが止まる例](number-validation.ja.md#数値比較の宣言だけで一括コミットが止まる例)も残した。
+
 規則を固定してから、工程 16 で分けた 10 個の gem で検査する。実例がない場合も母数を残す。[工程 15 の入力](delivery-results.ja.md)の配布時 3,177 件、`-a` 後 347 件、公式 spec 延べ 20,225 組、30 個の gem の従来の 3 Cop と、新しい Unsafe 調査を別々に集計する。
 
 - 初期指摘、収束中に採用した版、履歴に残った実例を分ける。`--commit=cop` と `--commit=all` を同じ初版から実行し、最終ツリーを照合する。親子は `--verify=cop`、両端は `--verify=all` で根拠を取り直す。許可を外す、許可先を変える、別の場所に同名の変数を足す試験も行う。
@@ -285,9 +289,26 @@ RBS と少なくとも一つの推論ツールで共通形式を試し、個別�
 - **`lstat!` の型解析**　[33 組の質問](mixed-evidence.ja.md#型の質問が指すソース上の位置)は索引で止まり、解析器の起動は 0 回だった。RBS 同梱の署名にも `Entry_#lstat!` はない。`FileUtils` と `Bundler::FileUtils` の各 7 組は同名の別定義を区別する試験に使う。両版で呼び出し先と必要な性質を特定できる実例を得たら再開する。[型と宣言を合成する条件](#14-複数の根拠が必要な履歴を調べる)も維持する。
 - **`optparse.rb` 485 行の三つの代入**　[補完と誤代入の対照例](frame-moves.ja.md#次の入力は三つの外側の変数への代入)は Safe の保留例。今回は Unsafe の前提を優先する。再開時は `opt_reverse 3` と `setlocal_WC_1` の最初の書き込みで異なるスタックを、別のブロック、`Binding`、例外や割り込みから観測できるか調べる。
 
+## 次の工程
+
+**提案。別のメソッドで使った二種類の証明を一つのファイルにまとめる。** 最初に、`return a, b` を `[a, b]` に変える修正と、別のメソッドで `n = xs.length` の後の `n == 0` を `n.zero?` に変える修正を使う。前者は `guards` または `flow`、後者は `numeric-predicates` で通る。両方を一度に直すと保留になる。[再現方法](#次に試す候補)
+
+1. 初版、片方ずつ直した 2 版、最終版を固定する。両順序の親子と両端を別々に検査する。最初は[配布時の `lib/time.rb`](number-validation.ja.md#数値比較の宣言だけで一括コミットが止まる例)で、`numeric-predicates` だけを指定した ISeq 5 と 10 の組を使う。`guards` と数値比較で以前は作れた一括コミットが止まる。`flow` との組は [BigDecimal の `math.rb`](number-validation.ja.md#2-件だけで再現できる配布物) の ISeq 3 と 23 を使う。次に `resolv.rb` の 57、58 コミット目で ISeq 152 と 471 を調べる。後続の修正で同じ ISeq に両方の変更が及ぶ箇所は別に数える。
+2. **実装の着手条件**　両端の IBF だけから各 ISeq の対応が一意に定まり、親子の参照、例外処理、呼び出しと復帰、作用、割り込み確認を含むファイル全体の定理に接続できること。中間コミットの成功を証拠に使わない。別のメソッドの前提を流用する例、両方の変更が同じ命令に及ぶ例、必要な宣言を外した例を先に作る。
+3. **完了条件**　最小例と実ファイルの少なくとも 1 組を、前提を増やさずに初版と最終版から検証する。`--commit=all` と `--verify=all` の証明を照合し、[工程 19 の測定](number-validation.ja.md)で同じ入力ごとに採否と前提の変化を再検査する。実装できなければ不足する定理と最小例を残す。
+
+**別に追う課題**　[`time.rb` の割り込み確認](number-validation.ja.md#数値の前提を親子だけで外せた例)では、同じ 65 宣言で以前は作れた一括コミットが作れなくなった。[2 メソッドの再現](number-validation.ja.md#2-メソッドで再現する)から始め、割り込み確認の違いを許した区間に限って観測を変えられる根拠を調べる。`number:fraction_digits` を戻さずに、修正を選び直す場合と既存の履歴を検証する場合の両方で同じ結果になるかを確認する。両端の比較を通すために、ファイル全体の観測を減らすことはしない。
+
 ## 引き継ぎ
 
-**次は工程 19。** [工程 16](named-evidence.ja.md)で分けた 10 個の gem で規則を変えずに比較する。[工程 17 の 2 件](number-scope.ja.md)と[工程 18 の 3 件](number-stores.ja.md)を同じ実行に含め、個別の判定と Git の両形式での再検証を照合する。[最初の 2 件の再現](#次に試す候補) · [持続モード用の依頼文](#持続モードに渡す依頼文)
+**再開地点は [`guards` と数値比較を含む 1 ファイル](#次に試す候補)。** [工程 19 の検査器](https://github.com/hanachin/queneau/commit/4b49282f6bab08167016a060e8111a1b8cc3411c)ではどちらの順でも片方ずつなら通る。既定の比較方法、許可の範囲、例外と割り込みの観測を維持する。実コードでは宣言を 1 個だけにした `time.rb` から始める。広い宣言を含む 59 個で検査した場合は、[両端で検証できなかった 11 ファイルのうち、最終版まで変更した ISeq が重ならない 6 件](number-validation.ja.md#二種類の修正が同じ-iseq-を変えたか)を別に測る。[次の工程の案](#次の工程) · [持続モード用の依頼文](#持続モードに渡す依頼文)
+
+### 工程 16〜19 の記録
+
+- **16**　[名前付きの前提](named-evidence.ja.md)の適用箇所と読み出す値を調べた。実装は [`230ddc3`](https://github.com/hanachin/queneau/commit/230ddc3bc422c0b8c2c80b058b0c663d31d4631b)。
+- **17**　[ブロック引数の許可](number-scope.ja.md)を両版の IBF に照合し、Open3 の修正を維持して PP の同名引数を除いた。実装は [`1867045`](https://github.com/hanachin/queneau/commit/1867045add58b5afe7c1624fe41731f6f56fe480)。
+- **18**　[代入元から数値の条件を導く検査](number-stores.ja.md)で、実コード 3 件から `number:名前` を外した。実装は [`4b49282`](https://github.com/hanachin/queneau/commit/4b49282f6bab08167016a060e8111a1b8cc3411c)。
+- **19**　[別の配布物と Git 履歴での検証](number-validation.ja.md)。検査器を固定した後、検証用 10 gem でもう 1 件から同じ種類の宣言を外せた。[4 Cop の履歴](number-validation.ja.md#複数の-cop-を一緒に使う)ではこの 4 件と Open3 の 1 件を両形式で再検証した。[前提の削減が両端まで届かない例](number-validation.ja.md#数値の前提を親子だけで外せた例)も記録した。
 
 ### 工程 12〜15 の記録
 
@@ -307,6 +328,65 @@ RBS と少なくとも一つの推論ツールで共通形式を試し、個別�
 - **完了**　[工程 11](proof-coverage.ja.md#工程-11-履歴と配布物での再検査)の実装は [`4e8ee13`](https://github.com/hanachin/queneau/commit/4e8ee13e3c29a81ace6fe7afafdfa5ac9c5d5e92)。[同じファイルの 7 組](mixed-evidence.ja.md)で RBS と TypeProf を併用すると、`2cb7697` と比べて全対象をまとめて証明できる組は 1 から 5 に増えた。CLI は両版とも 19 か所中 17 か所を選択。選んだ修正をまとめてコミットし再検査できたのは 3 か所から 17 か所に増えた。工程 6 の入力での再集計、反例、計測用 MRI、配布物の検査まで終えた。
 
 ### 次に試す候補
+
+リポジトリのルートから Bash で実行する。`--commit=all` は終了コード 2 で止まり、初版のままになる。`--commit=cop` は 2 コミット。`--verify=cop` は成功し、`--verify=all` は終了コード 2 になる。[回帰テスト](../test/lean_numbers_check.rb)では、二つの修正をどちらから適用しても親子の比較が通ることと、初版から最終版までは証明できないことを確認する。
+
+```sh
+bundle check
+(cd tool/flow_check && lake build flow-check)
+(
+  root=$PWD
+  export BUNDLE_GEMFILE="$root/Gemfile"
+  cd "$(mktemp -d)" || exit 1
+  git init -q -b main
+  git config user.name Fixture
+  git config user.email fixture@example.invalid
+  git config commit.gpgsign false
+  printf 'AllCops:\n  TargetRubyVersion: 4.1\n  NewCops: disable\n' > .rubocop.yml
+  cat > both.rb <<'RUBY'
+def pair(a, b)
+  a, b = b.divmod(a)
+  return a, b
+end
+
+def empty(xs)
+  n = xs.length
+  n == 0
+end
+RUBY
+  git add .rubocop.yml both.rb
+  git commit -qm initial
+  start=$(git rev-parse HEAD)
+  q=(bundle exec ruby "$root/exe/queneau" "--lean=$root/tool/flow_check/.lake/build/bin/flow-check"
+     --sources=iseq,flow,guards -j1 --assume=numeric-predicates --explain)
+  only=--only=Style/NumericPredicate,Style/RedundantReturn
+  "${q[@]}" "$only" --commit=all || test "$?" = 2
+  test "$(git rev-parse HEAD)" = "$start" || exit 1
+  "${q[@]}" "$only" --commit=cop
+  "${q[@]}" --verify=cop "$start..HEAD"
+  "${q[@]}" --verify=all "$start..HEAD"
+)
+```
+
+数値比較に先立つ代入を残したまま `a, b = b.divmod(a)` だけを省くと、`return` の変更を検証するのが `guards` から `flow` に変わる。どちらの場合も変更前の検査器では `return` の修正だけで一括コミットを作れた。
+
+実ファイルでは、上の `both.rb` の作成と `git add` を次の 3 行に替える。`mri` は [MRI 4.1.0preview2](number-validation.ja.md#数値比較の宣言だけで一括コミットが止まる例) の展開先の絶対パス。`rubocop -a` を先に実行せず、同じ 2 Cop と宣言を使う。
+
+```sh
+mkdir lib
+cp "$mri/lib/time.rb" lib/
+git add .rubocop.yml lib/time.rb
+```
+
+[BigDecimal の `math.rb`](number-validation.ja.md#2-件だけで再現できる配布物) は次の 3 行を使う。`sample` は [30 個の gem を使った検査](../tool/cop_audit/README.md#宣言を減らした履歴を再検査する)の `history-gems-new/base` の絶対パス。`--assume=numeric-predicates,number:%` に変更し、同じ 2 Cop と検証コマンドを使う。
+
+```sh
+path=bigdecimal-4.1.3/lib/bigdecimal/math.rb
+mkdir -p "$(dirname "$path")" && cp "$sample/$path" "$path"
+git add .rubocop.yml "$path"
+```
+
+### 工程 17 の二つの引数を再現する
 
 `mri` は MRI 4.1.0preview2 のソースを展開した絶対パス。リポジトリのルートで実行する。
 
@@ -332,4 +412,4 @@ bundle exec ruby "$tool/snapshot.rb" record mri-4.1.0-preview2@30054fe83a \
 
 ### 持続モードに渡す依頼文
 
-Queneau の dev/lean で doc/plan.ja.md の「次の工程」「引き継ぎ」と doc/development-cycle.ja.md を読み、工程 16〜19 を順に進めてください。基準は c64c466 と doc/unsafe-baseline.ja.md です。まず open3.rb と pp.rb の number:i を再現し、一方のブロック引数にだけ前提を許せるか検証してください。次に実際の Unsafe 修正で前提を一つ外せるか試してください。既定の比較条件と観測範囲を維持し、Cop 固有の許可や署名の補作は避けてください。着手条件を満たさない場合は反例か不足する根拠を記録し、独立した次の工程へ進んでください。採用の増減、前提の削減、適用先の限定、根拠の変更を分け、別の配布物と両方のコミット形式で再検証してください。各工程で結果と未達項目を記録し、再開地点を更新してください。
+Queneau の dev/lean で doc/plan.ja.md の「次の工程」「引き継ぎ」と doc/development-cycle.ja.md を読み、工程 19 の検証結果を基準に進めてください。まず別々のメソッドでの return の削除と数値比較が、親子ごとに通り両端で保留になる例を再現してください。配布時の lib/time.rb に numeric-predicates だけを指定した場合を優先し、BigDecimal の math.rb と標準ライブラリの resolv.rb でも、両端の IBF だけからファイル全体の証明を作れるか調べてください。中間版の成功を根拠にせず、既定の比較条件、前提の範囲と割り込み確認を維持してください。着手条件を満たしたら Lean の定理、反例、実ファイルと両方の Git 履歴での再検証まで進め、結果と未達項目、再開地点を更新してください。

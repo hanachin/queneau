@@ -1,6 +1,6 @@
 # 数値の前提を一つのブロック引数に限定する
 
-[工程 17](plan.ja.md#17-一つのブロック引数にだけ前提を許す) · [名前の重複を調べた結果](named-evidence.ja.md) · [数値の比較](assumption-laws.ja.md)
+[工程 17](plan.ja.md#17-一つのブロック引数にだけ前提を許す) · [名前の重複を調べた結果](named-evidence.ja.md) · [数値の比較](assumption-laws.ja.md) · [別の修正と一緒に検証した結果](number-validation.ja.md#複数の-cop-を一緒に使う)
 
 `number:i` は、別のファイルの `i` にも適用される。`block-number` は、受け手と呼び出しを指定して、ブロックの仮引数を一つだけ選ぶ。`each_with_index` が毎回数値を渡すことや、そのメソッドが実行時にどの実装を呼ぶかは、命令からは分からない。
 
@@ -56,7 +56,7 @@ Ruby は入力のパスと前提を受け取り、Prism で両版をコンパイ
 [計測用 MRI](../tool/flow_check/mri/number_inputs.rb)には、実際に実行した両版の IBF を渡した。正常、2 回目の例外、分岐・ブロック・メソッド・例外処理中に割り込む 7 通りの計 9 組で、読み出した値、作用の順序、`ensure`、結果、割り込み確認が対応した。別に **2 回目だけ `nil`** を渡すと、`nil == 0` は `false` だが、`nil.zero?` は `NoMethodError` を送出した。これは同じスロットに対する前提そのものが崩れた例。
 
 ```sh
-(cd tool/flow_check && lake build flow-check)
+(cd tool/flow_check && lake build flow-check site-inventory)
 checker="$PWD/tool/flow_check/.lake/build/bin/flow-check"
 bundle exec ruby test/lean_numbers_check.rb
 bundle exec ruby tool/cop_audit/pristine_names.rb "$mri" "$checker"

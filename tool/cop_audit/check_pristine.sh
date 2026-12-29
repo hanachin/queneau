@@ -1,18 +1,42 @@
 #!/usr/bin/env bash
-# Use two independent copies of the distribution, before any rubocop -a.
+# Use two independent copies of a distribution or an existing fixture.
+# SAMPLE is an MRI source, --gems (three cops), --gems-all, the six-file
+# fixture from check_numbers.sh (--numbers=DIR), or --after-a=DIR for the
+# starting tree prepared by check_history.sh.
+# A held combined verification exits 2 even when every parent passed.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd)
-sample=${1:?usage: bash check_pristine.sh MRI_SOURCE_OR_--gems CHECKER OUTPUT [JOBS]}
+sample=${1:?usage: bash check_pristine.sh SAMPLE CHECKER OUTPUT [JOBS [ASSUMPTIONS_FILE]]}
 checker=$(realpath "${2:?missing checker}")
 mkdir "${3:?missing output directory}"
 out=$(cd "$3" && pwd)
 jobs=${4:-1}
 only=()
-if [[ $sample == --gems ]]; then
+author=Fixture
+message=distribution
+if [[ $sample == --gems || $sample == --gems-all ]]; then
   ruby "$root/tool/cop_audit/frame_gems.rb" "$out/base" > "$out/roots"
-  expected=c490cd325784909475b44c0c40d3a578ec484ca5
-  new_cops=enable
-  only=(--only=Style/GuardClause,Style/ParallelAssignment,Style/RedundantReturn)
+  if [[ $sample == --gems ]]; then
+    expected=c490cd325784909475b44c0c40d3a578ec484ca5
+    new_cops=enable
+    only=(--only=Style/GuardClause,Style/ParallelAssignment,Style/RedundantReturn)
+  else
+    expected=7f6c014bc38756c51963ceab5a6304a1c9e5e5a8
+    new_cops=disable
+  fi
+elif [[ $sample == --after-a=* ]]; then
+  mkdir "$out/base"
+  git -C "${sample#--after-a=}" archive HEAD | tar -x -C "$out/base"
+  expected=ec37ad9861b2d1080bf618978057e7048badf0f0
+  new_cops=disable
+  author=Probe
+  message=start
+elif [[ $sample == --numbers=* ]]; then
+  mkdir "$out/base"
+  git -C "${sample#--numbers=}" archive HEAD | tar -x -C "$out/base"
+  expected=6ede2ca122bc638f1b93d804f16ebcda27b73dfe
+  new_cops=disable
+  only=(--only=Style/NumericPredicate,Style/RaiseArgs,Style/StringConcatenation,Style/StringLiterals)
 else
   mkdir -p "$out/base/lib"
   cp "$sample"/lib/*.rb "$out/base/lib/"
@@ -24,6 +48,11 @@ export BUNDLE_GEMFILE="$root/Gemfile"
 export GIT_AUTHOR_DATE=2000-01-01T00:00:00Z GIT_COMMITTER_DATE=2000-01-01T00:00:00Z
 q=(bundle exec ruby -I"$root/lib" "$root/exe/queneau" "-j$jobs" --explain
    "--lean=$checker" --sources=iseq,flow,guards)
+if [[ -n ${5:-} ]]; then
+  declarations=$(realpath "$5")
+  laws=$(paste -sd, "$declarations")
+  q+=("--assume=$laws")
+fi
 
 capture() {
   local name=$1 code=0
@@ -41,24 +70,41 @@ for mode in cop all; do
     cd "$dest/work"
     git init -q --object-format=sha1 -b main
     git config core.hooksPath .git/local-hooks
-    git config user.name Fixture
+    git config user.name "$author"
     git config user.email fixture@example.invalid
     git config commit.gpgsign false
     git add -f -- .
-    git commit -qm distribution
+    git commit -qm "$message"
     test "$(git rev-parse 'HEAD^{tree}')" = "$expected"
     start=$(git rev-parse HEAD)
     echo "$start" > "$dest/start"
-    capture create "${only[@]}" "--commit=$mode" || {
+    code=0
+    capture create "${only[@]}" "--commit=$mode" || code=$?
+    if [[ $code != 0 ]]; then
+      test "$code" = 2
       test "$(git rev-parse HEAD)" = "$start"
       test -z "$(git status --porcelain)"
       echo "$mode failed and left the original checkout intact" >&2
+      if [[ $mode == all && -f $out/cop/held ]]; then
+        # Recheck *all* paths, not just the first one in the CLI error.
+        bundle exec ruby "$root/tool/cop_audit/declared_history.rb" \
+          "$out" "$checker" "$declarations" > "$out/endpoints.json"
+        jq -e '.all == "held"' "$out/endpoints.json" > /dev/null
+      fi
       exit 2
-    }
+    fi
     git rev-parse 'HEAD^{tree}' > "$dest/tree"
     capture verify "--verify=$mode" "$start..HEAD"
     if [[ $mode == cop ]]; then
-      capture direct --verify=all "$start..HEAD"
+      code=0
+      capture direct --verify=all "$start..HEAD" || code=$?
+      if [[ $code != 0 ]]; then
+        # With assumptions, two individually supported comparisons can
+        # still lack a joint proof. Always try the second history as well.
+        if [[ $code != 2 || -z ${5:-} ]]; then exit "$code"; fi
+        head -1 "$dest/direct.err" | jq -e '.event == "verification_failed"' > /dev/null
+        touch "$dest/held"
+      fi
       jq -cSs 'map(select(.event=="step")) | reverse[] | .explanation' "$dest/create.jsonl" > "$dest/made"
     else
       capture parents --verify=cop "$start..HEAD"
@@ -70,9 +116,15 @@ for mode in cop all; do
     test -z "$(git status --porcelain)"
   )
 done
+test ! -f "$out/cop/held"
 cmp "$out/cop/tree" "$out/all/tree"
 jq -cS '.explanation' "$out/cop/direct.jsonl" > "$out/cop/ends"
 jq -cS '.explanation' "$out/all/parents.jsonl" > "$out/all/ends"
 cmp "$out/cop/ends" "$out/all/checked"
 cmp "$out/all/ends" "$out/all/checked"
+if [[ -n ${5:-} ]]; then
+  bundle exec ruby "$root/tool/cop_audit/declared_history.rb" \
+    "$out" "$checker" "$declarations" > "$out/endpoints.json"
+  jq -e '.all == "verified"' "$out/endpoints.json" > /dev/null
+fi
 echo "Both histories verified at $(cat "$out/all/tree")"

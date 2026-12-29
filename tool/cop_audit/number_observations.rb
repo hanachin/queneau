@@ -3,16 +3,8 @@
 require_relative 'distribution_tests'
 
 module CopAudit
-  # Run only the pinned files, one RuboCop correction at a time. The
-  # deliberate failures in these examples are outside the numeric laws.
-  class NumberObservations
-    COP = 'Style/NumericPredicate'
-    POLICY = ['numeric-predicates'].freeze
-    GEM_FILES = {
-      'matrix-0.4.3/lib/matrix.rb' => '4edcd8831cd9e59e97df4d6d42e05e41924f93952659bca1f892916e135c9f01',
-      'matrix-0.4.3/lib/matrix/version.rb' => '9031e340eda3928a99498588345810108e95a52b3556878974c6396dda52d019',
-      'ostruct-0.6.3/lib/ostruct.rb' => '28b77ed37dc32a7a1e4343d38ad77fdf50b9756205c1e202e8147e9d86590b1b'
-    }.freeze
+  # Run each example in a fresh VM, including when a premise is deliberately violated.
+  module NumberProbes
     TIME = <<~RUBY
       # MRI normally uses a native method. Select the distribution's
       # fallback in this child only, and verify that it actually ran.
@@ -75,6 +67,49 @@ module CopAudit
       end
       puts JSON.generate(result)
     RUBY
+    POWER = <<~RUBY
+      require 'rubygems'
+      gem 'bigdecimal', '4.1.3'
+      path = File.realpath(ARGV.first)
+      require path
+      raise unless BigDecimal::VERSION == '4.1.3' && BigDecimal.instance_method(:power).source_location == [path, 147]
+      seen = []
+      lines = TracePoint.new(:line) do |event|
+        seen << event.binding.local_variable_get(:int_part) if event.path == path && event.lineno == 203
+      end
+      x = BigDecimal('2')
+      powers = lines.enable { [-3, 0, 3].map { |n| x.power(n).to_s('F') } }
+      raise seen.inspect unless seen == [-3, 3]
+      class Other
+        def <(_other) = false
+        def allbits?(n) = 1.allbits?(n)
+        def coerce(other) = [other, 1]
+      end
+      BigDecimal.prepend(Module.new do
+        def to_i = Other.new
+      end)
+      begin
+        powers << x.power(1).to_s('F')
+      rescue NoMethodError => e
+        powers << e.name
+      end
+      puts JSON.generate(powers)
+    RUBY
+  end
+
+  # Run only the pinned files, one RuboCop correction at a time. The
+  # deliberate failures in these examples are outside the numeric laws.
+  class NumberObservations
+    include NumberProbes
+
+    COP = 'Style/NumericPredicate'
+    POLICY = ['numeric-predicates'].freeze
+    GEM_FILES = {
+      'bigdecimal-4.1.3/lib/bigdecimal.rb' => '417dc85230e127f349452d9f7bc294b79f3abe8da7f15d54fe1ff0659aca25ca',
+      'matrix-0.4.3/lib/matrix.rb' => '4edcd8831cd9e59e97df4d6d42e05e41924f93952659bca1f892916e135c9f01',
+      'matrix-0.4.3/lib/matrix/version.rb' => '9031e340eda3928a99498588345810108e95a52b3556878974c6396dda52d019',
+      'ostruct-0.6.3/lib/ostruct.rb' => '28b77ed37dc32a7a1e4343d38ad77fdf50b9756205c1e202e8147e9d86590b1b'
+    }.freeze
 
     def initialize(project)
       @project = project
@@ -94,6 +129,8 @@ module CopAudit
         check(path, 145, MATRIX, [before, [*rows, false, 'NoMethodError']], 'size')
         check(path, 882, MATRIX, [before, [*rows, 'zero?', 'TypeError']], nil)
         check('ostruct-0.6.3/lib/ostruct.rb', 284, STRUCT, [[12, nil, 'missing']] * 2, 'length')
+        powers = %w[0.125 1.0 8.0]
+        check('bigdecimal-4.1.3/lib/bigdecimal.rb', 203, POWER, [[*powers, '2.0'], [*powers, 'negative?']], 'to_i')
       end
     end
 
@@ -146,7 +183,8 @@ module CopAudit
     def observe(path, text, probe)
       original = File.binread(path)
       File.write(path, text)
-      output, error, status = Open3.capture3(DistributionTests::ENVIRONMENT, RbConfig.ruby, '--disable-gems',
+      env = DistributionTests::ENVIRONMENT.merge('BUNDLER_SETUP' => nil)
+      output, error, status = Open3.capture3(env, RbConfig.ruby, '--disable-gems',
                                              '-rjson', '-e', probe, File.realpath(path))
       raise error unless status.success? && error.empty?
 

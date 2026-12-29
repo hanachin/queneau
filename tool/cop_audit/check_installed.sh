@@ -149,3 +149,46 @@ jq -e '.["frames.rb"][0].proof | .kind == "internal" and .source == "guards" and
        (.paths | any(.producer == "getlocal_WC_1" and .parent == .nextWrite.record)) and
        ([.paths[] | select(.change == "unreachable-tail")] | length >= 2)' "$dir/frames-ends" > /dev/null
 echo "Installed executable verified the composed frame edits at $(git rev-parse 'HEAD^{tree}')"
+
+# Use the same packaged binary for a derived and an explicitly scoped fact.
+mkdir "$dir/numbers"
+cp .rubocop.yml "$dir/numbers/"
+cd "$dir/numbers"
+git init -q --object-format=sha1 -b main
+git config core.hooksPath .git/local-hooks
+git config user.name Probe
+git config user.email fixture@example.invalid
+git config commit.gpgsign false
+cat > counts.rb <<'RUBY'
+def empty(xs)
+  n = xs.length
+  n == 0
+end
+
+def run(xs)
+  xs.visit { |x, i| i == 0 }
+end
+
+def other(xs)
+  xs.visit { |x, i| i == 0 }
+end
+RUBY
+git add .rubocop.yml counts.rb
+git commit -qm original
+grant=block-number:counts.rb:run:xs.visit:2:i
+permit="--assume=numeric-predicates,$grant"
+"${q[@]}" -j2 "$permit" --only=Style/NumericPredicate --commit=all > "$dir/numbers-all"
+test "$(grep -c 'i == 0' counts.rb)" = 1
+test "$(grep -c 'i.zero?' counts.rb)" = 1
+grep -q 'n.zero?' counts.rb
+"${q[@]}" -j1 "$permit" --verify=all HEAD^..HEAD > "$dir/numbers-verify"
+jq -c 'select(.event=="complete")|.explanation' "$dir/numbers-all" > "$dir/numbers-ends"
+cmp "$dir/numbers-ends" <(jq -c '.explanation' "$dir/numbers-verify")
+jq -e --arg grant "$grant" '.["counts.rb"][0].proof | .assume == ["numeric-predicates",$grant] and
+  (.sites | length == 2 and any(.assigned_number.stores[0].subject == "length") and
+    any(.block_number.method == "run" and .block_number.argument == 1))' "$dir/numbers-ends" > /dev/null
+code=0
+"${q[@]}" -j1 --assume=numeric-predicates --verify=all HEAD^..HEAD > "$dir/numbers-missing" 2>&1 || code=$?
+test "$code" = 2
+grep -q 'verification failed' "$dir/numbers-missing"
+echo "Installed executable verified the two numeric sites at $(git rev-parse 'HEAD^{tree}')"

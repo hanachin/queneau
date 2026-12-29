@@ -683,23 +683,38 @@ done
 
 ### 履歴の途中から途中までを検査する
 
-`check_history.sh` が作った `details-cop` の初版と 20 コミットから、順序を保って 2 版を選びます。`--verify=cop` がすべて成功した履歴でも、途中の区間の両端が一致するかは個別に検査する必要があります。測定用の宣言も比較方法も固定して、210 区間を `--verify=all` で調べます。
+`check_history.sh` が作った `details-cop` の初版と 20 コミットから、順序を保って 2 版を選びます。`--verify=cop` がすべて成功した履歴でも、途中の区間の両端が一致するかは個別に検査する必要があります。210 区間を `--verify=all` で調べ、初版を 0 とした両端の番号を `i`、`j` に記録します。保留した場合も次の区間に進みます。
 
 ```sh
-bundle exec ruby -r./lib/queneau - "$audit" > "$audit/intervals.jsonl" <<'RUBY'
-checker = File.expand_path('tool/flow_check/.lake/build/bin/flow-check')
-laws = File.readlines('tool/cop_audit/stdlib-assumptions.txt', chomp: true)
-flags = ["--lean=#{checker}", '--sources=iseq,flow,guards', "--assume=#{laws.join(',')}", '-j1']
-Dir.chdir(File.join(ARGV.fetch(0), 'details-cop')) do
-  versions = `git rev-list --reverse HEAD`.lines(chomp: true)
-  abort 'unexpected history' unless $?.success? && versions.size == 21
-  versions.combination(2) do |left, right|
-    code = Queneau::CLI.run([*flags, '--verify=all', "#{left}..#{right}"])
-    abort "#{left}..#{right}" unless code.zero?
+cat > "$audit/intervals.rb" <<'RUBY'
+require 'json'
+require 'stringio'
+require 'queneau'
+
+repo, checker, declarations = ARGV
+terms = File.readlines(declarations, chomp: true)
+flags = ["--lean=#{File.realpath(checker)}", '--sources=iseq,flow,guards', "--assume=#{terms.join(',')}", '-j1', '--explain']
+$stdout.sync = true
+Dir.chdir(File.join(repo, 'details-cop')) do
+  versions = Queneau::Repository.open.git('rev-list', '--reverse', 'HEAD').lines(chomp: true)
+  abort 'unexpected history' unless versions.size == 21
+  versions.each_index.to_a.combination(2) do |i, j|
+    left, right = versions.values_at(i, j)
+    out, err = StringIO.new, StringIO.new
+    code = Queneau::CLI.run([*flags, '--verify=all', "#{left}..#{right}"], out: out, err: err)
+    abort err.string unless [0, 2].include?(code)
+    row = JSON.parse((code.zero? ? out : err).string.lines.first)
+    event = code.zero? ? 'verified' : 'verification_failed'
+    abort err.string unless row.fetch_values('event', 'mode', 'base', 'commit') == [event, 'all', left, right]
+    puts JSON.generate(row.merge('i' => i, 'j' => j))
   end
 end
 RUBY
-jq -s '[length, (map(.paths | length) | add)]' "$audit/intervals.jsonl"
+bundle exec ruby -Ilib "$audit/intervals.rb" "$audit" \
+  tool/flow_check/.lake/build/bin/flow-check tool/cop_audit/stdlib-assumptions.txt \
+  > "$audit/intervals.jsonl"
+jq -s 'group_by(.event) | map([.[0].event, length, (map(.paths | length) | add)])' \
+  "$audit/intervals.jsonl"
 ```
 
 ### 標準ライブラリのローカル変数に関する宣言を外す
@@ -798,7 +813,210 @@ bundle exec ruby "$tool/number_observations.rb" "$mri" "$checker" "$out/roots" \
   > "$dir/observed.jsonl"
 ```
 
-`number_observations.rb` はハッシュを確認した配布物の 1 件ずつの修正を子プロセスで実行します。`roots` を省略すると標準ライブラリの `time.rb` だけを試します。`results` は変更前、変更後の順です。[通常の入力と前提を崩した入力の観測結果](../../doc/number-stores.ja.md#実行して確かめた境界)
+`number_observations.rb` はハッシュを確認した配布物の 1 件ずつの修正を子プロセスで実行します。`roots` を省略すると標準ライブラリの `time.rb` だけを試します。`roots` 付きでは RubyGems に bigdecimal 4.1.3 のネイティブ拡張も必要です。`results` は変更前、変更後の順です。[通常の入力と前提を崩した入力の観測結果](../../doc/number-stores.ja.md#実行して確かめた境界) · [BigDecimal の例](../../doc/number-validation.ja.md#bigdecimal-の指数が負かどうか)
+
+### 宣言を減らした履歴を再検査する
+
+[配布時の 349 件](../../doc/unsafe-baseline.ja.md#再現手順)と[gem の抽出](#名前付きの前提と値の出所を調べる)で作った `out`、`mri`、`tool`、`checker` を使います。`group=discovery` と `group=validation` をそれぞれ実行します。`initial` は [`c64c466`](https://github.com/hanachin/queneau/commit/c64c4668ae90827325c2bbed52cfbc3b0a4487b1) の `flow-check`、`checker` は [`4b49282`](https://github.com/hanachin/queneau/commit/4b49282f6bab08167016a060e8111a1b8cc3411c) のものです。各版の `tool/flow_check` で `lake build flow-check` を実行し、絶対パスを使います。
+
+```sh
+scope='block-number:lib/open3.rb:pipeline_run:cmds.each_with_index:2:i'
+sed "s|^number:i$|$scope|" "$out/named" > "$out/narrow"
+grep -vx 'number:fraction_digits' "$out/narrow" > "$out/fewer"
+for group in library discovery validation
+do
+  if [ "$group" = library ]; then
+    input="$out/unsafe.jsonl"
+  else
+    input="$out/$group/input.jsonl"
+  fi
+  dir="$out/compare-$group"
+  mkdir "$dir"
+  for set in seven named unsafe narrow fewer
+  do
+    bundle exec ruby "$tool/snapshot.rb" record "$group" "$checker" \
+      "$out/$set" "$input" > "$dir/$set.new"
+    case "$set" in narrow|fewer) continue ;; esac
+    bundle exec ruby "$tool/snapshot.rb" record "$group" "$initial" \
+      "$out/$set" "$input" > "$dir/$set.old"
+    bundle exec ruby "$tool/snapshot.rb" compare "$dir/$set.old" "$dir/$set.new" \
+      > "$dir/$set.delta"
+    jq '.counts, (.changes[] | [.id,.change,.from.proof.assume,.to.proof.assume])' "$dir/$set.delta"
+  done
+  bundle exec ruby "$tool/named_sources.rb" "$input" "$dir/seven.new" "$dir/named.new" \
+    > "$dir/sources.jsonl"
+  jq -sc 'map(select(.id)) | group_by(.id)[] |
+    if length != 3 or (unique_by(.path,.before,.after,.plain) | length) != 1
+    then error("input mismatch")
+    elif (unique_by(.declared) | length) > 1
+    then [.[0].id, (.[] | [.declared.status,.declared.proof.assume])]
+    else empty end' "$dir/named.new" "$dir/narrow.new" "$dir/fewer.new"
+done
+```
+
+`narrow` は 60 個の宣言中の `number:i` を限定し、`fewer` はさらに `number:fraction_digits` を除いた 59 個です。最後の `jq` は入力が同じ 3 回で違いの出た指摘を表示します。検証用の数値比較だけを試すには `validation/input.jsonl` から `Style/NumericPredicate` を抽出し、[前節](#数値を代入した後の比較を調べる)の `min` と、そこに `number:int_part` だけを加えたものを使います。
+
+[`number_boundaries.rb`](number_boundaries.rb) は中に用意した固定のコードだけを実行します。`differences` はその組で観測が異なった入力の数です。差のある組を採用すると停止します。
+
+```sh
+for bin in "$initial" "$checker"
+do
+  bundle exec ruby "$tool/number_boundaries.rb" "$bin" > "$out/controls.jsonl" || exit 1
+  jq -s 'group_by([.status, (.differences > 0)]) |
+    map([.[0].status, length, (map(.inputs) | add), (map(.differences) | add)])' "$out/controls.jsonl"
+done
+```
+
+配布物の履歴を検証するには、次のコマンドを使います。
+
+```sh
+bash "$tool/check_numbers.sh" "$out" "$checker" "$out/number-history"
+```
+
+[`check_numbers.sh`](check_numbers.sh) は 6 ファイルを上の抽出結果から復元します。直接の書き換えを 4 通り実行し、修正前後のハッシュ、説明の有無、並列数による違いを確認します。`selected` は採用した 5 ファイルの説明です。両方のコミット形式で取り直した証明と照合し、許可を変えた場合の拒否理由と対象ファイルも検査します。`*.tip` は PP の修正を追加した対照用のコミットです。
+
+続いて同じ 6 ファイルに 4 Cop をかけ、結果を `mixed` に残します。最初のコミットが `selected` と一致し、初版から最終版までを直接検査した証明に同じ 5 か所の根拠が含まれることを確認します。`mixed/endpoints.json` の `counts` には各周のコミット数、変更したファイルの延べ数、採用した中間版の数が入ります。
+
+全 Cop で調べるときは [`check_pristine.sh`](check_pristine.sh) の第 5 引数に宣言を 1 行 1 個で書いたファイルを渡せます。`--gems-all` では `NewCops: disable` で 30 個の gem の `lib` を使います。`-a` を先に実行せず、Safe、Unsafe の両方が対象です。
+
+```sh
+for sample in library gems
+do
+  input="$mri"
+  if [ "$sample" = gems ]; then input=--gems-all; fi
+  printf '%s\n' numeric-predicates "$scope" > "$out/minimal"
+  for version in old same new minimal
+  do
+    case "$version" in
+      old)  bin="$initial" laws="$out/named" ;;
+      same) bin="$checker" laws="$out/named" ;;
+      new)  bin="$checker" laws="$out/fewer" ;;
+      minimal) bin="$checker" laws="$out/minimal" ;;
+    esac
+    dest="$out/history-$sample-$version"
+    code=0
+    bash "$tool/check_pristine.sh" "$input" "$bin" "$dest" 1 "$laws" || code=$?
+    test "$code" = 0 || test "$code" = 2
+    jq -e '[.tree,.counts,.all,(.explanation | to_entries |
+      map(select(.value[0].status == "held") | .key))]' "$dest/endpoints.json"
+  done
+done
+```
+
+一括の検査で保留した場合は終了コード 2 です。`cop` の全親子を検証できて `--verify=all` が保留のときも、別の初版から `--commit=all` を試します。[`declared_history.rb`](declared_history.rb) は両実行で選んだファイルの版、各ツリー、親子関係、再取得した説明を照合します。さらに各ファイルを最初と最後の Git オブジェクトから再検査し、CLI が最初の保留で止まる場合も全件を `endpoints.json` に残します。保留の場合には一括コミットを作らずに終了したことも検査します。[指摘ごとの変化と検証結果](../../doc/number-validation.ja.md)
+
+[`number_sites.rb`](number_sites.rb) は、上で検証した履歴から 6 件の修正を追います。最初のファイルにその式だけを置き換えたときのハッシュと、各親子の両方のファイルのハッシュが一致することを確認します。`step` は式が変わったコミットと親子の証明、`file` はファイル全体の両端の判定、`endpoint` は両端の証明中で対応する箇所です。元の ISeq 番号、命令区間、対象、規則と値の出所で照合します。`file` が `held` なら、式が残っていても `endpoint` は `null` です。
+
+```sh
+sample="$out/number-history"
+bundle exec ruby "$tool/number_sites.rb" "$sample" "$sample/mixed" > "$sample/trace.json"
+for version in old same new minimal
+do
+  bundle exec ruby "$tool/number_sites.rb" "$sample" \
+    "$out/history-library-$version" "$out/history-gems-$version" > "$out/sites-$version.json"
+  jq 'map_values([.text,.step.site.requires,.file,.endpoint.requires])' "$out/sites-$version.json"
+done
+```
+
+`old` と `same` では検査器だけを変更します。`new` は 59 宣言、`minimal` は数値比較と Open3 のブロック引数に関する 2 宣言です。
+
+CLI は最初の保留で止まります。[`verify_groups.rb`](verify_groups.rb) では、検証できたファイルをまとめて 1 件、保留したファイルはそれぞれ 1 件ずつ、検査用リポジトリに一時的なコミットを作ります。初版を親にして、対象のファイルだけを最終版から取り出します。各コミットで `--verify=all` と `--verify=cop` の結果と説明が `endpoints.json` に一致するかを調べます。元の履歴やブランチは変更しません。
+
+```sh
+for sample in library gems
+do
+  dest="$out/history-$sample-new"
+  bundle exec ruby "$tool/verify_groups.rb" "$dest" "$checker" > "$dest/groups.jsonl"
+  jq -c '[.tree,.verified,(.paths | length)]' "$dest/groups.jsonl"
+done
+```
+
+### 最初に一括検証で止まる変更を探す
+
+`endpoints.json` の `prefixes` は両端で保留になったファイルが対象です。初版を固定し、対象ファイルに変更があったコミットまでの証明を毎回作り直します。`parent` は直前の版との比較で採用した根拠、`matched_by` は初版からその版までの比較で採用した根拠です。保留になった後も最終版まで検査します。
+
+```sh
+for sample in library gems
+do
+  jq -c '.prefixes | to_entries[] |
+    (.value | map(.status) | index("held")) as $i |
+    [.key,.value[$i].step,.value[$i].cop,.value[$i-1].matched_by,.value[$i].parent]' \
+    "$out/history-$sample-new/endpoints.json"
+done
+```
+
+[`history_bodies.rb`](history_bodies.rb) は対象ファイルの Git オブジェクトから IBF を作り、[`history_bodies.lean`](history_bodies.lean) で変更のある ISeq 番号を照合します。各版の比較には `specialized_instruction: false` を使い、同じ宣言で `Site.readPair` を呼びます。ISeq の個数や照合できたラベルが違えば停止します。検査器の採否には使いません。
+
+```sh
+(cd tool/flow_check && lake build site-inventory)
+bundle exec ruby "$tool/history_bodies.rb" "$out/history-library-new" "$out/history-gems-new" \
+  > "$out/records.jsonl"
+jq -c '[.path,.shared,.shared_over_history,.same_union,.same_final_union]' "$out/records.jsonl"
+```
+
+`earlier` は初版から保留の直前まで、`added` はその次の親子の間で変更された ISeq です。`shared` はそれらの共通部分、`shared_over_history` は履歴全体で `flow` または `guards` と宣言を使った変更の両方があった ISeq です。`same_union` と `same_final_union` はそれぞれの時点までの変更の和集合と、両端を直接比べて変化した ISeq の集合との一致を調べます。[実測と限界](../../doc/number-validation.ja.md#両端で最初に保留になった箇所)
+
+### 一つの宣言を外して履歴の境界を探す
+
+[`check_history.sh`](#コミット時と履歴の説明を比べる) の `audit` と、上の `checker` を使います。最初の 6、8、9 コミットまでの各区間と最後までの区間を、`number:fraction_digits` を除いた同じ 65 宣言で検査します。比較には `checker` を `initial` に変えた検査器も使えます。
+
+```sh
+root=$PWD
+laws=$(grep -vx 'number:fraction_digits' "$root/tool/cop_audit/stdlib-assumptions.txt" | paste -sd,)
+(
+  cd "$audit/details-cop" || exit 1
+  export BUNDLE_GEMFILE="$root/Gemfile"
+  start=$(git rev-list --max-parents=0 HEAD)
+  verify_interval() {
+    bundle exec ruby "$root/exe/queneau" "--lean=$checker" --sources=iseq,flow,guards \
+      "--assume=$laws" -j1 --explain "--verify=$1" "$start..$2"
+  }
+  verify_interval cop HEAD
+  for rev in HEAD~14 HEAD~12 HEAD~11 HEAD
+  do
+    verify_interval all "$rev" || test "$?" = 2
+  done
+)
+```
+
+[途中から途中までの検査](#履歴の途中から途中までを検査する)で作った `intervals.rb` を使うと、同じ 210 区間で検査器だけを変えた結果と、宣言を一つ外した結果を比べられます。`verification_failed` の `explanation` に出るのは最初に保留したファイルです。[再検査した結果](../../doc/number-validation.ja.md#数値の前提を親子だけで外せた例)
+
+```sh
+cp tool/cop_audit/stdlib-assumptions.txt "$audit/terms66"
+grep -vx 'number:fraction_digits' "$audit/terms66" > "$audit/terms65"
+for version in old new
+do
+  bin="$initial"
+  if [ "$version" = new ]; then bin="$checker"; fi
+  for count in 65 66
+  do
+    report="$audit/$version$count.jsonl"
+    bundle exec ruby -Ilib "$audit/intervals.rb" "$audit" "$bin" "$audit/terms$count" \
+      > "$report" || exit 1
+    jq -es 'if length != 210 or (unique_by(.i,.j) | length) != 210
+      then error("incomplete history")
+      else group_by(.event) | map([.[0].event, length]) end' "$report"
+  done
+done
+jq -sc 'group_by([.i,.j])[] | select(.[0].event != .[1].event) |
+  [.[0].i,.[0].j,.[0].event,.[1].event]' "$audit/old65.jsonl" "$audit/new65.jsonl"
+```
+
+すでにある履歴の検証と、65 宣言を指定して修正を選ぶところからやり直す場合を分けます。`--after-a` には `check_history.sh` が `rubocop -a` の直後に作った `base` を指定します。2 回とも同じ初版を使い、各実行で `cop` と `all` を独立に試します。
+
+```sh
+for version in old new
+do
+  bin="$initial"
+  if [ "$version" = new ]; then bin="$checker"; fi
+  dest="$audit/$version-rerun"
+  code=0
+  bash "$tool/check_pristine.sh" "--after-a=$audit/base" "$bin" "$dest" 1 "$audit/terms65" || code=$?
+  test "$code" = 0 || test "$code" = 2
+  test "$(cat "$dest/cop/start")" = "$(git -C "$audit/base" rev-parse HEAD)"
+  jq -e '[.tip,.tree,.counts,.all,(.prefixes | keys)]' "$dest/endpoints.json"
+done
+```
 
 ### 別の gem で代入と return を調べる
 
@@ -933,3 +1151,5 @@ XDG_CACHE_HOME=$(mktemp -d) bash tool/cop_audit/check_installed.sh
 空のキャッシュを指定すると、インストール先のソースから Lean の検査器を組み立てます。実行時は Bundler を外し、同じ `mixed` に対して標準入力、二つのコミット方式、作業ツリーの署名と呼び出し元を変えた状態での履歴検証、許可を一つ外した場合の拒否を調べます。測定用のリポジトリとログは最初に表示したディレクトリに残ります。
 
 別のリポジトリでは、親の変数を使う多重代入と、分岐を含む `return` の削除をまとめます。標準入力と `--commit=all` の結果、`--verify=all` で得た命令位置と根拠を照合します。`Interrupt` を捕捉する範囲が変わる `return` が残ることも確認します。
+
+最後に、`length` の戻り値を代入する箇所と、別々のメソッドで同じ名前のブロック引数を使う 2 か所を含むファイルを試します。代入と許可した一方の引数だけで修正を採用し、許可を外すと検証に失敗することを確かめます。
