@@ -4,6 +4,7 @@ require_relative 'test_helper'
 require_relative '../tool/flow_check/experiments/site_inventory'
 require_relative '../tool/cop_audit/history_bodies'
 require_relative '../tool/cop_audit/number_boundaries'
+require_relative '../tool/cop_audit/pristine_intervals'
 require_relative '../tool/cop_audit/verify_groups'
 
 class LeanNumbersTest < RepoTest
@@ -440,7 +441,7 @@ end
 
 class LeanNumberHistoryTest < RepoTest
   BIN = LeanNumbersTest::BIN
-  FLAGS = ["--lean=#{BIN}", '--sources=iseq,flow,guards', '--assume=numeric-predicates', '--explain', '-j1'].freeze
+  FLAGS = ["--lean=#{BIN}", '--sources=iseq,flow,guards', '--explain', '-j1'].freeze
   ONLY = '--only=Style/NumericPredicate,Style/RedundantReturn,Style/ParallelAssignment'
   COUNT = "def empty(xs)\n  n = xs.length\n  n == 0\nend\n"
 
@@ -457,6 +458,66 @@ class LeanNumberHistoryTest < RepoTest
       row = JSON.parse(File.read(log))
       File.write(log, JSON.generate(row.merge('base' => row.fetch('commit'))))
       assert_equal 'wrong verification', assert_raises(RuntimeError) { audit.run }.message
+    end
+  end
+
+  def test_withholds_the_displayed_terms_on_each_original_file
+    terms = %w[numeric-predicates number:s]
+    histories("def empty(s) = s == 0\n", terms: terms) do |dir, audit|
+      report = audit.run
+      file = File.join(dir, 'endpoints.json')
+      File.write(file, JSON.generate(report))
+      trials = CopAudit::VerifyGroups.new(dir, BIN).withhold.to_a
+      assert_equal([['a.rb', 'numeric-predicates', terms], ['a.rb', 'number:s', ['number:s']],
+                    ['z.rb', 'numeric-predicates', ['numeric-predicates']]],
+                   trials.map { |row| row.values_at(:path, :drop, :removed) })
+      trials.each { |row| assert_equal %w[held held], row.values_at(:reduced, :alternate) }
+
+      report[:explanation][:'a.rb'].first[:before] = 'wrong'
+      File.write(file, JSON.generate(report))
+      error = assert_raises(RuntimeError) { CopAudit::VerifyGroups.new(dir, BIN).withhold.to_a }
+      assert_equal 'different replay', error.message
+    end
+  end
+
+  def test_compares_each_distinct_pair_once_under_the_recorded_policy
+    histories(COUNT.sub('n == 0', 'return n == 0')) do |dir, audit|
+      history = File.join(dir, 'cop')
+      first = audit.run.fetch(:base)
+      tree = Queneau::Repository.new(File.join(history, 'work')).tree(first)
+      laws = File.join(dir, 'laws')
+      tool = CopAudit::PristineIntervals
+      assert_equal 'different distribution', assert_raises(RuntimeError) { tool.new(history, BIN, laws) }.message
+      missing = assert_raises(RuntimeError) { tool.new(history, BIN, initial_trees: [tree]) }
+      assert_equal 'unexpected policy', missing.message
+
+      checks = tool.new(history, BIN, laws, initial_trees: [tree])
+      rows = []
+      summary = checks.run { |row| rows << row }
+      assert_equal [3, 0, 5, 4], summary.values_at(:ranges, :held, :files, :pairs)
+      assert_equal 4, rows.uniq { |row| row.values_at(:path, :before, :after) }.size
+      assert_equal(1, rows.count { |row| row[:path] == 'z.rb' })
+      assert_includes(rows.map { |row| row[:matched_by] }, 'prism_composed')
+    end
+  end
+
+  def test_interval_check_refuses_inconsistent_reports_and_mode_changes
+    histories(COUNT) do |dir, audit|
+      history = File.join(dir, 'cop')
+      repo = Queneau::Repository.new(File.join(history, 'work'))
+      tree = repo.tree(audit.run.fetch(:base))
+      load_history = lambda do
+        CopAudit::PristineIntervals.new(history, BIN, File.join(dir, 'laws'), initial_trees: [tree])
+      end
+      file = File.join(history, 'verify.jsonl')
+      row = JSON.parse(File.read(file))
+      row['matched_by']['a.rb'] = 'prism_iseq'
+      File.write(file, JSON.generate(row))
+      assert_equal 'different verification', assert_raises(RuntimeError, &load_history).message
+
+      repo.git('update-index', '--chmod=+x', 'z.rb')
+      repo.git('commit', '-qm', 'Change mode')
+      assert_equal 'changed path or mode', assert_raises(RuntimeError, &load_history).message
     end
   end
 
@@ -497,8 +558,10 @@ class LeanNumberHistoryTest < RepoTest
       assert_equal(%w[matched held], steps.map { |item| item[:status] })
       assert_equal(%w[prism_numeric_predicates prism_guards], steps.map { |item| item[:parent] })
       File.write(File.join(dir, 'endpoints.json'), JSON.generate(report))
-      groups = CopAudit::VerifyGroups.new(dir, BIN).run
+      checks = CopAudit::VerifyGroups.new(dir, BIN)
+      groups = checks.run
       assert_equal([[['z.rb'], true], [['a.rb'], false]], groups.map { |row| row.values_at(:paths, :verified) })
+      assert_equal(['z.rb'], checks.withhold.map { |row| row[:path] })
       bodies = CopAudit::HistoryBodies.new(dir).run.fetch(0)
       assert_equal ['empty'], bodies[:earlier].values
       assert_equal ['empty'], bodies[:added].values
@@ -509,10 +572,11 @@ class LeanNumberHistoryTest < RepoTest
 
   private
 
-  def histories(source, held: false)
+  def histories(source, held: false, terms: ['numeric-predicates'])
     Dir.mktmpdir('number-history-') do |dir|
       laws = File.join(dir, 'laws')
-      File.write(laws, "numeric-predicates\n")
+      File.write(laws, "#{terms.join("\n")}\n")
+      @flags = [*FLAGS, "--assume=#{terms.join(',')}"]
       project({ 'a.rb' => source, 'z.rb' => "def none(xs) = xs.length == 0\n" }) do
         %w[cop all].each do |mode|
           dest = File.join(dir, mode)
@@ -546,7 +610,7 @@ class LeanNumberHistoryTest < RepoTest
   def capture(dest, name, reject, *args)
     out = StringIO.new
     err = StringIO.new
-    code = Queneau::CLI.run([*FLAGS, *args], out: out, err: err)
+    code = Queneau::CLI.run([*@flags, *args], out: out, err: err)
     assert_equal(reject ? 2 : 0, code, err.string)
     File.write(File.join(dest, "#{name}.jsonl"), out.string)
     File.write(File.join(dest, "#{name}.err"), err.string)

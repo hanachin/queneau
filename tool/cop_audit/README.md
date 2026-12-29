@@ -529,7 +529,7 @@ done
 
 ### 配布時から作った履歴の途中を調べる
 
-上の `pristine_delivery.rb` の照合後に実行します。[`pristine_intervals.rb`](pristine_intervals.rb) は配布時からの一直線の履歴で、古い方から新しい方へ任意の 2 コミットを選びます。各ファイルをパスと両端の Git blob ID の組で 1 回ずつ直接比較します。この測定には外部の宣言や型情報を指定できません。異なるコミットで呼び出し元や型の署名が変わる場合にはこの集計方法を使えません。
+上の `pristine_delivery.rb` の照合後に実行します。[`pristine_intervals.rb`](pristine_intervals.rb) は配布時からの一直線の履歴で、古い方から新しい方へ任意の 2 コミットを選びます。各ファイルをパスと両端の Git blob ID の組で 1 回ずつ直接比較します。[履歴全体で同じ宣言を使う場合](#宣言を外して配布時の版から作り直す)は、同じ宣言の一覧を第 3 引数に指定します。外部の型情報は使えません。異なるコミットで呼び出し元や型の署名が変わる場合にはこの集計方法を使えません。
 
 ```sh
 bundle exec ruby "$tool/pristine_intervals.rb" "$out/history/cop" "$checker" > "$out/intervals.jsonl"
@@ -934,6 +934,58 @@ do
   jq -c '[.tree,.verified,(.paths | length)]' "$dest/groups.jsonl"
 done
 ```
+
+### 宣言を外して配布時の版から作り直す
+
+上の `new` と同じ 59 宣言と、作業ツリーと同じ版の検査器を使います。`history-library-new` は MRI の `lib/*.rb` 35 ファイル、`history-gems-new` は 30 gem の `lib` です。どちらの履歴も親子と両端が検証できた場合に実行します。
+
+```sh
+for sample in library gems; do
+  dir="$out/history-$sample-new"
+  bundle exec ruby "$tool/pristine_intervals.rb" "$dir/cop" "$checker" "$out/fewer" \
+    > "$dir/intervals.jsonl" || exit 1
+  bundle exec ruby "$tool/verify_groups.rb" --withhold "$dir" "$checker" \
+    > "$dir/withdraw.jsonl" || exit 1
+  jq -s 'group_by(.reduced,.alternate) | map([.[0].reduced, .[0].alternate, length])' \
+    "$dir/withdraw.jsonl"
+  jq 'select(.alternate == "matched")' "$dir/withdraw.jsonl"
+done
+```
+
+[全区間の検査](#配布時から作った履歴の途中を調べる)では、`pristine_intervals.rb` の第 3 引数で宣言を指定します。配布時のツリー、ファイルのパスとモード、履歴の親子関係を照合します。`--verify=cop` と `--verify=all` の記録と、宣言の順序を含めた比較条件や判定方法が異なると停止します。
+
+`verify_groups.rb --withhold` は、初版と最終版の `proof.assume` に宣言があるファイルを一つずつ取り出します。そのファイルだけを変えた一時コミットを作り、表示された宣言だけで `--verify=all` が同じ証明を返すことを確認します。続いて宣言を一つずつ外し、同じ二つの版を再検査します。`reduced` は表示された組から、`alternate` は元の 59 個から外した結果。`other` は後者で検証できた場合の宣言です。`numeric-predicates` を外すときの `number:s` のように、同時に外した従属する宣言は `removed` に含まれます。
+
+次は、親子と両端でそれぞれ使った宣言を元の順序で取り出し、親子で使った組で配布時から再度修正します。続いて `global-alias:` を外し、さらに `number:s` を外して同じ操作を繰り返します。出力先は新しいディレクトリに分けます。
+
+```sh
+for sample in library gems; do
+  dir="$out/history-$sample-new"
+  jq -sr '[.[].explanation[][] | .proof.assume[]?] | unique[]' "$dir/cop/verify.jsonl" \
+    > "$dir/parents"
+  jq -r '[.explanation[][] | .proof.assume[]?] | unique[]' "$dir/endpoints.json" \
+    > "$dir/ends"
+  for set in parents ends; do
+    grep -Fxf "$dir/$set" "$out/fewer" > "$dir/$set.used"
+  done
+  diff -u "$dir/parents.used" "$dir/ends.used" || test "$?" = 1
+  grep -v '^global-alias:' "$dir/parents.used" > "$dir/no-alias.used"
+  grep -Fvx 'number:s' "$dir/no-alias.used" > "$dir/no-s.used"
+  input="$mri"
+  if [ "$sample" = gems ]; then input=--gems-all; fi
+  for set in parents no-alias no-s; do
+    dest="$out/history-$sample-$set"
+    bash "$tool/check_pristine.sh" "$input" "$checker" "$dest" 1 "$dir/$set.used" || exit 1
+    jq '[.tree, .all, (.counts | map(.steps) | add), (.explanation | length)]' "$dest/endpoints.json"
+  done
+  cmp "$dir/all/tree" "$out/history-$sample-parents/all/tree" || exit 1
+  diff -ur --exclude=.git "$dir/all/work" "$out/history-$sample-no-alias/all/work" || test "$?" = 1
+  diff -ur --exclude=.git "$out/history-$sample-no-alias/all/work" \
+    "$out/history-$sample-no-s/all/work" || test "$?" = 1
+done
+```
+
+`library` では `parents.used` と `ends.used` が 1 項目異なります。両方の組に共通する宣言が 40 個あります。`gems` では二つの組が一致します。最後の二つの `diff` は各段階で外した宣言による最終版の違いを表示します。
 
 ### pp.rb と optparse.rb の一括検証
 
