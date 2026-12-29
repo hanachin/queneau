@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative 'test_helper'
+require_relative '../tool/flow_check/experiments/site_inventory'
 
 class LeanNumbersTest < RepoTest
   BIN = File.expand_path('../tool/flow_check/.lake/build/bin/flow-check', __dir__).freeze
@@ -154,7 +155,121 @@ class LeanNumbersTest < RepoTest
     assert_equal trees.first, trees.last
   end
 
+  def test_discharges_the_name_on_both_images_using_only_existing_numeric_sources
+    inputs = %w[size length bytesize arity to_i].product(%w[== > <])
+    pairs = inputs.map do |call, op|
+      before = "def run(xs); n = xs.#{call}; n #{op} 0; end"
+      [before, before.sub(" #{op} 0", { '==' => '.zero?', '>' => '.positive?', '<' => '.negative?' }.fetch(op))]
+    end
+    rows = compare(pairs, [RULE])
+    assert_equal rows, compare(pairs, [RULE, 'number:n', 'number:other'], jobs: 1)
+    inputs.zip(rows) do |(call, _op), row|
+      assert_equal 'prism_numeric_predicates', row[:matched_by]
+      assert_equal [RULE], row.dig(:proof, :assume)
+      site = row.dig(:proof, :sites, 0)
+      assert_equal [RULE], site[:requires]
+      proof = site.fetch(:assigned_number)
+      assert_equal [true, ['numeric-result'], [7, 7]], proof.values_at(:immediate, :assumes, :read_pc)
+      assert_equal([[call, [2, 2], [5, 5]]],
+                   proof[:stores].map { |r| r.values_at(:subject, :producer_pc, :write_pc) })
+    end
+    assert_held pairs, []
+  end
+
+  def test_tracks_all_reaching_stores_including_optional_entries_and_loops
+    inputs = {
+      'if c; n = xs.size; else; n = xs.length; end' => %w[size length],
+      'n = xs.size; n = xs.length if c' => %w[size length],
+      'n = xs.size; while c; n = xs.bytesize; c = false; end' => %w[size bytesize],
+      'n = xs.to_i; callback' => ['to_i'],
+      'begin; callback; rescue; fallback; end; n = xs.size' => ['size'],
+      'n = nil; n = xs.arity' => ['arity'],
+      'n = 1' => [nil]
+    }
+    pairs = inputs.keys.map { |code| assigned(code) }
+    pairs << assigned('n = n.to_i; callback', 'n = 0')
+    expected = [*inputs.values, ['to_i']]
+    results = compare(pairs, [RULE])
+    pairs.zip(results, expected) do |pair, row, calls|
+      assert_equal 'matched', row.fetch(:status), pair.inspect
+      details = row.dig(:proof, :sites, 0, :assigned_number)
+      assert_equal(calls, details[:stores].map { |store| store[:subject] })
+      assert_equal calls.compact.any?, details[:assumes].include?('numeric-result')
+      assert_equal !details[:immediate], details[:assumes].include?('private-slot')
+    end
+    assert_equal [], results[-2].dig(:proof, :sites, 0, :assigned_number, :assumes)
+    assert_equal %w[numeric-result private-slot], results.last.dig(:proof, :sites, 0, :assigned_number, :assumes)
+  end
+
+  def test_a_missing_store_or_an_unchecked_path_cannot_supply_the_value
+    inputs = ['n = xs.size if c', 'n = xs.size; n = c if c', 'n = xs.size; n = nil',
+              'n = xs.size; while c; n = nil; c = false; end',
+              'n = xs.size; outer { n = nil }', 'n = xs.size; outer { inner { n = nil } }',
+              'n = xs.size; binding', 'n = xs.size; eval("n=nil")',
+              'n = xs.size; begin; action; rescue; fallback; end',
+              'begin; n = xs.size; rescue; n = nil; end', 'n = xs.size; begin; action; ensure; n = nil; end',
+              'n = xs.score', 'n = xs.size(1)', 'n = xs.size { 0 }', 'n = xs.to_s',
+              'n = xs.size; other = n; n = other', 'n = xs.size; n = @other', 'n = xs&.size',
+              'n = xs.size; raise if c; n = c']
+    pairs = inputs.map { |s| assigned(s) }
+    pairs << assigned('n = xs.size if c', 'n = nil, xs = nil, c = false')
+    assert_held pairs, [RULE]
+    assert_held pairs, [RULE, 'number:c', 'number:score', 'number:other']
+  end
+
+  def test_keeps_each_numeric_proof_at_its_own_read_and_refuses_partial_evidence
+    source = 'def f(xs, n); n == 0; n = xs.size; n == 0; end'
+    target = source.gsub('n == 0', 'n.zero?')
+    middle = source.sub('xs.size; n == 0', 'xs.size; n.zero?')
+    assert_equal(%w[held matched held], compare([[source, target], [source, middle], [middle, target]], [RULE])
+      .map { |row| row[:status] })
+    a, b = assigned('n = xs.size')
+    c, d = assigned('n = xs.score')
+    assert_held [[a, d], [c, b], [c, d]], [RULE]
+    row = compare([["#{a}; #{BEFORE}", "#{b}; #{AFTER}"]], POLICY).first
+    assert_equal([[RULE], POLICY], row.dig(:proof, :sites).map { |site| site[:requires] })
+    assert_equal 'matched', compare([[source, target]], [RULE, 'number:n']).first[:status]
+  end
+
+  def test_relocates_both_store_and_read_in_a_combined_comparison
+    input = 'def run(xs); xs.has_key?(:x); n = xs.size; n == 0; n = xs.length; n == 0; end'
+    result = input.gsub('n == 0', 'n.zero?').sub('has_key?', 'key?')
+    row = compare([[input, result]], [RULE, 'hash-key-alias']).first
+    assert_equal 'prism_combined', row[:matched_by]
+    first, last = row.dig(:proof, :sites).filter_map { |site| site[:assigned_number] }
+    assert_equal(%w[size length], [first, last].map { |d| d[:stores].first[:subject] })
+    assert_equal 1, last[:read_pc].reduce(:-)
+    assert_equal 1, last[:stores].first[:write_pc].reduce(:-)
+    assert_equal 1, last[:stores].first[:producer_pc].reduce(:-)
+    assert_held [[input, result]], [RULE]
+    assert_held [[input, result]], ['hash-key-alias']
+  end
+
+  def test_inventory_reports_the_checker_that_verified_the_scoped_or_assigned_number
+    pairs = [[BEFORE, AFTER], assigned('n = xs.size'), assigned('n = n.to_i; callback', 'n = 0')]
+    rows = compare(pairs, POLICY)
+    SiteInventory.inspect_pairs(POLICY) do |batch|
+      pairs.zip(rows) do |pair, row|
+        batch.add(PATH, row) { |side| pair.fetch(side) }
+      end
+    end
+    rows.each do |row|
+      assert_equal 'Site.Exec.Stack.NumberAdmission.binary', row[:conditional]
+      assert_equal 'Site.Exec.Stack.NumberAdmission.file', row.dig(:file_entry, :theorem)
+      assert_equal 'Site.Exec.Stack.NumberAdmission.entry', row.dig(:bodies, 0, :entry, :theorem)
+      sites = row.dig(:proof, :sites).map { |site| site.merge(rule: SiteInventory::KINDS.fetch(site.fetch(:rule))) }
+      body = row.fetch(:bodies).fetch(0)
+      assert_equal(sites, body.fetch(:on_each_visit).map { |site| site.merge(record: body.fetch(:index)) })
+      assert_includes row.fetch(:observes), 'poll-inputs'
+    end
+  end
+
   private
+
+  def assigned(code, params = 'xs, c')
+    src = "def f(#{params}); #{code}; n == 0; end"
+    [src, src.sub('n == 0', 'n.zero?')]
+  end
 
   # Only run the fixed test bodies above. The oracle is deliberately
   # separate from the IBF comparison.

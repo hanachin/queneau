@@ -304,7 +304,7 @@ queneau --assume=string-concatenation,utf8:path --diff
 | `sync-yield:map,yield-non-false:map:x` | `map` は同期的にブロックを呼び、引数 `x` は毎回 `false` 以外 | `x && x.foo` → `x&.foo` |
 | `sync-yield:map,yield-truthy:map:x` | 同じ呼び出し方で、`x` は毎回 `nil` でも `false` でもない | `x.foo if x` → `x&.foo` |
 | [`integer-order:mon`](doc/integer-order.ja.md) | `mon` は整数で、整数リテラルとの比較が通常の整数の順序に従う | `12 < mon` → `mon > 12` |
-| `numeric-predicates` | `size` などの結果を通常の数値として比較できる | `xs.size > 0` → `xs.size.positive?` |
+| [`numeric-predicates`](doc/number-stores.ja.md) | `size` などの戻り値を通常の数値として比較でき、代入先を外部から書き換えない | `n = xs.size` に続く `n > 0` → `n.positive?` |
 | [`numeric-predicates,block-number:lib/a.rb:run:xs.each_with_index:2:i`](doc/number-scope.ja.md) | 指定したブロックの第 2 引数 `i` に毎回数値が入り、外部から書き換えられない | `i == 0` → `i.zero?` |
 | `string-concatenation,utf8:path` | `path` は UTF-8 の文字列で、連結と補間で値や副作用が変わらない | `path + "/"` → `"#{path}/"` |
 | `program-name-alias` | `$0` と `$PROGRAM_NAME` は同じ変数を読み出す | `File.basename($0)` → `File.basename($PROGRAM_NAME)` |

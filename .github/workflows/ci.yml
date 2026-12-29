@@ -129,6 +129,7 @@ jobs:
           bundle exec ruby ../cop_audit/pristine_frames.rb "$RUNNER_TEMP/probe" "$PWD/.lake/build/bin/flow-check"
           bundle exec ruby ../cop_audit/pristine_fileutils.rb "$RUNNER_TEMP/probe" "$PWD/.lake/build/bin/flow-check"
           bundle exec ruby ../cop_audit/pristine_names.rb "$RUNNER_TEMP/probe" "$PWD/.lake/build/bin/flow-check"
+          bundle exec ruby ../cop_audit/number_observations.rb "$RUNNER_TEMP/probe" "$PWD/.lake/build/bin/flow-check"
           RESOLV_SOURCE="$RUNNER_TEMP/probe/lib/resolv.rb" bundle exec ruby ../../test/lean_composition_check.rb
           IPADDR_SOURCE="$RUNNER_TEMP/probe/lib/ipaddr.rb" bundle exec ruby ../../test/lean_body_check.rb
           sh mri/test.sh "$RUNNER_TEMP/probe/miniruby"

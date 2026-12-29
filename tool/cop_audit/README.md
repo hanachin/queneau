@@ -765,6 +765,41 @@ bundle exec ruby "$tool/named_sources.rb" "$dir/input.jsonl" \
 
 各 gem で読み込んだファイル数、解析できなかったファイルと理由、Unsafe の件数、既出の組の件数、抽出時間を `stats.jsonl` に記録します。標準ライブラリや別グループとの重複を調べるときは `.before` と `.after` の組を使います。[計測結果](../../doc/named-evidence.ja.md)
 
+### 数値を代入した後の比較を調べる
+
+[前節](#名前付きの前提と値の出所を調べる)で作った `unsafe.jsonl` と `discovery/input.jsonl` を使います。`previous` は [工程 17](https://github.com/hanachin/queneau/commit/1867045add58b5afe7c1624fe41731f6f56fe480) の `flow-check` を別にビルドした絶対パスです。同じ入力を変更前後で 2 回ずつ比較します。変数名を集める正規表現は調査用の宣言を作るためだけに使います。
+
+```sh
+dir="$out/numbers"
+mkdir "$dir"
+jq -c 'select(.cop=="Style/NumericPredicate")' \
+  "$out/unsafe.jsonl" "$out/discovery/input.jsonl" > "$dir/input.jsonl"
+echo numeric-predicates > "$dir/min"
+ruby -rjson -e '
+  names = ARGF.flat_map do |line|
+    row = JSON.parse(line)
+    text = row.fetch("versions").last.lines.fetch(row.fetch("location").first - 1)
+    text.scan(/(@?\w+)\.(?:negative|positive|zero)\?/).flatten
+  end
+  puts "numeric-predicates", "number:%", "number:[]", names.uniq.sort.map { |n| "number:#{n}" }
+' "$dir/input.jsonl" > "$dir/names"
+for set in min names
+do
+  bundle exec ruby "$tool/snapshot.rb" record numeric-v1 "$previous" \
+    "$dir/$set" "$dir/input.jsonl" > "$dir/$set.before"
+  bundle exec ruby "$tool/snapshot.rb" record numeric-v1 "$checker" \
+    "$dir/$set" "$dir/input.jsonl" > "$dir/$set.after"
+  bundle exec ruby "$tool/snapshot.rb" compare "$dir/$set.before" "$dir/$set.after" \
+    > "$dir/$set.delta"
+  jq '.counts, (.changes[] | [.id,.change,.from.proof.assume,.to.proof.assume,
+    .to.proof.sites[0].assigned_number])' "$dir/$set.delta"
+done
+bundle exec ruby "$tool/number_observations.rb" "$mri" "$checker" "$out/roots" \
+  > "$dir/observed.jsonl"
+```
+
+`number_observations.rb` はハッシュを確認した配布物の 1 件ずつの修正を子プロセスで実行します。`roots` を省略すると標準ライブラリの `time.rb` だけを試します。`results` は変更前、変更後の順です。[通常の入力と前提を崩した入力の観測結果](../../doc/number-stores.ja.md#実行して確かめた境界)
+
 ### 別の gem で代入と return を調べる
 
 [`frame-gems.txt`](frame-gems.txt) の 30 個の gem を RubyGems の `Gem.path` に置きます。`frame_gems.rb` は Bundler の外で実行します。`frames` は各 `lib/**/*.rb` に対して RuboCop 本体の `Style/GuardClause`、`Style/ParallelAssignment`、`Style/RedundantReturn` を使います。設定は `TargetRubyVersion: 4.1`、`NewCops: enable` の 2 項目です。gem のコードを実行せず、変更案を 1 件ずつ元のファイルに適用します。

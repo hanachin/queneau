@@ -121,6 +121,8 @@ Only `hash-key-alias` remains in `proof.assume`. An origin of `builtin` in `cont
 
 For `block-number`, `proof.sites[].block_number` identifies the file, enclosing method, receiver, call and formal parameter. `call_pc` and `read_pc` give the offsets before and after the edit. `argument` is zero-based in JSON and one-based on the command line. `assumes` lists what the user supplies. The value must be numeric on every invocation and external code must leave that slot alone.
 
+When the checker traces a local back to its assignments, `proof.sites[].assigned_number` gives the `slot` and `read_pc`. Each entry in `stores` lists the offsets of the producer (`producer_pc`) and assignment (`write_pc`) before and after the edit. In `assumes`, `numeric-result` means the call returns a number if it succeeds. `private-slot` means external code leaves the slot unchanged. An immediate read (`immediate: true`) needs no slot privacy in the model. The `numeric-predicates` assumption still covers the comparison.
+
 Queneau reruns the chosen comparison with fewer declarations to find one sufficient set. Other sets may work. When it checks both sets of line numbers for `__LINE__`, it verifies both projections with the same assumptions. A held `projection` identifies the failing set in `lines`. A status of `different-rules` means the two projections matched by different rules.
 
 ## Checking a history

@@ -215,7 +215,7 @@ def selection (m : Nat) (args : List String) (a b : Image) : Option Selection :=
   let branch := !plain && !forward && Exec.Elision.accept m args a b
   unless plain || forward || branch do
     guard (Exec.Stack.NumberAdmission.accept m args a b)
-    let hints := Exec.Stack.NumberAdmission.search args
+    let hints := Exec.Stack.NumberAdmission.search args a b
     return ⟨false,false,Exec.plans m hints a b,none,none,true⟩
   let jump := forward || branch
   let prior := if branch then some (Exec.Elision.leftMask m args a b) else none
@@ -227,21 +227,40 @@ def selection (m : Nat) (args : List String) (a b : Image) : Option Selection :=
   let owedAfter := if branch then some (Exec.Elision.rightDue m args a b) else extra
   return ⟨branch,jump,maps,owedBefore,owedAfter,false⟩
 
+private def blockNumber (row : Json) (t : Exec.Point) (n : Nat)
+    (w : Exec.Stack.NumberScope.Address) : Json :=
+  let k := w.key
+  let scope := Json.mkObj [("path",toJson k.path),("method",toJson k.method),
+    ("parent",toJson w.parent),("receiver",toJson k.receiver),("receiver_slot",toJson w.receiverSlot),
+    ("selector",toJson k.selector),("call_pc",toJson [w.before,w.after]),
+    ("argument",toJson k.position),("name",toJson k.name),("slot",toJson n),
+    ("read_pc",toJson [t.x-2,t.y-2]),("assumes",toJson ["numeric-on-every-entry","private-slot"])]
+  let row := row.setObjVal! "requires" (toJson ["numeric-predicates",k.term])
+  row.setObjVal! "block_number" scope
+
+open Exec.Stack in
+private def assignedNumber (a : Image) (i : Nat) (t : Exec.Point) (n : Nat)
+    (left right : List NumberStores.Write) : Json :=
+  let direct := NumberStores.adjacent a i n (t.x-2) left
+  let sends := left.any fun w => w.source.opcode == "send"
+  let assumes := (if sends then ["numeric-result"] else []) ++ (if direct then [] else ["private-slot"])
+  let sources := (left.zip right).map fun (x,y) => Json.mkObj [
+    ("instruction",.str x.source.opcode),("subject",toJson (producer a.pool (Exec.atIndex a i) x.source)),
+    ("producer_pc",toJson [x.fromPC,y.fromPC]),("write_pc",toJson [x.pc,y.pc])]
+  Json.mkObj [("slot",toJson n),("read_pc",toJson [t.x-2,t.y-2]),
+    ("immediate",toJson direct),("stores",toJson sources),("assumes",toJson assumes)]
+
 open Exec.Stack in
 def selectedObligation (args : List String) (a b : Image) (i : Nat) (x y : Body)
     (supplement : Bool) (t : Exec.Point) : Option Json := do
   let row ← obligation args a i x y t
   if !supplement || NumberAdmission.ordinary args a i t then return row
   let q ← NumberEvidence.identify args a b i t
-  let w := q.block
-  let k := w.key
-  let scope := Json.mkObj [("path",toJson k.path),("method",toJson k.method),
-    ("parent",toJson w.parent),("receiver",toJson k.receiver),("receiver_slot",toJson w.receiverSlot),
-    ("selector",toJson k.selector),("call_pc",toJson [w.before,w.after]),
-    ("argument",toJson k.position),("name",toJson k.name),("slot",toJson q.input.slot),
-    ("read_pc",toJson [t.x-2,t.y-2]),("assumes",toJson ["numeric-on-every-entry","private-slot"])]
-  let row := row.setObjVal! "requires" (toJson ["numeric-predicates",k.term])
-  return row.setObjVal! "block_number" scope
+  match q.via with
+  | .formal w => return blockNumber row t q.input.slot w
+  | .stored left right =>
+    let row := row.setObjVal! "requires" (toJson ["numeric-predicates"])
+    return row.setObjVal! "assigned_number" (assignedNumber a i t q.input.slot left right)
 
 -- A retained to_s needs only a result contract. A removed conversion
 -- or cached second call also owes the effects in Omission.complete.

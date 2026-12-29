@@ -1,5 +1,6 @@
 import NumberEvidence
 import BranchEntry
+import BodyFile
 
 /-! Reuse the existing complete image checker for proposal search. Its
     internal names are not permissions. Recheck every law against the
@@ -9,13 +10,25 @@ namespace Site.Exec.Stack.NumberAdmission
 open Flow Flow.Machine Origin
 
 def enabled (m : Nat) (args : List String) :=
-  (m == 128 || m == 4096) && args.contains "numeric-predicates" &&
-    args.any (fun s => (NumberScope.parse s).isSome)
+  (m == 128 || m == 4096) && args.contains "numeric-predicates"
+
+private def candidate (p : Pool) (x : Body) (j : Nat) : Option String := do
+  let l := (← x.code[j]?).label
+  guard (l.opcode == "getlocal_WC_0" && x.code[j+1]?.map Op.label == some (plain "putobject_INT2FIX_0_"))
+  let cmp := (← x.code[j+2]?).label
+  guard ([Test.zero,.positive,.negative].any fun t => cmp == send t.op 1)
+  return "number:" ++ (← producer p x l)
 
 -- Used only to enumerate and validate candidate instruction templates.
 -- Do not send the hints back as grants or enter them in the IBF cache.
-def search (args : List String) : List String :=
-  args ++ ((args.filterMap NumberScope.parse).map (fun k => "number:" ++ k.name)).eraseDups
+def search (args : List String) (a b : Image) : List String := Id.run do
+  let mut extra := []
+  for (x,y) in a.bodies.zip b.bodies do
+    if x = y then continue
+    for j in [:x.code.size] do
+      if let some term := candidate a.pool x j then
+        unless args.contains term || extra.contains term do extra := term :: extra
+  return args ++ extra
 
 def ordinary (args : List String) (a : Image) (i : Nat) (t : Point) :=
   match t.part with
@@ -28,9 +41,9 @@ def covered (args : List String) (a b : Image) (maps : Maps) :=
       ordinary args a i t || (NumberEvidence.identify args a b i t).isSome
 
 def accept (m : Nat) (args : List String) (a b : Image) :=
-  let hints := search args
+  let hints := search args a b
   let maps := plans m hints a b
-  enabled m args && check m hints a b &&
+  (enabled m args && hints != args) && check m hints a b &&
     Compatibility.approved hints a maps && covered args a b maps
 
 def evaluate (m : Nat) (args : List String) (inputs : Except String (Option (Image × Image))) :
@@ -83,7 +96,7 @@ theorem decoded (ok : verify m args left right = .ok (some n)) :
   · cases ok
 
 theorem linked (ok : accept m args a b) :
-    LinkedImage m (search args) a b (plans m (search args) a b) := by
+    LinkedImage m (search args a b) a b (plans m (search args a b) a b) := by
   have pass := (Bool.and_eq_true_iff.mp (Bool.and_eq_true_iff.mp
     (Bool.and_eq_true_iff.mp ok).1).1).2
   obtain ⟨h,rows⟩ := checked pass
@@ -91,7 +104,7 @@ theorem linked (ok : accept m args a b) :
 
 -- No term may apply at another point just because proposal search
 -- found another syntactically admissible read of the same name.
-theorem required (ok : accept m args a b) (mem : t ∈ plans m (search args) a b i)
+theorem required (ok : accept m args a b) (mem : t ∈ plans m (search args a b) a b i)
     (other : ordinary args a i t = false) :
     ∃ q, NumberEvidence.identify args a b i t = some q ∧
       NumberEvidence.Valid args a b i t q := by
@@ -108,21 +121,21 @@ theorem required (ok : accept m args a b) (mem : t ∈ plans m (search args) a b
   exact ⟨q,h,NumberEvidence.checked h⟩
 
 -- All previously authorized sites still owe their full runtime law.
--- At a new site it suffices to supply the indicated argument and the
--- ordinary numeric protocol, never the equivalence of the two snippets.
+-- At a new site it suffices to supply the indicated argument or return
+-- properties and the numeric protocol, never an equivalence of snippets.
 def Inputs (args : List String) (a b : Image) (maps : Maps) (host : Host H)
     (initial : Process H) :=
   ∀ i, ∀ t ∈ maps i,
     if ordinary args a i t then
       ∀ s, At a host initial i t.x s → ∀ log,
-        Need (search args) a.pool (host.vm i) s log t.part ∧
+        Need (search args a b) a.pool (host.vm i) s log t.part ∧
         localOnly (host.router.allow a.pool i) t.part
     else ∀ q, NumberEvidence.identify args a b i t = some q →
-      host.router.allow a.pool i = (fun _ => true) ∧ NumberEvidence.Supplies a host initial i q
+      host.router.allow a.pool i = (fun _ => true) ∧ NumberEvidence.Supplies a host initial i t.x q
 
 theorem conditions (ok : accept m args a b) (start : Started a initial)
-    (facts : Inputs args a b (plans m (search args) a b) host initial) :
-    Conditions (search args) a (plans m (search args) a b) host initial := by
+    (facts : Inputs args a b (plans m (search args a b) a b) host initial) :
+    Conditions (search args a b) a (plans m (search args a b) a b) host initial := by
   intro n i rest pc s log reached t mem eq
   subst pc
   have seen : At a host initial i t.x s := ⟨n,rest,log,reached⟩
@@ -135,26 +148,64 @@ theorem conditions (ok : accept m args a b) (start : Started a initial)
     exact ⟨NumberEvidence.sound ready start seen routing supplied _ log,
       by rw [routing]; exact unrestricted _⟩
 
+private theorem run {x y : Nat} {s : State H} (ok : accept m args a b)
+    (first : (x = 0 ∧ y = 0) ∨ (x,y) ∈ (entries (atIndex a i)).zip (entries (atIndex b i)))
+    (laws : Started a (start i x s) →
+      Conditions (search args a b) a (plans m (search args a b) a b) host (start i x s)) :
+    Agreement a b host (start i x s) (start i y s) := by
+  have link := linked ok
+  apply agreement link
+  · refine ⟨.nil,.pc ?_⟩
+    rcases first with ⟨rfl,rfl⟩ | option
+    · exact (link.bodies i).entry
+    · exact (link.bodies i).optional.2 _ option
+  · apply laws
+    refine ⟨i,x,s,rfl,?_⟩
+    rcases first with ⟨rfl,rfl⟩ | mem
+    · simp [Origin.entry]
+    · exact Bool.or_eq_true_iff.mpr (.inr (List.contains_iff_mem.mpr (List.of_mem_zip mem).1))
+
 theorem binary (ok : verify m args left right = .ok (some n)) :
     ∃ a b, readPair args left right = .ok (some (a,b)) ∧ accept m args a b ∧
       ∀ {H : Type} (host : Host H) (i x y : Nat) (s : State H),
         ((x = 0 ∧ y = 0) ∨
           (x,y) ∈ (entries (atIndex a i)).zip (entries (atIndex b i))) →
-        Inputs args a b (plans m (search args) a b) host (start i x s) →
+        Inputs args a b (plans m (search args a b) a b) host (start i x s) →
         Agreement a b host (start i x s) (start i y s) := by
   obtain ⟨a,b,h,pass⟩ := decoded ok
-  have link := linked pass
   refine ⟨a,b,h,pass,?_⟩
-  intro H host i x y s entry facts
-  have startOK : Started a (start i x s) := by
-    refine ⟨i,x,s,rfl,?_⟩
-    rcases entry with ⟨rfl,rfl⟩ | mem
-    · simp [Origin.entry]
-    · exact Bool.or_eq_true_iff.mpr (.inr (List.contains_iff_mem.mpr (List.of_mem_zip mem).1))
-  apply agreement link _ (conditions pass startOK facts)
-  refine ⟨.nil,.pc ?_⟩
-  rcases entry with ⟨rfl,rfl⟩ | option
-  · exact (link.bodies i).entry
-  · exact (link.bodies i).optional.2 _ option
+  intro H host i x y s first facts
+  exact run pass first (fun init => conditions pass init facts)
+
+-- The development inventory may give the earlier (sometimes stronger)
+-- entry conditions as well. Analyze the exact plans that passed this
+-- check. In particular the unextended verifier need not have succeeded.
+theorem entry {α} (f : Context.Scheme α) (ok : accept m args a b)
+    {x y : Nat} {s : State H} {cs : List (Context.Claim α)}
+    (row : f.gather (search args a b) a (plans m (search args a b) a b) i = some cs)
+    (first : (x = 0 ∧ y = 0) ∨ (x,y) ∈ (entries (atIndex a i)).zip (entries (atIndex b i)))
+    (calls : Scope.Opaque a host) (given : f.Holds (search args a b) a host s x cs) :
+    Agreement a b host (start i x s) (start i y s) :=
+  run ok first (fun init => f.conditions row init calls given)
+
+theorem file {α} (f : Context.Scheme α) (ok : verify m args left right = .ok (some n)) :
+    ∃ a b, readPair args left right = .ok (some (a,b)) ∧ accept m args a b ∧
+      ∀ rows, f.inventory (search args a b) a (plans m (search args a b) a b) = some rows →
+        rows.length = a.bodies.size ∧ rows.length = b.bodies.size ∧
+        ∀ i, i < a.bodies.size → ∃ cs, rows[i]? = some cs ∧
+          ∀ {H : Type} (host : Host H) (x y : Nat) (s : State H),
+            ((x = 0 ∧ y = 0) ∨ (x,y) ∈ (entries (atIndex a i)).zip (entries (atIndex b i))) →
+            Scope.Opaque a host → f.Holds (search args a b) a host s x cs →
+            Agreement a b host (start i x s) (start i y s) := by
+  obtain ⟨a,b,h,pass⟩ := decoded ok
+  refine ⟨a,b,h,pass,?_⟩
+  intro rows checked
+  obtain ⟨size,gather⟩ := f.indexed checked
+  refine ⟨size,size.trans (linked pass).size,?_⟩
+  intro i bound
+  have row := List.getElem?_eq_getElem (l := rows) (i := i) (by omega)
+  refine ⟨_,row,?_⟩
+  intro H host x y s first calls given
+  exact entry f pass ((gather i bound).trans row) first calls given
 
 end Site.Exec.Stack.NumberAdmission

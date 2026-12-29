@@ -304,7 +304,7 @@ queneau --assume=string-concatenation,utf8:path --diff
 | `sync-yield:map,yield-non-false:map:x` | `map` yields synchronously and the block argument `x` is never `false` | `x && x.foo` → `x&.foo` |
 | `sync-yield:map,yield-truthy:map:x` | `map` yields synchronously and `x` is neither `nil` nor `false` | `x.foo if x` → `x&.foo` |
 | [`integer-order:mon`](doc/integer-order.ja.md) | `mon` is an integer and comparisons with an integer literal follow ordinary integer ordering | `12 < mon` → `mon > 12` |
-| `numeric-predicates` | Results of calls such as `size` follow ordinary numeric comparison rules | `xs.size > 0` → `xs.size.positive?` |
+| [`numeric-predicates`](doc/number-stores.ja.md) | Calls such as `size` return ordinary numbers. External code leaves their assigned locals unchanged. | `n = xs.size` followed by `n > 0` → `n.positive?` |
 | [`numeric-predicates,block-number:lib/a.rb:run:xs.each_with_index:2:i`](doc/number-scope.ja.md) | This block's second parameter `i` receives a number on every call and external code leaves it unchanged | `i == 0` → `i.zero?` |
 | `string-concatenation,utf8:path` | `path` is a UTF-8 string and interpolation preserves the result and effects of concatenation | `path + "/"` → `"#{path}/"` |
 | `program-name-alias` | `$0` and `$PROGRAM_NAME` read the same global variable | `File.basename($0)` → `File.basename($PROGRAM_NAME)` |

@@ -378,10 +378,12 @@ private def projection (b : Body) (items : List (Context.Claim Demand)) :=
     ("arguments",toJson (Context.Dependencies.all.required b items))]
 
 def summary (args : List String) (a : Image) (maps : Exec.Maps) (root : Nat)
-    (jump : Bool := false) (branch : Bool := false) : Json := Id.run do
+    (jump : Bool := false) (branch : Bool := false) (numbers : Bool := false) : Json := Id.run do
   let some items := Context.all.analyze args a maps root | return .null
   let claims := claimsFor args a items
-  let theoremName := if branch then "Site.Exec.Elision.file" else if jump then "Site.Exec.Jumps.file" else "Site.Exec.Stack.Context.Scheme.binary"
+  let theoremName := if numbers then "Site.Exec.Stack.NumberAdmission.entry"
+    else if branch then "Site.Exec.Elision.file" else if jump then "Site.Exec.Jumps.file"
+    else "Site.Exec.Stack.Context.Scheme.binary"
   return Json.mkObj [("theorem",.str theoremName),
     ("scope",toJson (Scope.scope a root)), ("claims",toJson claims),
     ("inputs",projection (Exec.atIndex a root) items)]
@@ -389,7 +391,8 @@ def summary (args : List String) (a : Image) (maps : Exec.Maps) (root : Nat)
 -- The complete certificate includes unchanged owners of changed handlers.
 -- For compact output print these separately from the changed body reports.
 def file (args : List String) (a b : Image) (maps : Exec.Maps)
-    (jump : Option Exec.Jumps.Masks := none) (prior : Option Exec.Jumps.Masks := none) : Json := Id.run do
+    (jump : Option Exec.Jumps.Masks := none) (prior : Option Exec.Jumps.Masks := none)
+    (numbers : Bool := false) : Json := Id.run do
   if prior.isSome && !(List.range a.bodies.size).all (Exec.Jumps.scopeOK a) then return .null
   if jump.isSome && !(List.range b.bodies.size).all (Exec.Jumps.scopeOK b) then return .null
   let mut quiet := #[]
@@ -425,6 +428,9 @@ def file (args : List String) (a b : Image) (maps : Exec.Maps)
     else if jump.isSome then
     [("theorem",.str "Site.Exec.Jumps.file"),("projection",.str "Site.Exec.Jumps.projection"),
       ("quiet_at_entry",.arr quiet)]
+    else if numbers then
+    [("theorem",.str "Site.Exec.Stack.NumberAdmission.file"),
+      ("projection",.str "Site.Exec.Stack.Context.Dependencies.iff")]
     else [("theorem",.str "Site.Exec.Stack.Context.Scheme.file"),
       ("projection",.str "Site.Exec.Stack.Context.Dependencies.file")]
   return Json.mkObj <| cert ++ [("input_dependent",.arr inputs),
@@ -485,8 +491,8 @@ private def operands (a : Image) (i : Nat) (args : List String) : Json := Id.run
 
 private def describe (m : Nat) (args : List String) (a b : Image) (trace : Bool) : Option Json := do
   let ⟨branch,jump,maps,owedBefore,owedAfter,supplement⟩ ← selection m args a b
-  let hints := if supplement then Exec.Stack.NumberAdmission.search args else args
-  let file := ContractsReport.file args a b maps owedAfter owedBefore
+  let terms := if supplement then Exec.Stack.NumberAdmission.search args a b else args
+  let file := ContractsReport.file terms a b maps owedAfter owedBefore supplement
   let mut bodies := #[]
   for ((x,y),i) in (a.bodies.zip b.bodies).toList.zipIdx do
     if x = y then continue
@@ -511,8 +517,8 @@ private def describe (m : Nat) (args : List String) (a b : Image) (trace : Bool)
     -- A branch with synchronized polls can have no quiet obligations.
     let projected := !omitted.isEmpty || plan.any (Exec.Elision.fork ·.part)
     let hints ← if !projected then do
-      let cert ← pair m hints a.pool x y
-      guard (Exec.Index.validate m hints a.pool x y plan)
+      let cert ← pair m terms a.pool x y
+      guard (Exec.Index.validate m terms a.pool x y plan)
       pure cert.hints
     else pure []
     let exits := plan.filterMap fun t => match t.part with
@@ -534,21 +540,24 @@ private def describe (m : Nat) (args : List String) (a b : Image) (trace : Bool)
       | .edit ⟨_,.exchange g⟩ => g.changes.length - 1
       | .edit e => if e.rule.old.any (·.opcode == "checked-value") then 1 else 0
       | _ => 0).sum
-    let exceptions := !jump && rules.contains 64 && Exec.Stack.Exceptions.check args a maps i
+    let exceptions := !jump && !supplement && rules.contains 64 && Exec.Stack.Exceptions.check args a maps i
     let origins := if trace then [("operands",toJson [operands a i args,operands b i args])] else []
     bodies := bodies.push <| Json.mkObj <| origins ++ [
-      ("entry",if jump && file == .null then .null else ContractsReport.summary args a maps i jump branch),
+      ("entry",if jump && file == .null then .null else ContractsReport.summary terms a maps i jump branch supplement),
       ("exception_entry",if exceptions then .str "Site.Exec.Stack.Exceptions.binary" else .null),
       ("index",toJson i), ("label",toJson (label a.pool x)), ("rules",toJson rules),
       ("nested",toJson nested), ("word_pairs",toJson plan.length),("terminal_pairs",toJson exits),
       ("paired_polls",toJson matched),
       ("entries",toJson ((Exec.entries x).zip (Exec.entries y))),
-      ("frame_conditions",toJson reassigned),("on_each_visit",toJson obligations), ("integer_entry",if jump then .null else integerEntry m args a b i),
+      ("frame_conditions",toJson reassigned),("on_each_visit",toJson obligations),
+      ("integer_entry",if jump || supplement then .null else integerEntry m args a b i),
       ("branch",.bool (x.code.any (·.dest.isSome))), ("size_changed",.bool (x.size != y.size)),
       ("handlers",.bool (!x.frame.handlers.isEmpty)), ("optional",.bool (!x.frame.optional.isEmpty))]
   if supplement then
     return Json.mkObj [("bodies",.arr bodies),("file_entry",file),
-      ("conditional",.str "Site.Exec.Stack.NumberAdmission.binary")]
+      ("conditional",.str "Site.Exec.Stack.NumberAdmission.binary"),
+      ("observes",toJson ["outcome","locals","self","stack","world","poll-inputs",
+                         "handler-entries","frame-unwind","routed-calls","divergence"])]
   if jump then
     return Json.mkObj [("bodies",.arr bodies),("file_entry",file),
       ("conditional",.str (if branch then "Site.Exec.Elision.binary" else "Site.Exec.Jumps.binary")),

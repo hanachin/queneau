@@ -57,6 +57,8 @@ queneau --assume=numeric-predicates,number:n,number:@offset --diff
 
 数値リテラルと `size`、`length`、`bytesize`、`arity`、`to_i` の結果を対象にします。`number:NAME` でローカル変数、インスタンス変数、メソッドの結果を追加できます。`size` が `nil` を返す独自実装などは前提の範囲外です。`String#casecmp` は正常時にも `nil` を返せるため、自動では含めません。
 
+`n = xs.size` の後の `n > 0` など、[両版の命令から代入元を特定できる場合](number-stores.ja.md)は `number:n` を省けます。途中で呼び出しや割り込みなどを挟む場合、外部からその変数を書き換えないことも仮定します。`TracePoint` で実行中のローカル変数を書き換える場合は、代入の直後でもこのモデルの範囲外です。
+
 ```sh
 queneau --assume=numeric-predicates,block-number:lib/a.rb:run:xs.each_with_index:2:i --diff
 ```

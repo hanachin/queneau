@@ -76,7 +76,7 @@ module Queneau
                   BodyDispatch.lean BodyStandard.lean BodyDependencies.lean
                   BodyDestructure.lean BodyDestructureVM.lean BodySelected.lean BodyInitial.lean
                   BodyCompatibility.lean BodyProjection.lean
-                  NumberScope.lean NumberEvidence.lean NumberAdmission.lean
+                  NumberScope.lean NumberStores.lean NumberEvidence.lean NumberAdmission.lean
                   SiteDetails.lean ContractDetails.lean
                   YieldLaw.lean YieldGuards.lean BlockGuards.lean Wire.lean Main.lean] + CONTEXTS).freeze
 
