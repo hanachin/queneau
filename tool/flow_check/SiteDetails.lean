@@ -1,5 +1,6 @@
 import JumpEntry
 import BranchEntry
+import NumberAdmission
 import BodyCaptured
 import BodyRequirements
 import BodyFile
@@ -204,6 +205,7 @@ structure Selection where
   maps : Exec.Maps
   owedBefore : Option Exec.Jumps.Masks
   owedAfter : Option Exec.Jumps.Masks
+  supplement : Bool
 
 def selection (m : Nat) (args : List String) (a b : Image) : Option Selection := do
   let direct := m != Exec.Jumps.mode && Exec.check m args a b
@@ -211,7 +213,10 @@ def selection (m : Nat) (args : List String) (a b : Image) : Option Selection :=
   let forward := !direct && Exec.Jumps.accept m args a b &&
     Exec.Stack.Compatibility.approved args a (Exec.Jumps.maps m args a b)
   let branch := !plain && !forward && Exec.Elision.accept m args a b
-  guard (plain || forward || branch)
+  unless plain || forward || branch do
+    guard (Exec.Stack.NumberAdmission.accept m args a b)
+    let hints := Exec.Stack.NumberAdmission.search args
+    return ⟨false,false,Exec.plans m hints a b,none,none,true⟩
   let jump := forward || branch
   let prior := if branch then some (Exec.Elision.leftMask m args a b) else none
   let extra := if branch then some (Exec.Elision.rightMask m args a b)
@@ -220,7 +225,23 @@ def selection (m : Nat) (args : List String) (a b : Image) : Option Selection :=
     else if forward then Exec.Jumps.maps m args a b else Exec.plans m args a b
   let owedBefore := if branch then some (Exec.Elision.leftDue m args a b) else prior
   let owedAfter := if branch then some (Exec.Elision.rightDue m args a b) else extra
-  return ⟨branch,jump,maps,owedBefore,owedAfter⟩
+  return ⟨branch,jump,maps,owedBefore,owedAfter,false⟩
+
+open Exec.Stack in
+def selectedObligation (args : List String) (a b : Image) (i : Nat) (x y : Body)
+    (supplement : Bool) (t : Exec.Point) : Option Json := do
+  let row ← obligation args a i x y t
+  if !supplement || NumberAdmission.ordinary args a i t then return row
+  let q ← NumberEvidence.identify args a b i t
+  let w := q.block
+  let k := w.key
+  let scope := Json.mkObj [("path",toJson k.path),("method",toJson k.method),
+    ("parent",toJson w.parent),("receiver",toJson k.receiver),("receiver_slot",toJson w.receiverSlot),
+    ("selector",toJson k.selector),("call_pc",toJson [w.before,w.after]),
+    ("argument",toJson k.position),("name",toJson k.name),("slot",toJson q.input.slot),
+    ("read_pc",toJson [t.x-2,t.y-2]),("assumes",toJson ["numeric-on-every-entry","private-slot"])]
+  let row := row.setObjVal! "requires" (toJson ["numeric-predicates",k.term])
+  return row.setObjVal! "block_number" scope
 
 -- A retained to_s needs only a result contract. A removed conversion
 -- or cached second call also owes the effects in Omission.complete.
@@ -249,7 +270,7 @@ private def sites (args : List String) (a b : Image) (picked : Selection) : Opti
       match t.part with
       | .same | .endPC | .terminal _ => continue
       | _ =>
-        let row ← obligation args a i x y t
+        let row ← selectedObligation args a b i x y picked.supplement t
         let row := if erased args a x t then
             row.setObjVal! "omission" (toJson (Exec.Omission.duties.map duty))
           else row
@@ -267,7 +288,7 @@ private def sites (args : List String) (a b : Image) (picked : Selection) : Opti
   return rows
 
 def inspect (m : Nat) (args : List String) (left right : IBF.Input) : Option (Nat × Array Json) := do
-  let (.ok (some n),saved) := Exec.Elision.dispatch m args none left right | none
+  let (.ok (some n),saved) := Exec.Stack.NumberAdmission.dispatch m args none left right | none
   let (.ok (some (a,b)),_) := Exec.Batch.inputs args saved left right | none
   let picked ← selection m args a b
   return (n, ← sites args a b picked)
@@ -277,7 +298,7 @@ def inspect (m : Nat) (args : List String) (left right : IBF.Input) : Option (Na
 -- handler checks. This says nothing about whether a declaration is true.
 theorem checked {m : Nat} {args : List String} {left right : IBF.Input} {n : Nat} {rows : Array Json}
     (ok : inspect m args left right = some (n,rows)) :
-    (Exec.Elision.dispatch m args none left right).1 = .ok (some n) := by
+    (Exec.Stack.NumberAdmission.dispatch m args none left right).1 = .ok (some n) := by
   unfold inspect at ok
   split at ok <;> try contradiction
   rename_i k saved eq

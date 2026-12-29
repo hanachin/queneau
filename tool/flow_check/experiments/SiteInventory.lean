@@ -484,7 +484,8 @@ private def operands (a : Image) (i : Nat) (args : List String) : Json := Id.run
     ("calls",toJson calls),("reads",toJson reads)]
 
 private def describe (m : Nat) (args : List String) (a b : Image) (trace : Bool) : Option Json := do
-  let ⟨branch,jump,maps,owedBefore,owedAfter⟩ ← selection m args a b
+  let ⟨branch,jump,maps,owedBefore,owedAfter,supplement⟩ ← selection m args a b
+  let hints := if supplement then Exec.Stack.NumberAdmission.search args else args
   let file := ContractsReport.file args a b maps owedAfter owedBefore
   let mut bodies := #[]
   for ((x,y),i) in (a.bodies.zip b.bodies).toList.zipIdx do
@@ -510,8 +511,8 @@ private def describe (m : Nat) (args : List String) (a b : Image) (trace : Bool)
     -- A branch with synchronized polls can have no quiet obligations.
     let projected := !omitted.isEmpty || plan.any (Exec.Elision.fork ·.part)
     let hints ← if !projected then do
-      let cert ← pair m args a.pool x y
-      guard (Exec.Index.validate m args a.pool x y plan)
+      let cert ← pair m hints a.pool x y
+      guard (Exec.Index.validate m hints a.pool x y plan)
       pure cert.hints
     else pure []
     let exits := plan.filterMap fun t => match t.part with
@@ -525,7 +526,7 @@ private def describe (m : Nat) (args : List String) (a b : Image) (trace : Bool)
         | .read .. => some Reads.mode
         | part => if (Exec.Jumps.stopsAt part).isSome then some (Exec.Jumps.families part) else none)
         ++ omitted.map Prod.fst
-    let obligations := plan.filterMap (obligation args a i x y) ++ omitted.map Prod.snd
+    let obligations := plan.filterMap (selectedObligation args a b i x y supplement) ++ omitted.map Prod.snd
     guard (obligations.length == rules.length)
     let nested := (if projected then (plan.map fun t => match t.part with
         | .law _ (.exchange g) .. => g.changes.length - 1
@@ -545,6 +546,9 @@ private def describe (m : Nat) (args : List String) (a b : Image) (trace : Bool)
       ("frame_conditions",toJson reassigned),("on_each_visit",toJson obligations), ("integer_entry",if jump then .null else integerEntry m args a b i),
       ("branch",.bool (x.code.any (·.dest.isSome))), ("size_changed",.bool (x.size != y.size)),
       ("handlers",.bool (!x.frame.handlers.isEmpty)), ("optional",.bool (!x.frame.optional.isEmpty))]
+  if supplement then
+    return Json.mkObj [("bodies",.arr bodies),("file_entry",file),
+      ("conditional",.str "Site.Exec.Stack.NumberAdmission.binary")]
   if jump then
     return Json.mkObj [("bodies",.arr bodies),("file_entry",file),
       ("conditional",.str (if branch then "Site.Exec.Elision.binary" else "Site.Exec.Jumps.binary")),

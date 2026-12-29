@@ -31,6 +31,9 @@ module Queneau
         'returns' => ['def f(x); x.a&.b; end', 'def f(x); x.a.b; end', 'non-nil:a'],
         'exception-construction' => ['raise ArgumentError.new("a")', 'raise ArgumentError, "a"'],
         'numeric-predicates' => ['def f(x); x == 0; end', 'def f(x); x.zero?; end', 'number:x'],
+        'block-number' => ['def check(xs); xs.each { |n| n == 0 }; end',
+                           'def check(xs); xs.each { |n| n.zero? }; end',
+                           'numeric-predicates', 'block-number:probe.rb:check:xs.each:1:n'],
         'string-concatenation' => ['def f(x); "a" + x; end', "def f(x); \"a\#{x}\"; end", 'utf8:x'],
         'program-name-alias' => ['p $0', 'p $PROGRAM_NAME', 'program-name-alias'],
         'integer-order' => ['def f(x); 12 <= x; end', 'def f(x); x >= 12; end', 'integer-order:x'],
@@ -82,13 +85,24 @@ module Queneau
 
       def probe_requested!
         @extra.each { |flag| flag == Checker::STRING_CONVERSION ? probe_string_conversion! : probe_law!(flag) }
+        probe_block_number! if @args.grep(Assumptions::BLOCK_NUMBER).any?
         probe_captures! if @args.include?(Assumptions::CAPTURES)
-        return unless @args.include?('unobserved-branch-polls')
+        probe_branch_polls! if @args.include?('unobserved-branch-polls')
+      end
 
+      def probe_branch_polls!
         probe_law!(Checker::COMBINED, 'unobserved-branch-polls')
         probe_law!(Checker::COMBINED, 'stable-read') if @args.any? { |arg| arg.start_with?('stable-read:') }
         probe_law!(Checker::COMBINED, 'nil-result') if @args.grep(Assumptions::NIL_RESULT).any?
         probe_law!(Checker::COMBINED, 'boolean-result') if @args.any? { |arg| arg.start_with?('boolean:') }
+      end
+
+      def probe_block_number!
+        flag = Assumptions::MODES.fetch('numeric-predicates')
+        probe_law!(flag, 'block-number')
+        before, after, *args = PAIRS.fetch('block-number')
+        pair = [before, after].map { |s| Binary.compile(s, 'other.rb', specialized_instruction: false) }
+        raise Error, 'Lean checker accepted a different block' if query(*pair, flag, args)
       end
 
       def probe_string_conversion!

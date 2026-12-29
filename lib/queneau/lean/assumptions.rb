@@ -23,9 +23,13 @@ module Queneau
                 'unobserved-forward-jumps' => 67_108_864, 'unobserved-branch-polls' => BRANCH_POLLS,
                 'preserved-stack' => PRESERVED_STACK }.freeze
       REQUIRES = { 'exception' => 'exception-construction', 'number' => 'numeric-predicates',
+                   'block-number' => 'numeric-predicates',
                    'stable-read' => 'unobserved-branch-polls',
                    'utf8' => 'string-concatenation', 'string' => 'string-concatenation' }.freeze
       METHOD = /[a-zA-Z_]\w*[!?]?/
+      COMPONENT = %r{(?!\.{1,2}(?:/|:))[a-zA-Z0-9_.+-]+}
+      BLOCK_NUMBER = %r{\Ablock-number:#{COMPONENT}(?:/#{COMPONENT})*:#{METHOD}:
+                        [a-z_]\w*\.#{METHOD}:[1-9]\d*:([a-z_]\w*)\z}x
       NIL_RESULT = %r{\Anil-result:(#{METHOD})(?:/sym/(#{METHOD}))?:(true|false|nil)\z}
       POSITIONAL = %r{(?:#{METHOD}|\[\])/[1-9]\d*}
       OPERATOR = %r{(?:\[\]=?|[-+]@?|\*\*?|/|%|[&|^~]|<<|>>|<=>|[<>]=?|===?|!=|[=!]~|!)}
@@ -52,7 +56,8 @@ module Queneau
       module_function
 
       def named?(value)
-        ENTRY.match?(value) || NIL_RESULT.match?(value) || PARAMETER.match?(value) || READ.match?(value) ||
+        ENTRY.match?(value) || BLOCK_NUMBER.match?(value) || NIL_RESULT.match?(value) ||
+          PARAMETER.match?(value) || READ.match?(value) ||
           IDENTITY.match?(value) || RESULT.match?(value) ||
           (ALIAS.match(value) || GLOBAL_ALIAS.match(value))&.then { |match| match[1] != match[2] }
       end
@@ -80,11 +85,19 @@ module Queneau
 
         results = result_types(values)
         validate_nil_results(values, results)
+        validate_block_numbers(values)
         values.each do |value|
           validate_identity(value, results) if IDENTITY.match?(value)
           param = PARAMETER.match(value)
           required = param ? "sync-yield:#{param[1]}" : REQUIRES[value.partition(':').first]
           raise Error, "--assume=#{value} requires --assume=#{required}" if required && !values.include?(required)
+        end
+      end
+
+      def validate_block_numbers(values)
+        values.grep(BLOCK_NUMBER).each do |term|
+          wide = "number:#{BLOCK_NUMBER.match(term)[1]}"
+          raise Error, "overlapping --assume entries: #{wide} and #{term}" if values.include?(wide)
         end
       end
 

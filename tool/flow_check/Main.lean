@@ -1,4 +1,5 @@
 import BodyCompatibility
+import NumberAdmission
 import BodyRoutes
 import BodyBatch
 import JumpEntry
@@ -87,7 +88,7 @@ private def verdict (flags : Nat) (args : List String) (a b : IBF.Input)
     | 268435456 => (GuardIBF.preserved args a b,prior)
     | 64 | 128 | 256 | 512 | 1024 | 2048 | 4096 | 32768 | 65536 | 131072 | 262144
     | 524288 | 1048576 | 2097152 | 4194304 | 8388608 | 16777216 | 33554432 | 67108864 =>
-      Site.Exec.Elision.dispatch flags args prior a b
+      Site.Exec.Stack.NumberAdmission.dispatch flags args prior a b
     | 16384 => (YieldGuards.verify args a b,prior)
     | 8192 => (YieldLaw.verify args a b,prior)
     | 32 => (ReturnLaw.verify args a b,prior)

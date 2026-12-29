@@ -119,6 +119,8 @@ queneau --preview --explain --lean --assume=hash-key-alias,boolean-negation --on
 
 Only `hash-key-alias` remains in `proof.assume`. An origin of `builtin` in `contracts` describes standard built-in behavior. An origin of `user` describes a user-supplied premise such as a return property. Both require explicit declarations. A site identifies half-open instruction ranges on both sides. A block obligation with `scope: "each-entry"` applies every time the block runs.
 
+For `block-number`, `proof.sites[].block_number` identifies the file, enclosing method, receiver, call and formal parameter. `call_pc` and `read_pc` give the offsets before and after the edit. `argument` is zero-based in JSON and one-based on the command line. `assumes` lists what the user supplies. The value must be numeric on every invocation and external code must leave that slot alone.
+
 Queneau reruns the chosen comparison with fewer declarations to find one sufficient set. Other sets may work. When it checks both sets of line numbers for `__LINE__`, it verifies both projections with the same assumptions. A held `projection` identifies the failing set in `lines`. A status of `different-rules` means the two projections matched by different rules.
 
 ## Checking a history

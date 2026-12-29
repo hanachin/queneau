@@ -4,6 +4,8 @@
 
 **`number:i` を指定すると、Open3 と PP の別々のブロックに許可が及ぶ。** PP に独自のプリンターを渡すと、片方で前提が崩れた。二つの `i` は修正前後とも、ブロックを渡した命令と引数の位置から区別できた。
 
+[工程 17 では Open3 の引数だけに前提を限定した](number-scope.ja.md)。
+
 2026 年 12 月 29 日、検査器は [`c64c466`](https://github.com/hanachin/queneau/commit/c64c4668ae90827325c2bbed52cfbc3b0a4487b1) と同じ。MRI 4.1.0preview2（`30054fe83a`）、Prism 2.1.0、RuboCop 1.93.0、Lean 4.24.0。`--lean --sources=iseq,flow,guards` で初期指摘ごとにファイル全体を比較した。型情報は使っていない。件数は収束中の採用数や Git に残った修正数とは別に数えた。
 
 ## どの宣言を外せたか

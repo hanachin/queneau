@@ -57,6 +57,12 @@ queneau --assume=numeric-predicates,number:n,number:@offset --diff
 
 数値リテラルと `size`、`length`、`bytesize`、`arity`、`to_i` の結果を対象にします。`number:NAME` でローカル変数、インスタンス変数、メソッドの結果を追加できます。`size` が `nil` を返す独自実装などは前提の範囲外です。`String#casecmp` は正常時にも `nil` を返せるため、自動では含めません。
 
+```sh
+queneau --assume=numeric-predicates,block-number:lib/a.rb:run:xs.each_with_index:2:i --diff
+```
+
+[`block-number:PATH:METHOD:LOCAL.CALL:POSITION:NAME`](number-scope.ja.md) を使うと、数値の前提をブロックの仮引数一つに限定できます。上の例では `lib/a.rb` の `run` にある `xs.each_with_index` に直接渡すブロックの第 2 引数 `i` です。引数を束縛した後に毎回数値が入っており、外部から書き換えられないことを仮定します。同じ名前への `number:i` との併用はできません。呼び出しを一つに絞れない場合や仮引数に再代入がある場合、この指定は使いません。
+
 ### 文字列の連結を補間にする
 
 ```sh
@@ -109,7 +115,7 @@ MRI 4.1.0preview2（`30054fe83a`、Prism 2.1.0）、RuboCop 1.93.0、Lean 4.24.0
 
 ## 証明の範囲
 
-**実行時にどの型や実装が使われるかは利用者の前提です。** 宣言は選択した全ファイルの該当する名前に及びます。`number:s` と `string:s` を指定すれば、それぞれの検査で同じ綴りに対応する前提を使います。レシーバーのクラス、名前の有効範囲、再定義、refinement は推論しません。下の指定は測定用で、個々の宣言の成立は証明していません。
+**実行時にどの型や実装が使われるかは利用者の前提です。** 名前だけを指定する宣言は選択した全ファイルの該当する名前に及びます。`number:s` と `string:s` を指定すれば、それぞれの検査で同じ綴りに対応する前提を使います。レシーバーのクラス、再定義、refinement は推論しません。下の指定は測定用で、個々の宣言の成立は証明していません。
 
 - 通常の比較で保留したときに限り、選んだ種類ごとに Lean 4 が Prism の `ISeq#to_binary` を読み、復元できることを確かめます。コメントなどの必須条件は残ります。`--lean` との併用も可能です。`--compare=node-ids`、`--compare=trace-events` とは併用できません。
 - [戻り値の検査](../tool/flow_check/ReturnLaw.lean)では `ReturnLaw.binary` が変更された各本体で宣言と呼び出しの対応を確認します。`ReturnLaw.implies` と [`Contracts.conditional`](../tool/flow_check/CallContracts.lean) により、宣言が成立すれば[分岐の実行モデル](guard-flow.ja.md)で必要な条件を満たします。単独の戻り値の検査では 1 本体につき 1 箇所の呼び出しを扱います。

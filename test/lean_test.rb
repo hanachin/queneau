@@ -65,6 +65,19 @@ class LeanTest < RepoTest
     assert_equal [4_194_304], Queneau::Lean::Assumptions.modes(values)
   end
 
+  def test_block_number_requires_the_rule_and_an_unambiguous_scope
+    term = 'block-number:lib/a.rb:run:xs.each:2:i'
+    assert_includes cli("--assume=#{term}", exit_code: 2), 'numeric-predicates'
+    assert_includes cli("--assume=numeric-predicates,number:i,#{term}", exit_code: 2), 'overlapping'
+    assert_includes cli("--assume=numeric-predicates,#{term}", '--assume=number:i', exit_code: 2), 'overlapping'
+    %w[/a.rb:run:xs.each:2:i ../a.rb:run:xs.each:2:i lib/./a.rb:run:xs.each:2:i
+       a.rb:run:xs.each:0:i a.rb:run:xs.each:02:i a.rb:run:xs.each:-1:i a.rb:run:xs.each:2:
+       a.rb:run:each:2:i a.rb:run:xs.each:2:@i a.rb:run:xs.each:2:i:more].each do |scope|
+      assert_includes cli("--assume=numeric-predicates,block-number:#{scope}", exit_code: 2), 'unknown --assume'
+    end
+    assert_raises(Queneau::Error) { Queneau::Lean::Assumptions.parse("#{term}\nwrong") }
+  end
+
   def test_non_nil_names_for_reads_preserve_the_method_return_mode
     reads = %w[non-nil:@field non-nil:@@option non-nil:$job non-nil:const:X non-nil:local:x]
     assert_equal reads, Queneau::Lean::Assumptions.parse(reads.join(','))

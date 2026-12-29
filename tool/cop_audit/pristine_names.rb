@@ -13,6 +13,7 @@ module CopAudit
     OPEN = 'lib/open3.rb'
     PRINT = 'lib/pp.rb'
     IP = 'lib/ipaddr.rb'
+    TARGET = 'block-number:lib/open3.rb:pipeline_run:cmds.each_with_index:2:i'
     PIPE = <<~RUBY
       require File.realpath(ARGV.first)
       # Stop at the call boundary. Do not create a child process.
@@ -66,6 +67,7 @@ module CopAudit
     def run
       @project.worktree do
         blocks
+        block_scope
         encoding([867, 877], false)
         @project.rubocop('-a', IP)
         encoding([845, 856], true)
@@ -73,6 +75,40 @@ module CopAudit
     end
 
     private
+
+    def block_scope
+      inputs = [OPEN, PRINT]
+      checks = [[NUMBER.take(1), []], [NUMBER, inputs], [[NUMBER.first, TARGET], [OPEN]]]
+      checks.each do |args, expected|
+        first = first_pass(args, inputs)
+        raise 'expected both block arguments' unless first.map { |row| row[:path] }.sort == inputs
+
+        matched = first.select { |row| row.fetch(:status) == 'matched' }
+        raise 'wrong scope' unless matched.map { |row| row[:path] }.sort == expected
+
+        matched.each { |row| check_scope(row, args) }
+      end
+    end
+
+    def first_pass(args, inputs)
+      rows = @project.queneau(true, '--preview', '--explain', '-j2', '--only', NUMERIC,
+                              "--assume=#{args.join(',')}", *inputs)
+      rows.select { |row| row[:event] == 'decision' && row[:pass] == 1 }
+    end
+
+    def check_scope(row, args)
+      proof = row.fetch(:explanation).first.fetch(:proof)
+      raise 'incorrect declarations' unless proof.fetch(:assume) == args
+      return if args == NUMBER
+
+      site = proof.fetch(:sites).first
+      raise 'wrong block' unless site.values_at(:record, :requires) == [22, args]
+
+      scope = site.fetch(:block_number)
+      expected = [OPEN, 'pipeline_run', 15, 'cmds', 'each_with_index', [54, 54], 1, 'i', 2, [47, 47]]
+      keys = %i[path method parent receiver selector call_pc argument name slot read_pc]
+      raise 'wrong operands' unless scope.fetch_values(*keys) == expected
+    end
 
     def corrections(path, cop, lines)
       rows = InitialOffenses.new(only: [cop]).enum_for(:each_source, path, File.read(path))

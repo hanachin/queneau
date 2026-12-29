@@ -118,6 +118,8 @@ queneau --preview --explain --lean --assume=hash-key-alias,boolean-negation --on
 
 この例の `proof.assume` には `hash-key-alias` だけが残る。`contracts[].origin` の `builtin` は標準的な組み込みの振る舞い、`user` は利用者の定める返り値や実行環境などの前提を表す。どちらも利用者の明示した宣言に依存する。`sites` の `before` と `after` は命令位置の半開区間。ブロックの `scope: "each-entry"` はブロックに入るたびに引数が条件を満たすことを求める。
 
+[`block-number`](number-scope.ja.md) では `proof.sites[].block_number` にファイル、メソッド、受け手、呼び出し、仮引数が出る。`call_pc` と `read_pc` は修正前後の順。`argument` は JSON では 0 始まり、コマンドでは 1 始まり。`assumes` に残るのは、毎回数値が入ることと外部からそのスロットが書き換えられないことの二つ。
+
 Queneau は実際に通った比較を、前提を減らして再実行する。別の組でも採用できる場合がある。提示した組が唯一であることや、あらゆる検査方法の中で最小であることは主張しない。`__LINE__` を両方の行番号で比較した場合は同じ組で両方を通し、`projections` に分けて記録する。
 
 行番号を変えた比較で保留したときは、`proof.status` が `projection` なら `lines` に失敗した方の行番号を示す。`before` は修正前、`after` は修正後。`different-rules` は両方で同じ規則を使えなかった場合を示す。

@@ -27,15 +27,12 @@ module Queneau
                   SiteLiteral.lean
                   SiteArrayText.lean SitePieces.lean SitePieceMeaning.lean SiteLaws.lean SiteMeaning.lean
                   BodySimulation.lean BodySegments.lean BodyJoin.lean BodyPredicate.lean
-                  BodyAnswers.lean
-                  DecisionNil.lean
+                  BodyAnswers.lean DecisionNil.lean
                   DecisionModel.lean BodyBranches.lean
                   BodyFallthrough.lean BodyIdentity.lean
                   BodyIdentityVM.lean
                   BodyIdentityRuntime.lean
-                  BodyGlobals.lean
-                  BodyReads.lean DecisionReplay.lean
-                  BodyReadChain.lean
+                  BodyGlobals.lean BodyReads.lean DecisionReplay.lean BodyReadChain.lean
                   BodyReadFrame.lean
                   BodyRepeat.lean
                   BodyReadContracts.lean
@@ -67,8 +64,7 @@ module Queneau
                   BodyExpression.lean BodyStrings.lean BodyStringSources.lean BodyHidden.lean
                   BodyPieceState.lean
                   BodyArrayText.lean BodyPieceOps.lean BodyPieceFrames.lean BodyPieces.lean
-                  BodyMoved.lean
-                  BodyExchange.lean
+                  BodyMoved.lean BodyExchange.lean
                   BodyOffsets.lean BodyOffsetInputs.lean BodyTrailing.lean BodyDuplicate.lean
                   BodyContext.lean BodyFile.lean
                   BodyPacked.lean BodyProviders.lean BodyRelay.lean
@@ -79,7 +75,9 @@ module Queneau
                   BodyProtocols.lean BodyReadRuntime.lean CallOmission.lean
                   BodyDispatch.lean BodyStandard.lean BodyDependencies.lean
                   BodyDestructure.lean BodyDestructureVM.lean BodySelected.lean BodyInitial.lean
-                  BodyCompatibility.lean BodyProjection.lean SiteDetails.lean ContractDetails.lean
+                  BodyCompatibility.lean BodyProjection.lean
+                  NumberScope.lean NumberEvidence.lean NumberAdmission.lean
+                  SiteDetails.lean ContractDetails.lean
                   YieldLaw.lean YieldGuards.lean BlockGuards.lean Wire.lean Main.lean] + CONTEXTS).freeze
 
       module_function

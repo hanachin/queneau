@@ -13,6 +13,8 @@ module Queneau
               'sync-yield:method: synchronous, non-escaping block calls with no reentry or interception of exits',
               'yield-non-false:method:param or yield-truthy:method:param: on every entry, including retry and redo',
               'numeric-predicates: ordinary numeric comparisons (extend with number:NAME)',
+              '  block-number:PATH:METHOD:LOCAL.CALL:POSITION:NAME limits a number to one block parameter',
+              '  count from 1. Assume a numeric value on every entry and no external writes to that slot.',
               'integer-order:NAME: an integer operand compared with a literal uses ordinary integer order',
               'string-concatenation: ordinary concatenation (extend with utf8:NAME or string:NAME)',
               'global-alias:$NAME:$OTHER: both names select the same global at every read',

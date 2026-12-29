@@ -25,6 +25,17 @@ import Flow
 #print axioms Flow.Differences.earliest
 #print axioms Flow.Differences.different
 #print axioms Site.Details.checked
+#print axioms Site.Exec.linked_certificates
+#print axioms Site.Exec.Stack.NumberScope.checked
+#print axioms Site.Exec.Stack.NumberScope.unique
+#print axioms Site.Exec.Stack.NumberScope.exclusive
+#print axioms Site.Exec.Stack.NumberScope.slot
+#print axioms Site.Exec.Stack.NumberEvidence.checked
+#print axioms Site.Exec.Stack.NumberEvidence.at_read
+#print axioms Site.Exec.Stack.NumberEvidence.sound
+#print axioms Site.Exec.Stack.NumberAdmission.required
+#print axioms Site.Exec.Stack.NumberAdmission.dispatch_sound
+#print axioms Site.Exec.Stack.NumberAdmission.binary
 #print axioms Flow.Scoped.Call.exact
 #print axioms Flow.ClosedGuards.Local.sound
 #print axioms Site.Exec.Frames.commute

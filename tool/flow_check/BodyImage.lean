@@ -28,12 +28,10 @@ variable {m : Nat} {args : List String} {a b : Image} {p : Pool} {x y : Body} {w
 def plans (m : Nat) (args : List String) (a b : Image) : Maps :=
   fun i => selected m args a.pool (atIndex a i) (atIndex b i)
 
-theorem linked_image {left right : IBF.Input} {n : Nat}
-    (ok : verify m args left right = .ok (some n)) :
-    ∃ a b, readPair args left right = .ok (some (a,b)) ∧
-      LinkedImage m args a b (plans m args a b) := by
-  obtain ⟨_,a,b,l,ev,all⟩ := binary ok
-  refine ⟨a,b,l,ev.1,ev.2.1,?_⟩
+theorem linked_certificates (ev : Evidence m args a b)
+    (all : ∀ i : Fin a.bodies.size, Certified m args a b i) :
+    LinkedImage m args a b (plans m args a b) := by
+  refine ⟨ev.1,ev.2.1,?_⟩
   unfold plans
   ·
     intro i
@@ -47,6 +45,13 @@ theorem linked_image {left right : IBF.Input} {n : Nat}
       simp only [atIndex,Array.getElem?_eq_none (Nat.le_of_not_lt hi),
         Array.getElem?_eq_none (Nat.le_of_not_lt hb)]
       simp only [selected,if_true]; exact .same
+
+theorem linked_image {left right : IBF.Input} {n : Nat}
+    (ok : verify m args left right = .ok (some n)) :
+    ∃ a b, readPair args left right = .ok (some (a,b)) ∧
+      LinkedImage m args a b (plans m args a b) := by
+  obtain ⟨_,a,b,l,ev,all⟩ := binary ok
+  exact ⟨a,b,l,linked_certificates ev all⟩
 
 theorem block_bodies {left right : IBF.Input} {n : Nat}
     (ok : verify m args left right = .ok (some n))
