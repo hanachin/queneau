@@ -1,4 +1,4 @@
-import Composed
+import ScopedPolls
 
 /-! These synthetic images never go to MRI. Challenge an accepted
     relocation with extra entries, changed handlers and stale PCs. -/
@@ -75,5 +75,51 @@ private def reject (b : Body) := !accept terms (image number b) after
 #guard reject (withFrame {long.frame with handlers := #[3,3,0,7,7,1]})
 #guard reject (withFrame {long.frame with handlers := #[3,5,0,7,7,0]})
 #guard reject (withFrame {long.frame with handlers := #[1,3,0,7,7,0]})
+
+-- Hints may neither move a projected test nor add or remove an
+-- interrupt premise on an already projected test.
+open Site.Exec.Stack.ScopedPolls (exactSide)
+
+#guard exactSide long [] [] [] []
+#guard exactSide long [1] [] [1] []
+#guard exactSide long [1] [1] [1] [1]
+#guard !exactSide long [1] [] [] []
+#guard !exactSide long [1] [] [3] []
+#guard !exactSide long [1] [1] [1] []
+#guard !exactSide long [1] [] [1] [1]
+#guard !exactSide long [1] [4] [1] [4]
+#guard !exactSide long [3] [] [3] []
+#guard !exactSide long [7] [] [7] []
+#guard !exactSide (edit 1 ⟨plain "branchif",1,some 1⟩) [1] [] [1] []
+
+-- Frames.execute keeps local operations in the current frame. The
+-- general Stack.Host may route even a swap to an invalid call. Simply
+-- copying the frame theorem into Composed would lose this distinction.
+-- This is a counterexample about the models, not an MRI dispatch.
+open Flow.Machine
+
+private def parallel : Body :=
+  ⟨#[],frame 0,#[⟨plain "putself",0,none⟩,⟨plain "putnil",1,none⟩,
+    ⟨plain "swap",2,none⟩,⟨Frames.store 0,3,none⟩,Terminal.op 5 16],6⟩
+private def sequential : Body :=
+  ⟨#[],frame 0,#[⟨plain "putself",0,none⟩,⟨Frames.store 0,1,none⟩,
+    ⟨plain "putnil",3,none⟩,Terminal.op 4 16],5⟩
+private def host (route : Bool) : Stack.Host Unit :=
+  ⟨fun _ => ⟨fun _ _ _ => .error .invalid, fun s => .ok s⟩,
+    fun _ _ _ => .error,fun _ v _ => v,fun _ v s => .ok (.raised v s),
+    fun _ _ _ _ => (),fun _ _ _ s _ => (s.locals,()),
+    {selected := fun _ _ op => route && op.opcode == "swap"}⟩
+
+private def result (route : Bool) (b : Body) :=
+  let s : State Unit := ⟨[],#[.nil],.integer 1,()⟩
+  let out := Stack.run (rawImage pool #[b]) (host route) 12 (Stack.start 0 0 s)
+  match out.top.place with
+  | .done (.returned v t) => decide (v = Value.nil ∧ t.locals = #[Value.integer 1])
+  | _ => false
+
+#guard Frames.accept (rawImage pool #[parallel]) (rawImage pool #[sequential])
+#guard result false parallel && result false sequential
+#guard !result true parallel && result true sequential
+#guard !accept terms (image number parallel) (image test sequential)
 
 end ComposedTests

@@ -69,4 +69,34 @@ for run in reverse plain; do
     head -1 "$out/$run.err" | jq -e '.event == "verification_failed"' >/dev/null
   )
 done
+
+# Keep the valid joint commit in the ancestry. A subsequent change to
+# one operand must invalidate the endpoint proof for the affected path.
+alter() {
+  local tag=$1 path=$2 old=$3 new=$4
+  cp -R both/all/work "$tag"
+  (
+    cd "$tag"
+    ruby -e '
+      file, old, replacement = ARGV
+      src = File.binread(file)
+      abort "ambiguous fixture" unless src.scan(old).one?
+      File.binwrite(file, src.sub(old, replacement))
+    ' "$path" "$old" "$new"
+    git add -f -- "$path"
+    git commit -qm "$tag"
+    code=0
+    "${q[@]}" "$law" --explain --verify=all "$start..HEAD" > "$out/$tag.out" 2> "$out/$tag.err" || code=$?
+    test "$code" = 2
+    head -1 "$out/$tag.err" | jq -e --arg p "$path" '
+      .event == "verification_failed" and .explanation[$p][0].status == "held"' >/dev/null
+  )
+}
+matrix=matrix-0.4.3/lib/matrix.rb
+alter offset lib/time.rb '[year, mon, day, hour, min, sec]' '[year, day, mon, hour, min, sec]'
+alter digits lib/time.rb 'fraction_digits.positive?' 'fraction_digits.negative?'
+alter diagonal "$matrix" 'return Matrix.empty if size.zero?' 'return Matrix.empty if size.positive?'
+alter column "$matrix" 'r.column(0)' 'r.column(1)'
+alter scalar "$matrix" '[Scalar.new(other), self]' '[self, Scalar.new(other)]'
+alter vector "$matrix" '[Matrix::Scalar.new(other), self]' '[self, Matrix::Scalar.new(other)]'
 echo "Both orders and both explanation settings verified at $tree"

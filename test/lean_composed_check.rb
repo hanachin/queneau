@@ -4,6 +4,7 @@ require_relative 'test_helper'
 require_relative '../tool/flow_check/experiments/site_inventory'
 require_relative '../tool/flow_check/mri/composed_calls'
 require_relative '../tool/flow_check/mri/return_interrupt'
+require_relative '../tool/flow_check/mri/scoped_polls'
 
 class LeanComposedTest < RepoTest
   BIN = SiteInventory::CHECKER
@@ -70,6 +71,10 @@ class LeanComposedTest < RepoTest
         File.write(PATH, TARGET.sub('divmod(a)', 'divmod(b)'))
         git('commit', '-qam', 'change the input of another method')
         assert_includes cli(*flags, '--verify=all', span, exit_code: 2), 'verification failed'
+        File.write(PATH, TARGET)
+        git('commit', '-qam', 'restore the original input')
+        assert_equal proof, cli(*flags, '--verify=all', span).first.fetch(:explanation)
+        assert_includes cli(*flags, '--verify=cop', span, exit_code: 2), 'verification failed'
         [made[:tree], proof]
       end
     end
@@ -160,6 +165,63 @@ class LeanComposedTest < RepoTest
     assert_equal([8, 128, 8, 128], sites.map { |s| s[:rule] })
     assert_equal 4, sites.map { |s| s[:record] }.uniq.size
     assert_equal 'held', bad[:status]
+  end
+
+  def test_numeric_evidence_cannot_change_the_poll_policy_of_its_own_body
+    left = 'def mixed(xs, x); x.run if x; n = xs.length; n == 0; end'
+    right = left.sub('x.run if x', 'x&.run').sub('n == 0', 'n.zero?')
+    # A separate, unchanged method must not make the overlap acceptable.
+    bad = [left, right].map { |src| "def other; true; end\n#{src}" }
+    # Even when another method also changes, both proofs must be disjoint.
+    other = 'def extra(xs); a = xs.length; a == 0; end'
+    mixed = ["#{left}\n#{other}", "#{right}\n#{other.sub('a == 0', 'a.zero?')}"]
+    grants = ScopedPolls::RULES
+    assert_equal(%w[held held], check([bad, mixed], assume: grants).map { |r| r[:status] })
+    assert_equal 'prism_combined', check([bad], assume: [*grants, 'number:n']).first[:matched_by]
+  end
+
+  def test_projecting_a_branch_retains_the_other_methods_effects_and_polls
+    left = ScopedPolls::SOURCE
+    right = ScopedPolls::FINAL
+    grants = ScopedPolls::RULES
+    others = [right.sub('ready? || other', 'ready?'), right.sub('retry', 'raise'),
+              right.sub('xs.length', 'xs.count'), right.sub('x&.run', 'x&.other'),
+              right.sub('record(:ensure)', 'record(:lost)')]
+    cases = [right, *others, right].map { |tip| [left, tip] }
+    ok, *bad, again = check(cases, assume: grants)
+    assert_equal 'prism_combined', ok[:matched_by]
+    assert_equal grants, ok.dig(:proof, :assume)
+    assert_equal ok, again
+    assert_equal ['held'], bad.map { |r| r[:status] }.uniq
+    SiteInventory.inspect_pairs(grants) { |batch| batch.add(PATH, ok) { |i| cases[0][i] } }
+    assert_equal 'Site.Exec.Stack.ScopedPolls.binary', ok[:conditional]
+    assert_equal 'Site.Exec.Stack.ScopedPolls.onlyPoll', ok[:poll_projection]
+    assert_equal 'Site.Exec.Stack.ScopedPolls.file', ok.dig(:file_entry, :theorem)
+    assert_includes ok[:observes], 'retained-poll-inputs'
+    assert_equal [2], ok.dig(:file_entry, :quiet_at_entry).map { |row| row[:index] }.uniq
+  end
+
+  def test_git_recomputes_the_poll_locations_without_any_variable_name_grant
+    left = "def safe(x)\n  x.run if x\nend\n\ndef size(xs)\n  n = xs.length\n  n == 0\nend\n"
+    right = left.sub('x.run if x', 'x&.run').sub('n == 0', 'n.zero?')
+    opts = [*OPTIONS, '-j1', "--assume=#{ScopedPolls::RULES.join(',')}"]
+    only = '--only=Style/NumericPredicate,Style/SafeNavigation'
+    histories = %w[cop all].map do |mode|
+      project({ PATH => left }) do
+        span = "#{git('rev-parse', 'HEAD')}..HEAD"
+        made = cli(*opts, only, "--commit=#{mode}").last
+        assert_equal right, File.read(PATH)
+        assert_equal(mode == 'cop' ? 2 : 1, made[:commits])
+        assert_equal made[:commits], cli(*opts, '--verify=cop', span).length
+        result = cli(*opts, '--verify=all', span).first
+        assert_equal made[:explanation], result[:explanation] if mode == 'all'
+        assert_equal 'prism_combined', result.dig(:matched_by, PATH.to_sym)
+        short = '--assume=numeric-predicates,non-false:local:x'
+        assert_includes cli(*OPTIONS, short, '--verify=all', span, exit_code: 2), 'verification failed'
+        [made[:tree], result[:explanation]]
+      end
+    end
+    assert_equal histories.first, histories.last
   end
 
   private

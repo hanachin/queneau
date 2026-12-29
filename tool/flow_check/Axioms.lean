@@ -52,6 +52,14 @@ import Flow
 #print axioms Site.Exec.Stack.Composed.binary
 #print axioms Site.Exec.Stack.Composed.entry
 #print axioms Site.Exec.Stack.Composed.file
+#print axioms Site.Exec.Stack.ScopedPolls.dispatch_sound
+#print axioms Site.Exec.Stack.ScopedPolls.checked
+#print axioms Site.Exec.Stack.ScopedPolls.numeric
+#print axioms Site.Exec.Stack.ScopedPolls.full_step
+#print axioms Site.Exec.Stack.ScopedPolls.onlyPoll
+#print axioms Site.Exec.Stack.ScopedPolls.binary
+#print axioms Site.Exec.Stack.ScopedPolls.entry
+#print axioms Site.Exec.Stack.ScopedPolls.file
 #print axioms Flow.Scoped.Call.exact
 #print axioms Flow.ClosedGuards.Local.sound
 #print axioms Site.Exec.Frames.commute

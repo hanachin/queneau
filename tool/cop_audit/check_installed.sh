@@ -225,3 +225,37 @@ code=0
 test "$code" = 2
 grep -q 'verification failed' "$dir/methods-missing"
 echo "Installed executable verified the two methods at $(git rev-parse 'HEAD^{tree}')"
+
+# A branch projection in another method cannot grant a numeric fact.
+cat > methods.rb <<'RUBY'
+def safe(x)
+  x.run if x
+end
+
+def empty(xs)
+  n = xs.length
+  n == 0
+end
+RUBY
+git add methods.rb
+git commit -qm branches
+permit=--assume=numeric-predicates,non-false:local:x,unobserved-branch-polls
+only=--only=Style/NumericPredicate,Style/SafeNavigation
+"${q[@]}" -j2 "$permit" "$only" --commit=all > "$dir/branches-all"
+grep -Fq 'x&.run' methods.rb
+grep -Fq 'n.zero?' methods.rb
+test -z "$(git status --porcelain)"
+"${q[@]}" -j1 "$permit" --verify=all HEAD^..HEAD > "$dir/branches-verify"
+jq -c 'select(.event=="complete")|.explanation' "$dir/branches-all" > "$dir/branches-ends"
+cmp "$dir/branches-ends" <(jq -c '.explanation' "$dir/branches-verify")
+jq -e '.["methods.rb"][0] | .matched_by == "prism_combined" and
+  .proof.assume == ["numeric-predicates","non-false:local:x","unobserved-branch-polls"] and
+  (.proof.sites |
+    any(.record == 1 and .branch_polls.quiet_before == [2] and .branch_polls.quiet_after == [3]) and
+    any(.record == 2 and .assigned_number.stores[0].subject == "length") and
+    all(.record != 2 or (.branch_polls == null and .omitted != "poll")))' "$dir/branches-ends" > /dev/null
+code=0
+"${q[@]}" -j1 --assume=numeric-predicates,non-false:local:x --verify=all HEAD^..HEAD > "$dir/branches-missing" 2>&1 || code=$?
+test "$code" = 2
+grep -q 'verification failed' "$dir/branches-missing"
+echo "Installed executable verified the projected and fully observed methods at $(git rev-parse 'HEAD^{tree}')"

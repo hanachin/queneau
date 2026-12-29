@@ -383,6 +383,7 @@ def summary (args : List String) (a : Image) (maps : Exec.Maps) (root : Nat)
   let some items := Context.all.analyze args a maps root | return .null
   let claims := claimsFor args a items
   let theoremName := if composed then "Site.Exec.Stack.Composed.entry"
+    else if numbers && branch then "Site.Exec.Stack.ScopedPolls.entry"
     else if numbers then "Site.Exec.Stack.NumberAdmission.entry"
     else if branch then "Site.Exec.Elision.file" else if jump then "Site.Exec.Jumps.file"
     else "Site.Exec.Stack.Context.Scheme.binary"
@@ -424,7 +425,10 @@ def file (args : List String) (a b : Image) (maps : Exec.Maps)
       inherited := inherited.push (Json.mkObj [("index",toJson i),("label",toJson (label a.pool x)),
         ("scope",toJson (Scope.scope a i)),("entries",toJson pcs),
         ("claims",toJson (claimsFor args a claims))])
-  let cert : List (String × Json) := if prior.isSome then
+  let cert : List (String × Json) := if prior.isSome && numbers then
+    [("theorem",.str "Site.Exec.Stack.ScopedPolls.file"),
+      ("projection",.str "Site.Exec.Stack.Context.Dependencies.iff"),("quiet_at_entry",.arr quiet)]
+    else if prior.isSome then
     [("theorem",.str "Site.Exec.Elision.file"),("projection",.str "Site.Exec.Elision.projection"),
       ("quiet_at_entry",.arr quiet)]
     else if jump.isSome then
@@ -532,7 +536,7 @@ private def describe (m : Nat) (args : List String) (a b : Image) (trace : Bool)
       | _ => none
     let obligations := plan.filterMap (fun t =>
       if composed && Exec.Stack.Composed.isTail t then tailSite a i x y plan t
-      else selectedObligation args a b i x y supplement t) ++ omitted.map Prod.snd
+      else selectedObligation args a b i x y supplement t branch) ++ omitted.map Prod.snd
     -- Keep the independent count from the plan or the proposal. A
     -- missing explanation must not silently erase a required site.
     let rules := if composed && hints.isEmpty then exits.map fun _ => 8
@@ -564,15 +568,18 @@ private def describe (m : Nat) (args : List String) (a b : Image) (trace : Bool)
       ("integer_entry",if jump || supplement then .null else integerEntry m args a b i),
       ("branch",.bool (x.code.any (·.dest.isSome))), ("size_changed",.bool (x.size != y.size)),
       ("handlers",.bool (!x.frame.handlers.isEmpty)), ("optional",.bool (!x.frame.optional.isEmpty))]
-  if supplement then
+  if supplement && !branch then
     return Json.mkObj [("bodies",.arr bodies),("file_entry",file),
       ("conditional",.str (if composed then "Site.Exec.Stack.Composed.binary" else "Site.Exec.Stack.NumberAdmission.binary")),
       ("observes",toJson ["outcome","locals","self","stack","world","poll-inputs",
                          "handler-entries","frame-unwind","routed-calls","divergence"])]
   if jump then
+    let verified := if supplement then "Site.Exec.Stack.ScopedPolls.binary"
+      else if branch then "Site.Exec.Elision.binary" else "Site.Exec.Jumps.binary"
+    let only := if supplement then "Site.Exec.Stack.ScopedPolls.onlyPoll"
+      else if branch then "Site.Exec.Elision.Matched.onlyPoll" else "Site.Exec.Jumps.Matched.onlyPoll"
     return Json.mkObj [("bodies",.arr bodies),("file_entry",file),
-      ("conditional",.str (if branch then "Site.Exec.Elision.binary" else "Site.Exec.Jumps.binary")),
-      ("poll_projection",.str (if branch then "Site.Exec.Elision.Matched.onlyPoll" else "Site.Exec.Jumps.Matched.onlyPoll")),
+      ("conditional",.str verified),("poll_projection",.str only),
       ("observes",toJson ["outcome","locals","self","stack","world","retained-poll-inputs",
                           "handler-entries","frame-unwind","routed-calls","divergence"])]
   let single := (Composition.locate a b).bind (Composition.certifySite args a b)

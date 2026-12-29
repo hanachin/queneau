@@ -9,6 +9,15 @@ module CopAudit
     OPS = { '==' => 'zero?', '<' => 'negative?', '>' => 'positive?' }.freeze
     VALUES = %w[xs.length xs.size 0 -4 xs.first nil false a].freeze
     INPUTS = [true, false].product([[], [0], [nil], [3]], [nil, 0, 9]).freeze
+    # The extra method is compiled with the sample but is never invoked
+    # by the numerical oracle. The return case reuses the local name n.
+    PAIRS = {
+      'single' => ['', '', []],
+      'returns' => ["def split(n,r); n,r = r.divmod(n); return n,r; end\n",
+                    "def split(n,r); n,r = r.divmod(n); [n,r]; end\n", []],
+      'branches' => ["def safe(x); x.run if x; end\n", "def safe(x); x&.run; end\n",
+                     %w[non-false:local:x unobserved-branch-polls]]
+    }.freeze
     CASES = {
       direct: 'n = V',
       overwrite: 'n = a; n = V',
@@ -46,15 +55,17 @@ module CopAudit
       @checker = File.realpath(checker)
     end
 
-    def run
-      Queneau::VerificationPool.open(1, lean: @checker, assume: ['numeric-predicates'], explain: true) do |pool|
+    def run(with: 'single')
+      before, after, extra = PAIRS.fetch(with)
+      rules = ['numeric-predicates', *extra]
+      Queneau::VerificationPool.open(1, lean: @checker, assume: rules, explain: true) do |pool|
         audit = Assumptions.new(pool, pool, lean: @checker)
         samples.each do |(left, right), id|
-          pair = SourceBenchmark::Pair.new('case.rb', left, right, nil)
+          pair = SourceBenchmark::Pair.new('case.rb', before + left, after + right, nil)
           proof = audit.decision(pool, pair) { |row| break row }
           raise "incomplete check: #{id}" unless %w[held matched].include?(proof[:status])
 
-          differences = observe(left).zip(observe(right)).count { |a, b| a != b }
+          differences = count_differences(left, right)
           yield({ id: id, inputs: INPUTS.length, differences: differences, **proof })
           raise "unexpected match: #{id}" if differences.positive? && proof[:status] == 'matched'
         end
@@ -62,6 +73,10 @@ module CopAudit
     end
 
     private
+
+    def count_differences(left, right)
+      observe(left).zip(observe(right)).count { |a, b| a != b }
+    end
 
     def samples
       pairs = {}
@@ -88,8 +103,11 @@ module CopAudit
 end
 
 if $PROGRAM_NAME == __FILE__
-  abort 'Usage: ruby number_boundaries.rb CHECKER' unless ARGV.one?
+  variant = ARGV.fetch(1, 'single')
+  unless ARGV.length.between?(1, 2) && CopAudit::NumberBoundaries::PAIRS.key?(variant)
+    abort 'Usage: ruby number_boundaries.rb CHECKER [single|returns|branches]'
+  end
   $VERBOSE = nil
   Queneau::Bytecode.check!(parsers: [:prism], flow: true)
-  CopAudit::NumberBoundaries.new(ARGV.first).run { |row| puts JSON.generate(row) }
+  CopAudit::NumberBoundaries.new(ARGV.first).run(with: variant) { |row| puts JSON.generate(row) }
 end

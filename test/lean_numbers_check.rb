@@ -285,9 +285,9 @@ class LeanNumbersTest < RepoTest
     assert_held [[start, tip]], ['hash-key-alias']
   end
 
-  # Like time.rb after -a, one method needs a different branch-poll
-  # policy. A proof of either step cannot be reused for both endpoints.
-  def test_keeps_new_numeric_evidence_separate_from_branch_poll_projection
+  # Like time.rb after -a, only one method may project branch polls.
+  # The new numeric proof has to preserve the other method's masks.
+  def test_uses_numeric_evidence_outside_the_method_that_projects_branch_polls
     extras = %w[unobserved-branch-polls non-false:local:x]
     first = 'def safe(x); x.run if x; end'
     second = 'def safe(x); x&.run; end'
@@ -296,13 +296,24 @@ class LeanNumbersTest < RepoTest
       mid = "#{first}\n#{b}"
       tip = "#{second}\n#{b}"
       direct, numeric, branch = compare([[start, tip], [start, mid], [mid, tip]], POLICY + extras)
-      assert_equal 'held', direct[:status]
+      assert_equal 'prism_combined', direct[:matched_by]
       assert_equal 'prism_numeric_predicates', numeric[:matched_by]
       assert_equal 'prism_combined', branch[:matched_by]
       assert_includes branch.dig(:proof, :assume), 'unobserved-branch-polls'
+      assert_equal (numeric.dig(:proof, :assume) | extras).sort, direct.dig(:proof, :assume).sort
+      sites = direct.dig(:proof, :sites)
+      records = sites.group_by { |site| site[:record] }
+      assert_equal 2, records.size
+      assert_equal numeric.dig(:proof, :sites), records.values.last
+      assert_equal(branch.dig(:proof, :sites), records.fetch(1).map { |row| row.except(:branch_polls) })
+      assert_equal({ before: [2], after: [3], quiet_before: [2], quiet_after: [3] }, sites.first[:branch_polls])
+      extras.each { |term| assert_held [[start, tip]], POLICY + (extras - [term]) }
+      assert_held [[start, tip]], extras
+      # The original, broad grant is still usable. The replay discards
+      # it if a checked store suffices for this particular read.
       broad = compare([[start, tip]], [RULE, grant, *extras]).first
       assert_equal 'prism_combined', broad[:matched_by]
-      assert_includes broad.dig(:proof, :assume), grant
+      assert_equal grant == 'number:i', broad.dig(:proof, :assume).include?(grant)
     end
   end
 
@@ -316,6 +327,9 @@ class LeanNumbersTest < RepoTest
     accepted = samples.select { |row| row[:status] == 'matched' }
     refute_empty accepted
     assert_equal [[RULE]], accepted.map { |row| row.dig(:proof, :assume) }.uniq
+    assert_same_numeric_evidence samples, 'returns', 'prism_composed', [RULE]
+    assert_same_numeric_evidence samples, 'branches', 'prism_combined',
+                                 [RULE, 'non-false:local:x', 'unobserved-branch-polls']
   end
 
   def test_inventory_reports_the_checker_that_verified_the_scoped_or_assigned_number
@@ -338,6 +352,23 @@ class LeanNumbersTest < RepoTest
   end
 
   private
+
+  def assert_same_numeric_evidence(samples, variant, route, laws)
+    remaining = samples.to_h { |row| [row.fetch(:id), row] }
+    CopAudit::NumberBoundaries.new(BIN).run(with: variant) do |row|
+      id = row.fetch(:id)
+      original = remaining.fetch(id)
+      remaining.delete(id)
+      assert_equal original.values_at(:status, :differences), row.values_at(:status, :differences), id.inspect
+      next if row[:status] == 'held'
+
+      assert_equal route, row.fetch(:matched_by)
+      assert_equal laws, row.dig(:proof, :assume)
+      expected = original.dig(:proof, :sites).map { |site| site.merge('record' => 2) }
+      assert_equal expected, row.dig(:proof, :sites).select { |site| site.fetch('record') == 2 }, id.inspect
+    end
+    assert_empty remaining
+  end
 
   def assigned(code, params = 'xs, c')
     src = "def f(#{params}); #{code}; n == 0; end"

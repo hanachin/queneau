@@ -4,7 +4,7 @@ set -eu
 ruby_path=${1:?path to the instrumented miniruby}
 dir=$(dirname "$0")
 for sample in \
-  check live branches handlers nested repeats frames frame_moves return_interrupt composed_calls \
+  check live branches handlers nested repeats frames frame_moves return_interrupt composed_calls scoped_polls \
   unpack bindings argument_frames block_calls number_inputs number_stores optional_inputs value_paths dispatch_values \
   aliases cache omission conversion_omission globals moved ordering ordered_arguments prepared filters identity \
   reads read_chain navigation retained_call array_offsets indexed_reads lexical_reads \

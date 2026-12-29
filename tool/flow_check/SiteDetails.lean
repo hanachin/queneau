@@ -1,6 +1,6 @@
 import JumpEntry
 import BranchEntry
-import Composed
+import ScopedPolls
 import FrameDetails
 import BodyCaptured
 import BodyRequirements
@@ -218,9 +218,12 @@ def selection (m : Nat) (args : List String) (a b : Image) : Option Selection :=
     Exec.Stack.Compatibility.approved args a (Exec.Jumps.maps m args a b)
   let branch := !plain && !forward && Exec.Elision.accept m args a b
   unless plain || forward || branch do
-    guard (Exec.Stack.NumberAdmission.accept m args a b)
-    let hints := Exec.Stack.NumberAdmission.search args a b
-    return ⟨false,false,Exec.plans m hints a b,none,none,true⟩
+    if Exec.Stack.NumberAdmission.accept m args a b then
+      let hints := Exec.Stack.NumberAdmission.search args a b
+      return ⟨false,false,Exec.plans m hints a b,none,none,true⟩
+    guard (m == 4096 && Exec.Stack.ScopedPolls.accept args a b)
+    return ⟨true,true,Exec.Stack.ScopedPolls.plans args a b,
+      some (Exec.Elision.leftDue m args a b),some (Exec.Elision.rightDue m args a b),true⟩
   let jump := forward || branch
   let prior := if branch then some (Exec.Elision.leftMask m args a b) else none
   let extra := if branch then some (Exec.Elision.rightMask m args a b)
@@ -256,8 +259,17 @@ private def assignedNumber (a : Image) (i : Nat) (t : Exec.Point) (n : Nat)
 
 open Exec.Stack in
 def selectedObligation (args : List String) (a b : Image) (i : Nat) (x y : Body)
-    (supplement : Bool) (t : Exec.Point) : Option Json := do
+    (supplement : Bool) (t : Exec.Point) (branch : Bool := false) : Option Json := do
   let row ← obligation args a i x y t
+  if supplement && branch && Exec.Elision.fork t.part then
+    -- Report the two whole-body masks and their subsets of quiet sites
+    -- using only the original declarations, just as in ScopedPolls.binary.
+    let bounds := Json.mkObj [
+      ("before",toJson (Exec.Elision.leftMask 4096 args a b i)),
+      ("after",toJson (Exec.Elision.rightMask 4096 args a b i)),
+      ("quiet_before",toJson (Exec.Elision.leftDue 4096 args a b i)),
+      ("quiet_after",toJson (Exec.Elision.rightDue 4096 args a b i))]
+    return row.setObjVal! "branch_polls" bounds
   if !supplement || NumberAdmission.ordinary args a i t then return row
   let q ← NumberEvidence.identify args a b i t
   match q.via with
@@ -310,7 +322,7 @@ private def sites (m : Nat) (args : List String) (a b : Image) (picked : Selecti
       | .terminal _ =>
         if m == Exec.Stack.Composed.mode then rows := rows.push (← tailSite a i x y plan t)
       | _ =>
-        let row ← selectedObligation args a b i x y picked.supplement t
+        let row ← selectedObligation args a b i x y picked.supplement t picked.branch
         let row := if erased args a x t then
             row.setObjVal! "omission" (toJson (Exec.Omission.duties.map duty))
           else row
@@ -329,7 +341,7 @@ private def sites (m : Nat) (args : List String) (a b : Image) (picked : Selecti
 
 def dispatch (m : Nat) (args : List String) (prior : Option Exec.Batch.Saved) (left right : IBF.Input) :=
   if m == Exec.Stack.Composed.mode then Exec.Stack.Composed.dispatch args prior left right
-  else Exec.Stack.NumberAdmission.dispatch m args prior left right
+  else Exec.Stack.ScopedPolls.dispatch m args prior left right
 
 def inspect (m : Nat) (args : List String) (left right : IBF.Input) : Option (Nat × Array Json) := do
   let (.ok (some n),saved) := dispatch m args none left right | none

@@ -73,6 +73,9 @@ module Queneau
         'sync-yield' => [YIELD_PROBE, YIELD_PROBE.sub('x && x.', 'x&.').freeze,
                          'sync-yield:visit', 'yield-non-false:visit:x'],
         'combined' => ['x.has_key?($0)', 'x.key?($PROGRAM_NAME)', 'program-name-alias', 'hash-key-alias'],
+        'scoped-polls' => ['def f(x); x.run if x; end; def g(xs); n = xs.length; n == 0; end',
+                           'def f(x); x&.run; end; def g(xs); n = xs.length; n.zero?; end',
+                           'unobserved-branch-polls', 'non-false:local:x', 'numeric-predicates'],
         'composed' => ['def f(a,b); return a,b; end; def g(xs); n = xs.length; n == 0; end',
                        'def f(a,b); [a,b]; end; def g(xs); n = xs.length; n.zero?; end', 'numeric-predicates']
       }.transform_values(&:freeze).freeze
@@ -105,6 +108,7 @@ module Queneau
 
       def probe_branch_polls!
         probe_law!(Checker::COMBINED, 'unobserved-branch-polls')
+        probe_law!(Checker::COMBINED, 'scoped-polls') if @args.include?('numeric-predicates')
         probe_law!(Checker::COMBINED, 'stable-read') if @args.any? { |arg| arg.start_with?('stable-read:') }
         probe_law!(Checker::COMBINED, 'nil-result') if @args.grep(Assumptions::NIL_RESULT).any?
         probe_law!(Checker::COMBINED, 'boolean-result') if @args.any? { |arg| arg.start_with?('boolean:') }
@@ -143,7 +147,7 @@ module Queneau
         a, b, c = [before, after, "#{after}; other"].map { |s| Binary.compile(s, 'probe.rb', **options) }
         probe_sync!(a, b) if flag == Checker::BLOCK_GUARDS
         probe_required!(flag, args, a, b, law)
-        expected = flag == Checker::COMPOSED ? 2 : 1
+        expected = %w[composed scoped-polls].include?(law) ? 2 : 1
         return if query(a, b, flag, args) == expected && !query(a, c, flag, args)
 
         raise Error, "Lean checker failed #{law} controls"

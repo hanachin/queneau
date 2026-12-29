@@ -144,12 +144,12 @@ def Inputs (args : List String) (a b : Image) (maps : Maps) (host : Host H)
     else ∀ q, NumberEvidence.identify args a b i t = some q →
       host.router.allow a.pool i = (fun _ => true) ∧ NumberEvidence.Supplies a host initial i t.x q
 
-theorem conditions_of_justified {maps : Maps} (ok : Justified args a b maps) (start : Started a initial)
+-- The same runtime facts apply after an earlier change to the log.
+-- Use a real visit for the state, and supply the law for any history.
+theorem demands_of_justified {maps : Maps} (ok : Justified args a b maps) (start : Started a initial)
     (facts : Inputs args a b maps host initial) :
-    Conditions (search args a b) a maps host initial := by
-  intro n i rest pc s log reached t mem eq
-  subst pc
-  have seen : At a host initial i t.x s := ⟨n,rest,log,reached⟩
+    Elision.Demands (search args a b) a maps host initial := by
+  intro i t mem s seen log
   have h := facts i t mem
   split at h
   · exact h s seen log
@@ -158,6 +158,13 @@ theorem conditions_of_justified {maps : Maps} (ok : Justified args a b maps) (st
     obtain ⟨routing,supplied⟩ := h q found
     exact ⟨NumberEvidence.sound ready start seen routing supplied _ log,
       by rw [routing]; exact unrestricted _⟩
+
+theorem conditions_of_justified {maps : Maps} (ok : Justified args a b maps) (start : Started a initial)
+    (facts : Inputs args a b maps host initial) :
+    Conditions (search args a b) a maps host initial := by
+  intro n i rest pc s log reached t mem eq
+  subst pc
+  exact demands_of_justified ok start facts i t mem s ⟨n,rest,log,reached⟩ log
 
 theorem conditions (ok : accept m args a b) (start : Started a initial)
     (facts : Inputs args a b (plans m (search args a b) a b) host initial) :
