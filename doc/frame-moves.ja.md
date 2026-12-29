@@ -1,5 +1,7 @@
 # ローカル変数への代入と末尾の return
 
+[配布時の 89 件とコミット後の再検証](delivery-results.ja.md) · [別の配布物での検証](#別の配布物での検証)
+
 ```sh
 queneau --lean --sources=iseq,flow,guards --explain --preview
 ```

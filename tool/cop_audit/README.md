@@ -527,6 +527,54 @@ done
 
 [`pristine_sites.rb`](pristine_sites.rb) はこの調査の増分に限定した検査です。すべての ID と修正前後のハッシュ、既定の判定を照合し、Lean の判定の差が保留から採用への変化だけであることを確認します。1 件で変わった命令区間が 1 個なら、配布時のファイル、ISeq、元の命令位置、操作、スロット、書き戻し先を両端の証明から探します。先行する編集で命令がずれるため、修正後の位置だけは区間の先頭からの相対位置にします。欠落や重複があると失敗します。ソースの字面や編集順の一致を判定するものではありません。
 
+### 配布時から作った履歴の途中を調べる
+
+上の `pristine_delivery.rb` の照合後に実行します。[`pristine_intervals.rb`](pristine_intervals.rb) は配布時からの一直線の履歴で、古い方から新しい方へ任意の 2 コミットを選びます。各ファイルをパスと両端の Git blob ID の組で 1 回ずつ直接比較します。この測定には外部の宣言や型情報を指定できません。異なるコミットで呼び出し元や型の署名が変わる場合にはこの集計方法を使えません。
+
+```sh
+bundle exec ruby "$tool/pristine_intervals.rb" "$out/history/cop" "$checker" > "$out/intervals.jsonl"
+jq -c 'select(.reason != null) | [.path, .base, .commit, .reason]' "$out/intervals.jsonl"
+```
+
+各行の `base` と `commit` はそのファイルの同じ 2 版を含む最短の区間の一つです。集計の `ranges` は全区間数、`held` は一つでも保留を含む区間数、`files` は各区間で変わったファイル数の合計、`pairs` は重複を除いたファイルの比較数です。親子と初版から最終版について、実際の `--verify` と判定方法を照合します。全区間で CLI を起動した回数は表していません。
+
+[`check_pristine_rejections.sh`](check_pristine_rejections.sh) は、工程 15 で新たに通った修正を含む履歴をコピーし、`optparse.rb` の代入元、`pp.rb` の `$VERBOSE`、`ipaddr.rb` の比較値を一つずつ変えたコミットを別々に作ります。`--verify=cop` は直前の親、`--verify=all` は配布時の版との比較で、意図したファイルを拒否することを検査します。
+
+```sh
+bash "$tool/check_pristine_rejections.sh" "$out/history/cop" "$checker" "$out/rejections"
+```
+
+### 並列数と説明の有無を比較する
+
+上の `$out/lean` が `-j1 --explain` の結果です。Bash で残りの 3 設定を実行し、各回のファイル、判断の順序と内容、配布物のテスト結果を照合します。所要時間は比較から外します。
+
+```sh
+set -euo pipefail
+for jobs in 1 2
+do
+  for item in plain explain
+  do
+    if [[ $jobs == 1 && $item == explain ]]; then continue; fi
+    dest="$out/run-$jobs-$item"
+    flags=()
+    if [[ $item == plain ]]; then flags+=(plain); fi
+    bundle exec ruby "$tool/pristine_run.rb" "$mri" "$checker" lean "$dest" "$jobs" "${flags[@]}"
+    cmp "$out/lean/result.json" "$dest/result.json"
+    for n in 1 2
+    do
+      diff -qr "$out/lean/$n" "$dest/$n"
+      cmp <(jq -cS 'del(.seconds)' "$out/lean/$n.summary") <(jq -cS 'del(.seconds)' "$dest/$n.summary")
+      if [[ $item == plain ]]; then
+        cmp <(jq -cS 'del(.explanation)' "$out/lean/$n.jsonl") <(jq -cS . "$dest/$n.jsonl")
+      else
+        cmp "$out/lean/$n.jsonl" "$dest/$n.jsonl"
+      fi
+    done
+    jq -c '[.round, .seconds, .tree]' "$dest/"*.summary
+  done
+done
+```
+
 ### 条件を抽出できた組を再検査する
 
 `navigation.jsonl` は[下の 405 件の手順](#複数の配布物で-navigation-の修正案を調べる)で作ります。`gemroots` は `activesupport-8.1.4.1` などを直下に置くディレクトリの配列です。配布時の 35 ファイルと Navigation で計測対象のルートが違います。

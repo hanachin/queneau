@@ -1,6 +1,6 @@
 # 配布時の Ruby から自動修正を検証する
 
-[計画と完了条件](plan.ja.md#次の工程) · [入力の予備調査](field-review.ja.md) · [工程 6 から 11 の記録](proof-coverage.ja.md)
+[工程 15 の結果と増減](delivery-results.ja.md) · [計画と完了条件](plan.ja.md#工程-12-から-15-の計画) · [入力の予備調査](field-review.ja.md) · [工程 6 から 11 の記録](proof-coverage.ja.md)
 
 基準は [38476d9](https://github.com/hanachin/queneau/commit/38476d9fd05dc558116fe7d72898e860ee498796)。工程 12 開始時の [a145a05](https://github.com/hanachin/queneau/commit/a145a050a009c0d79346d4c7b0d53feaeb758530) まで検査器の変更はない。MRI 4.1.0preview2（`30054fe83a`、Prism 2.1.0）、RuboCop 1.93.0、Lean 4.24.0 を使った。ここで「Lean」は特に指定がなければ `--lean --sources=iseq,flow,guards` で、`--assume` や `--trust` を使わない。
 
