@@ -48,6 +48,7 @@ module Queneau
       end
 
       def sufficient(proofs)
+        probe_composed! if proofs.any? { |proof| proof.flags == Checker::COMPOSED }
         original = @args.uniq
         subset = suggested(proofs, original)
         keep = subset && succeeds?(proofs, subset) ? subset : original

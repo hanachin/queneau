@@ -174,9 +174,52 @@ theorem embeds (a : Image) (host : Host H) (i : Nat) (rest : List (Saved H)) :
   intro pc s log op here yes
   simp only [advance,here,yes,if_true]
 
-theorem simulation (linked : LinkedImage m args a b maps)
+-- Erase only the obligations on structural rows, never the rows of
+-- the PC relation. In particular a checked leave still runs and its
+-- saved successor still selects the handlers for an interrupt.
+def needsContract : Part → Bool
+  | .same | .endPC | .terminal _ => false
+  | _ => true
+
+def obligations (maps : Maps) : Maps :=
+  fun i => (maps i).filter (needsContract ·.part)
+
+theorem Conditions.restrict {host : Host H} {x : Process H}
+    (h : Conditions args a maps host x) : Conditions args a (obligations maps) host x :=
+  fun n i rest pc s log seen t mem => h n i rest pc s log seen t (List.mem_filter.mp mem).1
+
+-- The router is an arbitrary parameter of the stack machine. Even a
+-- router that intercepts a leave cannot distinguish the two versions:
+-- neither leave can be prepared as a send.
+private theorem visit {x y : Body} {w : Plan} {p : Pool} {rt : Services H}
+    {allow : Label → Bool} {j k : Nat} {s : State H} {log : History}
+    (row : Pair m args p x y w) (atPC : links w j k)
+    (need : ∀ t ∈ w.filter (needsContract ·.part), t.x = j →
+      Need args p rt.vm s log t.part ∧ localOnly allow t.part) :
+    Transit p rt x y (links w) allow j k s log ∨
+    ∃ e, fetch x j = some (Terminal.op j e) ∧ fetch y k = some (Terminal.op k e) ∧
+      allow (plain "leave" e) = false := by
+  cases row with
+  | same => exact .inl (Pair.transit (m := m) (args := args) .same atPC (by simp))
+  | changed v =>
+    rw [v.links_eq] at atPC ⊢
+    obtain ⟨t,mem,rfl,rfl⟩ := link_iff.mp atPC
+    have ok := v.checked
+    simp only [validate,Bool.and_eq_true,List.all_eq_true] at ok
+    have here := ok.2 t mem
+    suffices (Need args p rt.vm s log t.part ∧ localOnly allow t.part) ∨
+        (∃ e, t.part = .terminal e ∧ allow (plain "leave" e) = false) by
+      rcases this with ⟨h,pass⟩ | ⟨e,kind,no⟩
+      · exact .inl (point (Exec.closed ok.1.2) here h pass)
+      · simp only [checkPoint,checkUsing,kind,Terminal.check,Bool.and_eq_true,decide_eq_true_eq] at here
+        exact .inr ⟨e,here.1.1,here.1.2,no⟩
+    by_cases external : needsContract t.part
+    · exact .inl (need t (List.mem_filter.mpr ⟨mem,external⟩) rfl)
+    cases kind : t.part <;> simp [kind,needsContract,Need,localOnly] at external ⊢
+
+theorem simulate (linked : LinkedImage m args a b maps)
     {host : Host H} {x y : Process H} (entry : Together maps x y)
-    (need : Conditions args a maps host x) :
+    (need : Conditions args a (obligations maps) host x) :
     Sync (advance a host) (advance b host) (Together maps) x y := by
   apply synchronize entry
   rintro u v ⟨n,reach⟩ eq
@@ -184,7 +227,11 @@ theorem simulation (linked : LinkedImage m args a b maps)
   cases top with
   | @pc j k s log entryPC =>
     have conditions := need n i l j s log reach
-    have step := (linked.bodies i).transit (rt := service host i) entryPC conditions
+    obtain step | ⟨e,hx,hy,no⟩ := visit (rt := service host i) (linked.bodies i) entryPC conditions
+    case inr =>
+      refine ⟨1,1,Nat.one_pos,Nat.one_pos,?_⟩
+      simp only [walk,advance,hx,hy,← linked.pool,Terminal.op,no,Bool.false_eq_true,if_false]
+      exact ⟨rest,.done⟩
     cases step with
     | missing hx hy =>
       refine ⟨1,1,Nat.one_pos,Nat.one_pos,?_⟩
@@ -220,6 +267,12 @@ theorem simulation (linked : LinkedImage m args a b maps)
     cases rest with
     | nil => exact ⟨.nil,.done⟩
     | cons pc tail => exact ⟨tail,resume_pair linked.connections host pc out log⟩
+
+theorem simulation (linked : LinkedImage m args a b maps)
+    {host : Host H} {x y : Process H} (entry : Together maps x y)
+    (need : Conditions args a maps host x) :
+    Sync (advance a host) (advance b host) (Together maps) x y :=
+  simulate linked entry need.restrict
 
 theorem more {a : Image} {host : Host H} (x : Process H) :
     x.top.history <:+ (advance a host x).top.history := by
@@ -258,10 +311,10 @@ structure Agreement (a b : Image) (host : Host H) (x y : Process H) : Prop where
   valid : Valid a host x ↔ Valid b host y
   observes : ∀ events, Observes a host x events ↔ Observes b host y events
 
-theorem agreement (linked : LinkedImage m args a b maps)
+theorem agreement_of_obligations (linked : LinkedImage m args a b maps)
     {host : Host H} {x y : Process H} (entry : Together maps x y)
-    (need : Conditions args a maps host x) : Agreement a b host x y := by
-  have sync := simulation linked entry need
+    (need : Conditions args a (obligations maps) host x) : Agreement a b host x y := by
+  have sync := simulate linked entry need
   have returns : ∀ i v log, Returns a host x i v log ↔ Returns b host y i v log := by
     intro i v log
     apply sync.returns _ rfl rfl
@@ -272,6 +325,11 @@ theorem agreement (linked : LinkedImage m args a b maps)
   apply sync.observes (fun x => x.top.history) more more
   rintro _ _ ⟨_,eq⟩
   exact eq.history
+
+theorem agreement (linked : LinkedImage m args a b maps)
+    {host : Host H} {x y : Process H} (entry : Together maps x y)
+    (need : Conditions args a maps host x) : Agreement a b host x y :=
+  agreement_of_obligations linked entry need.restrict
 
 -- All frames use their own checked PCs, including changed handler
 -- bodies. The input to the theorem is the production IBF decision.

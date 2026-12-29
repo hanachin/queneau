@@ -72,7 +72,9 @@ module Queneau
         'block-guards' => [BLOCK_PROBE, BLOCK_PROBE.sub('&.', '.').freeze, 'sync-yield:audit'],
         'sync-yield' => [YIELD_PROBE, YIELD_PROBE.sub('x && x.', 'x&.').freeze,
                          'sync-yield:visit', 'yield-non-false:visit:x'],
-        'combined' => ['x.has_key?($0)', 'x.key?($PROGRAM_NAME)', 'program-name-alias', 'hash-key-alias']
+        'combined' => ['x.has_key?($0)', 'x.key?($PROGRAM_NAME)', 'program-name-alias', 'hash-key-alias'],
+        'composed' => ['def f(a,b); return a,b; end; def g(xs); n = xs.length; n == 0; end',
+                       'def f(a,b); [a,b]; end; def g(xs); n = xs.length; n.zero?; end', 'numeric-predicates']
       }.transform_values(&:freeze).freeze
     end
 
@@ -84,10 +86,21 @@ module Queneau
       private
 
       def probe_requested!
-        @extra.each { |flag| flag == Checker::STRING_CONVERSION ? probe_string_conversion! : probe_law!(flag) }
+        (@extra - [Checker::COMPOSED]).each do |flag|
+          flag == Checker::STRING_CONVERSION ? probe_string_conversion! : probe_law!(flag)
+        end
         probe_block_number! if @args.grep(Assumptions::BLOCK_NUMBER).any?
         probe_captures! if @args.include?(Assumptions::CAPTURES)
         probe_branch_polls! if @args.include?('unobserved-branch-polls')
+      end
+
+      # This fallback also needs guards in the source list. Probe it
+      # only when a comparison or explanation actually needs the route.
+      def probe_composed!
+        return if @composed_probed
+
+        probe_law!(Checker::COMPOSED)
+        @composed_probed = true
       end
 
       def probe_branch_polls!
@@ -130,7 +143,8 @@ module Queneau
         a, b, c = [before, after, "#{after}; other"].map { |s| Binary.compile(s, 'probe.rb', **options) }
         probe_sync!(a, b) if flag == Checker::BLOCK_GUARDS
         probe_required!(flag, args, a, b, law)
-        return if query(a, b, flag, args) == 1 && !query(a, c, flag, args)
+        expected = flag == Checker::COMPOSED ? 2 : 1
+        return if query(a, b, flag, args) == expected && !query(a, c, flag, args)
 
         raise Error, "Lean checker failed #{law} controls"
       end
@@ -144,9 +158,9 @@ module Queneau
       end
 
       def probe_required!(flag, args, before, after, law)
-        paired = [Assumptions::SYNC_YIELD, Checker::YIELD_GUARDS, Checker::COMBINED].include?(flag)
+        paired = [Assumptions::SYNC_YIELD, Checker::YIELD_GUARDS, Checker::COMBINED, Checker::COMPOSED].include?(flag)
         paired ||= args.include?(Assumptions::CAPTURES)
-        return unless paired && args.size > 1 && args.any? { |arg| query(before, after, flag, args - [arg]) }
+        return unless paired && args.any? { |arg| query(before, after, flag, args - [arg]) }
 
         raise Error, "Lean checker accepted an incomplete #{law} contract"
       end

@@ -378,7 +378,7 @@ private def consumed : Hint → Bool
   | .read e => e.change.consumed
   | _ => false
 
-private def advance (mode : Nat) (args : List String) (p : Pool) (hints : List Hint)
+private def advance (mode : Nat) (args : List String) (p : Pool) (allowTail : Bool)
     (slack : Nat) (a b : Body) : Option (Step mode args p slack a b) := do
   let some e := search mode args p a b | do
     if mode == Identity.mode || mode == 4096 && Identity.enabled args then
@@ -393,7 +393,7 @@ private def advance (mode : Nat) (args : List String) (p : Pool) (hints : List H
           match h : e.left a, k : e.right b with
           | some x, some y => return ⟨.read e,max slack e.change.slack,x,y,.read e ok h k⟩
           | _,_ => none
-      if hints.any consumed then
+      if allowTail then
         if let some e := ReturnArm.search a (firstDiff a b) then
           if ok : e.check a b then
             match h : e.left a, k : e.right b with
@@ -432,25 +432,31 @@ private def advance (mode : Nat) (args : List String) (p : Pool) (hints : List H
 -- pair of suffixes. This is only a hint. The body checker re-reads
 -- every affected operation at its physical PC in the full inputs.
 def firstHint (args : List String) (p : Pool) (a b : Body) : Option Hint :=
-  (advance 4096 args p [] 0 a b).map (·.hint)
+  (advance 4096 args p false 0 a b).map (·.hint)
 
 -- Each step consumes original instructions. Use the size of the input
 -- as the search budget. Accumulate the proof as an erased continuation
 -- so a long sequence of edits does not retain all intermediate bodies.
-private def collect (mode : Nat) (args : List String) (p : Pool) {P : Prop} :
+private def collect (mode : Nat) (args : List String) (p : Pool) (tails : Bool) {P : Prop} :
     Nat → Nat → List Hint → (slack : Nat) → (a b : Body) →
     (Corresponds mode args p slack a b → P) → Option (Certificate P)
   | 0, _, _, _, _, _, _ => none
   | fuel+1, used, hints, slack, a, b, extend =>
     if done : equivalent a b slack then some ⟨used,hints.reverse,extend (.last done)⟩
-    else match advance mode args p hints slack a b with
+    else match advance mode args p (tails || hints.any consumed) slack a b with
       | none => none
-      | some s => collect mode args p fuel (used ||| s.hint.families) (s.hint :: hints)
+      | some s => collect mode args p tails fuel (used ||| s.hint.families) (s.hint :: hints)
           s.next s.left s.right (fun h => extend (s.extend h))
 
 def certify (mode : Nat) (args : List String) (p : Pool) (a b : Body) :
     Option (Certificate (Corresponds mode args p 0 a b)) :=
-  collect mode args p (a.code.size+b.code.size+1) 0 [] 0 a b id
+  collect mode args p false (a.code.size+b.code.size+1) 0 [] 0 a b id
+
+-- Only the mixed file checker requests these extra hints. It must
+-- prove isolation and match the exact suffix at the original PCs.
+def certifyWithTails (args : List String) (p : Pool) (a b : Body) :
+    Option (Certificate (Corresponds 4096 args p 0 a b)) :=
+  collect 4096 args p true (a.code.size+b.code.size+1) 0 [] 0 a b id
 
 -- Destination changes count only as a reason to start the search.
 -- A claimed unreachable edge is rechecked against its actual producer.

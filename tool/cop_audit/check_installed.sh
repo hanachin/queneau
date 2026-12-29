@@ -46,11 +46,15 @@ abort 'missing Lean files' unless (files - spec.files).empty?
 puts "#{spec.full_name}, #{spec.files.size} files, #{files.size} checker inputs"
 RUBY
 
-git init -q --object-format=sha1 -b main
-git config core.hooksPath .git/local-hooks
-git config user.name Probe
-git config user.email fixture@example.invalid
-git config commit.gpgsign false
+init_repo() {
+  git init -q --object-format=sha1 -b main
+  git config core.hooksPath .git/local-hooks
+  git config user.name Probe
+  git config user.email fixture@example.invalid
+  git config commit.gpgsign false
+}
+
+init_repo
 git add .rubocop.yml session.rb calls.rb sig/session.rbs
 git commit -qm start
 start=$(git rev-parse HEAD)
@@ -101,11 +105,7 @@ echo "Installed executable verified both histories at $(git rev-parse 'HEAD^{tre
 mkdir "$dir/frames"
 cp .rubocop.yml "$dir/frames/"
 cd "$dir/frames"
-git init -q --object-format=sha1 -b main
-git config core.hooksPath .git/local-hooks
-git config user.name Probe
-git config user.email fixture@example.invalid
-git config commit.gpgsign false
+init_repo
 cat > frames.rb <<'RUBY'
 def copy(x, y)
   value = nil
@@ -154,11 +154,7 @@ echo "Installed executable verified the composed frame edits at $(git rev-parse 
 mkdir "$dir/numbers"
 cp .rubocop.yml "$dir/numbers/"
 cd "$dir/numbers"
-git init -q --object-format=sha1 -b main
-git config core.hooksPath .git/local-hooks
-git config user.name Probe
-git config user.email fixture@example.invalid
-git config commit.gpgsign false
+init_repo
 cat > counts.rb <<'RUBY'
 def empty(xs)
   n = xs.length
@@ -192,3 +188,40 @@ code=0
 test "$code" = 2
 grep -q 'verification failed' "$dir/numbers-missing"
 echo "Installed executable verified the two numeric sites at $(git rev-parse 'HEAD^{tree}')"
+
+# Reuse the installed checker and keep both sites in the same file.
+mkdir "$dir/methods"
+cp .rubocop.yml "$dir/methods/"
+cd "$dir/methods"
+init_repo
+cat > methods.rb <<'RUBY'
+def split(a, b)
+  a, b = b.divmod(a)
+  return a, b
+end
+
+def empty(xs)
+  n = xs.length
+  n == 0
+end
+RUBY
+git add .rubocop.yml methods.rb
+git commit -qm methods
+only=--only=Style/NumericPredicate,Style/RedundantReturn
+"${q[@]}" -j2 --assume=numeric-predicates "$only" --commit=all > "$dir/methods-all"
+test "$(git diff --name-only HEAD^ HEAD)" = methods.rb
+grep -Fq '[a, b]' methods.rb
+grep -Fq 'n.zero?' methods.rb
+test -z "$(git status --porcelain)"
+"${q[@]}" -j1 --assume=numeric-predicates --verify=all HEAD^..HEAD > "$dir/methods-verify"
+jq -c 'select(.event=="complete")|.explanation' "$dir/methods-all" > "$dir/methods-ends"
+cmp "$dir/methods-ends" <(jq -c '.explanation' "$dir/methods-verify")
+jq -e '.["methods.rb"][0] | .matched_by == "prism_composed" and
+  .proof.assume == ["numeric-predicates"] and
+  (.proof.sites | length == 2 and .[0].change == "unreachable-tail" and
+    .[0].requires == [] and .[1].assigned_number.stores[0].subject == "length")' "$dir/methods-ends" > /dev/null
+code=0
+"${q[@]}" -j1 --verify=all HEAD^..HEAD > "$dir/methods-missing" 2>&1 || code=$?
+test "$code" = 2
+grep -q 'verification failed' "$dir/methods-missing"
+echo "Installed executable verified the two methods at $(git rev-parse 'HEAD^{tree}')"

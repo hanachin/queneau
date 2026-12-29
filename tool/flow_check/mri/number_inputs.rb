@@ -27,9 +27,9 @@ class NumberInputs
     'method-pop' => { 'raise' => ['Interrupt', ABORTED] }
   }.freeze
 
-  def self.inspect_pair(pair, rules = RULES)
+  def self.inspect_pair(pair, rules = RULES, mode: 128)
     header = pair.flat_map { |path| [File.size(path), File.extname(path).delete_prefix('.')] }
-    request = [1, 'sites', 128, *header, *rules].join(' ')
+    request = [1, 'sites', mode, *header, *rules].join(' ')
     data = "#{request}\n".b + pair.map { |path| File.binread(path) }.join
     out, err, status = Open3.capture3(DRIVER, '--ibf', stdin_data: data, binmode: true)
     abort err unless status.success?

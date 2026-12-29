@@ -249,8 +249,8 @@ class LeanNumbersTest < RepoTest
   end
 
   # In the distributed time.rb, apply_offset and xmlschema change
-  # different bodies. Neither order gives us a proof of their endpoints.
-  def test_independent_guard_and_numeric_steps_do_not_supply_a_joint_proof
+  # different bodies. Check the endpoints before either intermediate.
+  def test_independent_guard_and_numeric_steps_have_a_joint_proof
     start = <<~RUBY
       def pair(a, b)
         a, b = b.divmod(a)
@@ -265,10 +265,24 @@ class LeanNumbersTest < RepoTest
     guarded = start.sub('return a, b', '[a, b]')
     numeric = start.sub('n == 0', 'n.zero?')
     tip = guarded.sub('n == 0', 'n.zero?')
-    rows = compare([[start, guarded], [guarded, tip], [start, numeric], [numeric, tip], [start, tip]], [RULE])
+    joint, *rows = compare([[start, tip], [start, guarded], [guarded, tip], [start, numeric], [numeric, tip]], [RULE])
     assert_equal(%w[prism_guards prism_numeric_predicates prism_numeric_predicates prism_guards],
                  rows.take(4).map { |row| row[:matched_by] })
-    assert_equal %w[held ISeq], rows.last.values_at(:status, :reason)
+    assert_equal 'prism_composed', joint[:matched_by]
+    assert_equal [RULE], joint.dig(:proof, :assume)
+    first, second = joint.dig(:proof, :sites)
+    assert_equal [1, 8, [], 'unreachable-tail'], first.values_at(:record, :rule, :requires, :change)
+    # The joint proof uses generic sends, so the word addresses may
+    # differ from those of the stand-alone guards comparison.
+    separate = rows.last.dig(:proof, :paths, 0)
+    %i[beforeOps afterOps].each do |side|
+      assert_equal(separate[side].map { |op| op.except(:pc) }, first[side].map { |op| op.except(:pc) })
+    end
+    assert_equal [first[:pcBefore] + 1, first[:pcAfter] + 1], first[:saved]
+    assert_equal rows[1].dig(:proof, :sites, 0), second
+    assert_equal joint, compare([[start, tip]], [RULE, 'number:n', 'hash-key-alias'], jobs: 1).first
+    assert_held [[start, tip]], []
+    assert_held [[start, tip]], ['hash-key-alias']
   end
 
   # Like time.rb after -a, one method needs a different branch-poll
@@ -377,6 +391,9 @@ class LeanNumberHistoryTest < RepoTest
       report = audit.run
       assert_equal 'verified', report[:all]
       assert_empty report[:prefixes]
+      assert_equal report[:explanation], audit.recheck(report)[:explanation]
+      wrong = report.merge(tip: report[:base])
+      assert_equal 'wrong history', assert_raises(RuntimeError) { audit.recheck(wrong) }.message
       assert_equal({ steps: 1, files: 2, versions: 2 }, report.fetch(:counts).fetch(1))
       log = File.join(dir, 'cop', 'verify.jsonl')
       row = JSON.parse(File.read(log))
@@ -385,16 +402,20 @@ class LeanNumberHistoryTest < RepoTest
     end
   end
 
-  # Current limit of the combined checker: a separate method needs flow.
+  # A return and numeric comparison inside the same ISeq still overlap.
   # Keep the independent file after the first failure in Git path order.
   def test_reports_the_later_file_even_when_the_first_combination_is_held
-    histories("#{COUNT}def two\n  return true\nend\n", held: true) do |dir, audit|
+    histories(COUNT.sub('n == 0', 'return n == 0'), held: true) do |dir, audit|
       report = audit.run
       assert_equal 'held', report[:all]
       assert_equal({ steps: 2, files: 3, versions: 3 }, report.fetch(:counts).fetch(1))
       assert_equal 'held', report.dig(:explanation, :'a.rb', 0, :status)
       assert_equal 'prism_numeric_predicates', report.dig(:explanation, :'z.rb', 0, :matched_by)
       assert_equal ['a.rb'], report[:prefixes].keys
+      assert_equal report[:prefixes], audit.recheck(report)[:prefixes]
+      stale = JSON.parse(JSON.generate(report), symbolize_names: true)
+      stale[:explanation][:'z.rb'].first[:before] = 'wrong'
+      assert_equal 'different inputs', assert_raises(RuntimeError) { audit.recheck(stale) }.message
       steps = report[:prefixes].fetch('a.rb')
       assert_equal(%w[matched held], steps.map { |item| item[:status] })
       assert_equal(%w[prism_numeric_predicates prism_flow], steps.map { |item| item[:parent] })
@@ -403,8 +424,8 @@ class LeanNumberHistoryTest < RepoTest
       assert_equal([[['z.rb'], true], [['a.rb'], false]], groups.map { |row| row.values_at(:paths, :verified) })
       bodies = CopAudit::HistoryBodies.new(dir).run.fetch(0)
       assert_equal ['empty'], bodies[:earlier].values
-      assert_equal ['two'], bodies[:added].values
-      assert_empty bodies[:shared_over_history]
+      assert_equal ['empty'], bodies[:added].values
+      assert_equal bodies[:earlier].keys, bodies[:shared_over_history]
       assert bodies[:same_final_union]
     end
   end

@@ -25,6 +25,7 @@ import Flow
 #print axioms Flow.Differences.earliest
 #print axioms Flow.Differences.different
 #print axioms Site.Details.checked
+#print axioms Site.Details.composed_checked
 #print axioms Site.Exec.linked_certificates
 #print axioms Site.Exec.Stack.NumberScope.checked
 #print axioms Site.Exec.Stack.NumberScope.unique
@@ -44,6 +45,13 @@ import Flow
 #print axioms Site.Exec.Stack.NumberAdmission.binary
 #print axioms Site.Exec.Stack.NumberAdmission.entry
 #print axioms Site.Exec.Stack.NumberAdmission.file
+#print axioms Site.Exec.Stack.Composed.dispatch_eq
+#print axioms Site.Exec.Stack.Composed.checked
+#print axioms Site.Exec.Stack.Composed.return_site
+#print axioms Site.Exec.Stack.Composed.receipt
+#print axioms Site.Exec.Stack.Composed.binary
+#print axioms Site.Exec.Stack.Composed.entry
+#print axioms Site.Exec.Stack.Composed.file
 #print axioms Flow.Scoped.Call.exact
 #print axioms Flow.ClosedGuards.Local.sound
 #print axioms Site.Exec.Frames.commute

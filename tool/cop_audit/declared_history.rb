@@ -154,15 +154,37 @@ module CopAudit
         counts: counts, all: outcome, explanation: proofs, prefixes: prefixes }
     end
 
+    # A different checker may accept a file previously held at the tip.
+    # Revisit the same prefixes. The old proofs only validate the input
+    # history and select paths. No old decision enters the verifier.
+    def recheck(baseline)
+      _, parents = @history.checked
+      refs = { base: @history.start, tip: @history.tip, tree: @history.repo.tree(@history.tip) }
+      raise 'wrong history' unless baseline.slice(*refs.keys) == refs
+
+      old = baseline.fetch(:explanation)
+      raise 'wrong outcome' unless @history.combined(old) == baseline.fetch(:all)
+
+      tracked = old.select { |_, rows| rows.fetch(0).fetch(:status) == 'held' }.keys
+      proofs, prefixes = endpoints(parents, tracked)
+      raise 'different inputs' unless digests(old) == digests(proofs)
+
+      refs.merge(explanation: proofs, prefixes: prefixes)
+    end
+
     private
 
-    def endpoints(parents)
+    def digests(proofs)
+      proofs.transform_values { |rows| rows.fetch(0).fetch_values(:before, :after) }
+    end
+
+    def endpoints(parents, tracked = [])
       Queneau::VerificationPool.open(1, lean: @checker, assume: @laws, explain: true) do |pool|
         audit = Assumptions.new(pool, pool, lean: @checker)
         expected = audit.policy.merge(lean: true, assume: @laws)
         raise 'different policy' unless @history.settings == expected
 
-        files(parents) do |pair|
+        files(parents, tracked) do |pair|
           proof = audit.decision(pool, pair) { |row| break row }
           JSON.parse(JSON.generate(proof), symbolize_names: true)
         end
@@ -173,16 +195,16 @@ module CopAudit
       @history.repo.git('diff', '--no-renames', '--name-only', '-z', @history.start, @history.tip, '--').split("\0")
     end
 
-    def files(parents, &verify)
+    def files(parents, tracked, &verify)
       prefixes = {}
       proofs = changed_paths.to_h do |path|
         start = blob(@history.start, path)
         pair = SourceBenchmark::Pair.new(path, start, blob(@history.tip, path), nil)
         proof = verify.call(pair)
-        if proof.fetch(:status) == 'held'
+        if proof.fetch(:status) == 'held' || tracked.include?(path.to_sym)
           prefixes[path] = prefixes_for(parents, path, start, &verify)
-          raise 'wrong last prefix' unless prefixes[path].last.fetch(:after) == proof.fetch(:after) &&
-                                           prefixes[path].last.fetch(:status) == 'held'
+          raise 'wrong last prefix' unless prefixes[path].last.fetch_values(:after, :status) ==
+                                           proof.fetch_values(:after, :status)
         end
         [path.to_sym, [proof]]
       end
@@ -193,8 +215,7 @@ module CopAudit
       @history.repo.git('cat-file', 'blob', "#{ref}:#{path}")
     end
 
-    # Only the paths held at the end need a diagnosis. The initial blob
-    # stays fixed even if an earlier prefix already failed.
+    # The initial blob stays fixed even if an earlier prefix already failed.
     def prefixes_for(parents, path, start)
       parents.each_with_index.filter_map do |step, index|
         parent = step.fetch(:explanation)[path.to_sym]&.fetch(0)
@@ -213,8 +234,15 @@ module CopAudit
 end
 
 if $PROGRAM_NAME == __FILE__
-  abort 'Usage: ruby declared_history.rb HISTORIES CHECKER ASSUMPTIONS' unless ARGV.size == 3
+  recheck = ARGV.shift if ARGV.first == '--recheck'
+  abort 'Usage: ruby declared_history.rb [--recheck] HISTORIES CHECKER ASSUMPTIONS' unless ARGV.size == 3
   $VERBOSE = nil
   Queneau::Bytecode.check!(parsers: [:prism], flow: true)
-  puts JSON.generate(CopAudit::DeclaredHistory.new(*ARGV).run)
+  audit = CopAudit::DeclaredHistory.new(*ARGV)
+  if recheck
+    baseline = JSON.parse(File.read(File.join(ARGV.first, 'endpoints.json')), symbolize_names: true)
+    puts JSON.generate(audit.recheck(baseline))
+  else
+    puts JSON.generate(audit.run)
+  end
 end

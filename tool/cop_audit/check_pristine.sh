@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Use two independent copies of a distribution or an existing fixture.
 # SAMPLE is an MRI source, --gems (three cops), --gems-all, the six-file
-# fixture from check_numbers.sh (--numbers=DIR), or --after-a=DIR for the
-# starting tree prepared by check_history.sh.
+# fixture from check_numbers.sh (--numbers=DIR), the two-method fixtures
+# (--methods=DIR or --methods-all=DIR) or --after-a=DIR for check_history.sh.
 # A held combined verification exits 2 even when every parent passed.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd)
@@ -37,6 +37,28 @@ elif [[ $sample == --numbers=* ]]; then
   expected=6ede2ca122bc638f1b93d804f16ebcda27b73dfe
   new_cops=disable
   only=(--only=Style/NumericPredicate,Style/RaiseArgs,Style/StringConcatenation,Style/StringLiterals)
+elif [[ $sample == --methods=* || $sample == --methods-all=* ]]; then
+  files=${sample#*=}
+  # Copy just the distributed sources. Verify the exact tree, including
+  # the generated configuration, before asking RuboCop for any edits.
+  selected=()
+  for path in lib/time.rb matrix-0.4.3/lib/matrix.rb; do
+    if [[ -f $files/$path ]]; then
+      mkdir -p "$out/base/$(dirname "$path")"
+      cp "$files/$path" "$out/base/$path"
+      selected+=("${path##*/}")
+    fi
+  done
+  case "${selected[*]}" in
+    matrix.rb) expected=faf92745be863d673abbd9f2ffb39c08315b89bd ;;
+    time.rb) expected=ac50bca11eb7cea538d6e611d42b9d41274485ce ;;
+    'time.rb matrix.rb') expected=ec3389884defbe44423695cc751da368ac23384f ;;
+    *) echo 'missing time.rb or matrix.rb' >&2; exit 1 ;;
+  esac
+  new_cops=disable
+  if [[ $sample == --methods=* ]]; then
+    only=(--only=Style/NumericPredicate,Style/RedundantReturn)
+  fi
 else
   mkdir -p "$out/base/lib"
   cp "$sample"/lib/*.rb "$out/base/lib/"

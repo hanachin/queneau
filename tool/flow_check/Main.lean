@@ -1,5 +1,5 @@
 import BodyCompatibility
-import NumberAdmission
+import Composed
 import BodyRoutes
 import BodyBatch
 import JumpEntry
@@ -50,6 +50,7 @@ private def describe (flags : Nat) (result : Except String (Option Nat)) : Strin
   | .ok (some 0) => "iseq:0"
   | .ok (some n) =>
     let kind := match flags with
+      | 1073741824 => "composed"
       | 536870912 => "block-guards"
       | 268435456 => "preserved-stack"
       | 131072 => "method-alias"
@@ -87,8 +88,8 @@ private def verdict (flags : Nat) (args : List String) (a b : IBF.Input)
     | 536870912 => (BlockGuards.verify args a b,prior)
     | 268435456 => (GuardIBF.preserved args a b,prior)
     | 64 | 128 | 256 | 512 | 1024 | 2048 | 4096 | 32768 | 65536 | 131072 | 262144
-    | 524288 | 1048576 | 2097152 | 4194304 | 8388608 | 16777216 | 33554432 | 67108864 =>
-      Site.Exec.Stack.NumberAdmission.dispatch flags args prior a b
+    | 524288 | 1048576 | 2097152 | 4194304 | 8388608 | 16777216 | 33554432 | 67108864 | 1073741824 =>
+      Site.Details.dispatch flags args prior a b
     | 16384 => (YieldGuards.verify args a b,prior)
     | 8192 => (YieldLaw.verify args a b,prior)
     | 32 => (ReturnLaw.verify args a b,prior)
@@ -194,7 +195,7 @@ private def serve (input output : IO.FS.Stream) : IO Unit := do
     let some [id, flags, sizeA, hashA, sizeB, hashB] := (fields.take 6).mapM String.toNat?
       | throw (IO.userError "invalid IBF packet")
     let args := fields.drop 6
-    if (flags > 4 && ![8,16,32,64,128,256,512,1024,2048,4096,8192,16384,32768,65536,131072,262144,524288,1048576,2097152,4194304,8388608,16777216,33554432,67108864,268435456,536870912].contains flags) || (flags < 32 && !args.isEmpty) ||
+    if (flags > 4 && ![8,16,32,64,128,256,512,1024,2048,4096,8192,16384,32768,65536,131072,262144,524288,1048576,2097152,4194304,8388608,16777216,33554432,67108864,268435456,536870912,1073741824].contains flags) || (flags < 32 && !args.isEmpty) ||
        sizeA ≥ 2^32 || sizeB ≥ 2^32 then throw (IO.userError "invalid IBF header")
     let a ← readBytes input sizeA
     let b ← readBytes input sizeB

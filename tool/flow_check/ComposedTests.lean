@@ -1,0 +1,79 @@
+import Composed
+
+/-! These synthetic images never go to MRI. Challenge an accepted
+    relocation with extra entries, changed handlers and stale PCs. -/
+namespace ComposedTests
+open Flow Site Site.Exec Site.Exec.Stack.Composed
+
+private def pool := atoms.push (symbol "n")
+private def terms := ["numeric-predicates","number:n"]
+private def frame (parent : Nat) : IBF.Frame :=
+  ⟨((Array.replicate 20 0).setIfInBounds 19 2).setIfInBounds 11 parent,
+    .empty,#[],.empty,#[atoms.size],.empty,#[],#[],#[]⟩
+
+private def number : Body :=
+  ⟨#[],frame 0,#[⟨word "getlocal_WC_0" 3,0,none⟩,⟨plain "putobject_INT2FIX_0_",2,none⟩,
+    ⟨send "==" 1,3,none⟩,Terminal.op 6 16],7⟩
+private def test : Body :=
+  ⟨#[],frame 0,#[⟨word "getlocal_WC_0" 3,0,none⟩,⟨send "zero?" 0,2,none⟩,Terminal.op 5 16],6⟩
+
+private def option (i : Nat) : ByteArray :=
+  ⟨#[0,0,0,0,0,0,0,0,i.toUInt8,0,0,0,0,0,0,0]⟩
+private def ending (stop : Nat) : IBF.Frame :=
+  {frame 1 with optional := option 4, handlers := #[3,3,0,stop,stop,0]}
+private def long : Body :=
+  ⟨#[atoms.size],ending 7,#[⟨plain "putnil",0,none⟩,⟨plain "branchif",1,some 4⟩,
+    ⟨plain "putself",3,none⟩,Terminal.op 4 16,⟨plain "putnil",5,none⟩,Terminal.op 6 16],7⟩
+private def short : Body :=
+  ⟨#[atoms.size],ending 5,#[⟨plain "putnil",0,none⟩,⟨plain "branchif",1,some 4⟩,
+    ⟨plain "putself",3,none⟩,Terminal.op 4 16],5⟩
+private def child : Body :=
+  ⟨#[atoms.size],frame 2,#[⟨plain "putnil",0,none⟩,Terminal.op 1 16],2⟩
+private def image (a b : Body) := rawImage pool #[a,b,child]
+private def before := image number long
+private def after := image test short
+private def w := maps terms before after 1
+
+#guard accept terms before after
+#guard accept terms (image number short) (image test long)
+#guard !accept ["numeric-predicates"] before after
+#guard !accept ["number:n"] before after
+#guard !accept terms before (image number short)
+#guard !accept terms before (image test long)
+#guard !accept terms before {after with pool := pool.push (symbol "extra")}
+#guard !accept terms before (rawImage pool #[test,short])
+#guard !accept terms before (rawImage pool #[test,short,{child with code := #[]}])
+#guard !accept terms before (rawImage pool #[short,test,child])
+#guard !accept terms before (image test {short with frame := {short.frame with metadata := (frame 0).metadata}})
+#guard !accept terms before (image test {short with outer := #[]})
+
+#guard link w 4 4 && link w 7 5 && !link w 5 5
+#guard (Stack.obligations (maps terms before after) 1).isEmpty
+#guard (Stack.obligations (maps terms before after) 0).length == 1
+#guard !orderedFrom 0 0 (w ++ w)
+#guard !orderedFrom 0 0 [⟨0,0,.same⟩,⟨0,1,.same⟩]
+#guard !orderedFrom 0 0 [⟨0,0,.same⟩,⟨1,0,.same⟩]
+#guard !tailsOK pool long short (⟨5,5,.same⟩ :: w)
+#guard !tailsOK pool long short (w.filter (·.x != 7))
+
+private def edit (pc : Nat) (op : Op) := {long with code := long.code.map fun (old : Op) =>
+  if old.pc == pc then op else old}
+private def withFrame (f : IBF.Frame) := {long with frame := f}
+private def reject (b : Body) := !accept terms (image number b) after
+
+#guard reject (edit 1 ⟨plain "branchif",1,some 5⟩)
+#guard reject (edit 1 ⟨plain "branchif",1,some 6⟩)
+#guard reject (edit 3 ⟨plain "putnil",3,none⟩)
+#guard reject (edit 3 ⟨plain "putself" 1,3,none⟩)
+#guard reject (edit 4 (Terminal.op 4 0))
+#guard reject (edit 5 ⟨plain "putself",5,none⟩)
+#guard reject (edit 5 ⟨plain "putnil" 1,5,none⟩)
+#guard reject (edit 6 (Terminal.op 6 0))
+#guard reject (withFrame {long.frame with optional := option 5})
+#guard reject (withFrame {long.frame with handlers := #[3,3,0,5,7,0]})
+#guard reject (withFrame {long.frame with handlers := #[3,3,0,7,6,0]})
+#guard reject (withFrame {long.frame with handlers := #[3,3,0,7,7,1]})
+#guard reject (withFrame {long.frame with handlers := #[3,5,0,7,7,0]})
+#guard reject (withFrame {long.frame with handlers := #[1,3,0,7,7,0]})
+
+end ComposedTests

@@ -1,6 +1,7 @@
 import JumpEntry
 import BranchEntry
-import NumberAdmission
+import Composed
+import FrameDetails
 import BodyCaptured
 import BodyRequirements
 import BodyFile
@@ -208,6 +209,9 @@ structure Selection where
   supplement : Bool
 
 def selection (m : Nat) (args : List String) (a b : Image) : Option Selection := do
+  if m == Exec.Stack.Composed.mode then
+    guard (Exec.Stack.Composed.accept args a b)
+    return ⟨false,false,Exec.Stack.Composed.maps args a b,none,none,true⟩
   let direct := m != Exec.Jumps.mode && Exec.check m args a b
   let plain := direct && Exec.Stack.Compatibility.approved args a (Exec.plans m args a b)
   let forward := !direct && Exec.Jumps.accept m args a b &&
@@ -279,7 +283,22 @@ private def erased (args : List String) (a : Image) (x : Body) (t : Exec.Point) 
   | .identity .. => true
   | _ => false
 
-private def sites (args : List String) (a b : Image) (picked : Selection) : Option (Array Json) := do
+-- Structural rows owe no runtime declaration. Show the original
+-- instructions and both saved PCs used to route a return interrupt.
+def tailSite (a : Image) (i : Nat) (x y : Body) (plan : Exec.Plan) (t : Exec.Point) : Option Json := do
+  let .terminal e := t.part | none
+  let span := Exec.Stack.Composed.span plan t.x t.y e
+  let row ← Exec.Frames.detail a i x y span
+  let row := row.setObjVal! "before" (toJson [t.x,span.u])
+  let row := row.setObjVal! "after" (toJson [t.y,span.v])
+  let row := row.setObjVal! "rule" (toJson 8)
+  let row := row.setObjVal! "requires" (.arr #[])
+  let row := row.setObjVal! "saved" (toJson [t.x+1,t.y+1])
+  let row := row.setObjVal! "active" (toJson ((Exec.active x (t.x+1)).map Exec.Handler.kind))
+  return row.setObjVal! "resume" (toJson (((Exec.active x (t.x+1)).zip (Exec.active y (t.y+1))).map
+    fun (l,r) => [l.cont,r.cont]))
+
+private def sites (m : Nat) (args : List String) (a b : Image) (picked : Selection) : Option (Array Json) := do
   let mut rows := #[]
   for ((x,y),i) in (a.bodies.zip b.bodies).toList.zipIdx do
     if x = y then continue
@@ -287,7 +306,9 @@ private def sites (args : List String) (a b : Image) (picked : Selection) : Opti
     let add := fun (row : Json) => row.setObjVal! "record" (toJson i)
     for t in plan do
       match t.part with
-      | .same | .endPC | .terminal _ => continue
+      | .same | .endPC => continue
+      | .terminal _ =>
+        if m == Exec.Stack.Composed.mode then rows := rows.push (← tailSite a i x y plan t)
       | _ =>
         let row ← selectedObligation args a b i x y picked.supplement t
         let row := if erased args a x t then
@@ -306,18 +327,22 @@ private def sites (args : List String) (a b : Image) (picked : Selection) : Opti
   guard (!rows.isEmpty)
   return rows
 
+def dispatch (m : Nat) (args : List String) (prior : Option Exec.Batch.Saved) (left right : IBF.Input) :=
+  if m == Exec.Stack.Composed.mode then Exec.Stack.Composed.dispatch args prior left right
+  else Exec.Stack.NumberAdmission.dispatch m args prior left right
+
 def inspect (m : Nat) (args : List String) (left right : IBF.Input) : Option (Nat × Array Json) := do
-  let (.ok (some n),saved) := Exec.Stack.NumberAdmission.dispatch m args none left right | none
+  let (.ok (some n),saved) := dispatch m args none left right | none
   let (.ok (some (a,b)),_) := Exec.Batch.inputs args saved left right | none
   let picked ← selection m args a b
-  return (n, ← sites args a b picked)
+  return (n, ← sites m args a b picked)
 
 -- A reported set of obligations always has a successful comparison of
 -- *both full images* under those declarations, including the frame and
 -- handler checks. This says nothing about whether a declaration is true.
 theorem checked {m : Nat} {args : List String} {left right : IBF.Input} {n : Nat} {rows : Array Json}
     (ok : inspect m args left right = some (n,rows)) :
-    (Exec.Stack.NumberAdmission.dispatch m args none left right).1 = .ok (some n) := by
+    (dispatch m args none left right).1 = .ok (some n) := by
   unfold inspect at ok
   split at ok <;> try contradiction
   rename_i k saved eq
@@ -329,6 +354,11 @@ theorem checked {m : Nat} {args : List String} {left right : IBF.Input} {n : Nat
   dsimp only at ok
   cases ok
   rw [eq]
+
+theorem composed_checked {args : List String} {left right : IBF.Input} {n : Nat} {rows : Array Json}
+    (ok : inspect Exec.Stack.Composed.mode args left right = some (n,rows)) :
+    Exec.Stack.Composed.verify args left right = .ok (some n) := by
+  simpa only [dispatch,beq_self_eq_true,if_true,Exec.Stack.Composed.dispatch_eq] using checked ok
 
 def unavailable := Json.mkObj [("status",.str "unavailable")]
 

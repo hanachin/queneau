@@ -22,6 +22,7 @@ private def candidate (p : Pool) (x : Body) (j : Nat) : Option String := do
 -- Used only to enumerate and validate candidate instruction templates.
 -- Do not send the hints back as grants or enter them in the IBF cache.
 def search (args : List String) (a b : Image) : List String := Id.run do
+  unless args.contains "numeric-predicates" do return args
   let mut extra := []
   for (x,y) in a.bodies.zip b.bodies do
     if x = y then continue
@@ -104,21 +105,31 @@ theorem linked (ok : accept m args a b) :
 
 -- No term may apply at another point just because proposal search
 -- found another syntactically admissible read of the same name.
+def Justified (args : List String) (a b : Image) (maps : Maps) :=
+  ∀ ⦃i t⦄, t ∈ maps i → ordinary args a i t = false →
+    ∃ q, NumberEvidence.identify args a b i t = some q ∧
+      NumberEvidence.Valid args a b i t q
+
+theorem justified {maps : Maps} (all : covered args a b maps)
+    (bound : ∀ ⦃i t⦄, t ∈ maps i → i < a.bodies.size) :
+    Justified args a b maps := by
+  intro i t mem other
+  have found := List.all_eq_true.mp (List.all_eq_true.mp all i (List.mem_range.mpr (bound mem))) t mem
+  simp only [other,Bool.false_or,Option.isSome_iff_exists] at found
+  obtain ⟨q,h⟩ := found
+  exact ⟨q,h,NumberEvidence.checked h⟩
+
 theorem required (ok : accept m args a b) (mem : t ∈ plans m (search args a b) a b i)
     (other : ordinary args a i t = false) :
     ∃ q, NumberEvidence.identify args a b i t = some q ∧
       NumberEvidence.Valid args a b i t q := by
-  have bound : i < a.bodies.size := by
-    apply Classical.byContradiction
-    intro miss
-    have miss' : b.bodies.size ≤ i := (linked ok).size ▸ Nat.le_of_not_lt miss
-    simp [plans,atIndex,Array.getElem?_eq_none (Nat.le_of_not_lt miss),
-      Array.getElem?_eq_none miss',selected] at mem
-  have all := (Bool.and_eq_true_iff.mp ok).2
-  have found := List.all_eq_true.mp (List.all_eq_true.mp all i (List.mem_range.mpr bound)) t mem
-  simp only [other,Bool.false_or,Option.isSome_iff_exists] at found
-  obtain ⟨q,h⟩ := found
-  exact ⟨q,h,NumberEvidence.checked h⟩
+  refine justified (Bool.and_eq_true_iff.mp ok).2 ?_ mem other
+  intro j u member
+  apply Classical.byContradiction
+  intro miss
+  have miss' : b.bodies.size ≤ j := (linked ok).size ▸ Nat.le_of_not_lt miss
+  simp [plans,atIndex,Array.getElem?_eq_none (Nat.le_of_not_lt miss),
+    Array.getElem?_eq_none miss',selected] at member
 
 -- All previously authorized sites still owe their full runtime law.
 -- At a new site it suffices to supply the indicated argument or return
@@ -133,9 +144,9 @@ def Inputs (args : List String) (a b : Image) (maps : Maps) (host : Host H)
     else ∀ q, NumberEvidence.identify args a b i t = some q →
       host.router.allow a.pool i = (fun _ => true) ∧ NumberEvidence.Supplies a host initial i t.x q
 
-theorem conditions (ok : accept m args a b) (start : Started a initial)
-    (facts : Inputs args a b (plans m (search args a b) a b) host initial) :
-    Conditions (search args a b) a (plans m (search args a b) a b) host initial := by
+theorem conditions_of_justified {maps : Maps} (ok : Justified args a b maps) (start : Started a initial)
+    (facts : Inputs args a b maps host initial) :
+    Conditions (search args a b) a maps host initial := by
   intro n i rest pc s log reached t mem eq
   subst pc
   have seen : At a host initial i t.x s := ⟨n,rest,log,reached⟩
@@ -143,18 +154,22 @@ theorem conditions (ok : accept m args a b) (start : Started a initial)
   split at h
   · exact h s seen log
   · rename_i miss
-    obtain ⟨q,found,ready⟩ := required ok mem (Bool.eq_false_iff.mpr miss)
+    obtain ⟨q,found,ready⟩ := ok mem (Bool.eq_false_iff.mpr miss)
     obtain ⟨routing,supplied⟩ := h q found
     exact ⟨NumberEvidence.sound ready start seen routing supplied _ log,
       by rw [routing]; exact unrestricted _⟩
 
-private theorem run {x y : Nat} {s : State H} (ok : accept m args a b)
+theorem conditions (ok : accept m args a b) (start : Started a initial)
+    (facts : Inputs args a b (plans m (search args a b) a b) host initial) :
+    Conditions (search args a b) a (plans m (search args a b) a b) host initial :=
+  conditions_of_justified (fun _ _ => required ok) start facts
+
+theorem run_linked {x y : Nat} {s : State H} {maps : Maps}
+    (link : LinkedImage m args a b maps)
     (first : (x = 0 ∧ y = 0) ∨ (x,y) ∈ (entries (atIndex a i)).zip (entries (atIndex b i)))
-    (laws : Started a (start i x s) →
-      Conditions (search args a b) a (plans m (search args a b) a b) host (start i x s)) :
+    (laws : Started a (start i x s) → Conditions args a (obligations maps) host (start i x s)) :
     Agreement a b host (start i x s) (start i y s) := by
-  have link := linked ok
-  apply agreement link
+  apply agreement_of_obligations link
   · refine ⟨.nil,.pc ?_⟩
     rcases first with ⟨rfl,rfl⟩ | option
     · exact (link.bodies i).entry
@@ -175,7 +190,7 @@ theorem binary (ok : verify m args left right = .ok (some n)) :
   obtain ⟨a,b,h,pass⟩ := decoded ok
   refine ⟨a,b,h,pass,?_⟩
   intro H host i x y s first facts
-  exact run pass first (fun init => conditions pass init facts)
+  exact run_linked (linked pass) first (fun init => (conditions pass init facts).restrict)
 
 -- The development inventory may give the earlier (sometimes stronger)
 -- entry conditions as well. Analyze the exact plans that passed this
@@ -186,7 +201,7 @@ theorem entry {α} (f : Context.Scheme α) (ok : accept m args a b)
     (first : (x = 0 ∧ y = 0) ∨ (x,y) ∈ (entries (atIndex a i)).zip (entries (atIndex b i)))
     (calls : Scope.Opaque a host) (given : f.Holds (search args a b) a host s x cs) :
     Agreement a b host (start i x s) (start i y s) :=
-  run ok first (fun init => f.conditions row init calls given)
+  run_linked (linked ok) first (fun init => (f.conditions row init calls given).restrict)
 
 theorem file {α} (f : Context.Scheme α) (ok : verify m args left right = .ok (some n)) :
     ∃ a b, readPair args left right = .ok (some (a,b)) ∧ accept m args a b ∧

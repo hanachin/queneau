@@ -20,7 +20,8 @@ module Queneau
       RETURN_GUARDS = 524_288
       CONVERSION_GUARDS = 1_048_576
       BLOCK_GUARDS = 536_870_912
-      KINDS = { 4 => 'flow', 8 => 'guards', COMBINED => 'combined',
+      COMPOSED = 1_073_741_824
+      KINDS = { 4 => 'flow', 8 => 'guards', COMBINED => 'combined', COMPOSED => 'composed',
                 BLOCK_GUARDS => 'block-guards',
                 YIELD_GUARDS => 'yield-guards', RETURN_GUARDS => 'return-guards',
                 CONVERSION_GUARDS => 'conversion-guards' }
@@ -44,6 +45,7 @@ module Queneau
       def compare(packet)
         generic = nil
         modes_for(packet).each do |flags|
+          probe_composed! if flags == COMPOSED
           left, right = generic_instructions?(flags) ? (generic ||= yield) : [packet.before, packet.after]
           @checks += 1
           changed = query(left, right, flags)
@@ -98,6 +100,7 @@ module Queneau
         # which edge is taken. It has no stand-alone wire operation.
         projected = checks.delete(Assumptions::BRANCH_POLLS)
         stack = checks.delete(Assumptions::PRESERVED_STACK)
+        composable = (checks - [Assumptions::SYNC_YIELD, Assumptions::MODES.fetch('unobserved-forward-jumps')]).any?
         checks << COMBINED if projected || (checks - [Assumptions::SYNC_YIELD]).size > 1
         # Prefer proofs that link every changed region to the surrounding
         # frames. The specialized single-record checks remain fallbacks.
@@ -105,6 +108,7 @@ module Queneau
         checks.insert(checks.index(STRING_CONVERSION), CONVERSION_GUARDS) if checks.include?(STRING_CONVERSION)
         checks.unshift(BLOCK_GUARDS, YIELD_GUARDS) if checks.include?(Assumptions::SYNC_YIELD)
         checks.unshift(stack) if stack
+        checks << COMPOSED if composable
         checks
       end
 
@@ -115,7 +119,7 @@ module Queneau
       def modes_for(packet)
         modes = [packet.flags].compact
         modes << 8 if packet.flags == 4 && packet.sources.include?('guards')
-        modes | @extra
+        modes | (packet.sources.include?('guards') ? @extra : @extra - [COMPOSED])
       end
 
       def probe!
@@ -161,12 +165,19 @@ module Queneau
         when "#{id}:no" then nil
         when /\A#{id}:([a-z-]+):([1-9]\d*)\z/
           kind, count = Regexp.last_match.captures
-          single = [STRING_CONVERSION, Assumptions::SYNC_YIELD].include?(flags)
-          raise Error, "unexpected Lean checker #{kind} reply" unless kind == KINDS[flags] && (!single || count == '1')
+          raise Error, "unexpected Lean checker #{kind} reply" unless kind == KINDS[flags] && valid_count?(flags, count)
 
           count.to_i
         when /\A#{id}:error:(\w+)\z/ then raise Error, "Lean checker rejected IBF: #{Regexp.last_match(1)}"
         else raise Error, 'missing or invalid Lean checker reply'
+        end
+      end
+
+      def valid_count?(flags, count)
+        case flags
+        when STRING_CONVERSION, Assumptions::SYNC_YIELD then count == '1'
+        when COMPOSED then count != '1'
+        else true
         end
       end
     end
