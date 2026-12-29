@@ -8,11 +8,11 @@
 
 ## 現在地と次の一手
 
-[工程 16〜19](number-validation.ja.md)で、**Unsafe の修正 4 件から変数名への宣言を外せた。** `time.rb`、Matrix、OpenStruct、BigDecimal で、変数を読むまでの代入を両版の命令からたどった。数値の動作についての `numeric-predicates` は残る。別に、Open3 のブロックの第 2 引数だけに許可を限定し、同じ名前の引数を持つ PP の修正を 1 件保留に戻せた。
+**[前提を増やさずに `time.rb` と Matrix の修正を一括で検証できた](composed-methods.ja.md)。** `--assume=numeric-predicates` だけで、別々のメソッドの数値比較と `return` の修正をまとめた。2 ファイルで全 Cop を使った場合、Cop 別の 52 コミットと一括 1 コミットの最終ツリーが一致した。`--verify=all` は初版と最終版だけから同じ証明を作れた。途中の 1,378 区間もすべて検証できた。
 
-外部の前提なしで増えたのは [工程 12〜15](delivery-results.ja.md)の Safe の修正で、標準ライブラリ 89 件と別の 30 個の gem で 14 件。今回、外部の前提なしで増えた Unsafe の修正は 0 件。
+[工程 16〜19](number-validation.ja.md) で Unsafe の修正 4 件から、変数名を使った前提を外せた。工程 20 では同じ 59 宣言で[一括で検証できるファイル](composed-methods.ja.md#工程-19-の履歴を再検査した結果)が標準ライブラリで 32 ファイル中 25 から 30 に、30 gem で 220 ファイル中 216 から 219 に増えた。`rubocop -a` 後の別の履歴では、`number:fraction_digits` を外した 65 宣言で 20 コミットを一括検証できた。個々の修正に対する前提なしの新規採用は 0 件。
 
-次の課題は、**同じファイルの別々のメソッドを直したとき、初版と最終版から各修正の根拠を取り直すこと**。数値比較と例外生成の組は通ったが、制御の流れと数値比較の組では、各コミットの検証が通っても一括検証で保留になった。[`time.rb` と Matrix で修正が一つ増えて、一括コミットが作れなくなった例](number-validation.ja.md#数値比較の宣言だけで一括コミットが止まる例)がある。[再現する入力と完了条件](#次の工程)
+次の課題は、[多重代入を分けたメソッドと別の修正](composed-methods.ja.md#残った-3-ファイル)を一緒に検証すること。`pp.rb` の同じフレーム内の書き込みと、`optparse.rb` の親フレームからの読み出しを分けて扱う。[最小例](#次に試す候補) · [完了条件](#次の工程)
 
 一つのファイルで[命令からの証明と型の回答を併用できる](mixed-evidence.ja.md)。`--trust` と `--assume` の合成は、実際の修正をまとめられない原因がそこにあると分かった時点で進める。[引き継ぎ](#引き継ぎ)に再開用の入力と判断基準がある。
 
@@ -289,19 +289,33 @@ RBS と少なくとも一つの推論ツールで共通形式を試し、個別�
 - **`lstat!` の型解析**　[33 組の質問](mixed-evidence.ja.md#型の質問が指すソース上の位置)は索引で止まり、解析器の起動は 0 回だった。RBS 同梱の署名にも `Entry_#lstat!` はない。`FileUtils` と `Bundler::FileUtils` の各 7 組は同名の別定義を区別する試験に使う。両版で呼び出し先と必要な性質を特定できる実例を得たら再開する。[型と宣言を合成する条件](#14-複数の根拠が必要な履歴を調べる)も維持する。
 - **`optparse.rb` 485 行の三つの代入**　[補完と誤代入の対照例](frame-moves.ja.md#次の入力は三つの外側の変数への代入)は Safe の保留例。今回は Unsafe の前提を優先する。再開時は `opt_reverse 3` と `setlocal_WC_1` の最初の書き込みで異なるスタックを、別のブロック、`Binding`、例外や割り込みから観測できるか調べる。
 
+## 工程 20 の記録
+
+**別々のメソッドで使った証明の合成が完了した。** [最小例](#二つのメソッドで一括検証を再現する)と [`time.rb`、Matrix、BigDecimal、`resolv.rb` の実測](composed-methods.ja.md)で、[判定の仕組み](composed-methods.ja.md#lean-が確かめること)と境界を検査した。
+
+| 当初の完了条件 | 確認したこと |
+| --- | --- |
+| 片方ずつ直した 2 版と最終版を同じ初版から検査する | [2 Cop の両順序](../tool/cop_audit/check_composed.sh)で親子と両端が通り、生成した一括コミットの証明と一致した。別メソッドの根拠を流用する例や命令を壊した例は保留された。 |
+| 中間コミットの採否に頼らず、ファイル全体の実行を照合する | [`Composed.binary`](../tool/flow_check/Composed.lean) に両版の命令、親子の参照、例外処理表、復帰時の割り込み確認を接続した。 |
+| 工程 19 の入力と宣言を固定して再検査する | 59 宣言で保留だった 11 ファイル中 8 ファイルが通った。最後まで変更した ISeq が重ならない 6 件のうち 5 件を含む。[同じ履歴の途中と最終版](composed-methods.ja.md#工程-19-の履歴を再検査した結果)で確認した。 |
+| `rubocop -a` 後の `time.rb` で前提を戻さずに組み合わせる | [`ScopedPolls.full_step`](../tool/flow_check/ScopedPolls.lean) で数値比較のあるメソッドの割り込み確認をすべて保持した。[履歴を作り直した場合も検証できた](composed-methods.ja.md#rubocop--a-後の-timerb)。 |
+| 履歴の部分区間で一つの ISeq だけに変更が残る場合を調べる | [`Time.apply_offset` の比較と復帰命令](composed-methods.ja.md#履歴の途中から検証した場合)で、`Composed.disjoint` が二つの変更区間に重なりがないことを示した。 |
+
 ## 次の工程
 
-**提案。別のメソッドで使った二種類の証明を一つのファイルにまとめる。** 最初に、`return a, b` を `[a, b]` に変える修正と、別のメソッドで `n = xs.length` の後の `n == 0` を `n.zero?` に変える修正を使う。前者は `guards` または `flow`、後者は `numeric-predicates` で通る。両方を一度に直すと保留になる。[再現方法](#次に試す候補)
+**候補。多重代入を分ける修正の証明を、ほかの ISeq の証明と接続する。**
 
-1. 初版、片方ずつ直した 2 版、最終版を固定する。両順序の親子と両端を別々に検査する。最初は[配布時の `lib/time.rb`](number-validation.ja.md#数値比較の宣言だけで一括コミットが止まる例)で、`numeric-predicates` だけを指定した ISeq 5 と 10 の組を使う。`guards` と数値比較で以前は作れた一括コミットが止まる。`flow` との組は [BigDecimal の `math.rb`](number-validation.ja.md#2-件だけで再現できる配布物) の ISeq 3 と 23 を使う。次に `resolv.rb` の 57、58 コミット目で ISeq 152 と 471 を調べる。後続の修正で同じ ISeq に両方の変更が及ぶ箇所は別に数える。
-2. **実装の着手条件**　両端の IBF だけから各 ISeq の対応が一意に定まり、親子の参照、例外処理、呼び出しと復帰、作用、割り込み確認を含むファイル全体の定理に接続できること。中間コミットの成功を証拠に使わない。別のメソッドの前提を流用する例、両方の変更が同じ命令に及ぶ例、必要な宣言を外した例を先に作る。
-3. **完了条件**　最小例と実ファイルの少なくとも 1 組を、前提を増やさずに初版と最終版から検証する。`--commit=all` と `--verify=all` の証明を照合し、[工程 19 の測定](number-validation.ja.md)で同じ入力ごとに採否と前提の変化を再検査する。実装できなければ不足する定理と最小例を残す。
+1. **同じフレーム内の書き込み**　[`pp.rb` の最小例](#次に試す候補)を使う。`Frames.execute` と `Stack.advance` で `swap` を扱う条件が違う。[対照例](../tool/flow_check/ComposedTests.lean)を残し、MRI がローカルな操作として実行する命令をどこで保証できるか調べる。単に `.shift` を許可しても既存の定理の仮定を満たせない。
+2. **親フレームからの読み出し**　[`optparse.rb` 1767 行の例](frame-moves.ja.md)を使う。親と子のアドレス、読み出し元、書き込み先、直後の代入を両版で照合する。最初の保留までと後の修正を分けて測る。例外、再入、割り込みで親の値が変わり得る。
+3. **別の問題として残す例**　GetoptLong の `0 < arguments.length` から `arguments.length.positive?` への変更は二つの変更が同じ演算に及ぶ。`length` の呼び出し回数、評価中の例外や割り込み、比較と述語の契約を両端から照合できるまで、親子の成功だけでは通さない。
 
-**別に追う課題**　[`time.rb` の割り込み確認](number-validation.ja.md#数値の前提を親子だけで外せた例)では、同じ 65 宣言で以前は作れた一括コミットが作れなくなった。[2 メソッドの再現](number-validation.ja.md#2-メソッドで再現する)から始め、割り込み確認の違いを許した区間に限って観測を変えられる根拠を調べる。`number:fraction_digits` を戻さずに、修正を選び直す場合と既存の履歴を検証する場合の両方で同じ結果になるかを確認する。両端の比較を通すために、ファイル全体の観測を減らすことはしない。
+**着手条件**　元の二つの IBF から ISeq の対応を一意に決め、通常の入口、任意引数、親子の参照、呼び出し、復帰、例外、割り込みを扱えること。代入と呼び出しの順序、保持する命令の入力や作用を観測から外さない。成立しなければ、必要な条件と反例を先に記録する。
+
+**完了条件**　新しい前提を加えずに最小例と少なくとも一つの実ファイルで `--commit=all` と `--verify=all` の証明が一致すること。既存の例と、読み出し元、書き込み先、入口や例外処理表を一つずつ変えた例でも検査する。[工程 20 の測定](composed-methods.ja.md)と同じ入力ごとに採否、前提、証拠を比較する。実装を見送る部分には再開条件を残す。
 
 ## 引き継ぎ
 
-**再開地点は [`guards` と数値比較を含む 1 ファイル](#次に試す候補)。** [工程 19 の検査器](https://github.com/hanachin/queneau/commit/4b49282f6bab08167016a060e8111a1b8cc3411c)ではどちらの順でも片方ずつなら通る。既定の比較方法、許可の範囲、例外と割り込みの観測を維持する。実コードでは宣言を 1 個だけにした `time.rb` から始める。広い宣言を含む 59 個で検査した場合は、[両端で検証できなかった 11 ファイルのうち、最終版まで変更した ISeq が重ならない 6 件](number-validation.ja.md#二種類の修正が同じ-iseq-を変えたか)を別に測る。[次の工程の案](#次の工程) · [持続モード用の依頼文](#持続モードに渡す依頼文)
+[`1bb20b6`](https://github.com/hanachin/queneau/commit/1bb20b62dee70bdf176f6f0f82c4dbd6f17be203) を基準に、まず [`pp.rb` の 2 Cop](#次に試す候補)から始める。`require "English"` がすでにある入力を使い、読み出すグローバル変数が同じという宣言を、ファイルの読み込みや副作用を許す根拠に使わない。`time.rb` と Matrix の [再現手順](../tool/cop_audit/README.md#timerb-と-matrix-の一括検証)は回帰検査に使う。[次の工程](#次の工程) · [持続モード用の依頼文](#持続モードに渡す依頼文)
 
 ### 工程 16〜19 の記録
 
@@ -329,21 +343,83 @@ RBS と少なくとも一つの推論ツールで共通形式を試し、個別�
 
 ### 次に試す候補
 
-リポジトリのルートから Bash で実行する。`--commit=all` は終了コード 2 で止まり、初版のままになる。`--commit=cop` は 2 コミット。`--verify=cop` は成功し、`--verify=all` は終了コード 2 になる。[回帰テスト](../test/lean_numbers_check.rb)では、二つの修正をどちらから適用しても親子の比較が通ることと、初版から最終版までは証明できないことを確認する。
+`pp.rb` の多重代入と別メソッドのグローバル変数の読み出しを 1 ファイルにした。`--verify=cop` は成功し、`--verify=all` は保留になる。最初から `--commit=all` を実行すると、終了コード 2 で初版のままになる。リポジトリのルートから Bash で実行する。
 
 ```sh
-bundle check
-(cd tool/flow_check && lake build flow-check)
 (
+  set -eu
   root=$PWD
   export BUNDLE_GEMFILE="$root/Gemfile"
-  cd "$(mktemp -d)" || exit 1
+  (cd tool/flow_check && lake build flow-check)
+  cd "$(mktemp -d)"
   git init -q -b main
   git config user.name Fixture
   git config user.email fixture@example.invalid
   git config commit.gpgsign false
   printf 'AllCops:\n  TargetRubyVersion: 4.1\n  NewCops: disable\n' > .rubocop.yml
-  cat > both.rb <<'RUBY'
+  cat > pair.rb <<'RUBY'
+require "English"
+
+verbose, $VERBOSE = $VERBOSE, nil
+$VERBOSE = verbose
+
+def output(out = $>)
+  out
+end
+RUBY
+  git add .rubocop.yml pair.rb
+  git commit -qm distribution
+  start=$(git rev-parse HEAD)
+  q=(bundle exec ruby "$root/exe/queneau" "--lean=$root/tool/flow_check/.lake/build/bin/flow-check"
+     --sources=iseq,flow,guards -j1 --explain '--assume=global-alias:$>:$DEFAULT_OUTPUT')
+  only=--only=Style/ParallelAssignment,Style/SpecialGlobalVars
+  status=0
+  "${q[@]}" "$only" --commit=all || status=$?
+  test "$status" = 2
+  test "$(git rev-parse HEAD)" = "$start"
+  test -z "$(git status --porcelain)"
+  "${q[@]}" "$only" --commit=cop
+  test "$(git rev-list --count "$start..HEAD")" = 2
+  "${q[@]}" --verify=cop "$start..HEAD"
+  status=0
+  "${q[@]}" --verify=all "$start..HEAD" || status=$?
+  test "$status" = 2
+)
+```
+
+同じ設定で実際の `lib/pp.rb` でも 2 組の親子が通り、両端で保留した。`optparse.rb` は `--assume=numeric-predicates`、`--only=Style/NumericPredicate,Style/ParallelAssignment` で 2 組。次の 2 メソッドだけでも同じ結果になる。
+
+```ruby
+def copy(eq, rest)
+  val = nil
+  2.times do
+    has_arg, val = eq, rest
+    observe(has_arg, val)
+  end
+  val
+end
+
+def empty(xs)
+  n = xs.length
+  n == 0
+end
+```
+
+### 二つのメソッドで一括検証を再現する
+
+工程 20 の例。初版から別々に作った両形式の履歴を検証する。`--commit=all` で 1 コミット、`--commit=cop` で 2 コミットを作れ、両端の証明が一致する。
+
+```sh
+(
+  set -eu
+  root=$PWD
+  export BUNDLE_GEMFILE="$root/Gemfile"
+  (cd tool/flow_check && lake build flow-check)
+  work=$(mktemp -d)
+  cd "$work"
+  mkdir initial
+  printf 'AllCops:\n  TargetRubyVersion: 4.1\n  NewCops: disable\n' > initial/.rubocop.yml
+  cat > initial/both.rb <<'RUBY'
 def pair(a, b)
   a, b = b.divmod(a)
   return a, b
@@ -354,37 +430,35 @@ def empty(xs)
   n == 0
 end
 RUBY
-  git add .rubocop.yml both.rb
-  git commit -qm initial
-  start=$(git rev-parse HEAD)
   q=(bundle exec ruby "$root/exe/queneau" "--lean=$root/tool/flow_check/.lake/build/bin/flow-check"
      --sources=iseq,flow,guards -j1 --assume=numeric-predicates --explain)
-  only=--only=Style/NumericPredicate,Style/RedundantReturn
-  "${q[@]}" "$only" --commit=all || test "$?" = 2
-  test "$(git rev-parse HEAD)" = "$start" || exit 1
-  "${q[@]}" "$only" --commit=cop
-  "${q[@]}" --verify=cop "$start..HEAD"
-  "${q[@]}" --verify=all "$start..HEAD"
+  for mode in cop all
+  do
+    cp -R initial "$mode"
+    (
+      cd "$mode"
+      git init -q -b main
+      git config user.name Fixture
+      git config user.email fixture@example.invalid
+      git config commit.gpgsign false
+      git add .rubocop.yml both.rb
+      git commit -qm distribution
+      start=$(git rev-parse HEAD)
+      "${q[@]}" --only=Style/NumericPredicate,Style/RedundantReturn "--commit=$mode" > ../"$mode.create"
+      "${q[@]}" --verify=cop "$start..HEAD"
+      "${q[@]}" --verify=all "$start..HEAD" > ../"$mode.verified"
+      git rev-parse 'HEAD^{tree}' > ../"$mode.tree"
+    )
+    jq -cS .explanation "$mode.verified" > "$mode.proof"
+  done
+  cmp all.tree cop.tree
+  cmp all.proof cop.proof
+  jq -cS 'select(.event == "complete") | .explanation' all.create > created.proof
+  cmp created.proof all.proof
 )
 ```
 
-数値比較に先立つ代入を残したまま `a, b = b.divmod(a)` だけを省くと、`return` の変更を検証するのが `guards` から `flow` に変わる。どちらの場合も変更前の検査器では `return` の修正だけで一括コミットを作れた。
-
-実ファイルでは、上の `both.rb` の作成と `git add` を次の 3 行に替える。`mri` は [MRI 4.1.0preview2](number-validation.ja.md#数値比較の宣言だけで一括コミットが止まる例) の展開先の絶対パス。`rubocop -a` を先に実行せず、同じ 2 Cop と宣言を使う。
-
-```sh
-mkdir lib
-cp "$mri/lib/time.rb" lib/
-git add .rubocop.yml lib/time.rb
-```
-
-[BigDecimal の `math.rb`](number-validation.ja.md#2-件だけで再現できる配布物) は次の 3 行を使う。`sample` は [30 個の gem を使った検査](../tool/cop_audit/README.md#宣言を減らした履歴を再検査する)の `history-gems-new/base` の絶対パス。`--assume=numeric-predicates,number:%` に変更し、同じ 2 Cop と検証コマンドを使う。
-
-```sh
-path=bigdecimal-4.1.3/lib/bigdecimal/math.rb
-mkdir -p "$(dirname "$path")" && cp "$sample/$path" "$path"
-git add .rubocop.yml "$path"
-```
+`a, b = b.divmod(a)` を省いた例では、`return` だけの検証が `guards` から `flow` に変わる。両方の例とも数値比較と一緒に検証できる。[配布時の `time.rb`、Matrix、BigDecimal の再現方法](../tool/cop_audit/README.md#timerb-と-matrix-の一括検証)もある。
 
 ### 工程 17 の二つの引数を再現する
 
@@ -412,4 +486,4 @@ bundle exec ruby "$tool/snapshot.rb" record mri-4.1.0-preview2@30054fe83a \
 
 ### 持続モードに渡す依頼文
 
-Queneau の dev/lean で doc/plan.ja.md の「次の工程」「引き継ぎ」と doc/development-cycle.ja.md を読み、工程 19 の検証結果を基準に進めてください。まず別々のメソッドでの return の削除と数値比較が、親子ごとに通り両端で保留になる例を再現してください。配布時の lib/time.rb に numeric-predicates だけを指定した場合を優先し、BigDecimal の math.rb と標準ライブラリの resolv.rb でも、両端の IBF だけからファイル全体の証明を作れるか調べてください。中間版の成功を根拠にせず、既定の比較条件、前提の範囲と割り込み確認を維持してください。着手条件を満たしたら Lean の定理、反例、実ファイルと両方の Git 履歴での再検証まで進め、結果と未達項目、再開地点を更新してください。
+Queneau の dev/lean で doc/plan.ja.md の「次の工程」「引き継ぎ」、doc/composed-methods.ja.md と doc/development-cycle.ja.md を読み、工程 20 の結果を基準に進めてください。まず pp.rb の 2 Cop と最小例で、親子は通って両端が保留になることを再現してください。多重代入の証明と別のメソッドの証明をつなぐために、swap などを扱うモデルの差を解消できるか検証し、次に optparse.rb の親フレームを調べてください。既定の比較条件、前提の範囲、作用、例外、割り込みの観測を維持し、中間コミットの成功を根拠にしないでください。着手条件を満たしたら Lean の定理、対照例、実ファイルと両方の Git 履歴での再検証まで進め、結果と未達項目、再開地点を更新してください。

@@ -122,6 +122,10 @@ queneau --preview --explain --lean --assume=hash-key-alias,boolean-negation --on
 
 [代入元を特定できたとき](number-stores.ja.md)は `proof.sites[].assigned_number` に `slot` と `read_pc` が出る。`stores` の各要素が値を作った命令の `producer_pc` と代入の `write_pc` を修正前後の順で示す。`assumes` の `numeric-result` は呼び出しが正常に戻れば数値を返すこと、`private-slot` は外部からそのスロットを書き換えないことを表す。`immediate: true` は代入の直後に読む場合で、モデル上は後者を使わない。通常の数値比較を仮定する `numeric-predicates` は残る。
 
+[別々のメソッドで `return` の省略と数値比較をまとめた例](composed-methods.ja.md)では、`matched_by` は `prism_composed`。`proof.sites[]` の `record` はファイル内の ISeq 番号。[同じメソッドを 2 か所直す](composed-methods.ja.md#履歴の途中から検証した場合)ときは、同じ番号でそれぞれの命令区間が出る。`change` が `unreachable-tail` の箇所では、`saved` が割り込み処理に渡す PC、`resume` がその位置で有効な例外処理の継続先を修正前後の組で示す。ここには前提を使わないので `requires` は空になる。
+
+`prism_combined` で [分岐の割り込み確認と数値比較を別々のメソッドで扱う場合](composed-methods.ja.md#rubocop--a-後の-timerb)、`branch_polls.before` と `after` は観測から外す割り込み確認の PC を示す。`quiet_before` と `quiet_after` は、そのうち割り込みが起きないと仮定する必要がある位置。空でも `before` や `after` に位置があれば、その確認は観測から外れている。
+
 Queneau は実際に通った比較を、前提を減らして再実行する。別の組でも採用できる場合がある。提示した組が唯一であることや、あらゆる検査方法の中で最小であることは主張しない。`__LINE__` を両方の行番号で比較した場合は同じ組で両方を通し、`projections` に分けて記録する。
 
 行番号を変えた比較で保留したときは、`proof.status` が `projection` なら `lines` に失敗した方の行番号を示す。`before` は修正前、`after` は修正後。`different-rules` は両方で同じ規則を使えなかった場合を示す。

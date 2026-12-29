@@ -2,7 +2,9 @@
 
 [検証の設計](design.ja.md) · [制御フローの実験](control-flow.md) · [実装](../tool/flow_check/Flow.lean) · [値に基づく分岐の検査](guard-flow.ja.md) · [初期実験](guard-laws.ja.md)
 
-**`--lean` は、修正前後の `RubyVM::InstructionSequence#to_binary` の出力を直接 Lean 4 に渡します。** 命令列が異なる部分では、同じ分岐を選ぶ限り、入口から任意の長さでたどれる命令と引数が一致することを確かめます。ループも扱えます。IBF の読み取り、正規化、グラフの構築、対応表の探索と検査までを Lean で行います。
+**`--lean` は、修正前後の `RubyVM::InstructionSequence#to_binary` の出力を直接 Lean 4 に渡します。** `flow` では、同じ分岐を選ぶ限り、入口から任意の長さでたどれる命令と引数が一致することを確かめます。ループも扱えます。IBF の読み取り、正規化、グラフの構築、対応表の探索と検査までを Lean で行います。
+
+`--sources=iseq,flow,guards` では、[異なるメソッドで別々の根拠を使う](composed-methods.ja.md#lean-が確かめること)こともできます。たとえば一方で数値の代入元を調べ、もう一方で `return` を省いた結果を照合します。`--verify=all` では両端のバイナリからこれらの根拠を求め直します。
 
 2026 年 12 月 26 日、Lean 4.24.0、MRI 4.1.0preview2（`30054fe83a`、Prism 2.1.0）、RuboCop 1.93.0 で確認しました。通常の `ast,iseq` と `--sources=flow` は Ruby だけで動きます。
 
@@ -162,6 +164,8 @@ bundle exec ruby mri/check.rb "$tmp/ruby/ruby" --corpus
 | `binary_programs` | 変更された本体を直接実行した結果は、共通の命令解釈の下で任意のステップ数まで一致する |
 | `binary_machine` | スタック、条件分岐、割り込み確認を含む実行モデルで、共通の外部操作の下でトレースが一致する |
 | `Indexed.check_eq` | 索引を使った対応表の検査は、重複や不正な辺がある入力も含めてリストによる検査と同じ結果を返す |
+| [`Composed.binary`](../tool/flow_check/Composed.lean) | メソッドごとに異なる変更を対応付け、各訪問時の条件の下で、通常の入口と対応する任意引数の入口からの実行が一致する |
+| [`ScopedPolls.binary`](../tool/flow_check/ScopedPolls.lean) | [分岐で除外する割り込み確認](composed-methods.ja.md#rubocop--a-後の-timerb)に関する条件も満たせば、指定した観測範囲で実行が一致する。代入元を使って数値を確かめるメソッドでは割り込み確認を除外しない |
 
 `binary_runs` と `exact_sound` の出発点は [実行ファイル](../tool/flow_check/Main.lean) が呼ぶ `decideIBF` の判定です。**Lean に記述した読み取り・正規化の仕様と MRI の C 実装の一致は未証明です。** たとえば、同じビットを読み取りと書き出しで同じように誤解した場合や、MRI が IBF に出力しない情報の変化は、往復の定理だけでは検出できません。ソースとコンパイル結果の対応、プロセス間の受け渡し、実際の各命令の意味、観測対象の選び方も前提です。CLI はコンパイル済みの検査器を使います。後述のカーネルによる個別の再検査はグラフ単位の実験です。具体的な IBF を丸ごと `decide +kernel` で計算する試行では、Lean 4.24.0 の範囲ループ内で簡約が止まりました。個々の IBF の照合にはコンパイルした検査器を使っています。
 

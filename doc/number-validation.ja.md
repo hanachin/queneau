@@ -2,6 +2,8 @@
 
 [工程 19](plan.ja.md#19-別の配布物と-git-履歴で確かめる) · [名前の重複](named-evidence.ja.md) · [ブロック引数の限定](number-scope.ja.md) · [代入元の証明](number-stores.ja.md) · [再現手順](../tool/cop_audit/README.md#宣言を減らした履歴を再検査する)
 
+> このページは工程 19 の測定記録。ここで止まった `time.rb` と Matrix の一括コミットは、[工程 20 の検査器](composed-methods.ja.md)では同じ宣言で作成・検証できる。`rubocop -a` 後の履歴についても、[65 宣言で再検査した結果](composed-methods.ja.md#rubocop--a-後の-timerb)を別にまとめた。
+
 **変数名への宣言を外せた Unsafe の修正は 4 件。** `time.rb`、Matrix、OpenStruct の 3 件で規則を決めた後、先に分けておいた gem の BigDecimal で 1 件見つかった。4 件とも `--assume=numeric-predicates` は残る。これとは別に、Open3 のブロックの引数だけに許可を限定し、同じ名前を使う PP の 1 件を保留に戻せた。
 
 4 件と Open3 の修正は、[4 Cop で作った履歴](#複数の-cop-を一緒に使う)でも初版から最終版まで検証できた。[全 Cop を使った履歴](#全-cop-を使うと何が残るか)では、5 件とも Cop 別のコミットに残り、初版と最終版のファイルから検証できたのは 3 件だった。
@@ -121,7 +123,7 @@ int_part = -int_part if (neg = int_part < 0)
 
 いずれも変更前は `return` の修正だけで 1 コミットを作れた。固定後には、Cop 別なら 2 コミットを作って検証できた。同じ初版から一括で試すと終了コード 2 で止まり、コミットはできなかった。どちらも二つの変更が及んだ ISeq は別々だった。両形式の作成と検証は `time.rb` で変更前 15.1 秒、固定後 14.2 秒、Matrix で 45.1 秒と 41.3 秒。
 
-[二つのメソッドだけの例](plan.ja.md#次に試す候補)でも、Cop を逆順に 1 個ずつかけた場合も、親子なら検証できて両端では保留になった。`a, b = b.divmod(a)` を省くと、`return a, b` の修正を受け持つ検査が `guards` から `flow` に変わり、やはり一括では止まった。いずれも個々の変更を選んだ後で止まる。実行結果の違いを検出したという意味ではない。
+[二つのメソッドだけの例](plan.ja.md#二つのメソッドで一括検証を再現する)でも、Cop を逆順に 1 個ずつかけた場合も、親子なら検証できて両端では保留になった。`a, b = b.divmod(a)` を省くと、`return a, b` の修正を受け持つ検査が `guards` から `flow` に変わり、やはり一括では止まった。いずれも個々の変更を選んだ後で止まる。実行結果の違いを検出したという意味ではない。
 
 ## 全 Cop を使うと何が残るか
 
@@ -186,7 +188,7 @@ Open3、OpenStruct、BigDecimal では最終版までの証明に元と同じ命
 | Matrix の `matrix.rb` | 数値比較 | 74. `Style/RedundantReturn` | `guards` |
 | CSV の `row.rb` | `guards` | 80. `Style/SlicingWithRange` | 終端を省略した範囲 |
 
-`resolv.rb` の例では 57 コミット目までが `flow` で通り、その直後の `self.priority == 0` → `self.priority.zero?` では `numeric-predicates` と `number:priority` を使った。最初から 58 コミット目までは保留した。60 個の同じ宣言を指定して、変更前の検査器でもこの 3 区間の結果を再現した。[二つのメソッドに絞った再現手順](plan.ja.md#次に試す候補)がある。
+`resolv.rb` の例では 57 コミット目までが `flow` で通り、その直後の `self.priority == 0` → `self.priority.zero?` では `numeric-predicates` と `number:priority` を使った。最初から 58 コミット目までは保留した。60 個の同じ宣言を指定して、変更前の検査器でもこの 3 区間の結果を再現した。[工程 20 では 58 番目までを直接検証できた](composed-methods.ja.md#二つの変更に絞った照合)。
 
 ### 二種類の修正が同じ ISeq を変えたか
 

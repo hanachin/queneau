@@ -691,13 +691,15 @@ require 'json'
 require 'stringio'
 require 'queneau'
 
-repo, checker, declarations = ARGV
+repo, checker, declarations, steps = ARGV
 terms = File.readlines(declarations, chomp: true)
 flags = ["--lean=#{File.realpath(checker)}", '--sources=iseq,flow,guards', "--assume=#{terms.join(',')}", '-j1', '--explain']
 $stdout.sync = true
-Dir.chdir(File.join(repo, 'details-cop')) do
-  versions = Queneau::Repository.open.git('rev-list', '--reverse', 'HEAD').lines(chomp: true)
-  abort 'unexpected history' unless versions.size == 21
+Dir.chdir(repo) do
+  history = Queneau::Repository.open.git('rev-list', '--reverse', '--parents', 'HEAD').lines.map(&:split)
+  abort 'unexpected history' unless history.size == Integer(steps) + 1 && history.first.size == 1
+  abort 'nonlinear history' unless history.each_cons(2).all? { |left, right| right.drop(1) == [left.first] }
+  versions = history.map(&:first)
   versions.each_index.to_a.combination(2) do |i, j|
     left, right = versions.values_at(i, j)
     out, err = StringIO.new, StringIO.new
@@ -710,8 +712,8 @@ Dir.chdir(File.join(repo, 'details-cop')) do
   end
 end
 RUBY
-bundle exec ruby -Ilib "$audit/intervals.rb" "$audit" \
-  tool/flow_check/.lake/build/bin/flow-check tool/cop_audit/stdlib-assumptions.txt \
+bundle exec ruby -Ilib "$audit/intervals.rb" "$audit/details-cop" \
+  tool/flow_check/.lake/build/bin/flow-check tool/cop_audit/stdlib-assumptions.txt 20 \
   > "$audit/intervals.jsonl"
 jq -s 'group_by(.event) | map([.[0].event, length, (map(.paths | length) | add)])' \
   "$audit/intervals.jsonl"
@@ -816,6 +818,8 @@ bundle exec ruby "$tool/number_observations.rb" "$mri" "$checker" "$out/roots" \
 `number_observations.rb` はハッシュを確認した配布物の 1 件ずつの修正を子プロセスで実行します。`roots` を省略すると標準ライブラリの `time.rb` だけを試します。`roots` 付きでは RubyGems に bigdecimal 4.1.3 のネイティブ拡張も必要です。`results` は変更前、変更後の順です。[通常の入力と前提を崩した入力の観測結果](../../doc/number-stores.ja.md#実行して確かめた境界) · [BigDecimal の例](../../doc/number-validation.ja.md#bigdecimal-の指数が負かどうか)
 
 ### 宣言を減らした履歴を再検査する
+
+工程 19 の計測手順は [`81b41ac` の作業ツリー](https://github.com/hanachin/queneau/tree/81b41acb6e191081ecb848a54c69ea16f99cab0f)で実行します。以下で指定する過去の検査器は、工程 20 の CLI が送る新しい種類の比較要求に対応していません。工程 20 では、同じ入力に対し、`dev/lean` の CLI と同じ版からビルドした検査器で `new`、`minimal`、`same` を実行します。出力先を分けると、[既存の履歴を再検査する手順](#最初に一括検証で止まる変更を探す)でも比較できます。
 
 [配布時の 349 件](../../doc/unsafe-baseline.ja.md#再現手順)と[gem の抽出](#名前付きの前提と値の出所を調べる)で作った `out`、`mri`、`tool`、`checker` を使います。`group=discovery` と `group=validation` をそれぞれ実行します。`initial` は [`c64c466`](https://github.com/hanachin/queneau/commit/c64c4668ae90827325c2bbed52cfbc3b0a4487b1) の `flow-check`、`checker` は [`4b49282`](https://github.com/hanachin/queneau/commit/4b49282f6bab08167016a060e8111a1b8cc3411c) のものです。各版の `tool/flow_check` で `lake build flow-check` を実行し、絶対パスを使います。
 
@@ -931,6 +935,147 @@ do
 done
 ```
 
+### time.rb と Matrix の一括検証
+
+[別々のメソッドを直した場合の結果](../../doc/composed-methods.ja.md)を再現します。`mri` は MRI 4.1.0preview2 のソースを展開した場所です。Matrix 0.4.3 をインストールした同じ MRI を使います。
+
+```sh
+tool="$PWD/tool/cop_audit"
+checker="$PWD/tool/flow_check/.lake/build/bin/flow-check"
+(cd tool/flow_check && lake build flow-check)
+runs=$(mktemp -d)
+fixture="$runs/fixture"
+matrix=$(ruby -e 'print Gem::Specification.find_by_name("matrix", "=0.4.3").full_gem_path')
+mkdir -p "$fixture/lib" "$fixture/matrix-0.4.3/lib"
+cp "$mri/lib/time.rb" "$fixture/lib/"
+cp "$matrix/lib/matrix.rb" "$fixture/matrix-0.4.3/lib/"
+bash "$tool/check_composed.sh" "$fixture" "$checker" "$runs/pair" 2
+jq '.explanation[][] | [.matched_by,.proof.assume,
+  (.proof.sites | map([.record,.before,.after,.requires]))]' "$runs/pair/both/endpoints.json"
+```
+
+[`check_composed.sh`](check_composed.sh) は 2 ファイルと固定の `.rubocop.yml` の Git ツリーを照合してから、`numeric-predicates` だけで `Style/NumericPredicate` と `Style/RedundantReturn` を実行します。2 通りの順序と一括コミットで最終ツリーと証明を照合します。宣言を外す場合と、作成後に日付の順序などを変える 6 通りは保留を期待します。
+
+`--methods=` は同じ 2 Cop、`--methods-all=` はすべての有効な Cop です。入力ディレクトリに一方のファイルしかない場合はそのファイルだけを対象とします。次の例では `pair/laws` が 1 宣言です。
+
+```sh
+bash "$tool/check_pristine.sh" "--methods=$mri" "$checker" "$runs/time" 1 "$runs/pair/laws"
+bash "$tool/check_pristine.sh" "--methods-all=$fixture" "$checker" "$runs/full" 2 "$runs/pair/laws"
+cmp "$runs/full/cop/tree" "$runs/full/all/tree"
+cmp "$runs/full/cop/ends" "$runs/full/all/checked"
+```
+
+59 宣言で測るときは、[上の手順](#宣言を減らした履歴を再検査する)で作った `"$out/fewer"` を第 5 引数に使います。
+
+```sh
+bash "$tool/check_pristine.sh" "--methods-all=$fixture" "$checker" "$runs/with59" 2 "$out/fewer"
+```
+
+[ファイルごとの宣言を確認する実験](../../doc/composed-methods.ja.md#工程-19-の履歴を再検査した結果)では、各履歴の `base` と `cop/work` から、同じパスのファイル 1 個と `.rubocop.yml` を別の Git リポジトリに順にコミットします。次の二つのコマンドで、両端に使った宣言と、親子の比較に使った宣言の和集合をそれぞれ取り出せます。どちらも `--assume` の引数として使えます。
+
+```sh
+path=lib/time.rb
+jq -r --arg path "$path" '.explanation[$path][0].proof.assume | join(",")' \
+  "$runs/with59/endpoints.json"
+jq -rs --arg path "$path" '[.[] | .explanation[$path][]? | .proof.assume[]?] | unique | join(",")' \
+  "$runs/with59/cop/verify.jsonl"
+```
+
+そのリポジトリで `--verify=all HEAD^..HEAD` を実行し、`--explain` で同じ証明が得られるか調べます。宣言の順に合わせて `proof.assume` と `proof.contracts` の並びが変わる場合は、比較前に宣言名で並べます。各宣言を一つずつ外す場合は、[その宣言が必要な項目](../../lib/queneau/lean/assumptions.rb)も外し、リストが空なら `--assume` を省きます。
+
+途中の区間も調べる場合は、[履歴の途中から途中までを検査する](#履歴の途中から途中までを検査する)の `intervals.rb` を使います。引数は Cop 別の作業ツリー、検査器、1 行 1 宣言のファイル、初版を除くコミット数の順です。`full` の 52 コミットでは 1,378 区間です。59 宣言で作った 56 コミットの場合は宣言ファイルと出力先もその履歴に合わせます。
+
+```sh
+bundle exec ruby -Ilib "$audit/intervals.rb" "$runs/full/cop/work" "$checker" \
+  "$runs/pair/laws" 52 > "$runs/full.jsonl"
+jq -es 'if length == 1378 and (unique_by(.i,.j) | length) == 1378
+  then group_by(.event) | map([.[0].event, length])
+  else error("incomplete history") end' "$runs/full.jsonl"
+```
+
+[30 gem 全体で 1 宣言だけを使う実験](../../doc/composed-methods.ja.md#matrix-を含む-30-gem-を-1-宣言で検証する)は、[30 gem の準備](#宣言を減らした履歴を再検査する)と同じ `GEM_PATH` で実行します。
+
+```sh
+bash "$tool/check_pristine.sh" --gems-all "$checker" "$runs/gems" 2 "$runs/pair/laws"
+jq -c '[.all,.tree,(.explanation | length)]' "$runs/gems/endpoints.json"
+```
+
+BigDecimal の 2 Cop には [`plan.ja.md` の例](../../doc/plan.ja.md#二つのメソッドで一括検証を再現する)を使えます。`initial/both.rb` の作成を以下に置き換え、`git add .rubocop.yml both.rb` を `git add .rubocop.yml "$file"`、宣言を `--assume=numeric-predicates,number:%` に変えます。`sample` は [30 gem の履歴](#宣言を減らした履歴を再検査する)で作った `history-gems-new/base` の絶対パスです。
+
+```sh
+file=bigdecimal-4.1.3/lib/bigdecimal/math.rb
+mkdir -p "initial/$(dirname "$file")"
+cp "$sample/$file" "initial/$file"
+```
+
+[`number_boundaries.rb`](number_boundaries.rb) の `returns` と `branches` は 717 組に別のメソッドの修正を加えます。`adjacent` は比較するメソッドの末尾の `return` を同時に省き、両方の変更を実際に実行します。数値比較の観測に使う入力は変えません。`branches` のみ分岐のために `non-false:local:x`、`unobserved-branch-polls` を追加します。
+
+```sh
+for mode in single adjacent returns branches
+do
+  bundle exec ruby "$tool/number_boundaries.rb" "$checker" "$mode" > "$runs/$mode.jsonl"
+  jq -c '[.id,.status,.differences,
+    (.proof.sites // [] | map(select(.rule == 128) | del(.record)))]' \
+    "$runs/$mode.jsonl" > "$runs/$mode.numeric"
+done
+cmp "$runs/single.numeric" "$runs/adjacent.numeric"
+cmp "$runs/single.numeric" "$runs/returns.numeric"
+cmp "$runs/single.numeric" "$runs/branches.numeric"
+```
+
+### 月の繰り上がりと繰り下がり
+
+[履歴の途中](../../doc/composed-methods.ja.md#履歴の途中から検証した場合)の 2 Cop だけを試す例です。上で使った `fixture`、`runs`、`checker` を参照します。初版は `lib/time.rb` と `.rubocop.yml` だけです。別の初版にする場合は、`cp` の行を `git -C "$runs/with59/cop/work" show HEAD~24:lib/time.rb > lib/time.rb` に置き換えます。`with59` は全 Cop、59 宣言で作った 56 コミットの履歴です。
+
+```sh
+(
+  set -eu
+  root=$PWD
+  export BUNDLE_GEMFILE="$root/Gemfile"
+  mkdir -p "$runs/month/lib"
+  cd "$runs/month"
+  cp "$fixture/lib/time.rb" lib/
+  printf 'AllCops:\n  TargetRubyVersion: 4.1\n  NewCops: disable\n' > .rubocop.yml
+  git init -q -b main --object-format=sha1
+  git config user.name Fixture
+  git config user.email fixture@example.invalid
+  git config commit.gpgsign false
+  git add .rubocop.yml lib/time.rb
+  git commit -qm distribution
+  q=(bundle exec ruby "$root/exe/queneau" "--lean=$checker" --sources=iseq,flow,guards
+     --assume=integer-order:mon --explain)
+  "${q[@]}" --commit=all --only=Style/RedundantReturn,Style/YodaCondition > "$runs/month.create"
+  "${q[@]}" --verify=all HEAD^..HEAD > "$runs/month.verify"
+  cmp <(jq -cS 'select(.event=="complete") | .explanation' "$runs/month.create") \
+      <(jq -cS '.explanation' "$runs/month.verify")
+)
+```
+
+次は `time.rb` の既知の版を別々のプロセスで読み込んで、プライベートメソッドを直接呼ぶ観測です。CLI による証明にはこの実行結果を使いません。
+
+```sh
+for file in "$fixture/lib/time.rb" "$runs/month/lib/time.rb"
+do
+  TZ=UTC ruby -rdate - "$file" <<'RUBY' || exit 1
+path = File.realpath(ARGV.fetch(0))
+require path
+offset = Time.method(:apply_offset)
+abort unless File.identical?(offset.source_location.first, path)
+inputs = [[0, 1], [86_399, -1], [0, 86_399], [86_399, -86_399], [45_296, 0]]
+(Date.new(2000, 1, 1)..Date.new(2399, 12, 31)).each do |date|
+  inputs.each do |seconds, delta|
+    h, rem = seconds.divmod(3600)
+    min, sec = rem.divmod(60)
+    args = [date.year, date.month, date.day, h, min, sec]
+    utc = Time.utc(*args) - delta
+    abort [args, delta].inspect unless offset.call(*args, delta) == [utc.year, utc.mon, utc.day, utc.hour, utc.min, utc.sec]
+  end
+end
+puts path
+RUBY
+done
+```
+
 ### 最初に一括検証で止まる変更を探す
 
 `endpoints.json` の `prefixes` は両端で保留になったファイルが対象です。初版を固定し、対象ファイルに変更があったコミットまでの証明を毎回作り直します。`parent` は直前の版との比較で採用した根拠、`matched_by` は初版からその版までの比較で採用した根拠です。保留になった後も最終版まで検査します。
@@ -956,9 +1101,20 @@ jq -c '[.path,.shared,.shared_over_history,.same_union,.same_final_union]' "$out
 
 `earlier` は初版から保留の直前まで、`added` はその次の親子の間で変更された ISeq です。`shared` はそれらの共通部分、`shared_over_history` は履歴全体で `flow` または `guards` と宣言を使った変更の両方があった ISeq です。`same_union` と `same_final_union` はそれぞれの時点までの変更の和集合と、両端を直接比べて変化した ISeq の集合との一致を調べます。[実測と限界](../../doc/number-validation.ja.md#両端で最初に保留になった箇所)
 
+すでに作った履歴を別の検査器で比較する場合は `--recheck` を使います。`history` は以前の `check_pristine.sh` の出力先、`laws` は当時と同じ宣言ファイルです。変更したすべてのファイルの両端と、以前保留したファイルの途中の版を再検査します。保存した証明は対象の履歴の照合にだけ使います。
+
+```sh
+bundle exec ruby "$tool/declared_history.rb" --recheck "$history" "$checker" "$laws" > "$history/new.json"
+jq -s '
+  .[0].explanation as $old | .[1].explanation | to_entries[] |
+  select(.value != $old[.key]) |
+  [.key,$old[.key][0].status,.value[0].status,.value[0].proof.assume]' \
+  "$history/endpoints.json" "$history/new.json"
+```
+
 ### 一つの宣言を外して履歴の境界を探す
 
-[`check_history.sh`](#コミット時と履歴の説明を比べる) の `audit` と、上の `checker` を使います。最初の 6、8、9 コミットまでの各区間と最後までの区間を、`number:fraction_digits` を除いた同じ 65 宣言で検査します。比較には `checker` を `initial` に変えた検査器も使えます。
+[`check_history.sh`](#コミット時と履歴の説明を比べる) の `audit` と、上の `checker` を使います。最初の 6、8、9 コミットまでの各区間と最後までの区間を、`number:fraction_digits` を除いた同じ 65 宣言で検査します。比較には `checker` を `initial` に変えた検査器も使えます。過去の検査器を使うコマンドは [工程 19 の作業ツリー](#宣言を減らした履歴を再検査する)で実行します。
 
 ```sh
 root=$PWD
@@ -991,7 +1147,7 @@ do
   for count in 65 66
   do
     report="$audit/$version$count.jsonl"
-    bundle exec ruby -Ilib "$audit/intervals.rb" "$audit" "$bin" "$audit/terms$count" \
+    bundle exec ruby -Ilib "$audit/intervals.rb" "$audit/details-cop" "$bin" "$audit/terms$count" 20 \
       > "$report" || exit 1
     jq -es 'if length != 210 or (unique_by(.i,.j) | length) != 210
       then error("incomplete history")
@@ -1152,4 +1308,6 @@ XDG_CACHE_HOME=$(mktemp -d) bash tool/cop_audit/check_installed.sh
 
 別のリポジトリでは、親の変数を使う多重代入と、分岐を含む `return` の削除をまとめます。標準入力と `--commit=all` の結果、`--verify=all` で得た命令位置と根拠を照合します。`Interrupt` を捕捉する範囲が変わる `return` が残ることも確認します。
 
-最後に、`length` の戻り値を代入する箇所と、別々のメソッドで同じ名前のブロック引数を使う 2 か所を含むファイルを試します。代入と許可した一方の引数だけで修正を採用し、許可を外すと検証に失敗することを確かめます。
+続いて、`length` の戻り値を代入する箇所と、別々のメソッドで同じ名前のブロック引数を使う 2 か所を含むファイルを試します。代入と許可した一方の引数だけで修正を採用し、許可を外すと検証に失敗することを確かめます。
+
+同じ実行ファイルで、`length` の結果を使う数値比較に別メソッドの `return` の削除と分岐の変更をそれぞれ組み合わせます。作成時と `--verify=all` の証明を照合し、分岐の例では割り込み確認を除く位置が数値比較のメソッドに含まれないことを検査します。
