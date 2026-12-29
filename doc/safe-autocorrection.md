@@ -6,6 +6,8 @@ This record covers **62 examples across 35 RuboCop core cops**. With default set
 
 A separate [study of `optparse.rb` (Japanese)](stdlib-observations.ja.md#optparserb-で多重代入の値を返すブロック) found that splitting a parallel assignment changed a block’s return value. The 62 examples above exclude that study.
 
+[Additional experiments with released gems](#additional-experiments-with-released-gems) cover reads during initialization and exceptions at method return.
+
 We ran `rubocop -a` on **34 examples across 23 cops** on **24 December 2026**. RuboCop reported each correction as safe. In one example, a method modified an array before forwarding its arguments. The next method received `[1]` before the correction and `[1, 2]` afterwards.
 
 These are selected examples, including deliberately unusual uses of Ruby. They describe the versions and settings below. They give no estimate of how often a change affects an application. The last section covers diagnostics and documentation separately from program results.
@@ -53,6 +55,44 @@ For the other examples we replaced `Style/ArgumentsForwarding` with the cop name
 [RuboCop’s guide for this version](https://github.com/rubocop/rubocop/blob/v1.93.0/docs/modules/ROOT/pages/usage/autocorrect.adoc#safe-vs-unsafe) distinguishes the safety of an offense detection (`Safe`) from that of its correction (`SafeAutoCorrect`). We included an edit only when the JSON report from `-a` recorded both `corrected: true` and `correction.safe: true`. A cop’s activation is a separate setting. For example, [the configuration for this version](https://github.com/rubocop/rubocop/blob/v1.93.0/config/default.yml) marks `Style/ArgumentsForwarding` as pending.
 
 We also ran `queneau --diff --only COP example.rb` on each original file in the first set. With its default comparisons, the Queneau development build held back 22 of these 34 examples, accepted 11 and skipped one file containing `__END__`. Queneau compares bytecode, syntax trees and comments. The results below come from running the examples separately.
+
+## Additional experiments with released gems
+
+On 29 December 2026 we ran `rubocop -a --only COP` on copies of the released files in the environment above. The JSON report marked each edit below with `corrected: true` and `correction.safe: true`. We supplied arguments and hooks that make the difference observable. We did not measure how often those conditions arise in applications. These experiments are separate from the 62 examples.
+
+### Reading the target of a parallel assignment
+
+In ast 2.4.3, `Style/ParallelAssignment` split `@type, @children = type.to_sym, children.to_a.freeze` into two statements at line 73 of `lib/ast/node.rb`. Here `to_a` reads the type of the node during initialization.
+
+```ruby
+node = AST::Node.allocate
+children = Object.new
+children.define_singleton_method(:to_a) { [node.type] }
+node.send(:initialize, :call, children)
+p [node.type, node.children]
+```
+
+The original printed `[:call, [nil]]`. The edited version printed `[:call, [:call]]`. With two statements, `@type` already holds `:call` when `children.to_a` runs.
+
+In benchmark 0.5.0, `label.to_s` can read `real` during the initialization of a `Benchmark::Tms` at line 457 of `lib/benchmark.rb`. The method returns a string in both versions.
+
+```ruby
+times = Benchmark::Tms.allocate
+label = Object.new
+label.define_singleton_method(:to_s) { times.real.inspect }
+times.send(:initialize, 1, 2, 3, 4, 5, label)
+p [times.real, times.label]
+```
+
+The output changed from `[5, "nil"]` to `[5, "5"]`. The cop edited four locations in this file. Applying only the correction at line 457 produced the same difference.
+
+### Raising an exception at a return event
+
+In resolv-replace 0.2.0, `Style/RedundantReturn` removed `return` from `return Resolv.getaddress(host).to_s` at line 12 of `lib/resolv-replace.rb`. We made `Resolv.getaddress` return its argument to avoid a network lookup. Normally, both versions of `IPSocket.getaddress('127.0.0.1')` returned the same string.
+
+We used `TracePoint.new(:return)` to raise `Resolv::ResolvError` only at the first return from `IPSocket.getaddress`. The caller caught `SocketError` before the edit and `Resolv::ResolvError` afterwards. This is another instance of [a return moving outside a protected region](#an-exception-at-method-return).
+
+Queneau held all three edits with its defaults and with `--lean --sources=iseq,flow,guards`. The [reproduction script](../tool/cop_audit/frame_examples.rb) checks the file digests and runs three versions in separate processes, covering the original file, the output of `-a` and the isolated correction. [Reproduction instructions (Japanese)](../tool/cop_audit/README.md#別の-gem-で代入と-return-を調べる)
 
 ## Overriding predicates and negation
 

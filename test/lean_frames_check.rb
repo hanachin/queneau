@@ -87,6 +87,8 @@ class LeanFramesTest < RepoTest
     [
       ['a=1; a,b=x,a; [a,b]', 'a=1; a=x; b=a; [a,b]'],
       ['a=1; a,b=x,read; [a,b]', 'a=1; a=x; b=read; [a,b]'],
+      ['@type,@children=x.to_sym,y.to_a.freeze; self', '@type=x.to_sym; @children=y.to_a.freeze; self'],
+      ['@real,@label=x,y.to_s; self', '@real=x; @label=y.to_s; self'],
       ['a,b=x,y', 'a=x; b=y'],
       ['a,b=x,y; work(a,b)', 'a=x; b=y; work(b,a)'],
       ['a,b=x,y; R.new(a); b', 'a=x; b=y; R.new(b); b'],
@@ -97,6 +99,19 @@ class LeanFramesTest < RepoTest
         assert_equal 'ISeq', result.reason, left
         assert_nil paths
       end
+    end
+  end
+
+  def test_the_global_write_stays_after_the_reordered_local_write
+    left = 'v,$VERBOSE=$VERBOSE,nil; work; ensure; $VERBOSE=v'
+    right = 'v=$VERBOSE; $VERBOSE=nil; work; ensure; $VERBOSE=v'
+    both(left, right) do |result, paths|
+      assert_equal 'prism_guards', result.matched_by
+      assert_equal(['putnil'], paths.map { |step| step.fetch('producer') })
+    end
+    both(left, right.sub('nil', 'true')) do |result, paths|
+      assert_equal 'ISeq', result.reason
+      assert_nil paths
     end
   end
 

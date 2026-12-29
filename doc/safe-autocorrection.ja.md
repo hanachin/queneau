@@ -6,6 +6,8 @@ RuboCop 本体の **35 Cop、62 例**を記録しています。Queneau の既�
 
 別の調査で、[`optparse.rb` の多重代入を分けるとブロックの戻り値が変わる例](stdlib-observations.ja.md#optparserb-で多重代入の値を返すブロック)を確認しました。上の 62 例には含めていません。
 
+[初期化中の値を参照する例と戻り時の例外](#配布された-gem-での追加実験)も別に記録しています。
+
 **2026 年 12 月 24 日**に、RuboCop が安全な自動修正と判定した **23 種類の Cop の 34 例**で、`rubocop -a` の実行前後を比較しました。たとえば、メソッド内で配列を変更してから引数を転送する例では、転送先が受け取った値が `[1]` から `[1, 2]` に変わりました。
 
 差が出る条件を調べるため、普段はあまり使わない書き方も含めています。この結果は下記のバージョンと設定で確認したものです。実際のプロジェクトで差が生じる頻度は、この例数からは分かりません。計測や文書生成にだけ現れた差は最後にまとめました。
@@ -53,6 +55,44 @@ ruby example.rb
 [このバージョンの RuboCop のガイド](https://github.com/rubocop/rubocop/blob/v1.93.0/docs/modules/ROOT/pages/usage/autocorrect.adoc#safe-vs-unsafe)では、設計上、誤検出が起こり得るかを示す `Safe` と、修正がコードの意味を保つかを示す `SafeAutoCorrect` を区別しています。ここでは `-a` の JSON 出力で `corrected: true` と `correction.safe: true` の両方を確認できた修正を取り上げます。Cop が有効かどうかは別の設定です。たとえば [このバージョンの既定の設定](https://github.com/rubocop/rubocop/blob/v1.93.0/config/default.yml)で `Style/ArgumentsForwarding` は pending です。
 
 12 月 24 日の各ファイルに対して `queneau --diff --only COP example.rb` も実行しました。検証時の開発版の既定設定では、34 例のうち 22 例を保留し、11 例を採用しました。`__END__` を含む 1 例は対象外でした。Queneau が比較するのはコンパイル結果や構文木などです。以下の実行結果は、検証のために別途コードを実行して得たものです。
+
+## 配布された gem での追加実験
+
+2026 年 12 月 29 日に、上記の環境で配布されたままのファイルをコピーし、`rubocop -a --only COP` をかけました。対象の修正はすべて `corrected: true`、`correction.safe: true` でした。以下は差が現れるように引数やフックを用意した実験です。実際の利用先でこの条件が生じたかどうかは調べていません。冒頭の 62 例とは別の集計です。
+
+### 多重代入の右辺から代入先を読む
+
+ast 2.4.3 の `lib/ast/node.rb` 73 行で、`Style/ParallelAssignment` は `@type, @children = type.to_sym, children.to_a.freeze` を 2 文に分けました。次のコードでは `to_a` が初期化途中の `type` を読みます。
+
+```ruby
+node = AST::Node.allocate
+children = Object.new
+children.define_singleton_method(:to_a) { [node.type] }
+node.send(:initialize, :call, children)
+p [node.type, node.children]
+```
+
+修正前は `[:call, [nil]]`、修正後は `[:call, [:call]]` でした。2 文に分けると、`children.to_a` が呼ばれた時点で `@type` に `:call` が入っています。
+
+benchmark 0.5.0 の `lib/benchmark.rb` 457 行でも、`Benchmark::Tms` の初期化時に `label.to_s` から `real` を読むと差が出ました。`to_s` は両版で文字列を返しています。
+
+```ruby
+times = Benchmark::Tms.allocate
+label = Object.new
+label.define_singleton_method(:to_s) { times.real.inspect }
+times.send(:initialize, 1, 2, 3, 4, 5, label)
+p [times.real, times.label]
+```
+
+出力は `[5, "nil"]` から `[5, "5"]` になりました。このファイルでは同じ Cop が 4 か所を修正しました。457 行の 1 か所だけに修正を適用しても同じ差が出ました。
+
+### 戻り時に例外が発生する場合
+
+resolv-replace 0.2.0 の `lib/resolv-replace.rb` 12 行で、`Style/RedundantReturn` が `return Resolv.getaddress(host).to_s` の `return` を削除しました。実験では `Resolv.getaddress` が引数を返すようにし、名前解決は行っていません。通常は両版とも `IPSocket.getaddress('127.0.0.1')` が同じ文字列を返します。
+
+`TracePoint.new(:return)` で `IPSocket.getaddress` の最初の戻りイベントに限り `Resolv::ResolvError` を送出すると、呼び出し元で捕捉した例外は修正前が `SocketError`、修正後が `Resolv::ResolvError` でした。[保護区間と戻り位置の関係](#メソッドを抜ける時点の例外)を実際のファイルでも観測した例です。
+
+Queneau は既定でも `--lean --sources=iseq,flow,guards` でも上の 3 件を保留しました。[再現コード](../tool/cop_audit/frame_examples.rb)は配布物のハッシュを確認し、修正前、`-a` 後、該当する 1 か所だけを修正した版を別々のプロセスで実行します。[実行方法](../tool/cop_audit/README.md#別の-gem-で代入と-return-を調べる)
 
 ## 真偽と nil を調べるメソッドを再定義した場合
 

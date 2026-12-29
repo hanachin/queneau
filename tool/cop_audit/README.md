@@ -499,6 +499,34 @@ bundle exec ruby "$tool/pristine_history.rb" "$mri" "$out/safe" "$out/all" "$out
 
 `safe` と `all` は RuboCop の `-a` と `-A`、`default` と `lean` は Queneau の上の 2 設定です。`pristine_run.rb` は変更が止まるか、以前の版に戻るまで各回の全ファイルとレポートを保存します。`result.json` には読み込み、テスト、登録の結果が残ります。読み込みに失敗した場合は個別に試した結果も残します。`pristine_history.rb` は配布時から各版のハッシュをたどり、保存したファイルと照合します。RuboCop の内部の反復は `pristine_iterations.rb` で集計します。Queneau の `passes` は一巡ごとの Cop 数、延べファイル数、採用した版の数です。`pristine_run.rb` の末尾を `2 plain` にすると 2 並列で `--explain` を外せます。このときは版の記録がないため `.summary` の `tree` と最終ファイルを使って比較します。
 
+### 初期候補と履歴の対応を検査する
+
+[`check_pristine.sh`](check_pristine.sh) は `-a` をかける前のファイルを別々の Git リポジトリに置き、`cop` と `all` の両方でコミットを作ります。どちらも `--verify=cop` と `--verify=all` で検証します。上の `out`、`mri`、`tool`、`checker` を使う例です。シェルは Bash を使います。
+
+```sh
+bash "$tool/check_pristine.sh" "$mri" "$checker" "$out/history" 2
+bundle exec ruby "$tool/pristine_delivery.rb" "$mri" "$out/lean" "$out/history"
+```
+
+[`pristine_delivery.rb`](pristine_delivery.rb) は直接書き換えたときの各判定を履歴作成時と照合します。`cop` は 1 回の修正で複数の版を採用することがあるので、各ファイルの最初と最後のハッシュを照合します。Git の親、コミット、ツリーと、対応する `verified` の根拠を確認し、最後に両方式のツリーと両端の証明を比較します。`file_steps` は 1 回の Cop の適用で変わったファイル数の合計です。
+
+工程 12 の基準にした `a145a05` の検査器を別にビルドすると、新たに採用した指摘を追跡できます。
+
+```sh
+mkdir "$out/base"
+git archive a145a05 tool/flow_check | tar -xf - -C "$out/base"
+(cd "$out/base/tool/flow_check" && lake build flow-check)
+before="$out/base/tool/flow_check/.lake/build/bin/flow-check"
+bundle exec ruby "$tool/pristine_pairs.rb" check "$mri" "$before" "$out/pairs.jsonl.gz" > "$out/before.jsonl"
+for report in cop/direct all/verify
+do
+  bundle exec ruby "$tool/pristine_sites.rb" "$out/before.jsonl" "$out/initial.jsonl" \
+    "$out/history/$report.jsonl" || exit 1
+done
+```
+
+[`pristine_sites.rb`](pristine_sites.rb) はこの調査の増分に限定した検査です。すべての ID と修正前後のハッシュ、既定の判定を照合し、Lean の判定の差が保留から採用への変化だけであることを確認します。1 件で変わった命令区間が 1 個なら、配布時のファイル、ISeq、元の命令位置、操作、スロット、書き戻し先を両端の証明から探します。先行する編集で命令がずれるため、修正後の位置だけは区間の先頭からの相対位置にします。欠落や重複があると失敗します。ソースの字面や編集順の一致を判定するものではありません。
+
 ### 条件を抽出できた組を再検査する
 
 `navigation.jsonl` は[下の 405 件の手順](#複数の配布物で-navigation-の修正案を調べる)で作ります。`gemroots` は `activesupport-8.1.4.1` などを直下に置くディレクトリの配列です。配布時の 35 ファイルと Navigation で計測対象のルートが違います。
@@ -636,6 +664,31 @@ jq -s 'group_by([.safe,.status,.matched_by,.reason]) |
 ```
 
 履歴の測定では、別々の新しい Git リポジトリに `ruby.rb` としてこのファイルを置き、`AllCops` の `TargetRubyVersion: 4.1` と `NewCops: enable` の 2 項目だけを書いた `.rubocop.yml` と一緒に最初のコミットを作りました。`-j1 --lean --sources=iseq,flow,guards --explain` で上の履歴と同様に両モードを試しました。追加の宣言はありません。
+
+### 別の gem で代入と return を調べる
+
+[`frame-gems.txt`](frame-gems.txt) の 30 個の gem を RubyGems の `Gem.path` に置きます。`frame_gems.rb` は Bundler の外で実行します。`frames` は各 `lib/**/*.rb` に対して RuboCop 本体の `Style/GuardClause`、`Style/ParallelAssignment`、`Style/RedundantReturn` を使います。設定は `TargetRubyVersion: 4.1`、`NewCops: enable` の 2 項目です。gem のコードを実行せず、変更案を 1 件ずつ元のファイルに適用します。
+
+```sh
+ruby "$tool/frame_gems.rb" > "$out/roots"
+mapfile -t roots < "$out/roots"
+bundle exec ruby "$tool/file_survey.rb" "$checker" frames "${roots[@]}" > "$out/frames.jsonl"
+jq -c '[.id,.before,.after]' "$out/frames.jsonl" | LC_ALL=C sort | sha256sum
+bash "$tool/check_pristine.sh" --gems "$checker" "$out/gem-history" 2
+bundle exec ruby "$tool/file_survey.rb" "$before" frames "${roots[@]}" > "$out/frames-before.jsonl"
+bundle exec ruby "$tool/pristine_sites.rb" --gems "$out/frames-before.jsonl" "$out/frames.jsonl" \
+  "$out/gem-history/all/verify.jsonl"
+```
+
+46 件のハッシュ一覧は `8a856ece31dab94e262ea4d31cb03df7b504405994b8822799b3c29f0659240a`。検査器を変える場合は出力先も変えます。`--gems` は全ファイルをコピーして、初版の Git ツリーが `c490cd325784909475b44c0c40d3a578ec484ca5` であることを検査します。`--only` は修正案の作成時だけに指定します。
+
+次の追加実験だけは、[固定した 4 ファイル](frame_examples.rb)とその修正版を子プロセスで実行します。配布物の SHA-256 と `-a` の `correction.safe` を検査し、対象の 1 か所だけを直した版でも同じ観測が得られることを確認します。`ast`、`benchmark`、`power_assert`、`resolv-replace` の 4 個を同じディレクトリにインストールした場合の例です。
+
+```sh
+bundle exec ruby "$tool/frame_examples.rb" "$checker" "$(ruby -e 'print Gem.dir')/gems"
+```
+
+[代入先の読み出しと例外の観測](../../doc/safe-autocorrection.ja.md#配布された-gem-での追加実験)
 
 ### 複数の配布物で Navigation の修正案を調べる
 

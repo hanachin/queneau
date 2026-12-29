@@ -10,6 +10,8 @@ module CopAudit
   class FileSurvey
     RDOC = 'fa5b9f727ad4cc988195b458d6a35cf13f72b2db8fbb2b2cd37a4be0fd94d2c7'
     CONFIG = "AllCops:\n  TargetRubyVersion: 4.1\n  NewCops: enable\n"
+    FRAME_COPS = %w[Style/GuardClause Style/ParallelAssignment Style/RedundantReturn].freeze
+    NAVIGATION = /&\.|\b(?:if|unless|and)\b|&&/
 
     def initialize(binary)
       @binary = File.expand_path(binary)
@@ -23,17 +25,25 @@ module CopAudit
       inspect_files([]) { |inputs| inputs.each_source('ruby.rb', source) { |row| yield report(row) } }
     end
 
-    def navigation(roots)
-      paths = roots.map { |path| File.realpath(path) }.uniq
+    def navigation(roots, &)
       names = RuboCop::Cop::Registry.global.names.grep(/Navigation/)
       raise 'no navigation cops' if names.empty?
 
-      inspect_files(names) do |inputs|
-        paths.each { |root| candidates(root, inputs) { |row| yield report(row) } }
-      end
+      survey(roots, names, NAVIGATION, &)
+    end
+
+    def frames(roots, &)
+      survey(roots, FRAME_COPS, nil, &)
     end
 
     private
+
+    def survey(roots, names, pattern)
+      paths = roots.map { |path| File.realpath(path) }.uniq
+      inspect_files(names) do |inputs|
+        paths.each { |root| candidates(root, inputs, pattern) { |row| yield report(row) } }
+      end
+    end
 
     def report(row)
       raise "duplicate #{row[:id]}" unless @seen.add?(row[:id])
@@ -62,11 +72,11 @@ module CopAudit
       end
     end
 
-    def candidates(root, inputs, &)
+    def candidates(root, inputs, pattern, &)
       prefix = File.dirname(root)
       Dir.glob('**/*.rb', base: root).each do |relative|
         source = File.read(File.join(root, relative), encoding: 'UTF-8')
-        next unless source.valid_encoding? && source.match?(/&\.|\b(?:if|unless|and)\b|&&/)
+        next unless source.valid_encoding? && (!pattern || source.match?(pattern))
 
         path = File.join(File.basename(prefix), File.basename(root), relative)
         inputs.each_source(path, source, &)
@@ -76,7 +86,7 @@ module CopAudit
 end
 
 if $PROGRAM_NAME == __FILE__
-  usage = 'Usage: ruby file_survey.rb FLOW_CHECK rdoc RDOC_PARSER | FLOW_CHECK navigation ROOT...'
+  usage = 'Usage: ruby file_survey.rb FLOW_CHECK rdoc RDOC_PARSER | FLOW_CHECK (navigation|frames) ROOT...'
   abort usage unless ARGV.size >= 3
   $VERBOSE = nil
   Queneau::Bytecode.check!(parsers: [:prism], flow: true)
@@ -88,6 +98,8 @@ if $PROGRAM_NAME == __FILE__
     audit.rdoc(ARGV.first, &write)
   when 'navigation'
     audit.navigation(ARGV, &write)
+  when 'frames'
+    audit.frames(ARGV, &write)
   else
     abort usage
   end
