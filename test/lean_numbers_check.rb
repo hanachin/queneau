@@ -327,6 +327,7 @@ class LeanNumbersTest < RepoTest
     accepted = samples.select { |row| row[:status] == 'matched' }
     refute_empty accepted
     assert_equal [[RULE]], accepted.map { |row| row.dig(:proof, :assume) }.uniq
+    assert_same_numeric_evidence samples, 'adjacent', 'prism_composed', [RULE]
     assert_same_numeric_evidence samples, 'returns', 'prism_composed', [RULE]
     assert_same_numeric_evidence samples, 'branches', 'prism_combined',
                                  [RULE, 'non-false:local:x', 'unobserved-branch-polls']
@@ -364,10 +365,23 @@ class LeanNumbersTest < RepoTest
 
       assert_equal route, row.fetch(:matched_by)
       assert_equal laws, row.dig(:proof, :assume)
-      expected = original.dig(:proof, :sites).map { |site| site.merge('record' => 2) }
-      assert_equal expected, row.dig(:proof, :sites).select { |site| site.fetch('record') == 2 }, id.inspect
+      sites = row.dig(:proof, :sites)
+      if variant == 'adjacent'
+        assert_adjacent_return(original.dig(:proof, :sites), sites, id)
+      else
+        expected = original.dig(:proof, :sites).map { |site| site.merge('record' => 2) }
+        assert_equal expected, sites.select { |site| site.fetch('record') == 2 }, id.inspect
+      end
     end
     assert_empty remaining
+  end
+
+  def assert_adjacent_return(expected, sites, id)
+    assert_equal expected, sites.take(1), id.inspect
+    assert_equal([128, 8], sites.map { |site| site.fetch('rule') })
+    call, tail = sites
+    assert_equal call.fetch('record'), tail.fetch('record')
+    %w[before after].each { |side| assert_equal call.fetch(side).last, tail.fetch(side).first }
   end
 
   def assigned(code, params = 'xs, c')
@@ -414,7 +428,7 @@ end
 class LeanNumberHistoryTest < RepoTest
   BIN = LeanNumbersTest::BIN
   FLAGS = ["--lean=#{BIN}", '--sources=iseq,flow,guards', '--assume=numeric-predicates', '--explain', '-j1'].freeze
-  ONLY = '--only=Style/NumericPredicate,Style/RedundantReturn'
+  ONLY = '--only=Style/NumericPredicate,Style/RedundantReturn,Style/ParallelAssignment'
   COUNT = "def empty(xs)\n  n = xs.length\n  n == 0\nend\n"
 
   def test_checks_actual_endpoints_and_rejects_a_replaced_parent
@@ -433,10 +447,29 @@ class LeanNumberHistoryTest < RepoTest
     end
   end
 
-  # A return and numeric comparison inside the same ISeq still overlap.
-  # Keep the independent file after the first failure in Git path order.
+  def test_a_call_and_its_return_have_adjacent_instruction_ranges
+    histories(COUNT.sub('n == 0', 'return n == 0')) do |_dir, audit|
+      report = audit.run
+      assert_equal 'verified', report[:all]
+      assert_empty report[:prefixes]
+      assert_equal report[:explanation], audit.recheck(report)[:explanation]
+      result = report.dig(:explanation, :'a.rb', 0)
+      assert_equal 'prism_composed', result[:matched_by]
+      assert_equal ['numeric-predicates'], result.dig(:proof, :assume)
+      call, tail = result.dig(:proof, :sites)
+      assert_equal [128, 8], [call[:rule], tail[:rule]]
+      assert_equal call[:record], tail[:record]
+      assert_equal call[:before].last, tail[:before].first
+      assert_equal call[:after].last, tail[:after].first
+      assert_equal 'prism_numeric_predicates', report.dig(:explanation, :'z.rb', 0, :matched_by)
+    end
+  end
+
+  # A moved local write cannot be checked as a return. Keep the
+  # independent file after the first failure in Git path order.
   def test_reports_the_later_file_even_when_the_first_combination_is_held
-    histories(COUNT.sub('n == 0', 'return n == 0'), held: true) do |dir, audit|
+    source = COUNT.sub('n == 0', "a, b = xs, nil\n  inspect_pair(a, b)\n  n == 0")
+    histories(source, held: true) do |dir, audit|
       report = audit.run
       assert_equal 'held', report[:all]
       assert_equal({ steps: 2, files: 3, versions: 3 }, report.fetch(:counts).fetch(1))
@@ -449,7 +482,7 @@ class LeanNumberHistoryTest < RepoTest
       assert_equal 'different inputs', assert_raises(RuntimeError) { audit.recheck(stale) }.message
       steps = report[:prefixes].fetch('a.rb')
       assert_equal(%w[matched held], steps.map { |item| item[:status] })
-      assert_equal(%w[prism_numeric_predicates prism_flow], steps.map { |item| item[:parent] })
+      assert_equal(%w[prism_numeric_predicates prism_guards], steps.map { |item| item[:parent] })
       File.write(File.join(dir, 'endpoints.json'), JSON.generate(report))
       groups = CopAudit::VerifyGroups.new(dir, BIN).run
       assert_equal([[['z.rb'], true], [['a.rb'], false]], groups.map { |row| row.values_at(:paths, :verified) })

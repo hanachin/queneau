@@ -81,12 +81,28 @@ def span (plan : Plan) (x y e : Nat) : Frames.Span :=
   if link plan (x+3) (y+1) then ⟨x,y,x+3,y+1,.tail true e⟩
   else ⟨x,y,x+1,y+3,.tail false e⟩
 
+-- Endpoints of the non-structural regions accepted by checkUsing.
+-- The two words of a consumed conditional belong to its region.
+def finish : Part → Option (Nat × Nat)
+  | .law _ _ u v | .guard _ _ _ u v | .read _ _ _ u v | .skip _ u v
+  | .identity _ u v => some (u,v)
+  | .observed c u v =>
+    let n := if c.consumer.mark == .conditional then 2 else 0
+    some (u+n,v+n)
+  | _ => none
+
+-- Half-open regions may touch. Checking only the starting PCs would
+-- not exclude an earlier edit whose end crosses the retained leave.
+def apart (s : Frames.Span) (z : Point) :=
+  !needsContract z.part || (finish z.part).any fun (u,v) =>
+    decide (z.x < u ∧ z.y < v ∧ (u ≤ s.x ∧ v ≤ s.y ∨ s.u ≤ z.x ∧ s.v ≤ z.y))
+
 def tailsOK (p : Pool) (x y : Body) (plan : Plan) :=
   plan.all fun t => match t.part with
     | .terminal e =>
       let s := span plan t.x t.y e
       link plan s.u s.v && Frames.checkUsing (fetch x) (fetch y) p x y (link plan) s &&
-        plan.all (fun z => decide (z.x ≤ t.x ∧ z.y ≤ t.y ∨ s.u ≤ z.x ∧ s.v ≤ z.y))
+        plan.all (fun z => decide (z.x ≤ t.x ∧ z.y ≤ t.y ∨ s.u ≤ z.x ∧ s.v ≤ z.y) && apart s z)
     | _ => true
 
 private def ordinary (args : List String) (p : Pool) (x y : Body) : Option (Plan × Nat) := do
@@ -130,13 +146,27 @@ def parentOK (a b : Image) (i : Nat) :=
 
 private def rowsOK (args : List String) (a b : Image) :=
   let terms := NumberAdmission.search args a b
-  let rows := (List.range a.bodies.size).map fun i => (choose terms a b i).map Pick.used
-  rows.all Option.isSome && rows.any (fun row => row.any fun n => n &&& 8 != 0) &&
-    rows.any (fun row => row.any fun n => n != 0 && n != 8) && familiesOK 4096 a b rows
+  let rows := (List.range a.bodies.size).map fun i => (choose terms a b i).map fun c => (c.used,c.plan)
+  rows.all Option.isSome &&
+    rows.any (fun row => ((row.map Prod.snd).getD []).any isTail) &&
+    rows.any (fun row => ((row.map Prod.snd).getD []).any (needsContract ·.part)) &&
+    familiesOK 4096 a b (rows.map (·.map Prod.fst))
+
+-- Cheap rejection before searching for laws. Most rejected pairs have
+-- no extra return in any changed body. This cannot authorize an edit.
+private def possible (x : Body) : Bool := Id.run do
+  for i in [:x.code.size] do
+    if x.code[i]?.any (·.label.opcode == "leave") &&
+       x.code[i+1]?.any (·.label.opcode == "putnil") &&
+       x.code[i+2]?.any (·.label.opcode == "leave") then return true
+  return false
+
+private def candidate (a b : Image) :=
+  (a.bodies.zip b.bodies).any fun (x,y) => decide (x ≠ y) && (possible x || possible y)
 
 def accept (args : List String) (a b : Image) :=
-  (!args.isEmpty && Frames.count a b ≥ 2) && decide (a.pool = b.pool ∧ a.bodies.size = b.bodies.size) &&
-    (List.range a.bodies.size).all (parentOK a b) && rowsOK args a b &&
+  !args.isEmpty && decide (a.pool = b.pool ∧ a.bodies.size = b.bodies.size) &&
+    candidate a b && (List.range a.bodies.size).all (parentOK a b) && rowsOK args a b &&
     Compatibility.approved (NumberAdmission.search args a b) a (maps args a b) &&
     covered args a b (obligations (maps args a b))
 
@@ -144,7 +174,8 @@ variable {args : List String} {a b : Image} {i n : Nat} {left right : IBF.Input}
   {H : Type} {host : Host H}
 
 structure Checked (args : List String) (a b : Image) : Prop where
-  multiple : 2 ≤ Frames.count a b
+  terminal : ∃ i < a.bodies.size, ∃ t ∈ maps args a b i, isTail t
+  contract : ∃ i < a.bodies.size, ∃ t ∈ maps args a b i, needsContract t.part
   linked : LinkedImage 4096 (NumberAdmission.search args a b) a b (maps args a b)
   parents : ∀ j, j < a.bodies.size → parentOK a b j
   blocks : ∀ j, Blocks.check a b j (maps args a b j)
@@ -154,8 +185,8 @@ structure Checked (args : List String) (a b : Image) : Prop where
 
 theorem checked (ok : accept args a b) : Checked args a b := by
   simp only [accept,Bool.and_eq_true,decide_eq_true_eq,List.all_eq_true,List.mem_range] at ok
-  obtain ⟨⟨⟨⟨⟨⟨_,multiple⟩,pool,size⟩,parents⟩,rows⟩,_⟩,cover⟩ := ok
-  simp only [rowsOK,Bool.and_eq_true,List.all_map,List.all_eq_true,
+  obtain ⟨⟨⟨⟨⟨⟨_,pool,size⟩,_⟩,parents⟩,rows⟩,_⟩,cover⟩ := ok
+  simp only [rowsOK,Bool.and_eq_true,List.all_map,List.all_eq_true,List.any_map,List.any_eq_true,
     Function.comp_apply,Option.isSome_map,List.mem_range] at rows
   have missingEq (j : Nat) (hi : ¬j < a.bodies.size) : atIndex a j = atIndex b j := by
     have hj : b.bodies.size ≤ j := by omega
@@ -165,7 +196,9 @@ theorem checked (ok : accept args a b) : Checked args a b := by
     · exact Option.isSome_iff_exists.mp (rows.1.1.1 j lt)
     have eq := missingEq j lt
     exact ⟨unchanged eq,by simp [choose,eq]⟩
-  refine ⟨multiple,⟨pool,size,?_⟩,parents,?_,?_,?_,NumberAdmission.justified cover ?_⟩
+  refine ⟨?_,?_,⟨pool,size,?_⟩,parents,?_,?_,?_,NumberAdmission.justified cover ?_⟩
+  · simpa [maps,Option.map_map,Function.comp_def] using rows.1.1.2
+  · simpa [maps,Option.map_map,Function.comp_def] using rows.1.2
   · intro j
     obtain ⟨c,h⟩ := each j
     simpa only [maps,h,Option.map_some,Option.getD_some] using c.sound
@@ -202,7 +235,24 @@ theorem return_site (ev : Checked args a b) {t : Point} {e : Nat}
     simp only [dir,if_true,Frames.checkUsing,Bool.and_eq_true,
       List.all_eq_true,decide_eq_true_eq] at atSite ⊢
     obtain ⟨⟨exitPC,⟨⟨⟨⟨old,new⟩,l⟩,r⟩,leave⟩⟩,outside⟩ := atSite
-    exact ⟨leave,exitPC,l,r,⟨_,old,new⟩,outside⟩
+    exact ⟨leave,exitPC,l,r,⟨_,old,new⟩,fun z hz => (outside z hz).1⟩
+
+theorem disjoint (ev : Checked args a b) {t z : Point} {e : Nat}
+    (mem : t ∈ maps args a b i) (kind : t.part = .terminal e)
+    (other : z ∈ maps args a b i) (need : needsContract z.part) :
+    let s := span (maps args a b i) t.x t.y e
+    ∃ u v, finish z.part = some (u,v) ∧ z.x < u ∧ z.y < v ∧
+      (u ≤ s.x ∧ v ≤ s.y ∨ s.u ≤ z.x ∧ s.v ≤ z.y) := by
+  have h := List.all_eq_true.mp (ev.tails i) t mem
+  simp only [kind,Bool.and_eq_true,List.all_eq_true] at h
+  have sep := (h.2 z other).2
+  simp only [apart,need,Bool.not_true,Bool.false_or] at sep
+  cases stop : finish z.part with
+  | none => simp [stop] at sep
+  | some ends =>
+    obtain ⟨u,v⟩ := ends
+    simp only [stop,Option.any,decide_eq_true_eq] at sep
+    exact ⟨u,v,rfl,sep⟩
 
 -- A name found during proposal search does not grant a law in any
 -- other method. Every undeclared law has a receipt for these exact PCs.

@@ -9,10 +9,11 @@ module CopAudit
     OPS = { '==' => 'zero?', '<' => 'negative?', '>' => 'positive?' }.freeze
     VALUES = %w[xs.length xs.size 0 -4 xs.first nil false a].freeze
     INPUTS = [true, false].product([[], [0], [nil], [3]], [nil, 0, 9]).freeze
-    # The extra method is compiled with the sample but is never invoked
-    # by the numerical oracle. The return case reuses the local name n.
+    # The extra methods are compiled but not invoked. The adjacent case
+    # puts the return in run itself, so the oracle executes both edits.
     PAIRS = {
       'single' => ['', '', []],
+      'adjacent' => ['', '', []],
       'returns' => ["def split(n,r); n,r = r.divmod(n); return n,r; end\n",
                     "def split(n,r); n,r = r.divmod(n); [n,r]; end\n", []],
       'branches' => ["def safe(x); x.run if x; end\n", "def safe(x); x&.run; end\n",
@@ -60,7 +61,7 @@ module CopAudit
       rules = ['numeric-predicates', *extra]
       Queneau::VerificationPool.open(1, lean: @checker, assume: rules, explain: true) do |pool|
         audit = Assumptions.new(pool, pool, lean: @checker)
-        samples.each do |(left, right), id|
+        samples(adjacent: with == 'adjacent').each do |(left, right), id|
           pair = SourceBenchmark::Pair.new('case.rb', before + left, after + right, nil)
           proof = audit.decision(pool, pair) { |row| break row }
           raise "incomplete check: #{id}" unless %w[held matched].include?(proof[:status])
@@ -78,11 +79,12 @@ module CopAudit
       observe(left).zip(observe(right)).count { |a, b| a != b }
     end
 
-    def samples
+    def samples(adjacent:)
       pairs = {}
       CASES.to_a.product(VALUES, OPS.to_a).each do |(name, shape), value, (op, method)|
-        left = "def run(xs,gate,a,log); #{shape.gsub('V', value)}; n #{op} 0; end\n"
-        right = left.sub("n #{op} 0", "n.#{method}")
+        prefix = "def run(xs,gate,a,log); #{shape.gsub('V', value)}; "
+        left = "#{prefix}#{'return ' if adjacent}n #{op} 0; end\n"
+        right = "#{prefix}n.#{method}; end\n"
         pairs[[left, right]] ||= [name, value, op]
       end
       pairs
@@ -105,7 +107,7 @@ end
 if $PROGRAM_NAME == __FILE__
   variant = ARGV.fetch(1, 'single')
   unless ARGV.length.between?(1, 2) && CopAudit::NumberBoundaries::PAIRS.key?(variant)
-    abort 'Usage: ruby number_boundaries.rb CHECKER [single|returns|branches]'
+    abort 'Usage: ruby number_boundaries.rb CHECKER [single|adjacent|returns|branches]'
   end
   $VERBOSE = nil
   Queneau::Bytecode.check!(parsers: [:prism], flow: true)

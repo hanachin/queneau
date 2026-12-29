@@ -48,6 +48,7 @@ import Flow
 #print axioms Site.Exec.Stack.Composed.dispatch_eq
 #print axioms Site.Exec.Stack.Composed.checked
 #print axioms Site.Exec.Stack.Composed.return_site
+#print axioms Site.Exec.Stack.Composed.disjoint
 #print axioms Site.Exec.Stack.Composed.receipt
 #print axioms Site.Exec.Stack.Composed.binary
 #print axioms Site.Exec.Stack.Composed.entry

@@ -56,6 +56,27 @@ private def w := maps terms before after 1
 #guard !tailsOK pool long short (⟨5,5,.same⟩ :: w)
 #guard !tailsOK pool long short (w.filter (·.x != 7))
 
+-- One changed body, two edits. The numeric call ends exactly at the
+-- retained leave on both sides. Neither edit needs a dummy sibling.
+private def adjacent := {number with
+  code := number.code ++ #[Op.mk (plain "putnil") 7 none,Terminal.op 8 16], size := 9}
+private def first := rawImage pool #[adjacent]
+private def last := rawImage pool #[test]
+#guard accept terms first last
+#guard !accept terms first (rawImage pool #[number])
+#guard !accept terms (rawImage pool #[number]) last
+#guard !accept ["numeric-predicates"] first last
+#guard !accept terms {first with bodies := #[{adjacent with frame := {adjacent.frame with optional := option 7}}]} last
+
+private def endOfCall (u v : Nat) : Point :=
+  ⟨2,2,.law 0 (.number #[] .zero) u v⟩
+private def atReturn : Frames.Span := ⟨6,5,9,6,.tail true 16⟩
+#guard apart atReturn (endOfCall 6 5)
+#guard !apart atReturn (endOfCall 7 5)
+#guard !apart atReturn (endOfCall 6 6)
+#guard !apart atReturn (endOfCall 2 5)
+#guard !apart atReturn (endOfCall 6 1)
+
 private def edit (pc : Nat) (op : Op) := {long with code := long.code.map fun (old : Op) =>
   if old.pc == pc then op else old}
 private def withFrame (f : IBF.Frame) := {long with frame := f}

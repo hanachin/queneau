@@ -165,19 +165,12 @@ module Queneau
         when "#{id}:no" then nil
         when /\A#{id}:([a-z-]+):([1-9]\d*)\z/
           kind, count = Regexp.last_match.captures
-          raise Error, "unexpected Lean checker #{kind} reply" unless kind == KINDS[flags] && valid_count?(flags, count)
+          single = [STRING_CONVERSION, Assumptions::SYNC_YIELD].include?(flags)
+          raise Error, "unexpected Lean checker #{kind} reply" unless kind == KINDS[flags] && (!single || count == '1')
 
           count.to_i
         when /\A#{id}:error:(\w+)\z/ then raise Error, "Lean checker rejected IBF: #{Regexp.last_match(1)}"
         else raise Error, 'missing or invalid Lean checker reply'
-        end
-      end
-
-      def valid_count?(flags, count)
-        case flags
-        when STRING_CONVERSION, Assumptions::SYNC_YIELD then count == '1'
-        when COMPOSED then count != '1'
-        else true
         end
       end
     end

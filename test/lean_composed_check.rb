@@ -122,6 +122,46 @@ class LeanComposedTest < RepoTest
     _, numeric, tail = proof[:sites]
     %i[before after].each { |side| assert_operator numeric[side].last, :<, tail[side].first }
     refute_equal tail[:pcBefore], tail[:pcAfter]
+    # Keeping the first method unchanged must not disable the same proof.
+    single = check([[left, right.sub('size.positive?', 'size > 0')]]).first
+    assert_equal 'prism_composed', single[:matched_by]
+    assert_equal [numeric, tail], single.dig(:proof, :sites)
+  end
+
+  # The subrange after RaiseArgs and through YodaCondition in time.rb
+  # changes the order test and the return in just Time.apply_offset.
+  def test_order_and_return_are_verified_in_a_single_method
+    left = <<~RUBY
+      def offset(mon, day)
+        mon += 1
+        mon = 1 if 12 < mon
+        return mon, day
+      end
+    RUBY
+    right = left.sub('12 < mon', 'mon > 12').sub('return mon, day', '[mon, day]')
+    law = 'integer-order:mon'
+    cases = [right, right.sub('> 12', '>= 12'), right.sub('[mon, day]', '[day, mon]'),
+             right.sub('mon = 1', 'mon = 0'), right.sub('mon += 1', 'mon += 2')]
+    ok, *invalid = check(cases.map { |target| [left, target] }, assume: [law])
+    assert_equal 'prism_composed', ok[:matched_by]
+    assert_equal [law], ok.dig(:proof, :assume)
+    assert_equal ['held'], invalid.map { |row| row[:status] }.uniq
+    assert_equal 'held', check([[left, right]], assume: ['integer-order:day']).first[:status]
+    order, tail = ok.dig(:proof, :sites)
+    assert_equal order[:record], tail[:record]
+    assert_equal [law], order[:requires]
+    assert_empty tail[:requires]
+    %i[before after].each { |side| assert_operator order[side].last, :<, tail[side].first }
+    project({ PATH => left }) do
+      flags = [*OPTIONS, "--assume=#{law}", '-j1']
+      made = cli(*flags, '--only=Style/RedundantReturn,Style/YodaCondition', '--commit=all').last
+      assert_equal 1, made[:commits]
+      assert_equal right, File.read(PATH)
+      checked = cli(*flags, '--verify=all', 'HEAD^..HEAD').first
+      assert_equal made[:explanation], checked[:explanation]
+      assert_equal ok, checked.dig(:explanation, PATH.to_sym, 0)
+      assert_includes cli(*OPTIONS, '--verify=all', 'HEAD^..HEAD', exit_code: 2), 'verification failed'
+    end
   end
 
   def test_a_second_family_and_the_guard_are_verified_independently

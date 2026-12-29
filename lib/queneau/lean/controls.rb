@@ -76,6 +76,8 @@ module Queneau
         'scoped-polls' => ['def f(x); x.run if x; end; def g(xs); n = xs.length; n == 0; end',
                            'def f(x); x&.run; end; def g(xs); n = xs.length; n.zero?; end',
                            'unobserved-branch-polls', 'non-false:local:x', 'numeric-predicates'],
+        'composed-body' => ['def f(xs); n = xs.length; return n == 0; end',
+                            'def f(xs); n = xs.length; n.zero?; end', 'numeric-predicates'],
         'composed' => ['def f(a,b); return a,b; end; def g(xs); n = xs.length; n == 0; end',
                        'def f(a,b); [a,b]; end; def g(xs); n = xs.length; n.zero?; end', 'numeric-predicates']
       }.transform_values(&:freeze).freeze
@@ -103,6 +105,7 @@ module Queneau
         return if @composed_probed
 
         probe_law!(Checker::COMPOSED)
+        probe_law!(Checker::COMPOSED, 'composed-body')
         @composed_probed = true
       end
 
