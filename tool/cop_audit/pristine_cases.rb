@@ -26,6 +26,7 @@ module CopAudit
           check_cases
           check_nesting
           check_switches
+          check_completion
         end
       end
     end
@@ -111,6 +112,24 @@ module CopAudit
       check_registration('opt-1488', edit(OPT, ASSIGN, 1488), [OK, ERROR])
       check_registration('opt-1490', edit(OPT, ASSIGN, 1490), [ERROR, OK])
       check_registration('opt-batch', batch(OPT, ASSIGN, 13), [ERROR, ERROR])
+    end
+
+    # Use keys with equal completion strings but distinct values. The last
+    # map makes the three stores run twice in the same activation.
+    def check_completion
+      original = @suite.completion(@project.files.fetch(OPT))
+      expected = ['["ab", :string]', '["ab", :symbol]', '"ab"', '["ab", :first]', '["ab", 2]']
+      raise "unexpected original: #{original}" unless original == expected
+
+      fixed = edit(OPT, ASSIGN, 485)
+      actual = @suite.completion(fixed)
+      record('opt-485', OPT, fixed, actual, hold: false)
+      raise 'different completion' unless actual == original
+
+      control = fixed.sub(/^( +)sw = v\n(?= +cn = kn$)/, "\\1sw = kn\n")
+      observed = @suite.completion(control)
+      record('opt-485-control', OPT, control, observed)
+      raise 'store not exercised' unless observed.first != original.first && observed.last != original.last
     end
   end
 end

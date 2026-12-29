@@ -474,7 +474,7 @@ bundle exec ruby tool/cop_audit/pristine_fileutils.rb "$mri" "$checker" > entrie
 jq -c '[.method, [.steps[].status], [.outcomes[] | {value, nil, false, second_nil}]]' entries.jsonl
 ```
 
-[オプション登録とクラス定義の例](../../doc/stdlib-observations.ja.md#配布時のコードから始めた追加調査)の 10 通りを検査します。`pp.rb` は 36 テストと `test_basic_object` の単独実行を区別します。読み込みに失敗する例では例外の種類とメッセージを調べます。`checks` は既定と追加前提なしの Lean がファイル全体の変更をどう判定したかを示し、観測した差がある変更を採用した場合は失敗します。
+[オプション登録とクラス定義の例](../../doc/stdlib-observations.ja.md#配布時のコードから始めた追加調査)の 10 通りと、[オプション補完の例](../../doc/frame-moves.ja.md#次の入力は三つの外側の変数への代入)の 2 通りを検査します。`pp.rb` は 36 テストと `test_basic_object` の単独実行を区別します。読み込みに失敗する例では例外の種類とメッセージを調べます。`checks` は既定と追加前提なしの Lean がファイル全体の変更をどう判定したかを示し、観測した差がある変更を採用した場合は失敗します。
 
 ## 配布時の初期候補と収束を分けて測る
 
@@ -541,6 +541,19 @@ jq -sc '[length,(map(.starts)|add),([.[].evidence.reason]|group_by(.)|map([.[0],
 ```
 
 型への質問がある組だけ、元のプロジェクトで `--types=rbs,spinel,typeprof` を加えて再検査します。`--trust` は付けません。元ファイル、修正前後のハッシュ、質問の有無を照合します。`starts` はその組で起動した型解析のプロセス数です。[判定と保留理由](../../doc/pristine-results.ja.md)
+
+`pristine_questions.rb` に `--locations` を加えて同じ二つのコマンドを実行すると、`locations` に修正前後の Prism ノードの種類、行、受け手と、最も内側のクラスかモジュールの直下にある同名のインスタンスメソッドの行が入ります。これは[型の質問の分類](../../doc/mixed-evidence.ja.md#型の質問が指すソース上の位置)専用です。次の集計は両標本の重複を除き、各組で質問が一つで両版の位置情報が一致することも確認します。
+
+```sh
+jq -sc '
+  if all(.[]; (.locations | length) == 1 and .locations[0].before == .locations[0].after)
+  then unique_by(.before, .after)
+       | group_by(.locations[0].before.receiver, (.locations[0].before.definitions | length))
+       | map([.[0].locations[0].before.receiver, (.[0].locations[0].before.definitions | length),
+              length, (map(.evidence.conditions[0].site.method) | unique)])
+  else error("recheck sites") end' \
+  "$out/distribution-questions.jsonl" "$out/navigation-questions.jsonl"
+```
 
 ## 同じ入力で二つの検査器を比較する
 

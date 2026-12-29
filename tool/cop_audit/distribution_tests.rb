@@ -23,6 +23,16 @@ module CopAudit
         puts "#{e.class}: #{e.message}"
       end
     RUBY
+    COMPLETION = <<~RUBY
+      require 'optparse'
+      raise 'wrong optparse.rb' unless $LOADED_FEATURES.include?(File.realpath('optparse.rb'))
+      repeated = {}.compare_by_identity
+      3.times { |i| repeated['abc'.dup] = i }
+      [{abc: :symbol, 'abc' => :string}, {'abc' => :string, abc: :symbol},
+       {'abc' => :string, abd: :symbol}, {abc: :first, 'abc' => :first}, repeated].each do |map|
+        p catch(:ambiguous) { map.extend(OptionParser::Completion).complete('ab') }
+      end
+    RUBY
     COUNTS = /(\d+) tests, (\d+) assertions, (\d+) failures, (\d+) errors, (\d+) skips/
 
     def initialize(project)
@@ -42,6 +52,15 @@ module CopAudit
     def pp_tests(text, only: false)
       args = only ? %w[--name test_basic_object test_pp.rb] : %w[test_pp.rb]
       with_lib(PP => text) { test(%w[pp], args) }
+    end
+
+    def completion(text)
+      with_lib(OPT => text) do
+        out, status = launch('-e', COMPLETION)
+        raise "completion failed: #{out}" unless status.success?
+
+        out.lines(chomp: true)
+      end
     end
 
     def suite(files)

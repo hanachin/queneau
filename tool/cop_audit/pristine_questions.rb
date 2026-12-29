@@ -2,6 +2,7 @@
 
 require_relative 'pristine_pairs'
 require_relative 'file_survey'
+require_relative 'question_sites'
 
 module CopAudit
   # Retry only the questions the checker actually generated. Keep the
@@ -9,8 +10,9 @@ module CopAudit
   class PristineQuestions
     NAVIGATION = 'ba9bf17699f5c8e8a98fede84aecde26e7d29a445c279abf1851ce550f183f4f'
 
-    def initialize(project)
+    def initialize(project, locations: false)
       @project = project
+      @locations = locations
       @options = Queneau::ComparisonOptions.new
       parser = OptionParser.new
       @options.register(parser)
@@ -101,7 +103,9 @@ module CopAudit
       raise 'different question' unless evidence.fetch(:conditions) == expected.fetch(:conditions)
 
       started = pool.stats.fetch(:type_processes) - starts
-      yield expected.slice(:id, :before, :after).merge(starts: started, evidence: evidence)
+      result = expected.slice(:id, :before, :after).merge(starts: started, evidence: evidence)
+      result[:locations] = QuestionSites.describe(path, [left, right], evidence.fetch(:conditions)) if @locations
+      yield result
     end
 
     def answer(pool, left, right, path)
@@ -114,10 +118,12 @@ module CopAudit
 end
 
 if $PROGRAM_NAME == __FILE__
-  usage = 'Usage: ruby pristine_questions.rb MRI CHECKER (distribution REPORT INPUTS.gz | navigation REPORT ROOTS...)'
+  usage = 'Usage: ruby pristine_questions.rb [--locations] MRI CHECKER (distribution REPORT INPUTS.gz | ' \
+          'navigation REPORT ROOTS...)'
+  locations = ARGV.delete('--locations')
   abort usage unless ARGV.size >= 5
   mri, checker, mode, report, *paths = ARGV
-  audit = CopAudit::PristineQuestions.new(CopAudit::Pristine.new(mri, checker))
+  audit = CopAudit::PristineQuestions.new(CopAudit::Pristine.new(mri, checker), locations: locations)
   write = ->(row) { puts JSON.generate(row) }
   case mode
   when 'distribution' then audit.distribution(report, paths.fetch(0), &write)
