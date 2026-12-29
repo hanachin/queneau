@@ -259,3 +259,54 @@ code=0
 test "$code" = 2
 grep -q 'verification failed' "$dir/branches-missing"
 echo "Installed executable verified the projected and fully observed methods at $(git rev-parse 'HEAD^{tree}')"
+
+# Both loads are structural. The other two methods have just their own
+# declarations. Neither a parent commit nor a grant for n is available.
+mkdir "$dir/moves"
+cp .rubocop.yml "$dir/moves/"
+cd "$dir/moves"
+init_repo
+cat > moves.rb <<'RUBY'
+require 'English'
+
+verbose, $VERBOSE = $VERBOSE, nil
+$VERBOSE = verbose
+
+def output(out = $>)
+  out
+end
+
+def copy(eq, rest)
+  val = nil
+  2.times do
+    has_arg, val = eq, rest
+    observe(has_arg, val)
+  end
+  val
+end
+
+def empty(xs)
+  n = xs.length
+  n == 0
+end
+RUBY
+git add .rubocop.yml moves.rb
+git commit -qm original
+start=$(git rev-parse HEAD)
+only=--only=Style/NumericPredicate,Style/ParallelAssignment,Style/SpecialGlobalVars
+permit='--assume=numeric-predicates,global-alias:$>:$DEFAULT_OUTPUT'
+"${q[@]}" -j2 "$permit" "$only" --commit=all > "$dir/moves-all"
+test "$(git rev-parse HEAD^)" = "$start"
+test -z "$(git status --porcelain)"
+"${q[@]}" -j1 "$permit" --verify=all "$start..HEAD" > "$dir/moves-verify"
+jq -cS 'select(.event=="complete") | .explanation' "$dir/moves-all" > "$dir/moves-ends"
+cmp "$dir/moves-ends" <(jq -cS .explanation "$dir/moves-verify")
+jq -e '.["moves.rb"][0] | .matched_by == "prism_composed" and
+  .proof.assume == ["numeric-predicates","global-alias:$>:$DEFAULT_OUTPUT"] and
+  (.proof.sites | length == 4 and
+    any(.assigned_number.stores[0].subject == "length") and
+    any(.requires == ["global-alias:$>:$DEFAULT_OUTPUT"]) and
+    any(.producer == "putnil" and .requires == []) and
+    any(.producer == "getlocal_WC_1" and .parent == .nextWrite.record and .requires == []))' \
+  "$dir/moves-ends" > /dev/null
+echo "Installed executable verified both assignments and both contracts at $(git rev-parse 'HEAD^{tree}')"

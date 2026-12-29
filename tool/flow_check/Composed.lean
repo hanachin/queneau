@@ -27,7 +27,7 @@ private theorem lower {x y : Nat} {w : Plan} (ok : orderedFrom x y w)
     · have := ih ok.2 rest
       omega
 
-private theorem unique {x y : Nat} {w : Plan} (ok : orderedFrom x y w)
+theorem unique {x y : Nat} {w : Plan} (ok : orderedFrom x y w)
     {t u : Point} (l : t ∈ w) (r : u ∈ w) (eq : t.x = u.x ∨ t.y = u.y) : t = u := by
   induction w generalizing x y with
   | nil => contradiction
@@ -237,13 +237,14 @@ theorem return_site (ev : Checked args a b) {t : Point} {e : Nat}
     obtain ⟨⟨exitPC,⟨⟨⟨⟨old,new⟩,l⟩,r⟩,leave⟩⟩,outside⟩ := atSite
     exact ⟨leave,exitPC,l,r,⟨_,old,new⟩,fun z hz => (outside z hz).1⟩
 
-theorem disjoint (ev : Checked args a b) {t z : Point} {e : Nat}
-    (mem : t ∈ maps args a b i) (kind : t.part = .terminal e)
-    (other : z ∈ maps args a b i) (need : needsContract z.part) :
-    let s := span (maps args a b i) t.x t.y e
+theorem disjoint_of_tails {p : Pool} {l r : Body} {w : Plan} (tails : tailsOK p l r w)
+    {t z : Point} {e : Nat}
+    (mem : t ∈ w) (kind : t.part = .terminal e)
+    (other : z ∈ w) (need : needsContract z.part) :
+    let s := span w t.x t.y e
     ∃ u v, finish z.part = some (u,v) ∧ z.x < u ∧ z.y < v ∧
       (u ≤ s.x ∧ v ≤ s.y ∨ s.u ≤ z.x ∧ s.v ≤ z.y) := by
-  have h := List.all_eq_true.mp (ev.tails i) t mem
+  have h := List.all_eq_true.mp tails t mem
   simp only [kind,Bool.and_eq_true,List.all_eq_true] at h
   have sep := (h.2 z other).2
   simp only [apart,need,Bool.not_true,Bool.false_or] at sep
@@ -253,6 +254,14 @@ theorem disjoint (ev : Checked args a b) {t z : Point} {e : Nat}
     obtain ⟨u,v⟩ := ends
     simp only [stop,Option.any,decide_eq_true_eq] at sep
     exact ⟨u,v,rfl,sep⟩
+
+theorem disjoint (ev : Checked args a b) {t z : Point} {e : Nat}
+    (mem : t ∈ maps args a b i) (kind : t.part = .terminal e)
+    (other : z ∈ maps args a b i) (need : needsContract z.part) :
+    let s := span (maps args a b i) t.x t.y e
+    ∃ u v, finish z.part = some (u,v) ∧ z.x < u ∧ z.y < v ∧
+      (u ≤ s.x ∧ v ≤ s.y ∨ s.u ≤ z.x ∧ s.v ≤ z.y) :=
+  disjoint_of_tails (ev.tails i) mem kind other need
 
 -- A name found during proposal search does not grant a law in any
 -- other method. Every undeclared law has a receipt for these exact PCs.

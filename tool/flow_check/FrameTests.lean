@@ -1,4 +1,4 @@
-import FrameFile
+import FrameEntry
 
 /-! Pair an optional entry and a handler with both kinds of edits.
     Check mutated bodies and stale plans without running them on MRI. -/
@@ -156,4 +156,61 @@ private def few := choice false
 #guard !okBody pool (change many 4 ⟨plain "putself",7,none⟩) few
 #guard !okBody pool (change many 6 ⟨plain "putself",9,none⟩) few
 
+-- Reuse the parent/child fixture above, including an optional entry,
+-- a handler, both opt_new edges and a return after the local shift.
+-- Only the third body has a declaration. No real Ruby runs here.
+namespace Mix
+
+private def terms := ["numeric-predicates","number:n"]
+private def ids := atoms.push (symbol "n")
+private def parameters : IBF.Frame :=
+  {frame 0 0 2 with locals := #[atoms.size],handlers := #[],optional := .empty}
+private def number : Body :=
+  ⟨#[],parameters,#[⟨word "getlocal_WC_0" 3,0,none⟩,⟨plain "putobject_INT2FIX_0_",2,none⟩,
+    ⟨send "==" 1,3,none⟩,Terminal.op 6 16],7⟩
+private def predicate : Body :=
+  ⟨#[],parameters,#[⟨word "getlocal_WC_0" 3,0,none⟩,⟨send "zero?" 0,2,none⟩,
+    Terminal.op 5 16],6⟩
+private def first := rawImage ids #[parent,left,number]
+private def last := rawImage ids #[parent,right,predicate]
+private def check (l r : Body) (p := parent) :=
+  Mixed.accept terms (rawImage ids #[p,l,number]) (rawImage ids #[p,r,predicate])
+
+#guard Mixed.accept terms first last
+#guard Mixed.accept terms (rawImage ids #[parent,right,number]) (rawImage ids #[parent,left,predicate])
+#guard !Mixed.plainImage first
+#guard !Mixed.accept [] first last
+#guard !Mixed.accept ["numeric-predicates"] first last
+#guard !Mixed.accept ["numeric-predicates","number:m"] first last
+#guard !Mixed.accept terms first (rawImage ids #[parent,right,number])
+#guard !Mixed.accept terms first (rawImage ids #[parent,left,predicate])
+#guard !Mixed.accept terms first (rawImage ids #[parent,predicate,right])
+#guard !Mixed.accept terms first {last with pool := ids.push (symbol "m")}
+#guard !Mixed.accept terms first (rawImage ids #[parent,right,predicate,number])
+#guard !check (change left 0 (create 6)) right
+#guard !check left (change right 0 (create 6))
+#guard !check {left with frame := {left.frame with optional := args 6}} right
+#guard !check left {right with frame := {right.frame with optional := args 6}}
+#guard !check {left with frame := {left.frame with handlers := #[2,5,0,7,12,0]}} right
+#guard !check left {right with frame := {right.frame with handlers := #[2,5,0,11,6,0]}}
+#guard !check left (change right 3 ⟨takeOne,6,none⟩)
+#guard !check left (change right 3 ⟨word "getlocal_WC_1" 4,6,none⟩)
+#guard !check left (change right 2 ⟨store 1,4,none⟩)
+#guard !check left (change right 4 ⟨store 1,8,none⟩)
+#guard !check (change left 3 ⟨plain "swap" 16,6,none⟩) right
+#guard !check (change left 5 ⟨get,9,none⟩) (change right 4 ⟨get,8,none⟩)
+-- The same second store on both sides is observable but allowed.
+#guard check (change left 5 ⟨store 0,9,none⟩) (change right 4 ⟨store 0,8,none⟩)
+#guard !check (change left 5 ⟨store 0,9,none⟩) right
+#guard !check left right {parent with frame := {parent.frame with locals := #[3,2]}}
+#guard !check left right {parent with code := parent.code ++ parent.code}
+#guard !check left right {parent with code := #[]}
+#guard !check {left with frame := {left.frame with captures := #[(2,0),(3,0)]}}
+    {right with frame := {right.frame with captures := #[(2,0),(3,0)]}}
+#guard !check {left with frame := {left.frame with captures := #[(2,20)]}}
+    {right with frame := {right.frame with captures := #[(2,20)]}}
+#guard !check {left with frame := {left.frame with metadata := left.frame.metadata.setIfInBounds 11 2}}
+    {right with frame := {right.frame with metadata := right.frame.metadata.setIfInBounds 11 2}}
+
+end Mix
 end FrameTests

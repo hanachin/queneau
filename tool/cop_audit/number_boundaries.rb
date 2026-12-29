@@ -9,11 +9,25 @@ module CopAudit
     OPS = { '==' => 'zero?', '<' => 'negative?', '>' => 'positive?' }.freeze
     VALUES = %w[xs.length xs.size 0 -4 xs.first nil false a].freeze
     INPUTS = [true, false].product([[], [0], [nil], [3]], [nil, 0, 9]).freeze
-    # The extra methods are compiled but not invoked. The adjacent case
-    # puts the return in run itself, so the oracle executes both edits.
+    # For moves, pass the original inputs to run through both stores.
+    # The adjacent case executes the return in run itself. The other
+    # extra methods are compiled but not invoked.
+    MOVES = <<~RUBY
+      def through(xs, gate, a, log)
+        saved, value = a, nil
+        1.times do
+          flag, value = gate, saved
+          log << [flag, value]
+        end
+        run(xs, gate, value, log)
+      end
+    RUBY
+    STORES = MOVES.sub('saved, value = a, nil', 'saved = a; value = nil')
+                  .sub('flag, value = gate, saved', 'flag = gate; value = saved')
     PAIRS = {
       'single' => ['', '', []],
       'adjacent' => ['', '', []],
+      'moves' => [MOVES, STORES, []],
       'returns' => ["def split(n,r); n,r = r.divmod(n); return n,r; end\n",
                     "def split(n,r); n,r = r.divmod(n); [n,r]; end\n", []],
       'branches' => ["def safe(x); x.run if x; end\n", "def safe(x); x&.run; end\n",
@@ -66,7 +80,7 @@ module CopAudit
           proof = audit.decision(pool, pair) { |row| break row }
           raise "incomplete check: #{id}" unless %w[held matched].include?(proof[:status])
 
-          differences = count_differences(left, right)
+          differences = count_differences(left, right, with)
           yield({ id: id, inputs: INPUTS.length, differences: differences, **proof })
           raise "unexpected match: #{id}" if differences.positive? && proof[:status] == 'matched'
         end
@@ -75,8 +89,15 @@ module CopAudit
 
     private
 
-    def count_differences(left, right)
-      observe(left).zip(observe(right)).count { |a, b| a != b }
+    def count_differences(left, right, variant)
+      if variant == 'moves'
+        original = observe(MOVES + left, :through)
+        rewritten = observe(STORES + right, :through)
+      else
+        original = observe(left, :run)
+        rewritten = observe(right, :run)
+      end
+      original.zip(rewritten).count { |a, b| a != b }
     end
 
     def samples(adjacent:)
@@ -90,13 +111,13 @@ module CopAudit
       pairs
     end
 
-    def observe(source)
+    def observe(source, entry)
       scope = Module.new
       scope.module_eval(source)
       receiver = Object.new.extend(scope)
       INPUTS.map do |gate, xs, arg|
         log = []
-        [receiver.run(xs, gate, arg, log), log]
+        [receiver.public_send(entry, xs, gate, arg, log), log]
       rescue StandardError => e
         [e.class.name, e.respond_to?(:name) ? e.name : nil, log]
       end
@@ -107,7 +128,7 @@ end
 if $PROGRAM_NAME == __FILE__
   variant = ARGV.fetch(1, 'single')
   unless ARGV.length.between?(1, 2) && CopAudit::NumberBoundaries::PAIRS.key?(variant)
-    abort 'Usage: ruby number_boundaries.rb CHECKER [single|adjacent|returns|branches]'
+    abort 'Usage: ruby number_boundaries.rb CHECKER [single|adjacent|returns|branches|moves]'
   end
   $VERBOSE = nil
   Queneau::Bytecode.check!(parsers: [:prism], flow: true)

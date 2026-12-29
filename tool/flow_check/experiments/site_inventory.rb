@@ -22,14 +22,16 @@ class SiteInventory
                                                       Queneau::Lean::Assumptions::PRESERVED_STACK,
                                                       Queneau::Lean::Checker::YIELD_GUARDS]).freeze
 
-  def initialize(repo, assumptions)
+  def initialize(repo, assumptions, sources: nil)
     @repo = Queneau::Repository.new(repo)
     @tip = @repo.resolve('HEAD')
     @base = @repo.parent(@tip)
     @options = Queneau::ComparisonOptions.new
     parser = OptionParser.new
     @options.register(parser)
-    parser.parse(['--lean', "--assume=#{assumptions}"])
+    args = ['--lean', "--assume=#{assumptions}"]
+    args << "--sources=#{sources}" if sources
+    parser.parse!(args)
   end
 
   def run(require_entries: false)
@@ -124,8 +126,10 @@ end
 
 if $PROGRAM_NAME == __FILE__
   require_entries = false
+  sources = nil
   parser = OptionParser.new do |opts|
-    opts.banner = 'Usage: ruby site_inventory.rb [--require-entries] REPOSITORY ASSUMPTIONS'
+    opts.banner = 'Usage: ruby site_inventory.rb [--require-entries] [--sources=LIST] REPOSITORY ASSUMPTIONS'
+    opts.on('--sources=LIST', 'Use the same comparison sources as --commit=all') { |list| sources = list }
     opts.on('--require-entries', 'Require entry conditions for every file outside ISeq equality') do
       require_entries = true
     end
@@ -133,5 +137,5 @@ if $PROGRAM_NAME == __FILE__
   parser.parse!
   abort parser.to_s unless ARGV.size == 2
   Queneau::Bytecode.check!(parsers: [:prism], flow: true)
-  puts JSON.generate(SiteInventory.new(*ARGV).run(require_entries: require_entries))
+  puts JSON.generate(SiteInventory.new(*ARGV, sources: sources).run(require_entries: require_entries))
 end

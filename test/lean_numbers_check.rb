@@ -329,6 +329,7 @@ class LeanNumbersTest < RepoTest
     assert_equal [[RULE]], accepted.map { |row| row.dig(:proof, :assume) }.uniq
     assert_same_numeric_evidence samples, 'adjacent', 'prism_composed', [RULE]
     assert_same_numeric_evidence samples, 'returns', 'prism_composed', [RULE]
+    assert_same_numeric_evidence samples, 'moves', 'prism_composed', [RULE]
     assert_same_numeric_evidence samples, 'branches', 'prism_combined',
                                  [RULE, 'non-false:local:x', 'unobserved-branch-polls']
   end
@@ -366,6 +367,7 @@ class LeanNumbersTest < RepoTest
       assert_equal route, row.fetch(:matched_by)
       assert_equal laws, row.dig(:proof, :assume)
       sites = row.dig(:proof, :sites)
+      assert_separate_moves(sites, id) if variant == 'moves'
       if variant == 'adjacent'
         assert_adjacent_return(original.dig(:proof, :sites), sites, id)
       else
@@ -374,6 +376,17 @@ class LeanNumbersTest < RepoTest
       end
     end
     assert_empty remaining
+  end
+
+  def assert_separate_moves(sites, id)
+    local, number, outer = sites
+    assert_equal %w[putnil getlocal_WC_1], [local, outer].map { |site| site.fetch('producer') }, id.inspect
+    assert_equal([[], []], [local, outer].map { |site| site.fetch('requires') })
+    assert_equal([1, 2, 3], [local, number, outer].map { |site| site.fetch('record') })
+    assert_equal local.fetch('record'), outer.fetch('parent')
+    assert_equal local.fetch('slot'), outer.fetch('readSlot')
+    assert_equal local.fetch('record'), outer.dig('nextWrite', 'record')
+    refute_equal local.fetch('slot'), outer.dig('nextWrite', 'slot')
   end
 
   def assert_adjacent_return(expected, sites, id)

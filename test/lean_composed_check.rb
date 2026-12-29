@@ -3,6 +3,7 @@
 require_relative 'test_helper'
 require_relative '../tool/flow_check/experiments/site_inventory'
 require_relative '../tool/flow_check/mri/composed_calls'
+require_relative '../tool/flow_check/mri/mixed_frames'
 require_relative '../tool/flow_check/mri/return_interrupt'
 require_relative '../tool/flow_check/mri/scoped_polls'
 
@@ -262,6 +263,193 @@ class LeanComposedTest < RepoTest
       end
     end
     assert_equal histories.first, histories.last
+  end
+
+  # One move in a method, another in a block reading and writing
+  # its parent. Both contracts belong to separate methods.
+  def test_moves_share_a_stack_with_calls_aliases_and_assigned_number_evidence
+    pair = [MixedFrames::SOURCE, MixedFrames::FINAL]
+    grants = MixedFrames::LAWS
+    row = check([pair], assume: grants).first
+    assert_equal 'prism_composed', row[:matched_by]
+    assert_equal grants, row.dig(:proof, :assume)
+    number, output, local, outer = row.dig(:proof, :sites)
+    assert_equal [RULE], number[:requires]
+    assert_equal ['numeric-result'], number.dig(:assigned_number, :assumes)
+    assert_equal 'length', number.dig(:assigned_number, :stores, 0, :subject)
+    assert_equal [grants.last], output[:requires]
+    assert_equal 4, row.dig(:proof, :sites).map { |s| s[:record] }.uniq.size
+    assert_equal ['putnil', []], local.values_at(:producer, :requires)
+    assert_equal ['getlocal_WC_1', []], outer.values_at(:producer, :requires)
+    assert_equal local[:record], outer[:parent]
+    assert_equal outer[:parent], outer.dig(:nextWrite, :record)
+    assert_equal outer[:before].last, outer.dig(:nextWrite, :pcBefore)
+    assert_equal outer[:after].last, outer.dig(:nextWrite, :pcAfter)
+    assert_equal(%w[getlocal_WC_1 swap setlocal_WC_0], outer[:beforeOps].map { |op| op[:op] })
+    assert_equal(%w[setlocal_WC_0 getlocal_WC_1], outer[:afterOps].map { |op| op[:op] })
+    grants.each { |term| assert_equal 'held', check([pair], assume: [term]).first[:status] }
+    assert_equal 'held', check([pair], assume: grants, sources: %w[iseq flow]).first[:status]
+
+    SiteInventory.inspect_pairs(grants) { |batch| batch.add(PATH, row) { |i| pair.fetch(i) } }
+    assert_equal 'Site.Exec.Frames.Mixed.Numbers.binary', row[:conditional]
+    assert_equal 'Site.Exec.Frames.Mixed.Numbers.file', row.dig(:file_entry, :theorem)
+    assert_equal ['Site.Exec.Frames.Mixed.entry'], row[:bodies].map { |b| b.dig(:entry, :theorem) }.uniq
+    assert_equal(row.dig(:proof, :sites).map { |s| s[:record] }, row[:bodies].map { |b| b[:index] })
+    assert_equal(%w[guards guards], row[:bodies].last(2).flat_map { |b| b[:rules] })
+    assert_equal([[], []], row[:bodies].last(2).map { |b| b.dig(:on_each_visit, 0, :requires) })
+    assert_includes row[:observes], 'retained-inputs'
+    assert_includes row[:observes], 'poll-inputs'
+    refute row.key?(:poll_projection)
+  end
+
+  def test_move_and_method_checks_do_not_share_permissions
+    left = MixedFrames::SOURCE
+    right = MixedFrames::FINAL
+    wrong = [right.sub('val = rest', 'val = xs'), right.sub('has_arg = empty', 'xs = empty'),
+             right.sub('val = rest', 'rest = val'), right.sub('record(:retry)', 'record(:again)'),
+             right.sub("retry\n", "raise\n"), right.sub('xs = self', 'xs = nil'), right.sub('2.times', '3.times'),
+             right.sub('visit(has_arg, val', 'visit(val, has_arg'), right.sub('old = $mixed_marker', 'old = $>'),
+             right.sub('$mixed_marker = nil', '$mixed_marker = false'), right.sub('$DEFAULT_OUTPUT', '$stderr'),
+             right.sub('n = xs.length', 'n = xs.size'), right.sub('n.zero?', 'n.negative?')]
+    refute_includes wrong, right
+    copies = ['def other(n) = n', 'def other(xs) = xs.n'].map do |other|
+      [left + "#{other} == 0", right + "#{other}.zero?"]
+    end
+    # A hint about n in empty cannot apply to another method's n.
+    copies << ["#{left}def other(xs); n = xs.count; n == 0; end",
+               "#{right}def other(xs); n = xs.count; n.zero?; end"]
+    copies << ["#{left}def reflect = binding", "#{right}def reflect = binding"]
+    rows = check([*wrong.map { |dest| [left, dest] }, *copies, [left, right]], assume: MixedFrames::LAWS)
+    assert_equal ['held'], rows[0...-1].map { |r| r[:status] }.uniq
+    assert_equal 'prism_composed', rows.last[:matched_by]
+  end
+
+  def test_a_return_and_repeated_moves_in_one_method_use_no_contract
+    f = 'def f(x, y); a,b=x,y; visit(a,b); c,d=a,b; return [c,d]; end'
+    g = 'def f(x, y); a=x; b=y; visit(a,b); c=a; d=b; [c,d]; end'
+    number = 'def negative(cb); cb.arity < 0; end'
+    predicate = 'def negative(cb); cb.arity.negative?; end'
+    pair = ["#{f}\n#{number}", "#{g}\n#{predicate}"]
+    forward, reverse = check([pair, ["#{g}\n#{number}", "#{f}\n#{predicate}"]])
+    [forward, reverse].each do |row|
+      assert_equal 'prism_composed', row[:matched_by]
+      sites = row.dig(:proof, :sites)
+      assert_equal(%w[local-write local-write unreachable-tail], sites.first(3).map { |s| s[:change] })
+      assert_equal([[], [], [], [RULE]], sites.map { |s| s[:requires] })
+      assert_equal 1, sites.first(3).map { |s| s[:record] }.uniq.size
+      refute_equal sites.first[:record], sites.last[:record]
+      assert_equal 'arity', sites.last[:subject]
+    end
+    forward.dig(:proof, :sites).first(3).zip(reverse.dig(:proof, :sites)).each do |a, b|
+      assert_equal a[:beforeOps], b[:afterOps]
+      assert_equal a[:afterOps], b[:beforeOps]
+    end
+    SiteInventory.inspect_pairs([RULE]) { |batch| batch.add(PATH, forward) { |i| pair.fetch(i) } }
+    assert_equal 'Site.Exec.Frames.Mixed.binary', forward[:conditional]
+    assert_equal 'Site.Exec.Frames.Mixed.file', forward.dig(:file_entry, :theorem)
+    assert_equal %w[guards guards guards], forward.dig(:bodies, 0, :rules)
+    assert_equal 1, forward.dig(:bodies, 0, :terminal_pairs).length
+  end
+
+  def test_a_moved_write_keeps_the_slice_and_return_separate_in_another_method
+    source = <<~RUBY
+      def parse_arg(arg, s, m)
+        return arg[s.length..-1], m
+      end
+
+      def copy(eq, rest)
+        val = nil
+        2.times do
+          has_arg, val = eq, rest
+          observe(has_arg, val)
+        end
+        val
+      end
+    RUBY
+    edited = source.sub('return arg[s.length..-1], m', '[arg[s.length..], m]')
+                   .sub('has_arg, val = eq, rest', 'has_arg = eq; val = rest')
+    laws = ['endless-slice']
+    good, *other = check([[source, edited], [source, edited.sub('length..', 'length..-2')],
+                          [source, edited.sub('], m]', '], s]')], [source, edited.sub('val = rest', 'val = eq')]],
+                         assume: laws)
+    assert_equal 'prism_composed', good[:matched_by]
+    assert_equal ['held'], other.map { |row| row[:status] }.uniq
+    slice, exit_site, copy = good.dig(:proof, :sites)
+    assert_equal([laws, [], []], good.dig(:proof, :sites).map { |site| site[:requires] })
+    assert_equal %w[unreachable-tail local-write], [exit_site[:change], copy[:change]]
+    assert_equal slice[:record], exit_site[:record]
+    refute_equal copy[:record], exit_site[:record]
+    assert_equal copy[:parent], copy.dig(:nextWrite, :record)
+    %i[before after].each { |side| assert_operator slice[side].last, :<=, exit_site[side].first }
+    assert_equal [exit_site[:pcBefore] + 1, exit_site[:pcAfter] + 1], exit_site[:saved]
+    refute_equal(*exit_site[:saved])
+    assert_equal 'held', check([[source, edited]], assume: []).first[:status]
+  end
+
+  def test_move_and_law_in_the_same_body_stay_outside_the_two_validators
+    pair = ['def f(x, y); a,b=x,y; visit(a,b); x.arity < 0; end',
+            'def f(x, y); a=x; b=y; visit(a,b); x.arity.negative?; end']
+    assert_equal 'held', check([pair]).first[:status]
+    other = 'def g(x); a,b=x,nil; [a,b]; end'
+    assert_equal 'held', check([["#{other}\n#{pair.first}", "#{other}\n#{pair.last}"]]).first[:status]
+  end
+
+  def test_git_replays_both_moved_writes_using_only_the_terms_of_each_file
+    pp = <<~RUBY
+      require "English"
+      verbose, $VERBOSE = $VERBOSE, nil
+      $VERBOSE = verbose
+      def output(out = $>)
+        out
+      end
+    RUBY
+    opt = <<~RUBY
+      def copy(eq, rest)
+        val = nil
+        2.times do
+          has_arg, val = eq, rest
+          observe(has_arg, val)
+        end
+        val
+      end
+
+      def empty(xs)
+        n = xs.length
+        n == 0
+      end
+    RUBY
+    files = { 'pp.rb' => pp, 'opt.rb' => opt }
+    flags = [*OPTIONS, "--assume=#{MixedFrames::LAWS.join(',')}", '-j2']
+    cops = '--only=Style/NumericPredicate,Style/ParallelAssignment,Style/SpecialGlobalVars'
+    trees = %w[all cop].map do |mode|
+      project(files) do
+        start = git('rev-parse', 'HEAD')
+        made = cli(*flags, cops, "--commit=#{mode}").last
+        assert_equal(mode == 'all' ? 1 : 3, made[:commits])
+        span = "#{start}..HEAD"
+        assert_equal made[:commits], cli(*flags, '--verify=cop', span).length
+        proof = cli(*flags, '--verify=all', span).first.fetch(:explanation)
+        assert_equal made[:explanation], proof if mode == 'all'
+        assert_equal [RULE], proof.dig(:'opt.rb', 0, :proof, :assume)
+        assert_equal [MixedFrames::LAWS.last], proof.dig(:'pp.rb', 0, :proof, :assume)
+        assert_equal ['prism_composed'], proof.values.flatten.map { |row| row[:matched_by] }.uniq
+        assert_includes File.read('opt.rb'), 'n.zero?'
+        assert_includes File.read('pp.rb'), 'out = $DEFAULT_OUTPUT'
+        assert_empty git('status', '--porcelain')
+        if mode == 'all'
+          report = SiteInventory.new(Dir.pwd, MixedFrames::LAWS.join(','), sources: 'iseq,flow,guards')
+          inventory = report.run(require_entries: true).fetch(:files)
+          assert_equal 'Site.Exec.Frames.Mixed.Numbers.file', inventory.dig('opt.rb', :file_entry, :theorem)
+          assert_equal 'Site.Exec.Frames.Mixed.file', inventory.dig('pp.rb', :file_entry, :theorem)
+          MixedFrames::LAWS.each do |term|
+            assert_includes cli(*OPTIONS, "--assume=#{term}", '--verify=all', span, exit_code: 2),
+                            'verification failed'
+          end
+        end
+        [made[:tree], proof]
+      end
+    end
+    assert_equal trees.first, trees.last
   end
 
   private

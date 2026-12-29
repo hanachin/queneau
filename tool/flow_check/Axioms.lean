@@ -1,5 +1,6 @@
 import BodyCompatibility
 import FrameFile
+import FrameNumbers
 import BodyRoutes
 import BodyBatch
 import JumpEntry
@@ -53,6 +54,31 @@ import Flow
 #print axioms Site.Exec.Stack.Composed.binary
 #print axioms Site.Exec.Stack.Composed.entry
 #print axioms Site.Exec.Stack.Composed.file
+#print axioms Site.Exec.Frames.Trace.actual
+#print axioms Site.Exec.Frames.Trace.retained
+#print axioms Site.Exec.Frames.Trace.follow
+#print axioms Site.Exec.Frames.Trace.agreement
+#print axioms Site.Exec.Frames.Mixed.visible
+#print axioms Site.Exec.Frames.Mixed.dispatch_checked
+#print axioms Site.Exec.Frames.Mixed.checked
+#print axioms Site.Exec.Frames.Mixed.move_site
+#print axioms Site.Exec.Frames.Mixed.addresses
+#print axioms Site.Exec.Frames.Mixed.unmasked
+#print axioms Site.Exec.Frames.transfer_of_load
+#print axioms Site.Exec.Frames.Mixed.at_store
+#print axioms Site.Exec.Frames.Mixed.next_write
+#print axioms Site.Exec.Frames.Mixed.separate
+#print axioms Site.Exec.Frames.Mixed.disjoint
+#print axioms Site.Exec.Frames.Mixed.authorized_site
+#print axioms Site.Exec.Frames.Mixed.binary
+#print axioms Site.Exec.Frames.Mixed.process
+#print axioms Site.Exec.Frames.Mixed.conditions_iff
+#print axioms Site.Exec.Frames.Mixed.of_existing
+#print axioms Site.Exec.Frames.Mixed.entry
+#print axioms Site.Exec.Frames.Mixed.file
+#print axioms Site.Exec.Frames.Mixed.Numbers.receipt
+#print axioms Site.Exec.Frames.Mixed.Numbers.binary
+#print axioms Site.Exec.Frames.Mixed.Numbers.file
 #print axioms Site.Exec.Stack.ScopedPolls.dispatch_sound
 #print axioms Site.Exec.Stack.ScopedPolls.checked
 #print axioms Site.Exec.Stack.ScopedPolls.numeric

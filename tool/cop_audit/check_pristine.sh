@@ -2,7 +2,8 @@
 # Use two independent copies of a distribution or an existing fixture.
 # SAMPLE is an MRI source, --gems (three cops), --gems-all, the six-file
 # fixture from check_numbers.sh (--numbers=DIR), the two-method fixtures
-# (--methods=DIR or --methods-all=DIR) or --after-a=DIR for check_history.sh.
+# (--methods=DIR or --methods-all=DIR), --moves=DIR or --moves-all=DIR
+# for mixed assignment examples, or --after-a=DIR for check_history.sh.
 # A held combined verification exits 2 even when every parent passed.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd)
@@ -37,6 +38,27 @@ elif [[ $sample == --numbers=* ]]; then
   expected=6ede2ca122bc638f1b93d804f16ebcda27b73dfe
   new_cops=disable
   only=(--only=Style/NumericPredicate,Style/RaiseArgs,Style/StringConcatenation,Style/StringLiterals)
+elif [[ $sample == --moves=* || $sample == --moves-all=* ]]; then
+  files=${sample#*=}
+  mkdir -p "$out/base/lib"
+  selected=()
+  for path in pp.rb optparse.rb; do
+    if [[ -f $files/lib/$path ]]; then
+      cp "$files/lib/$path" "$out/base/lib/$path"
+      selected+=("$path")
+    fi
+  done
+  case "${selected[*]}" in
+    pp.rb) expected=ff2455d7de4658041e506b5cb0c3e14279d8587f
+           only=(--only=Style/ParallelAssignment,Style/SpecialGlobalVars) ;;
+    optparse.rb) expected=c8a9dbaf5714ddc9fc80c1295b0f4f60f74a5017
+                 only=(--only=Style/NumericPredicate,Style/ParallelAssignment) ;;
+    'pp.rb optparse.rb') expected=74920f15ea758796a167cdece842bcf9d29c47ef
+                         only=(--only=Style/NumericPredicate,Style/ParallelAssignment,Style/SpecialGlobalVars) ;;
+    *) echo 'missing pp.rb or optparse.rb' >&2; exit 1 ;;
+  esac
+  if [[ $sample == --moves-all=* ]]; then only=(); fi
+  new_cops=disable
 elif [[ $sample == --methods=* || $sample == --methods-all=* ]]; then
   files=${sample#*=}
   # Copy just the distributed sources. Verify the exact tree, including

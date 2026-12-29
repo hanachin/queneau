@@ -130,6 +130,22 @@ theorem commute (ok : q.independent k) (s : State H) (log : History) :
   cases hv : q.value p view s <;> cases hs : s.stack <;> cases hk : s.locals[k]? <;>
     simp only [push,swap,write,load,stable p view ok,hv,hs,hk] <;> rfl
 
+-- The previous stack top is written and the independent load takes
+-- its place. No assumption is made about the stack below these values.
+theorem transfer_of_load (ok : q.independent k) (s : State H) (log : History)
+    {v old read : Value} {tail : List Value} (stack : s.stack = v :: tail)
+    (has : s.locals[k]? = some old) (found : q.value p view s = some read) :
+    let out := Batch.live {s with locals := s.locals.setIfInBounds k v,stack := read :: tail} log
+    run (scalar p (reading view vm)) (parallel q k) (.live s log) = out ∧
+    run (scalar p (reading view vm)) (sequential q k) (.live s log) = out := by
+  rw [commute p view vm ok]
+  suffices run (scalar p (reading view vm)) (sequential q k) (.live s log) =
+      .live {s with locals := s.locals.setIfInBounds k v,stack := read :: tail} log from ⟨this,this⟩
+  let op := scalar p (reading view vm)
+  change op q.label (op (store k) (.live s log)) = _
+  unfold op
+  simp only [write,stack,has,load,stable p view ok,found,push]
+
 -- In the outer case the value that reaches the next instruction is
 -- exactly the former parent slot. No hypothesis relates its index to
 -- the write index in the block: both can be EP[-3].
@@ -138,13 +154,7 @@ theorem transfer {n : Nat} (s : State H) (log : History) {v old : Value} {tail :
     {read : Value} (found : (view s.world)[n]? = some read) :
     let out := Batch.live {s with locals := s.locals.setIfInBounds k v,stack := read :: tail} log
     run (scalar p (reading view vm)) (parallel (.parent n) k) (.live s log) = out ∧
-    run (scalar p (reading view vm)) (sequential (.parent n) k) (.live s log) = out := by
-  rw [commute p view vm (q := .parent n) (k := k) rfl]
-  suffices run (scalar p (reading view vm)) (sequential (.parent n) k) (.live s log) =
-      .live {s with locals := s.locals.setIfInBounds k v,stack := read :: tail} log from ⟨this,this⟩
-  let op := scalar p (reading view vm)
-  change op (Load.parent n).label (op (store k) (.live s log)) = _
-  unfold op
-  simp only [write,stack,has,load,Load.value,found,push]
+    run (scalar p (reading view vm)) (sequential (.parent n) k) (.live s log) = out :=
+  transfer_of_load p view vm (q := .parent n) (k := k) rfl s log stack has found
 
 end Site.Exec.Frames

@@ -1,4 +1,5 @@
 import SiteDetails
+import FrameEntry
 import JumpEntry
 import BranchEntry
 import BodyCaptured
@@ -379,10 +380,12 @@ private def projection (b : Body) (items : List (Context.Claim Demand)) :=
 
 def summary (args : List String) (a : Image) (maps : Exec.Maps) (root : Nat)
     (jump : Bool := false) (branch : Bool := false) (numbers : Bool := false)
-    (composed : Bool := false) : Json := Id.run do
+    (composed : Bool := false) (mixed : Bool := false) : Json := Id.run do
+  if mixed && !Exec.Frames.Mixed.plainImage a then return .null
   let some items := Context.all.analyze args a maps root | return .null
   let claims := claimsFor args a items
-  let theoremName := if composed then "Site.Exec.Stack.Composed.entry"
+  let theoremName := if mixed then "Site.Exec.Frames.Mixed.entry"
+    else if composed then "Site.Exec.Stack.Composed.entry"
     else if numbers && branch then "Site.Exec.Stack.ScopedPolls.entry"
     else if numbers then "Site.Exec.Stack.NumberAdmission.entry"
     else if branch then "Site.Exec.Elision.file" else if jump then "Site.Exec.Jumps.file"
@@ -395,7 +398,8 @@ def summary (args : List String) (a : Image) (maps : Exec.Maps) (root : Nat)
 -- For compact output print these separately from the changed body reports.
 def file (args : List String) (a b : Image) (maps : Exec.Maps)
     (jump : Option Exec.Jumps.Masks := none) (prior : Option Exec.Jumps.Masks := none)
-    (numbers : Bool := false) (composed : Bool := false) : Json := Id.run do
+    (numbers : Bool := false) (composed : Bool := false) (mixed : Bool := false) : Json := Id.run do
+  if mixed && !Exec.Frames.Mixed.plainImage a then return .null
   if prior.isSome && !(List.range a.bodies.size).all (Exec.Jumps.scopeOK a) then return .null
   if jump.isSome && !(List.range b.bodies.size).all (Exec.Jumps.scopeOK b) then return .null
   let mut quiet := #[]
@@ -425,7 +429,10 @@ def file (args : List String) (a b : Image) (maps : Exec.Maps)
       inherited := inherited.push (Json.mkObj [("index",toJson i),("label",toJson (label a.pool x)),
         ("scope",toJson (Scope.scope a i)),("entries",toJson pcs),
         ("claims",toJson (claimsFor args a claims))])
-  let cert : List (String × Json) := if prior.isSome && numbers then
+  let cert : List (String × Json) := if mixed then
+    [("theorem",.str (if numbers then "Site.Exec.Frames.Mixed.Numbers.file" else "Site.Exec.Frames.Mixed.file")),
+      ("projection",.str "Site.Exec.Stack.Context.Dependencies.iff")]
+    else if prior.isSome && numbers then
     [("theorem",.str "Site.Exec.Stack.ScopedPolls.file"),
       ("projection",.str "Site.Exec.Stack.Context.Dependencies.iff"),("quiet_at_entry",.arr quiet)]
     else if prior.isSome then
@@ -496,10 +503,12 @@ private def operands (a : Image) (i : Nat) (args : List String) : Json := Id.run
     ("calls",toJson calls),("reads",toJson reads)]
 
 private def describe (m : Nat) (args : List String) (a b : Image) (trace : Bool) : Option Json := do
-  let ⟨branch,jump,maps,owedBefore,owedAfter,supplement⟩ ← selection m args a b
+  let picked ← selection m args a b
+  let ⟨branch,jump,maps,owedBefore,owedAfter,supplement,moves⟩ := picked
+  let mixed := moves.isSome
   let terms := if supplement then Exec.Stack.NumberAdmission.search args a b else args
   let composed := m == Exec.Stack.Composed.mode
-  let file := ContractsReport.file terms a b maps owedAfter owedBefore supplement composed
+  let file := ContractsReport.file terms a b maps owedAfter owedBefore supplement composed mixed
   let mut bodies := #[]
   for ((x,y),i) in (a.bodies.zip b.bodies).toList.zipIdx do
     if x = y then continue
@@ -531,15 +540,23 @@ private def describe (m : Nat) (args : List String) (a b : Image) (trace : Bool)
       guard (Exec.Index.validate m terms a.pool x y plan)
       pure cert.hints
     else pure []
-    let exits := plan.filterMap fun t => match t.part with
+    let moved ← moveSites a i x y picked
+    let structural := ((moves.map (· i)).getD []).filter fun s => match s.change with
+      | .shift .. | .tail .. => true
+      | _ => false
+    let tails := structural.filterMap fun s => match s.change with
+      | .tail .. => some [s.x,s.y]
+      | _ => none
+    let exits := tails ++ plan.filterMap fun t => match t.part with
       | .terminal _ => some [t.x,t.y]
       | _ => none
-    let obligations := plan.filterMap (fun t =>
+    let obligations := moved.toList ++ plan.filterMap (fun t =>
       if composed && Exec.Stack.Composed.isTail t then tailSite a i x y plan t
       else selectedObligation args a b i x y supplement t branch) ++ omitted.map Prod.snd
     -- Keep the independent count from the plan or the proposal. A
     -- missing explanation must not silently erase a required site.
-    let rules := if composed && hints.isEmpty then exits.map fun _ => 8
+    let rules := if !structural.isEmpty then structural.map fun _ => 8
+      else if composed && hints.isEmpty then exits.map fun _ => 8
       else if !projected then hints.filterMap fun h => match h with
         | .terminal _ => if composed then some 8 else none
         | _ => some h.mode
@@ -554,20 +571,26 @@ private def describe (m : Nat) (args : List String) (a b : Image) (trace : Bool)
       | .edit ⟨_,.exchange g⟩ => g.changes.length - 1
       | .edit e => if e.rule.old.any (·.opcode == "checked-value") then 1 else 0
       | _ => 0).sum
-    let exceptions := !jump && !supplement && rules.contains 64 && Exec.Stack.Exceptions.check args a maps i
+    let exceptions := !mixed && !jump && !supplement && rules.contains 64 && Exec.Stack.Exceptions.check args a maps i
     let origins := if trace then [("operands",toJson [operands a i args,operands b i args])] else []
     bodies := bodies.push <| Json.mkObj <| origins ++ [
       ("entry",if jump && file == .null then .null
-        else ContractsReport.summary terms a maps i jump branch supplement composed),
+        else ContractsReport.summary terms a maps i jump branch supplement composed mixed),
       ("exception_entry",if exceptions then .str "Site.Exec.Stack.Exceptions.binary" else .null),
       ("index",toJson i), ("label",toJson (label a.pool x)), ("rules",toJson rules),
       ("nested",toJson nested), ("word_pairs",toJson plan.length),("terminal_pairs",toJson exits),
       ("paired_polls",toJson matched),
       ("entries",toJson ((Exec.entries x).zip (Exec.entries y))),
       ("frame_conditions",toJson reassigned),("on_each_visit",toJson obligations),
-      ("integer_entry",if jump || supplement then .null else integerEntry m args a b i),
+      ("integer_entry",if mixed || jump || supplement then .null else integerEntry m args a b i),
       ("branch",.bool (x.code.any (·.dest.isSome))), ("size_changed",.bool (x.size != y.size)),
       ("handlers",.bool (!x.frame.handlers.isEmpty)), ("optional",.bool (!x.frame.optional.isEmpty))]
+  if mixed then
+    let verified := if supplement then "Site.Exec.Frames.Mixed.Numbers.binary"
+      else "Site.Exec.Frames.Mixed.binary"
+    return Json.mkObj [("bodies",.arr bodies),("file_entry",file),("conditional",.str verified),
+      ("observes",toJson ["outcome","locals","self","stack","world","poll-inputs",
+                          "handler-entries","frame-unwind","routed-calls","retained-inputs","divergence"])]
   if supplement && !branch then
     return Json.mkObj [("bodies",.arr bodies),("file_entry",file),
       ("conditional",.str (if composed then "Site.Exec.Stack.Composed.binary" else "Site.Exec.Stack.NumberAdmission.binary")),

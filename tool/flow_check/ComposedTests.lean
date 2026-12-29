@@ -1,4 +1,5 @@
 import ScopedPolls
+import FrameEntry
 
 /-! These synthetic images never go to MRI. Challenge an accepted
     relocation with extra entries, changed handlers and stale PCs. -/
@@ -142,5 +143,36 @@ private def result (route : Bool) (b : Body) :=
 #guard result false parallel && result false sequential
 #guard !result true parallel && result true sequential
 #guard !accept terms (image number parallel) (image test sequential)
+
+-- Keep the distinguishing router above. Applying it to this same
+-- source through the frame engine cannot route swap or skip the store.
+private def engine : Frames.Engine Unit :=
+  ⟨host true,fun _ _ => #[],fun _ _ _ _ => (false,.stop .invalid)⟩
+
+private def localResult (b : Body) :=
+  let s : State Unit := ⟨[],#[.nil],.integer 1,()⟩
+  let a := rawImage pool #[b,number]
+  let out := walk (Frames.advance a engine) 12 (Frames.entry 0 0 s)
+  match out.1.top.place with
+  | .done (.returned v t) => decide (v = Value.nil ∧ t.locals = #[Value.integer 1]) && out.2.isEmpty
+  | _ => false
+
+private def l := rawImage pool #[parallel,number]
+private def r := rawImage pool #[sequential,test]
+private def plans := Frames.Mixed.maps terms l r
+
+#guard Frames.Mixed.accept terms l r
+#guard Frames.Mixed.plainImage l
+#guard localResult parallel && localResult sequential
+#guard (Frames.Mixed.stackHost engine).router.allow pool 0 (plain "swap")
+#guard (Stack.obligations plans 0).isEmpty
+#guard (Stack.obligations plans 1).length == 1
+#guard (List.range 6).all (fun pc => !Frames.Trace.mask plans true 0 pc)
+#guard (List.range 5).all (fun pc => !Frames.Trace.mask plans false 0 pc)
+#guard ((List.range 7).filter (Frames.Trace.mask plans true 1)) == [2,3,4,5]
+#guard ((List.range 6).filter (Frames.Trace.mask plans false 1)) == [2,3,4]
+#guard !(Frames.Trace.plainPath [plain "opt_new"])
+#guard !(Frames.localOp (plain "swap" 16))
+#guard !(Frames.localOp (word "setlocal_WC_1" 3))
 
 end ComposedTests

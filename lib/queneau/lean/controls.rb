@@ -76,6 +76,9 @@ module Queneau
         'scoped-polls' => ['def f(x); x.run if x; end; def g(xs); n = xs.length; n == 0; end',
                            'def f(x); x&.run; end; def g(xs); n = xs.length; n.zero?; end',
                            'unobserved-branch-polls', 'non-false:local:x', 'numeric-predicates'],
+        'composed-move' => ['def f(x); a,b = x,nil; [a,b]; end; def g(n); n == 0; end',
+                            'def f(x); a = x; b = nil; [a,b]; end; def g(n); n.zero?; end',
+                            'numeric-predicates', 'number:n'],
         'composed-body' => ['def f(xs); n = xs.length; return n == 0; end',
                             'def f(xs); n = xs.length; n.zero?; end', 'numeric-predicates'],
         'composed' => ['def f(a,b); return a,b; end; def g(xs); n = xs.length; n == 0; end',
@@ -106,6 +109,7 @@ module Queneau
 
         probe_law!(Checker::COMPOSED)
         probe_law!(Checker::COMPOSED, 'composed-body')
+        probe_law!(Checker::COMPOSED, 'composed-move')
         @composed_probed = true
       end
 
@@ -150,7 +154,7 @@ module Queneau
         a, b, c = [before, after, "#{after}; other"].map { |s| Binary.compile(s, 'probe.rb', **options) }
         probe_sync!(a, b) if flag == Checker::BLOCK_GUARDS
         probe_required!(flag, args, a, b, law)
-        expected = %w[composed scoped-polls].include?(law) ? 2 : 1
+        expected = %w[composed composed-move scoped-polls].include?(law) ? 2 : 1
         return if query(a, b, flag, args) == expected && !query(a, c, flag, args)
 
         raise Error, "Lean checker failed #{law} controls"

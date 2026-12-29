@@ -2,6 +2,7 @@ import JumpEntry
 import BranchEntry
 import ScopedPolls
 import FrameDetails
+import FrameNumbers
 import BodyCaptured
 import BodyRequirements
 import BodyFile
@@ -207,11 +208,17 @@ structure Selection where
   owedBefore : Option Exec.Jumps.Masks
   owedAfter : Option Exec.Jumps.Masks
   supplement : Bool
+  moves : Option (Nat → List Exec.Frames.Span)
 
 def selection (m : Nat) (args : List String) (a b : Image) : Option Selection := do
   if m == Exec.Stack.Composed.mode then
-    guard (Exec.Stack.Composed.accept args a b)
-    return ⟨false,false,Exec.Stack.Composed.maps args a b,none,none,true⟩
+    if Exec.Stack.Composed.accept args a b then
+      return ⟨false,false,Exec.Stack.Composed.maps args a b,none,none,true,none⟩
+    let extra := !Exec.Frames.Mixed.accept args a b
+    guard (!extra || Exec.Frames.Mixed.Numbers.accept args a b)
+    let terms := if extra then Exec.Stack.NumberAdmission.search args a b else args
+    return ⟨false,false,Exec.Frames.Mixed.maps terms a b,none,none,extra,
+      some (Exec.Frames.Mixed.spans terms a b)⟩
   let direct := m != Exec.Jumps.mode && Exec.check m args a b
   let plain := direct && Exec.Stack.Compatibility.approved args a (Exec.plans m args a b)
   let forward := !direct && Exec.Jumps.accept m args a b &&
@@ -220,10 +227,10 @@ def selection (m : Nat) (args : List String) (a b : Image) : Option Selection :=
   unless plain || forward || branch do
     if Exec.Stack.NumberAdmission.accept m args a b then
       let hints := Exec.Stack.NumberAdmission.search args a b
-      return ⟨false,false,Exec.plans m hints a b,none,none,true⟩
+      return ⟨false,false,Exec.plans m hints a b,none,none,true,none⟩
     guard (m == 4096 && Exec.Stack.ScopedPolls.accept args a b)
     return ⟨true,true,Exec.Stack.ScopedPolls.plans args a b,
-      some (Exec.Elision.leftDue m args a b),some (Exec.Elision.rightDue m args a b),true⟩
+      some (Exec.Elision.leftDue m args a b),some (Exec.Elision.rightDue m args a b),true,none⟩
   let jump := forward || branch
   let prior := if branch then some (Exec.Elision.leftMask m args a b) else none
   let extra := if branch then some (Exec.Elision.rightMask m args a b)
@@ -232,7 +239,7 @@ def selection (m : Nat) (args : List String) (a b : Image) : Option Selection :=
     else if forward then Exec.Jumps.maps m args a b else Exec.plans m args a b
   let owedBefore := if branch then some (Exec.Elision.leftDue m args a b) else prior
   let owedAfter := if branch then some (Exec.Elision.rightDue m args a b) else extra
-  return ⟨branch,jump,maps,owedBefore,owedAfter,false⟩
+  return ⟨branch,jump,maps,owedBefore,owedAfter,false,none⟩
 
 private def blockNumber (row : Json) (t : Exec.Point) (n : Nat)
     (w : Exec.Stack.NumberScope.Address) : Json :=
@@ -297,24 +304,38 @@ private def erased (args : List String) (a : Image) (x : Body) (t : Exec.Point) 
 
 -- Structural rows owe no runtime declaration. Show the original
 -- instructions and both saved PCs used to route a return interrupt.
-def tailSite (a : Image) (i : Nat) (x y : Body) (plan : Exec.Plan) (t : Exec.Point) : Option Json := do
-  let .terminal e := t.part | none
-  let span := Exec.Stack.Composed.span plan t.x t.y e
+def spanSite (a : Image) (i : Nat) (x y : Body) (span : Exec.Frames.Span) : Option Json := do
+  let t := span.point
   let row ← Exec.Frames.detail a i x y span
   let row := row.setObjVal! "before" (toJson [t.x,span.u])
   let row := row.setObjVal! "after" (toJson [t.y,span.v])
   let row := row.setObjVal! "rule" (toJson 8)
   let row := row.setObjVal! "requires" (.arr #[])
+  if Exec.Frames.Mixed.shifted span then return row
   let row := row.setObjVal! "saved" (toJson [t.x+1,t.y+1])
   let row := row.setObjVal! "active" (toJson ((Exec.active x (t.x+1)).map Exec.Handler.kind))
   return row.setObjVal! "resume" (toJson (((Exec.active x (t.x+1)).zip (Exec.active y (t.y+1))).map
     fun (l,r) => [l.cont,r.cont]))
+
+def tailSite (a : Image) (i : Nat) (x y : Body) (plan : Exec.Plan) (t : Exec.Point) : Option Json := do
+  let .terminal e := t.part | none
+  spanSite a i x y (Exec.Stack.Composed.span plan t.x t.y e)
+
+def moveSites (a : Image) (i : Nat) (x y : Body) (sel : Selection) : Option (Array Json) := do
+  let some spans := sel.moves | return #[]
+  let mut rows := #[]
+  for t in spans i do
+    match t.change with
+    | .same | .endPC => continue
+    | _ => rows := rows.push (← spanSite a i x y t)
+  return rows
 
 private def sites (m : Nat) (args : List String) (a b : Image) (picked : Selection) : Option (Array Json) := do
   let mut rows := #[]
   for ((x,y),i) in (a.bodies.zip b.bodies).toList.zipIdx do
     if x = y then continue
     let plan := picked.maps i
+    rows := rows ++ (← moveSites a i x y picked)
     let add := fun (row : Json) => row.setObjVal! "record" (toJson i)
     for t in plan do
       match t.part with
@@ -340,7 +361,7 @@ private def sites (m : Nat) (args : List String) (a b : Image) (picked : Selecti
   return rows
 
 def dispatch (m : Nat) (args : List String) (prior : Option Exec.Batch.Saved) (left right : IBF.Input) :=
-  if m == Exec.Stack.Composed.mode then Exec.Stack.Composed.dispatch args prior left right
+  if m == Exec.Stack.Composed.mode then Exec.Frames.Mixed.dispatch args prior left right
   else Exec.Stack.ScopedPolls.dispatch m args prior left right
 
 def inspect (m : Nat) (args : List String) (left right : IBF.Input) : Option (Nat × Array Json) := do
@@ -369,8 +390,11 @@ theorem checked {m : Nat} {args : List String} {left right : IBF.Input} {n : Nat
 
 theorem composed_checked {args : List String} {left right : IBF.Input} {n : Nat} {rows : Array Json}
     (ok : inspect Exec.Stack.Composed.mode args left right = some (n,rows)) :
-    Exec.Stack.Composed.verify args left right = .ok (some n) := by
-  simpa only [dispatch,beq_self_eq_true,if_true,Exec.Stack.Composed.dispatch_eq] using checked ok
+    Exec.Stack.Composed.verify args left right = .ok (some n) ∨
+    Exec.Frames.Mixed.verify args left right = .ok (some n) ∨
+    Exec.Frames.Mixed.Numbers.verify args left right = .ok (some n) := by
+  apply Exec.Frames.Mixed.dispatch_checked (prior := none)
+  simpa only [dispatch,beq_self_eq_true,if_true] using checked ok
 
 def unavailable := Json.mkObj [("status",.str "unavailable")]
 
