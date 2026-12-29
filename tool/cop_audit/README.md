@@ -726,6 +726,45 @@ jq -s 'group_by([.safe,.status,.matched_by,.reason]) |
 
 履歴の測定では、別々の新しい Git リポジトリに `ruby.rb` としてこのファイルを置き、`AllCops` の `TargetRubyVersion: 4.1` と `NewCops: enable` の 2 項目だけを書いた `.rubocop.yml` と一緒に最初のコミットを作りました。`-j1 --lean --sources=iseq,flow,guards --explain` で上の履歴と同様に両モードを試しました。追加の宣言はありません。
 
+### 名前付きの前提と値の出所を調べる
+
+[349 件の再現手順](../../doc/unsafe-baseline.ja.md#再現手順)で作った `out`、`mri`、`tool`、`checker` を使います。同じビルドで `seven.record` と `named.record` を作ります。`site-inventory` は開発用の検査です。実際の採否には影響しません。
+
+```sh
+(cd tool/flow_check && lake build site-inventory)
+bundle exec ruby "$tool/pristine_names.rb" "$mri" "$checker" > "$out/names.jsonl"
+bundle exec ruby "$tool/named_sources.rb" "$out/unsafe.jsonl" \
+  "$out/seven.record" "$out/named.record" > "$out/sources.jsonl"
+jq -c 'select(.selected.proof.assume | index("number:i")) |
+  [.id,.before,.after,.selected.proof.sites,.selected.operands,.trials]' "$out/sources.jsonl"
+```
+
+`pristine_names.rb` は配布時の `open3.rb` と `pp.rb`、配布時と `-a` 後の `ipaddr.rb` で各 1 件を直す前後を検査し、別プロセスで観測します。`steps` は指定なし、規則だけ、規則と名前付きの前提の順です。
+
+`named_sources.rb` は同じ全入力を比較した二つの記録で、名前付きの宣言を加えて通った組だけを再検査します。`reproduced` は `proof.assume` だけで説明全体も一致したことを示します。`trials` は元の全宣言から実際に使った名前付きの宣言を 1 個以上外した全組み合わせです。別の根拠で通った場合は、その証明も照合します。
+
+`operands` は修正前、修正後の順です。各 `uses` に宣言ごとの読み出し、`calls` に該当するブロックを渡す命令があります。PC は命令のワード単位、`argument` は先頭から、`slot` は末尾から数え、すべて 0 始まりです。1 件に複数の変更区間がある場合や、所定の読みに対応しない場合は集計を止めます。`local.stores` はその ISeq 内の代入候補です。外側からの変更や実行時の型まで検査したことにはなりません。
+
+次の例では [30 個の gem](frame-gems.txt) のうち 20 個で全 Cop を対象にします。`frame_gems.rb` は Bundler の外で実行します。`group=validation` は一覧の 2、5、8、…、29 行目の 10 個を選びます。規則を決め終わった後に使います。
+
+```sh
+ruby "$tool/frame_gems.rb" > "$out/roots"
+group=discovery
+dir="$out/$group"
+mkdir "$dir"
+bundle exec ruby "$tool/unsafe_gems.rb" "$group" "$out/roots" \
+  > "$dir/input.jsonl" 2> "$dir/stats.jsonl"
+for policy in seven named unsafe
+do
+  bundle exec ruby "$tool/snapshot.rb" record "$group-v1" "$checker" \
+    "$out/$policy" "$dir/input.jsonl" > "$dir/$policy.record"
+done
+bundle exec ruby "$tool/named_sources.rb" "$dir/input.jsonl" \
+  "$dir/seven.record" "$dir/named.record" > "$dir/sources.jsonl"
+```
+
+各 gem で読み込んだファイル数、解析できなかったファイルと理由、Unsafe の件数、既出の組の件数、抽出時間を `stats.jsonl` に記録します。標準ライブラリや別グループとの重複を調べるときは `.before` と `.after` の組を使います。[計測結果](../../doc/named-evidence.ja.md)
+
 ### 別の gem で代入と return を調べる
 
 [`frame-gems.txt`](frame-gems.txt) の 30 個の gem を RubyGems の `Gem.path` に置きます。`frame_gems.rb` は Bundler の外で実行します。`frames` は各 `lib/**/*.rb` に対して RuboCop 本体の `Style/GuardClause`、`Style/ParallelAssignment`、`Style/RedundantReturn` を使います。設定は `TargetRubyVersion: 4.1`、`NewCops: enable` の 2 項目です。gem のコードを実行せず、変更案を 1 件ずつ元のファイルに適用します。

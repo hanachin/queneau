@@ -1,6 +1,6 @@
 # 配布時の Unsafe 349 件で、どの前提を使ったか
 
-[工程 15 の検証](delivery-results.ja.md) · [前提が成立しない入力](stdlib-observations.ja.md) · [次の工程](plan.ja.md#次の工程)
+[工程 15 の検証](delivery-results.ja.md) · [前提を外した結果と両版の値の出所](named-evidence.ja.md) · [前提が成立しない入力](stdlib-observations.ja.md) · [次の工程](plan.ja.md#次の工程)
 
 **追加の前提なしで 119 件が通った。保留した 230 件のうち、計測用の宣言を増やすと 153 件が条件付きで通った。** このうち 85 件は、変数や呼び出しなどの名前を指定した段階で通った。例えば `number:i` は、異なる二つのブロックの引数に同じ条件を課す。[片方で条件が崩れる入力](stdlib-observations.ja.md#二つのブロックが同じ引数名を使う場合)がある。
 

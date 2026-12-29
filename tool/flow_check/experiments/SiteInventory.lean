@@ -433,7 +433,57 @@ def file (args : List String) (a b : Image) (maps : Exec.Maps)
 
 end ContractsReport
 
-private def describe (m : Nat) (args : List String) (a b : Image) : Option Json := do
+-- Keep the audit separate from the certificate. Look up each operand
+-- in its *own* image. PCs count instruction words, slots count from the
+-- end of the local table, and formal positions start at zero.
+private def operandName (p : Pool) (b : Body) (l : Flow.Label) : Option String :=
+  match l with
+  | ⟨"getglobal",_,[.word k]⟩ => sym p k
+  | ⟨"opt_getconstant_path",_,_⟩ => pathName p b l
+  | ⟨"send",_,.call (k+1) .. :: _⟩ => sym p k
+  | _ => producer p b l
+
+open Exec.Stack.Local in
+private def localOrigin (a : Image) (i n pc : Nat) : Json := Id.run do
+  let b := Exec.atIndex a i
+  let allow := fun _ : Flow.Label => true
+  let fields := [("slot",toJson n),("argument",toJson (choice a i n pc allow))]
+  if (parameter a i n).isSome then
+    return Json.mkObj <| ("via",.str "formal") :: fields
+  if (choice a i n pc allow).isSome then
+    return Json.mkObj <| ("via",.str "flow") :: fields
+  let some exits := strategy a i n pc allow |
+    return Json.mkObj <| ("via",.str "read") :: fields
+  let stores := (writes b n (reach b n pc exits)).filterMap fun op => do
+    let (x,l) ← assignment b allow n op
+    return Json.mkObj [("write_pc",toJson op.pc),("producer_pc",toJson x),
+      ("instruction",.str l.opcode),("subject",toJson (operandName a.pool b l))]
+  return Json.mkObj <| fields ++ [("via",.str (if guarded a i n pc allow then "guarded" else "assigned")),
+    ("stores",toJson stores),("must_raise",toJson ((ending b n pc exits).map Op.pc))]
+
+private def operands (a : Image) (i : Nat) (args : List String) : Json := Id.run do
+  let b := Exec.atIndex a i
+  let names := args.flatMap (·.splitOn ":")
+  let reads := b.code.toList.filterMap fun op => do
+    let name ← operandName a.pool b op.label
+    guard (names.contains name || op.label.opcode == "opt_getconstant_path")
+    let details := match op.label with
+      | ⟨"getlocal_WC_0",_,[.word (n+3)]⟩ => [("local",localOrigin a i n op.pc)]
+      | ⟨"getlocal_WC_1",_,[.word (n+3)]⟩ => [("outer_slot",toJson n)]
+      | _ => []
+    return Json.mkObj <| [("pc",toJson op.pc),("opcode",.str op.label.opcode),
+      ("name",.str name)] ++ details
+  let calls := (a.bodies.toList.zipIdx.flatMap fun (parent,j) =>
+    parent.code.toList.filterMap fun op => do
+      let ⟨"send",_,[.call (id+1) flags argc _,.word child]⟩ := op.label | none
+      guard (child == i+1)
+      return Json.mkObj [("parent",toJson j),("label",toJson (label a.pool parent)),
+        ("pc",toJson op.pc),("selector",toJson (sym a.pool id)),("flags",toJson flags),
+        ("argc",toJson argc)])
+  return Json.mkObj [("label",toJson (label a.pool b)),("signature",toJson (Exec.signature b)),
+    ("calls",toJson calls),("reads",toJson reads)]
+
+private def describe (m : Nat) (args : List String) (a b : Image) (trace : Bool) : Option Json := do
   let ⟨branch,jump,maps,owedBefore,owedAfter⟩ ← selection m args a b
   let file := ContractsReport.file args a b maps owedAfter owedBefore
   let mut bodies := #[]
@@ -484,7 +534,8 @@ private def describe (m : Nat) (args : List String) (a b : Image) : Option Json 
       | .edit e => if e.rule.old.any (·.opcode == "checked-value") then 1 else 0
       | _ => 0).sum
     let exceptions := !jump && rules.contains 64 && Exec.Stack.Exceptions.check args a maps i
-    bodies := bodies.push <| Json.mkObj [
+    let origins := if trace then [("operands",toJson [operands a i args,operands b i args])] else []
+    bodies := bodies.push <| Json.mkObj <| origins ++ [
       ("entry",if jump && file == .null then .null else ContractsReport.summary args a maps i jump branch),
       ("exception_entry",if exceptions then .str "Site.Exec.Stack.Exceptions.binary" else .null),
       ("index",toJson i), ("label",toJson (label a.pool x)), ("rules",toJson rules),
@@ -520,11 +571,13 @@ private def describe (m : Nat) (args : List String) (a b : Image) : Option Json 
 
 def main (argv : List String) : IO Unit := do
   let dir :: args := argv | throw <| IO.userError "missing IBF directory"
+  let trace := args.head? == some "--operands"
+  let args := if trace then args.drop 1 else args
   for row in (← IO.FS.readFile (dir ++ "/pairs")).splitOn "\n" do
     if row.isEmpty then continue
     let [flag,left,right] := row.splitOn " " | throw <| IO.userError "invalid pair"
     let some m := flag.toNat? | throw <| IO.userError "invalid mode"
     let .ok (some (a,b)) := Site.readPair args (← Observation.input (dir ++ "/" ++ left))
         (← Observation.input (dir ++ "/" ++ right)) | throw <| IO.userError (left ++ " / " ++ right)
-    let some report := describe m args a b | throw <| IO.userError s!"inventory failed: {row}"
+    let some report := describe m args a b trace | throw <| IO.userError s!"inventory failed: {row}"
     IO.println report.compress

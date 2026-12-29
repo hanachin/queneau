@@ -58,9 +58,9 @@ class SiteInventory
   # The development replay and the Git audit must use the same
   # compiler options and decoder. Keep the original virtual path for
   # __FILE__ and metadata even when the pairs have no repository.
-  def self.inspect_pairs(assume)
+  def self.inspect_pairs(assume, operands: false)
     Dir.mktmpdir('site-inventory') do |dir|
-      batch = Pairs.new(dir, assume)
+      batch = Pairs.new(dir, operands ? ['--operands', *assume] : assume)
       yield batch
       batch.finish!
     end

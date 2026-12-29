@@ -37,6 +37,8 @@ module CopAudit
 
     attr_reader :build, :source, :settings
 
+    def each(&) = @rows.each_value(&)
+
     def size
       @rows.size
     end
