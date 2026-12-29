@@ -102,4 +102,39 @@ theorem established {src : Producer} (size : Primitives p vm) (ops : comparisons
   · rw [lhs,putLast]
     exact comparison ops back y x base h
 
+-- The last operation in the exchanged operand is precisely the
+-- producer named by the predicate. A second return fact cannot be
+-- borrowed from another send with the same name.
+theorem producer_checked {args : List String} {b : Body} {q : OrderTest}
+    (ok : authorized args p b (.orderTest q)) :
+    inspect p q.exchange = some (.operation q.call) := by
+  obtain ⟨_,call,checked,_⟩ := q.permissions ok
+  simp only [Change.valid,Bool.and_eq_true,decide_eq_true_eq] at checked
+  have found : identify q.exchange.expression.toList.reverse = some (.operation q.call) := by
+    obtain ⟨xs,⟨name,event,ops⟩,test⟩ := q
+    change name = "send" at call
+    subst name
+    simp [OrderTest.exchange,OrderTest.expression,identify]
+  obtain ⟨⟨⟨⟨⟨⟨_,lit⟩,left⟩,right⟩,_⟩,size⟩,_⟩ := checked
+  simp [inspect,lit,left,right,size,found,guard]
+
+-- Instantiate both laws from the single successful result. In the
+-- failure case the second continuation is never required. Nothing
+-- assumes a stable result or a second evaluation of the expression.
+theorem orderTest {q : OrderTest} (size : Primitives p vm) (ops : comparisons p vm)
+    (ok : Moved.Allowed p vm q.expression)
+    (cert : inspect p q.exchange = some (.operation q.call))
+    (given : Produces p vm q.call (fun _ => integer))
+    (ordinary : ∀ x base h, Nonempty (Number p vm q.test false (.integer x) base h))
+    (s : State H) (log : History) : OrderedTest p vm q s log := by
+  refine ⟨established size ops ok cert given log,?_⟩
+  intro u h normal
+  simp [inspect,guard,Option.bind_eq_some_iff] at cert
+  obtain ⟨_,_,_,heightOk,found⟩ := cert
+  obtain ⟨done,v,stack⟩ := Operands.result normal size heightOk
+  have typed := result found given done stack
+  cases v <;> try contradiction
+  rename_i x
+  exact ⟨.integer x,{u with stack := s.stack},by cases u; simp_all only [put],ordinary _ _ _⟩
+
 end Site.Exec.Stack.Integers

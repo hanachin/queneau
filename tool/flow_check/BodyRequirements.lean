@@ -241,6 +241,35 @@ def integers : Scheme (List IntegerInput) where
         (fun item h => req.2.2 item (sub item h)) log
     · contradiction
 
+-- The same four obligations as a single exchange on a send, plus
+-- the usual numeric protocol on integers. Its type follows from the
+-- exchange, so there is no independent premise about a second result.
+def orderTests : Scheme OrderTest where
+  inspect args a _ i _
+    | .law _ (.orderTest q) _ _ =>
+      if authorized args a.pool (atIndex a i) (.orderTest q) then some q else none
+    | _ => none
+  requires _ a host _ _ i q :=
+    Operands.Primitives a.pool (host.vm i) ∧ Integers.comparisons a.pool (host.vm i) ∧
+    Moved.Allowed a.pool (host.vm i) q.expression ∧
+    Binding.Output a.pool (host.vm i) Integers.integer q.call ∧
+    Source.Standard a.pool (host.vm i) Arithmetic.integers false q.test
+  sound := by
+    intro H args a root i pc part r host s t x ok init seen calls req log
+    split at ok
+    · split at ok
+      · rename_i checked
+        cases ok
+        obtain ⟨size,ops,allowed,given,ordinary⟩ := req
+        apply Integers.orderTest size ops allowed (Integers.producer_checked checked) _
+          (fun n => ordinary (.integer n) trivial) t log
+        intro u k v step z rest stack
+        obtain ⟨w,ws,eq,h⟩ := given u k v step
+        rw [stack] at eq
+        exact (List.cons.inj eq).1.symm ▸ h
+      · contradiction
+    · contradiction
+
 structure NumberInput where
   value : Input
   reversed : Bool
@@ -438,6 +467,30 @@ def identities := Delivery.scheme
 def ordinary := skipped.orElse (reads.orElse other)
 def previous := Indexing.scheme.orElse (integers.orElse (trailing.orElse (identities.orElse ordinary)))
 
-def all := Interpolation.scheme.orElse previous
+def all := orderTests.orElse (Interpolation.scheme.orElse previous)
+
+-- The combined contract is exactly the intersection of the two
+-- contracts for the same send. The return type can be specialized
+-- to integers because the first contract already requires them.
+theorem orderTests_requires {H : Type} (args : List String) (a : Image) (host : Host H)
+    (s : State H) (x i : Nat) (q : OrderTest) :
+    orderTests.requires args a host s x i q ↔
+      integers.requires args a host s x i [⟨.operation q.call,q.exchange,#[]⟩] ∧
+      numbers.requires args a host s x i ⟨.operation q.call,false,q.test⟩ := by
+  constructor
+  · rintro ⟨size,ops,moved,returns,standard⟩
+    refine ⟨⟨size,ops,?_⟩,Arithmetic.integers,standard,?_⟩
+    · intro r mem
+      obtain rfl := List.mem_singleton.mp mem
+      exact ⟨moved,True.intro,returns⟩
+    · intro state k next step
+      obtain ⟨v,rest,top,typed⟩ := returns state k next step
+      exact ⟨v,rest,top,by cases v <;> trivial⟩
+  · rintro ⟨⟨size,ops,input⟩,domain,standard,_⟩
+    obtain ⟨moved,_,returns⟩ := input _ List.mem_cons_self
+    refine ⟨size,ops,moved,returns,?_⟩
+    intro v typed
+    cases v <;> try contradiction
+    exact standard _ trivial
 
 end Site.Exec.Stack.Context

@@ -46,6 +46,19 @@ theorem numeric {t : Test} (h : Numeric p vm t s log) :
   exact ⟨⟨d.order,boolean base log,.live (put (put base v) (.integer 0)) log,
     rfl,d.op,d.pred⟩⟩
 
+-- The predicate obligation is at the normal exit of the common
+-- operand. An exception or an interrupt bypasses both final sends.
+def OrderedTest (p : Pool) (vm : Runtime H) (q : OrderTest) (s : State H) (log : History) :=
+  ExchangeReady (scalar p vm) q.exchange (.live s log) ∧
+    ∀ u h, run (scalar p vm) q.expression (.live s log) = .live u h → Numeric p vm q.test u h
+
+theorem orderTest {q : OrderTest} (ok : OrderedTest p vm q s log) :
+    Ready (scalar p vm) (.live s log) (.orderTest q) := by
+  refine ⟨ok.1,?_⟩
+  cases out : run (scalar p vm) q.expression (.live s log) with
+  | live u h => exact numeric (ok.2 u h out)
+  | stop e h => exact ⟨⟨none,fun _ => .stop e h,.stop e h,rfl,rfl,rfl⟩⟩
+
 private theorem read_local (p : Pool) (vm : Runtime H) {v : Value} {i : Nat} (event : Nat)
     (log : History) (h : s.locals[i]? = some v) :
     scalar p vm (word "getlocal_WC_0" (i+3) event) (.live s log) = .live (put s v) log := by

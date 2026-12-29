@@ -15,8 +15,9 @@ class SiteInventory
   )
   PREDICATES = [NEGATION, NIL_TEST, NEGATION | NIL_TEST].product([RETURN, REPLAY])
                                                         .to_h { |ops, input| [ops | input, 'combined'] }.freeze
+  ORDER_TEST = Queneau::Lean::Assumptions::MODES.fetch_values('integer-order', 'numeric-predicates').reduce(:|)
   KINDS = Queneau::Lean::Checker::KINDS.merge(PREDICATES).merge(
-    0 => 'conditional-paths', (NEGATION | NIL_TEST) => 'combined'
+    0 => 'conditional-paths', (NEGATION | NIL_TEST) => 'combined', ORDER_TEST => 'combined'
   ).freeze
   SITE_MODES = (Queneau::Lean::Checker::KINDS.keys - [4, 8, 16, 32, Queneau::Lean::Assumptions::SYNC_YIELD,
                                                       Queneau::Lean::Assumptions::PRESERVED_STACK,

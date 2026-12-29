@@ -4,6 +4,7 @@ require_relative 'test_helper'
 require_relative '../tool/flow_check/experiments/site_inventory'
 require_relative '../tool/flow_check/mri/composed_calls'
 require_relative '../tool/flow_check/mri/mixed_frames'
+require_relative '../tool/flow_check/mri/order_fixture'
 require_relative '../tool/flow_check/mri/return_interrupt'
 require_relative '../tool/flow_check/mri/scoped_polls'
 
@@ -163,6 +164,67 @@ class LeanComposedTest < RepoTest
       assert_equal ok, checked.dig(:explanation, PATH.to_sym, 0)
       assert_includes cli(*OPTIONS, '--verify=all', 'HEAD^..HEAD', exit_code: 2), 'verification failed'
     end
+  end
+
+  def test_overlapping_rules_share_one_result_and_the_original_handler
+    pair = [OrderedPredicate::SOURCE, OrderedPredicate::TARGET]
+    terms = OrderedPredicate::LAWS
+    row = check([pair], assume: [*terms, 'integer-order:current', 'number:length']).first
+    assert_equal 'prism_combined', row[:matched_by]
+    assert_equal terms, row.dig(:proof, :assume)
+    sites = row.dig(:proof, :sites)
+    assert_equal 1, sites.length
+    site = sites.first
+    assert_equal terms, site[:requires]
+    assert_equal 'length', site[:subject]
+    assert_equal [5], site[:active]
+    assert_equal [[39, 38]], site[:resume]
+    assert_equal({ comparison: '<', intermediate: '>', literal: 0, predicate: 'positive?', producer_pc: [10, 9] },
+                 site[:order_test])
+    SiteInventory.inspect_pairs(terms) { |batch| batch.add(PATH, row) { |i| pair[i] } }
+    refute_nil row[:file_entry]
+    claim = row.dig(:bodies, 0, :entry, :claims, 0)
+    assert_equal 'Site.Exec.Stack.Integers.orderTest', claim[:theorem]
+    assert_equal %w[< > positive?], claim.values_at(:comparison, :flipped, :predicate)
+    assert_equal %w[putself getlocal_WC_0 send send], claim[:protected]
+    assert_empty claim[:entry_slots]
+    invalid = [pair.last.sub('current(xs)', 'current(self)'), pair.last.sub('record(:exit)', 'record(:other)'),
+               pair.last.sub('one(self)', 'one'), pair.last.sub("retry\n", "work\n")]
+    assert_equal ['held'], check(invalid.map { |text| [pair.first, text] }, assume: terms).map { |r| r[:status] }.uniq
+  end
+
+  def test_exchanged_predicates_use_the_same_proof_with_or_without_a_middle_commit
+    before = "def given?(arguments)\n  0 < arguments.length\nend\n"
+    after = before.sub('0 < arguments.length', 'arguments.length.positive?')
+    terms = OrderedPredicate::LAWS
+    flags = [*OPTIONS, "--assume=#{terms.join(',')}", '-j1']
+    steps = %w[Style/YodaCondition Style/NumericPredicate]
+    results = %w[all cop separate].map do |mode|
+      project({ PATH => before }) do
+        start = git('rev-parse', 'HEAD')
+        if mode == 'separate'
+          steps.each { |cop| cli(*flags, "--only=#{cop}", '--commit=cop') }
+        else
+          cli(*flags, "--only=#{steps.join(',')}", "--commit=#{mode}")
+        end
+        assert_equal after, File.read(PATH)
+        span = "#{start}..HEAD"
+        parents = cli(*flags, '--verify=cop', span)
+        expected = mode == 'separate' ? %w[prism_numeric_predicates prism_integer_order] : %w[prism_combined]
+        assert_equal(expected, parents.map { |row| row.dig(:matched_by, PATH.to_sym) })
+        verification = cli(*flags, '--verify=all', span).first
+        assert_equal 'prism_combined', verification.dig(:matched_by, PATH.to_sym)
+        terms.each do |term|
+          assert_includes cli(*OPTIONS, "--assume=#{term}", '--verify=all', span, exit_code: 2), 'verification failed'
+        end
+        tree = git('rev-parse', 'HEAD^{tree}')
+        File.write(PATH, after.sub('positive?', 'negative?'))
+        git('commit', '-qam', 'Fix Style/NumericPredicate')
+        assert_includes cli(*flags, '--verify=all', span, exit_code: 2), 'verification failed'
+        [tree, verification[:explanation]]
+      end
+    end
+    assert_equal 1, results.uniq.size
   end
 
   def test_a_second_family_and_the_guard_are_verified_independently

@@ -20,11 +20,22 @@ variable {H : Type} {p : Pool} {rt : Services H} {s : State H} {log : History}
 
 def Local (p : Pool) (vm : Runtime H) (s : State H) (log : History) : Rule → Prop
   | .number _ t => Numeric p vm t s log
+  | .orderTest q => OrderedTest p vm q s log
   | .reversed l _ t => Reversed p vm l t s log
   | .exception _ n => Nonempty (Factory p vm n s log)
   | .leading l v w => Text.lead p vm l v w (.live s log)
   | .trailing v l w => Text.trail p vm v l w (.live s log)
   | other => Ready (scalar p vm) (.live s log) other
+
+-- Exactly the original exchange at this entry, followed by the
+-- numeric law only at the normal exit of its operand. Each repeated
+-- visit supplies its own state. There is no premise about a middle file.
+theorem orderTest_iff {vm : Runtime H} {q : OrderTest} :
+    Local p vm s log (.orderTest q) ↔
+      Local p vm s log (.exchange q.swap) ∧
+      ∀ u h, run (scalar p vm) q.expression (.live s log) = .live u h →
+        Local p vm u h (.number #[q.call] q.test) := by
+  simp [Local,OrderedTest,Ready,OrderTest.swap,Series.links,Substitution.code,Site.run]
 
 theorem local_sound {vm : Runtime H} {full : Rule} (h : Local p vm s log full) :
     run (scalar p vm) (core full).old (.live s log) =
@@ -41,6 +52,7 @@ theorem local_sound {vm : Runtime H} {full : Rule} (h : Local p vm s log full) :
   | interpolation => exact Site.local_sound _ _ (.interpolation _) h
   | offset => exact Site.local_sound _ _ (.offset _) h
   | exchange => exact Site.local_sound _ _ (.exchange _) h
+  | orderTest => exact Site.local_sound _ _ (.orderTest _) (orderTest h)
   | aliasRead => exact Site.local_sound _ _ (.aliasRead _ _) h
   | slice => exact Site.local_sound _ _ (.slice _) h
 

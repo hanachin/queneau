@@ -52,6 +52,34 @@ def Test.reverse : Test → Test
 def Test.pred : Test → String
   | .zero => "zero?" | .negative => "negative?" | .positive => "positive?"
 
+-- A comparison against zero and a predicate share their operand.
+-- Split off the last send so both authorizations name exactly the
+-- same producer, even if the receiver itself contains other calls.
+structure OrderTest where
+  inputs : Array Label
+  call : Label
+  test : Test
+
+namespace OrderTest
+
+def mode := Exchange.mode ||| 128
+
+def expression (q : OrderTest) := q.inputs.push q.call
+
+def exchange (q : OrderTest) : Exchange.Change :=
+  let op := match q.test with
+    | .positive => Exchange.Relation.lt
+    | .negative => Exchange.Relation.gt
+    | .zero => Exchange.Relation.eq
+  ⟨plain "putobject_INT2FIX_0_",q.expression,op,false⟩
+
+def valid (q : OrderTest) (args : List String) (p : Pool) (f : Body) : Bool :=
+  args.contains "numeric-predicates" && q.call.opcode == "send" &&
+    q.exchange.valid args p (producer p f) && numeric args p f q.call &&
+    decide (p[atomId (symbol q.test.pred)]? = some (symbol q.test.pred))
+
+end OrderTest
+
 inductive Alias where
   | globalRead (q : Globals.Read)
   | hashKey
@@ -81,6 +109,7 @@ inductive Rule where
   | interpolation (q : Pieces.Change)
   | offset (q : Offsets.Change)
   | exchange (q : Exchange.Group)
+  | orderTest (q : OrderTest)
   | aliasRead (target : Alias) (back : Bool)
   | slice (source : Slice)
   | exception (load : Array Label) (argc : Nat)
@@ -93,6 +122,7 @@ def Rule.old : Rule → Array Label
   | .interpolation q => q.old
   | .offset q => q.old
   | .exchange q => q.before
+  | .orderTest q => q.exchange.code false
   | .aliasRead target back => target.inputs ++ #[target.label back]
   | .slice src => src.range false ++ #[send "[]" 1]
   | .exception load n => load ++ #[send "new" n,send "raise" 1 20]
@@ -109,6 +139,7 @@ def Rule.new : Rule → Array Label
   | .interpolation q => q.new
   | .offset q => q.new
   | .exchange q => q.after
+  | .orderTest q => q.expression.push (send q.test.pred 0)
   | .aliasRead target back => target.inputs ++ #[target.label (!back)]
   | .slice src => src.range true ++ #[send "[]" 1]
   | .exception load n => load ++ #[send "raise" (n+1) 20]
@@ -130,6 +161,7 @@ def Rule.mode : Rule → Nat
   | .interpolation .. => Pieces.mode
   | .offset .. => Offsets.mode
   | .exchange .. => 8388608
+  | .orderTest .. => OrderTest.mode
   | .exception .. => 64
   | .number .. | .reversed .. => 128
   | .leading .. | .trailing .. => 256
@@ -142,6 +174,7 @@ def authorized (args : List String) (p : Pool) (f : Body) : Rule → Bool
   | .interpolation q => q.valid args p
   | .offset q => q.valid args p f
   | .exchange q => Exchange.valid q args p (producer p f)
+  | .orderTest q => q.valid args p f
   | .aliasRead (.method call) _ => call.valid args p
   | .aliasRead (.globalRead q) _ => q.valid args p
   | .aliasRead .. => true
@@ -169,6 +202,42 @@ def authorized (args : List String) (p : Pool) (f : Body) : Rule → Bool
     text args p f v false && l.event == 0 && (utf8 p l).isSome &&
       w.all (fun x => x.opcode == "getlocal_WC_0" && text args p f #[x] false)
 
+-- The output of the exchange is literally the input of the
+-- ordinary predicate rule, with the same operand above the frame.
+theorem OrderTest.middle (q : OrderTest) :
+    q.exchange.code true = (Rule.number q.expression q.test).old := by
+  cases q with | mk xs l t => cases t <;> rfl
+
+theorem OrderTest.permissions {q : OrderTest} {args p f}
+    (ok : authorized args p f (.orderTest q)) :
+    "numeric-predicates" ∈ args ∧ q.call.opcode = "send" ∧
+    q.exchange.valid args p (producer p f) ∧
+    authorized args p f (.number #[q.call] q.test) := by
+  simp only [authorized,OrderTest.valid,Bool.and_eq_true,List.contains_iff_mem,beq_iff_eq] at ok
+  obtain ⟨⟨⟨⟨selected,send⟩,valid⟩,number⟩,_⟩ := ok
+  exact ⟨selected,send,valid,by simp [authorized,number]⟩
+
+-- A witness also splits into two individually authorized rules. The
+-- predicate window starts at the final send, after the unchanged
+-- receiver and arguments. No intermediate file enters the checker.
+def OrderTest.swap (q : OrderTest) : Exchange.Group :=
+  ⟨q.exchange.emit false,q.exchange.emit true,[⟨#[],q.exchange,#[]⟩]⟩
+
+theorem OrderTest.components {q : OrderTest} {args p f}
+    (ok : authorized args p f (.orderTest q)) :
+    let first := Rule.exchange q.swap
+    let last := Rule.number #[q.call] q.test
+    authorized args p f first ∧ authorized args p f last ∧
+      (Rule.orderTest q).old = first.old ∧ first.new = q.inputs ++ last.old ∧
+      q.inputs ++ last.new = (Rule.orderTest q).new := by
+  obtain ⟨_,_,valid,allowed⟩ := q.permissions ok
+  refine ⟨?_,allowed,rfl,?_,?_⟩
+  · simp [authorized,Exchange.valid,swap,valid,Series.links,Substitution.code]
+  · change q.exchange.code true = _
+    rw [q.middle]
+    simp [Rule.old,expression]
+  · exact Array.append_push (xs := q.inputs) (ys := #[q.call]) (a := send q.test.pred 0)
+
 structure Edit where
   start : Nat
   rule : Rule
@@ -184,7 +253,8 @@ def modes (mode : Nat) (args : List String) : List Nat :=
   if mode != 4096 then [mode] else
     let aliases := if args.any (fun s => (Methods.parse s).isSome) then [131072] else []
     let globals := if Globals.enabled args then [Globals.mode] else []
-    let orders := if Exchange.enabled args then [Exchange.mode] else []
+    let orders := if !Exchange.enabled args then [] else
+      if args.contains "numeric-predicates" then [Exchange.mode,OrderTest.mode] else [Exchange.mode]
     aliases ++ ([("exception-construction",64), ("numeric-predicates",128), ("string-concatenation",256),
      ("program-name-alias",512), ("hash-key-alias",1024), ("endless-slice",2048),
      ("array-index",Offsets.mode), ("literal-interpolation",Pieces.mode)].filterMap
@@ -197,9 +267,29 @@ def validate (mode : Nat) (args : List String) (p : Pool) (a b : Body) (e : Edit
   let r := e.rule
   decide (r.mode ∈ modes mode args) && authorized args p a r && fits a i r.old && fits b i r.new
 
+-- The first differing instruction is the zero. The operand comes
+-- from the final image. Validation compares both whole intervals,
+-- including the direction of the old comparison and the new send.
+def OrderTest.suggest (xs ys : Array Label) (j : Nat) : Option OrderTest := do
+  guard ((← xs[j]?).opcode == "putobject_INT2FIX_0_")
+  for k in [j+1:min ys.size (xs.size-1)] do
+    let op ← xs[k+1]?
+    let last ← ys[k]?
+    if op.opcode == "send" && last.opcode == "send" then
+      for test in [Test.zero,.positive,.negative] do
+        if last = send test.pred 0 && op = send test.reverse.op 1 then
+          return ⟨ys.extract j (k-1),← ys[k-1]?,test⟩
+    if op ≠ last then break
+  none
+
 def searchOne (mode : Nat) (args : List String) (p : Pool) (a b : Body)
     (xs : Array Label) (j : Nat) : Option Edit := do
   let atSite := validate mode args p a b
+  if mode == OrderTest.mode then
+    let q ← OrderTest.suggest xs (labels b) j
+    let e := Edit.mk j (.orderTest q)
+    if atSite e then return e
+    none
   match mode with
   | 64 =>
     let op ← xs[j]?

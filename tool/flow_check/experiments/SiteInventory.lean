@@ -342,17 +342,21 @@ private def priorInputs (args : List String) (a : Image) (i : Nat) : PriorDemand
   | .inr (.inl []) => []
   | .inr (.inr d) => otherInputs args a i d
 
-private abbrev Demand := Pieces.Change ⊕ PriorDemand
+private abbrev Demand := OrderTest ⊕ Pieces.Change ⊕ PriorDemand
 
 private def required (args : List String) (a : Image) (i : Nat) : Demand → List (String × Json)
   | .inl q =>
+    [("contract",.str "integer-order"),("predicate",.str q.test.pred),
+     ("theorem",.str "Site.Exec.Stack.Integers.orderTest")] ++
+      integerInput a i ⟨.operation q.call,q.exchange,#[]⟩
+  | .inr (.inl q) =>
     let holes := q.before.filterMap fun x => match x with
       | .dynamic ops => some (ops.map (·.opcode))
       | _ => none
     [("contract",.str "literal-interpolation"),("retained",toJson holes),
       ("removed_conversions",toJson (Pieces.renderedCount q.before - Pieces.renderedCount q.after.parts)),
       ("before_parts",toJson q.before.length),("after_parts",toJson q.after.parts.length)]
-  | .inr d => priorInputs args a i d
+  | .inr (.inr d) => priorInputs args a i d
 
 private def claimsFor (args : List String) (a : Image) (items : List (Context.Claim Demand)) :=
   items.map fun c => Json.mkObj

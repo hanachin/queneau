@@ -328,7 +328,8 @@ def previous : Dependencies Context.previous :=
   offsets.orElse (integers.orElse (trailing.orElse (identities.orElse (skipped.orElse (reads.orElse other)))))
 
 def interpolation : Dependencies Interpolation.scheme := ⟨fun _ => [],fun _ h => h⟩
-def all : Dependencies Context.all := interpolation.orElse previous
+def orderTests : Dependencies Context.orderTests := ⟨fun _ => [],fun _ h => h⟩
+def all : Dependencies Context.all := orderTests.orElse (interpolation.orElse previous)
 
 end Dependencies
 end Site.Exec.Stack.Context

@@ -366,6 +366,64 @@ private def named (l : Label) : Option String := if l = load then some "n" else 
 #guard !({less with literal := {less.literal with event := 8}}.valid orderArgs comparisons named)
 #guard (Stack.Integers.inspect comparisons {less with expression := #[load,plain "pop",flag]}).isNone
 
+-- The exchange and the predicate cover a single interval. A branch,
+-- optional entry or handler may not resume at the producer, at either
+-- comparison or at an operand, even when the search found a good plan.
+namespace Order
+
+private def terms := ["numeric-predicates","integer-order:length"]
+private def literals := pool.push (symbol "length")
+private def call : Label := ⟨"send",0,[.call (pool.size+1) 16 0 [],.word 0]⟩
+private def q : OrderTest := ⟨#[load],call,.positive⟩
+private def lhs : Body :=
+  ⟨#[],frame 13 15 16,#[
+    ⟨flag,0,none⟩,⟨plain "branchunless",2,some 15⟩,
+    ⟨zero,4,none⟩,⟨load,5,none⟩,⟨call,7,none⟩,⟨send "<" 1,10,none⟩,
+    ⟨plain "jump",13,some 16⟩,⟨plain "putnil",15,none⟩,⟨plain "leave",16,none⟩],17⟩
+private def rhs : Body :=
+  ⟨#[],frame 12 14 15,#[
+    ⟨flag,0,none⟩,⟨plain "branchunless",2,some 14⟩,
+    ⟨load,4,none⟩,⟨call,6,none⟩,⟨send "positive?" 0,9,none⟩,
+    ⟨plain "jump",12,some 15⟩,⟨plain "putnil",14,none⟩,⟨plain "leave",15,none⟩],16⟩
+private def picked :=
+  ((Site.pair 4096 terms literals lhs rhs).bind fun c => schedule lhs rhs c.hints).getD []
+private def verified (x y : Body) (p := literals) (ts := terms) :=
+  Exec.Index.validate 4096 ts p x y picked
+private def replace (x : Body) (i : Nat) (op : Op) := {x with code := x.code.setIfInBounds i op}
+private def redirect (x : Body) (pc : Nat) := replace x 1 ⟨plain "branchunless",2,some pc⟩
+private def altered (x : Body) (i n : Nat) :=
+  {x with frame := {x.frame with handlers := x.frame.handlers.setIfInBounds i n}}
+
+#guard q.valid terms literals lhs
+#guard !(q.valid ["numeric-predicates","integer-order:size"] literals lhs)
+#guard !({q with inputs := #[]}.valid terms literals lhs)
+#guard !({q with inputs := #[load,load]}.valid terms literals lhs)
+#guard !({q with inputs := #[plain "checked-value"]}.valid terms literals lhs)
+#guard !({q with call := {call with operands := [.call (pool.size+1) 16 0 [],.word 1]}}.valid terms literals lhs)
+#guard verified lhs rhs
+#guard Exec.validate 4096 terms literals lhs rhs picked
+#guard !(Exec.validate 128 terms literals lhs rhs picked)
+#guard !(Exec.validate Exchange.mode terms literals lhs rhs picked)
+#guard !(verified lhs rhs literals ["numeric-predicates"])
+#guard !(verified lhs rhs literals ["integer-order:length"])
+#guard link picked 4 4 && link picked 13 12 && !link picked 7 6 && !link picked 10 9
+#guard !(verified (replace lhs 2 ⟨plain "putobject_INT2FIX_1_",4,none⟩) rhs)
+#guard !(verified (replace lhs 5 ⟨send ">" 1,10,none⟩) rhs)
+#guard !(verified lhs (replace rhs 3 ⟨{call with event := 1},6,none⟩))
+#guard !(verified lhs (replace rhs 4 ⟨send "negative?" 0,9,none⟩))
+#guard !(verified lhs rhs (literals.setIfInBounds pool.size (symbol "size")))
+#guard !(verified lhs rhs (literals.setIfInBounds (atomId (symbol ">")) (symbol ">=")))
+#guard !(verified lhs rhs (literals.setIfInBounds (atomId (symbol "positive?")) (symbol "negative?")))
+#guard !(verified (redirect lhs 7) (redirect rhs 6))
+#guard !(verified (redirect lhs 10) (redirect rhs 9))
+#guard !(verified lhs (redirect rhs 7))
+#guard !(verified {lhs with frame := {lhs.frame with optional := optional 7}}
+  {rhs with frame := {rhs.frame with optional := optional 6}})
+#guard !(verified (altered lhs 3 10) (altered rhs 3 9))
+#guard !(verified (altered lhs 4 7) (altered rhs 4 6))
+
+end Order
+
 -- A link must include the exact intermediate prefix and suffix.
 -- Joining two locally valid rewrites at an unrelated body is invalid.
 private def outer : Exchange.Change :=

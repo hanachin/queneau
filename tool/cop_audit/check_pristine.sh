@@ -3,7 +3,8 @@
 # SAMPLE is an MRI source, --gems (three cops), --gems-all, the six-file
 # fixture from check_numbers.sh (--numbers=DIR), the two-method fixtures
 # (--methods=DIR or --methods-all=DIR), --moves=DIR or --moves-all=DIR
-# for mixed assignment examples, or --after-a=DIR for check_history.sh.
+# for mixed assignments, --order=DIR or --order-all=DIR for GetoptLong,
+# or --after-a=DIR for check_history.sh.
 # A held combined verification exits 2 even when every parent passed.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd)
@@ -38,6 +39,13 @@ elif [[ $sample == --numbers=* ]]; then
   expected=6ede2ca122bc638f1b93d804f16ebcda27b73dfe
   new_cops=disable
   only=(--only=Style/NumericPredicate,Style/RaiseArgs,Style/StringConcatenation,Style/StringLiterals)
+elif [[ $sample == --order=* || $sample == --order-all=* ]]; then
+  path=getoptlong-0.2.1/lib/getoptlong.rb
+  mkdir -p "$out/base/$(dirname "$path")"
+  cp "${sample#*=}/$path" "$out/base/$path"
+  expected=8a260249b175b2c5be3275ab91f59b3e5edc26c3
+  new_cops=disable
+  if [[ $sample == --order=* ]]; then only=(--only=Style/YodaCondition,Style/NumericPredicate); fi
 elif [[ $sample == --moves=* || $sample == --moves-all=* ]]; then
   files=${sample#*=}
   mkdir -p "$out/base/lib"

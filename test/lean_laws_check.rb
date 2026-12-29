@@ -587,6 +587,74 @@ class LeanLawsTest < RepoTest
     check_pairs('combined', [['[x[x.size - 1], x[2..-1]]', '[x[-1], x[2..]]']], laws + ['endless-slice'])
   end
 
+  def test_a_predicate_can_consume_the_result_of_exchanging_an_integer_comparison
+    args = %w[numeric-predicates integer-order:length]
+    ops = { '<' => 'positive?', '>' => 'negative?', '==' => 'zero?' }
+    pairs = %w[x @rest_singles ARGV next_item(x)].product(ops.to_a).map do |item, (op, name)|
+      ["0 #{op} #{item}.length", "#{item}.length.#{name}"]
+    end
+    check_pairs('combined', pairs, args)
+    args.each { |law| held(pairs, args - [law]) }
+    held(pairs, %w[numeric-predicates integer-order:size])
+    held(pairs.map(&:reverse), args)
+    list = ['[x.length == 0, 0 < x.length, 2 <= x.length]', '[x.length.zero?, x.length.positive?, x.length >= 2]']
+    check_pairs('combined', [list], args)
+    pair = ['0 < measure(user, x)', 'measure(user, x).positive?']
+    other = %w[numeric-predicates integer-order:measure number:measure]
+    check_pairs('combined', [pair], other)
+    other.drop(1).each { |law| held([pair], other - [law]) }
+    held([pair], ['integer-order:measure'])
+    # A candidate name inferred for the local slot cannot authorize a send.
+    shadow = ['measure = x.length; [measure == 0, 0 < x.measure]',
+              'measure = x.length; [measure.zero?, x.measure.positive?]']
+    held([shadow], %w[numeric-predicates integer-order:measure])
+    check_pairs('combined', [shadow], other)
+  end
+
+  def test_a_length_contract_cannot_authorize_index_on_the_same_receiver
+    terms = %w[numeric-predicates integer-order:length]
+    before = '[0 < x.length, x.index(user) == 0]'
+    length = '[x.length.positive?, x.index(user) == 0]'
+    both = '[x.length.positive?, x.index(user).zero?]'
+    check_pairs('combined', [[before, length]], terms)
+    pairs = [[before, both], [length, both]]
+    held(pairs, terms)
+    held(pairs, terms + ['number:length'])
+    # This extra premise is false for String#index on a missing substring.
+    check_pairs('combined', [[before, both]], terms + ['number:index'])
+    check_pairs('numeric_predicates', [[length, both]], terms + ['number:index'])
+  end
+
+  def test_only_the_matching_predicate_consumes_a_comparison_against_integer_zero
+    laws = %w[numeric-predicates integer-order:length]
+    valid = { '<' => 'positive?', '>' => 'negative?', '==' => 'zero?' }
+    grid = %w[0 1 -1 0.0].product(%w[< > == <= >= !=], valid.values)
+    pairs = grid.map { |value, op, name| ["#{value} #{op} x.length", "x.length.#{name}"] }
+    matches = compare(pairs, laws)
+    grid.zip(matches).each do |(value, op, name), result|
+      expected = value == '0' && valid[op] == name
+      assert_equal expected, result.matched_by == 'prism_combined', [value, op, name].inspect
+      assert result.reason unless expected
+    end
+  end
+
+  def test_the_shared_comparison_requires_the_complete_same_operand
+    args = %w[numeric-predicates integer-order:length integer-order:size]
+    before = '0 < next_item(x).length'
+    after = 'next_item(x).length.positive?'
+    altered = ['1 < next_item(x).length', '0 <= next_item(x).length', '0 == next_item(x).length',
+               '0 > next_item(x).length', '0 != next_item(x).length', '0 < next_item(x).size',
+               '0 < next_item(user).length', '0 < user.next_item(x).length', '0 < next_item(x).length(1)',
+               'next_item(x); 0 < next_item(x).length', '0 < (next_item(x) || user).length']
+    wrong = ['next_item(x).length.negative?', 'next_item(x).length.positive?(1)', 'next_item(x).length.zero?',
+             'next_item(x).length.positive?; work', 'next_item(x).length.positive? { work }']
+    held(altered.map { |left| [left, after] } + wrong.map { |right| [before, right] }, args)
+    held([['0 < next_item(x, user).length', 'next_item(user, x).length.positive?'],
+          ['0 < x.length { work }', 'x.length { work }.positive?'],
+          ['0 < x&.length', 'x&.length.positive?'],
+          ['0 < x.length && work', 'x.length.positive? || work']], args)
+  end
+
   def test_nested_orders_match_each_intermediate_in_both_directions
     args = %w[integer-order:foo integer-order:bar integer-order:x integer-order:user]
     pairs = [['2 == foo(1 == bar)', 'foo(bar == 1) == 2'],

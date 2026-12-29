@@ -30,6 +30,7 @@ def label (p : Pool) (x : Body) : Option String := do
 private def subject (p : Pool) (x : Body) : Rule → Option String
   | .offset q => q.receiver.first.back?.bind (producer p x)
   | .exchange q => q.changes.head?.bind fun w => w.change.expression.back?.bind (producer p x)
+  | .orderTest q => producer p x q.call
   | .number load _ => load[0]?.bind (producer p x)
   | .reversed l .. | .slice (.dynamic l) => producer p x l
   | .exception load _ => load[1]?.bind (pathName p x)
@@ -41,7 +42,7 @@ private def name : Rule → String
   | .offset .. => "array-index"
   | .exchange .. => "integer-order"
   | .exception .. => "exception-construction"
-  | .number .. | .reversed .. => "numeric-predicates"
+  | .number .. | .reversed .. | .orderTest .. => "numeric-predicates"
   | .leading .. | .trailing .. => "string-concatenation"
   | .aliasRead (.globalRead q) _ => if q.shorthand then "program-name-alias" else "global-alias"
   | .aliasRead .hashKey _ => "hash-key-alias"
@@ -121,6 +122,17 @@ def skipClause (c : Fallthrough.Change) : Option String :=
 def decisionTerms (d : Exec.Decision.Cut) :=
   if d.gate.canReplay then (Exec.Elision.name :: d.required).eraseDups else d.required
 
+open Exec.Stack.Origin in
+private def orderTest (part : Exec.Part) : List (String × Json) :=
+  match part with
+  | .law _ (.orderTest q) u v =>
+    let left := previous (previous u q.exchange.test.call) q.call
+    let right := previous (previous v (send q.test.pred 0)) q.call
+    [("order_test",Json.mkObj [("producer_pc",toJson [left,right]),("literal",toJson 0),
+      ("comparison",.str q.exchange.test.name),("intermediate",.str q.test.op),
+      ("predicate",.str q.test.pred)])]
+  | _ => []
+
 def obligation (args : List String) (a : Image) (i : Nat) (x y : Body) (t : Exec.Point) :
     Option Json := do
   let p := a.pool
@@ -130,6 +142,7 @@ def obligation (args : List String) (a : Image) (i : Nat) (x y : Body) (t : Exec
       let contracts := match rule with
         | .interpolation .. => ["literal-interpolation"]
         | .offset q => ((q.required p x).getD []).eraseDups
+        | .orderTest q => witness args (fun terms => q.valid terms p x)
         | .exchange q => (q.changes.filterMap fun w => w.change.declaration (producer p x)).eraseDups
         | .aliasRead (.globalRead q) _ => witness args (q.valid · p)
         | .aliasRead (.method q) _ => witness args (q.valid · p)
@@ -173,7 +186,7 @@ def obligation (args : List String) (a : Image) (i : Nat) (x y : Body) (t : Exec
       let required := witness args fun keep =>
         (Guard.proveGraphs keep p g h).any (fun proof => proof.kind == kind)
       pure (u,v,kind,source,required)
-  return Json.mkObj [("before",toJson [t.x,u]), ("after",toJson [t.y,v]),
+  return Json.mkObj <| orderTest t.part ++ [("before",toJson [t.x,u]), ("after",toJson [t.y,v]),
     ("numeric_source",origin a i t), ("exception_source",factory args a i t),
     ("uniform",.bool (!Exec.Elision.fork t.part && Exec.Stack.Uniform.supports args a.pool t.part)),
     ("rule",toJson mode), ("subject",toJson source), ("requires",toJson declared),

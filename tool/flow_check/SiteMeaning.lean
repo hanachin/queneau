@@ -77,6 +77,38 @@ inductive ExchangeReady (c : Exchange.Change) (s : S) : Prop where
       (rhs : step c.test.flip.call (step c.literal (run step c.expression s)) =
         output (c.test.flip.eval y x))
 
+theorem ExchangeReady.same {s : S} {q : Exchange.Change} (ready : ExchangeReady step q s) :
+    run step (q.code false) s = run step (q.code true) s := by
+  have one (x : Label) (z : S) : run step #[x] z = step x z := rfl
+  have two (x y : Label) (z : S) : run step #[x,y] z = step y (step x z) := rfl
+  simp only [Exchange.Change.code,Bool.false_eq_true,if_false,if_true,append,one,two]
+  cases ready with
+  | stop z left right absorbs => rw [left,right,absorbs,absorbs,absorbs]
+  | done x y output left right => rw [left,right,Exchange.Relation.symmetric]
+
+theorem NumericProtocol.same {s : S} {xs : Array Label} {t : Test}
+    (ready : Nonempty (NumericProtocol step t (run step xs s))) :
+    run step (Rule.number xs t).old s = run step (Rule.number xs t).new s := by
+  obtain ⟨d⟩ := ready
+  have two (x y : Label) (z : S) : run step #[x,y] z = step y (step x z) := rfl
+  have push (ops : Array Label) (l : Label) (z : S) :
+      run step (ops.push l) z = step l (run step ops z) := by simp [run]
+  simp only [Rule.old,Rule.new,append,two,push]
+  rw [d.push,d.op,d.pred]
+  cases d.ord with
+  | none => cases t <;> rfl
+  | some o => cases o <;> cases t <;> rfl
+
+-- Use the result of the same operand, including its world and log.
+-- The intermediate program is reconstructed, never supplied as input.
+theorem OrderTest.same {s : S} {q : OrderTest}
+    (exchange : ExchangeReady step q.exchange s)
+    (number : Nonempty (NumericProtocol step q.test (run step q.expression s))) :
+    run step (Rule.orderTest q).old s = run step (Rule.orderTest q).new s := by
+  have first := ExchangeReady.same step exchange
+  rw [q.middle] at first
+  exact first.trans (NumericProtocol.same step number)
+
 -- The byte model applies to compatible operands with the same result
 -- encoding and fresh mutable result. Intermediate allocations, method
 -- tracing and resource exhaustion are outside this observation.
@@ -157,6 +189,8 @@ def Ready (s : S) : Rule → Prop
   | .slice src => Nonempty (SliceProtocol step src s)
   | .exception load n => Nonempty (ExceptionProtocol step n (run step load s))
   | .number load t => Nonempty (NumericProtocol step t (run step load s))
+  | .orderTest q => ExchangeReady step q.exchange s ∧
+    Nonempty (NumericProtocol step q.test (run step q.expression s))
   | .exchange q =>
     Series.links Exchange.Change.emit q.before q.after q.changes ∧
     ∀ w ∈ q.changes, ExchangeReady step w.change (run step w.front s)
@@ -179,8 +213,6 @@ theorem local_sound (s : S) (r : Rule) (ok : Ready step s r) :
   have single (x : Label) (z : S) : run step #[x] z = step x z := rfl
   have two (x y : Label) (z : S) : run step #[x,y] z = step y (step x z) := rfl
   have three (x y t : Label) (z : S) : run step #[x,y,t] z = step t (step y (step x z)) := rfl
-  have push (xs : Array Label) (l : Label) (z : S) :
-      run step (xs.push l) z = step l (run step xs z) := by simp [run]
   cases r with
   | interpolation q => exact Pieces.equivalent s ok
   | offset q =>
@@ -199,26 +231,13 @@ theorem local_sound (s : S) (r : Rule) (ok : Ready step s r) :
     obtain ⟨d⟩ := ok
     simp only [Rule.old,Rule.new,append,single,two]
     rw [d.constructor,d.indirect,d.identity,d.direct,d.factory]
-  | number load t =>
-    obtain ⟨d⟩ := ok
-    simp only [Rule.old,Rule.new,append,two,push]
-    rw [d.push,d.op,d.pred]
-    cases d.ord with
-    | none => cases t <;> rfl
-    | some o => cases o <;> cases t <;> rfl
+  | number load t => exact NumericProtocol.same step ok
+  | orderTest q => exact OrderTest.same step ok.1 ok.2
   | exchange g =>
     refine Series.compose step ok.1 ?_
     intro w mem
-    have ready := ok.2 w mem
-    let q := w.change
-    let u := run step w.front s
-    have both : run step (q.code false) u = run step (q.code true) u := by
-      simp only [Exchange.Change.code,Bool.false_eq_true,if_false,if_true,append,single,two]
-      cases ready with
-      | stop z left right absorbs => rw [left,right,absorbs,absorbs,absorbs]
-      | done x y output left right => rw [left,right,Exchange.Relation.symmetric]
-    change run step (q.emit false) u = run step (q.emit true) u
-    cases dir : q.back <;> simp [Exchange.Change.emit,dir,both]
+    have both := ExchangeReady.same step (ok.2 w mem)
+    cases dir : w.change.back <;> simp [Exchange.Change.emit,dir,both]
   | reversed l e t =>
     obtain ⟨d⟩ := ok
     simp only [Rule.old,Rule.new,two,three]

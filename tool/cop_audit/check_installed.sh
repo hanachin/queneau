@@ -310,3 +310,39 @@ jq -e '.["moves.rb"][0] | .matched_by == "prism_composed" and
     any(.producer == "getlocal_WC_1" and .parent == .nextWrite.record and .requires == []))' \
   "$dir/moves-ends" > /dev/null
 echo "Installed executable verified both assignments and both contracts at $(git rev-parse 'HEAD^{tree}')"
+
+# The original and final instructions suffice without a comparison
+# commit in between. Recheck each permission on the installed binary.
+mkdir "$dir/order"
+cp .rubocop.yml "$dir/order/"
+cd "$dir/order"
+init_repo
+cat > length.rb <<'RUBY'
+def given?(arguments)
+  0 < arguments.length
+end
+RUBY
+git add .rubocop.yml length.rb
+git commit -qm original
+start=$(git rev-parse HEAD)
+only=--only=Style/YodaCondition,Style/NumericPredicate
+permit=--assume=numeric-predicates,integer-order:length
+"${q[@]}" -j2 "$permit" "$only" --commit=all > "$dir/order-all"
+test "$(git rev-parse HEAD^)" = "$start"
+test -z "$(git status --porcelain)"
+grep -Fxq '  arguments.length.positive?' length.rb
+"${q[@]}" -j1 "$permit" --verify=all "$start..HEAD" > "$dir/order-verify"
+jq -cS 'select(.event=="complete") | .explanation' "$dir/order-all" > "$dir/order-ends"
+cmp "$dir/order-ends" <(jq -cS .explanation "$dir/order-verify")
+jq -e '.["length.rb"][0] | .matched_by == "prism_combined" and
+  .proof.assume == ["numeric-predicates","integer-order:length"] and
+  (.proof.sites | length == 1 and .[0].subject == "length" and
+    (.[0].order_test | [.comparison,.intermediate,.literal,.predicate] == ["<",">",0,"positive?"]))' \
+  "$dir/order-ends" > /dev/null
+for term in numeric-predicates integer-order:length; do
+  code=0
+  "${q[@]}" -j1 "--assume=$term" --verify=all "$start..HEAD" > "$dir/order-missing" 2>&1 || code=$?
+  test "$code" = 2
+  grep -q 'verification failed' "$dir/order-missing"
+done
+echo "Installed executable verified the two rules at one comparison at $(git rev-parse 'HEAD^{tree}')"
