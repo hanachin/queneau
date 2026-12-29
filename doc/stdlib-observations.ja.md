@@ -88,6 +88,53 @@ PP.singleline_pp(/(a)/.match("a"), +"")
 
 `$LAST_MATCH_INFO`、`$ERROR_INFO`、`$DEFAULT_OUTPUT` は [English.rb](https://github.com/ruby/ruby/blob/30054fe83a/lib/English.rb) が定義する別名です。未読み込み時の上の例では `nil` を読みます。読み込みの追加を含む指摘も合わせた結果は[同梱テストの記録](#ruby-同梱のテストでの確認)に示します。
 
+### 一括で検証した版と English の読み込み
+
+[工程 21 の一括コミット](mixed-frames.ja.md)で、上の 171 と 180 に相当する呼び出しをもう一度試しました。入力は MRI 4.1.0preview2（`30054fe83a`）の配布時のソースです。各版を新しいプロセスで読み込みました。[配布物のテスト](../tool/cop_audit/distribution_tests.rb)と同じ方法で、`RUBYOPT` と `RUBYLIB` を外し、`--disable-gems` を指定しました。先に対象のファイルを読み込み、絶対パスが `$LOADED_FEATURES` に含まれることを確認してから、`test/runner.rb` を `--seed 12345` で実行しました。
+
+| 版 | `PP.singleline_pp(:queneau)` | `OptionParser.new.parse!(["--missing"])` | `test_pp.rb` の失敗 | `test/optparse` の失敗 |
+| --- | --- | --- | ---: | ---: |
+| 配布時 | `:queneau` と表示 | `OptionParser::InvalidOption` | 0 / 36 | 0 / 239 |
+| 対象 3 Cop、2 宣言 | `NoMethodError`（`<<`） | `OptionParser::InvalidOption` | 0 / 36 | 0 / 239 |
+| 全 Cop、59 宣言 | `NoMethodError`（`<<`） | `NoMethodError`（`set_option`） | 0 / 36 | 63 / 239 |
+| 全 Cop、`global-alias:` の 3 宣言を外した 56 宣言 | `:queneau` と表示 | `OptionParser::InvalidOption` | 0 / 36 | 0 / 239 |
+
+表は `English` を事前に読み込まなかったときの結果です。全 Cop の 56 宣言のうち、一括の検証で使った 9 個だけを指定しても、初版から同じツリーを作れました。`-rEnglish` を付けると、どの版もこの 2 例は配布時と同じ結果になり、テストの失敗は 0 件でした。`pp.rb` のテストだけでは出力先を省いたときの差を検出できませんでした。
+
+2 ファイルを同じプロセスで先に読み込み、二つのテストをまとめて実行したときも失敗件数は同じでした。全 Cop の 9 宣言の版は `English` の読み込みの有無にかかわらず 275 件、3,140 アサーションが通りました。11 宣言の版は事前に `English` を読み込んだときに全件が通り、読み込まなかったときは 63 件が失敗しました。
+
+[同じテストの再現手順](../tool/cop_audit/README.md#2-ファイルの変更を-mri-のテストで確認する)では、`optparse.rb` のほかに `lib/optparse/` のコピーも使います。これを省いた対照実験では、インストール済みの `optparse/ac.rb` などが `require_relative '../optparse'` で元の `optparse.rb` を読み直しました。275 件すべてが通りましたが、テスト終了時に `OptionParser#parse_in_order` の `source_location` を照合すると検証対象とは別のファイルでした。
+
+59 宣言の版と 56 宣言の版の差は、`$>` を `$DEFAULT_OUTPUT` で読む 1 か所と、`$!` を `$ERROR_INFO` で読む 7 か所です。`$~` の別名を許す宣言は、この 2 ファイルの結果に使いませんでした。59 宣言の版で失敗した 63 件はいずれも、処理中の例外の代わりに `nil` に対して `set_option` を呼びました。
+
+同じ入力で RuboCop 1.93.0 に `-A --only Style/NumericPredicate,Style/ParallelAssignment,Style/SpecialGlobalVars` を渡すと、両ファイルに `require 'English'` が追加されました。Queneau が選んだ版にはこの追加がありません。別名から同じ値を読めると宣言しても、ライブラリを読み込む動作まで等価と判定する根拠にはなりません。Queneau が別名の有効性を実行環境で確かめることもありません。
+
+### コールバックの arity が整数を返さない場合
+
+`optparse.rb` の `OptionParser#callback!` では、`Style/NumericPredicate` によって `(arity = cb.arity) < 0` が `(arity = cb.arity).negative?` になります。この修正は上の 3 Cop での `-a` には含まれず、`-A` に含まれます。Queneau では `numeric-predicates` を明示したときに採用しました。
+
+通常の `Proc#arity` は整数を返します。次の例では、このコールバックだけ `arity` の戻り値を意図的に変えています。`<` と `>` に応答しても `negative?` には応答しない値です。
+
+```ruby
+require "optparse"
+
+class Count
+  def <(other) = false
+  def >(other) = false
+end
+
+callback = ->(value = nil) { p [:callback, value] }
+def callback.arity = Count.new
+
+parser = OptionParser.new
+parser.on("-x[VAL]", &callback)
+parser.parse!(["-x"])
+```
+
+配布時の版と多重代入だけを分けた版では `[:callback, nil]` と表示しました。数値比較だけを変更した版と両方を変更した版では、コールバックに入る前に `NoMethodError`（`negative?`）が発生しました。`def callback.arity` を外すと、いずれも `[:callback, nil]` と表示しました。この差は `English` の読み込みには依存しません。
+
+[3 Cop の履歴](../tool/cop_audit/README.md#pprb-と-optparserb-の一括検証)の `moves/both/base/lib` と `moves/both/all/work/lib` には、それぞれ配布時と一括修正後のファイルがあります。上の例を `callback.rb` として `ruby --disable-gems -I "$lib" callback.rb` で実行し、`lib` を切り替えて比較できます。
+
 ## 別名と切り出しの前提が崩れる例
 
 [3 種類の前提](aliases-and-slices.ja.md)で採用できた修正から 1 件ずつ選び、前提が成り立たない入力を作りました。いずれも `-A` の候補で、既定では保留します。

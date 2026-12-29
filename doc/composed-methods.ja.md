@@ -212,6 +212,8 @@ Time.send(:apply_offset, 2024, mon, 31, 23, 59, 59, -1)
 
 ### 残った 3 ファイル
 
+[工程 21](mixed-frames.ja.md) でこのうち `pp.rb` と `optparse.rb` の両端を検証できた。以下は工程 20 の結果。
+
 - **`pp.rb`**　`verbose, $VERBOSE = $VERBOSE, nil` を二つの代入に分ける変更と、別メソッドの `$>` を `$DEFAULT_OUTPUT` に変える変更が重なると保留した。代入の変更は `putnil` とローカル変数への書き込みの順を変え、`swap` が消える。
 - **`optparse.rb`**　60 番目の `Style/ParallelAssignment` で、ブロック内の `has_arg, val = eq, rest` を二つの代入に分ける。`rest` は親フレームから読むため、[親との対応](frame-moves.ja.md)も必要になる。
 - **GetoptLong 0.2.1**　59 宣言では `Style/YodaCondition` に続く 117 番目の `Style/NumericPredicate` で初めて保留した。例は `0 < arguments.length` → `arguments.length > 0` → `arguments.length.positive?`。二つの修正は同じ演算に及ぶ。2 宣言では最初の書き換えが選ばれない。

@@ -935,6 +935,109 @@ do
 done
 ```
 
+### pp.rb と optparse.rb の一括検証
+
+[多重代入と別のメソッドを組み合わせた結果](../../doc/mixed-frames.ja.md)の再現手順です。`mri` は MRI 4.1.0preview2 のソースを展開した絶対パスです。
+
+```sh
+tool="$PWD/tool/cop_audit"
+checker="$PWD/tool/flow_check/.lake/build/bin/flow-check"
+(cd tool/flow_check && lake build flow-check site-inventory)
+runs=$(mktemp -d)
+bash "$tool/check_composed.sh" "--moves=$mri" "$checker" "$runs/moves" 2
+pair="$runs/moves/both"
+jq '.explanation | map_values(.[0].proof |
+  {assume, sites: [.sites[] | {record, before, after, producer, parent, nextWrite, requires}]})' \
+  "$pair/endpoints.json"
+bundle exec ruby tool/flow_check/experiments/site_inventory.rb \
+  --sources=iseq,flow,guards --require-entries "$pair/all/work" "$(paste -sd, "$runs/moves/laws")" |
+  jq '.files | map_values([.conditional,.file_entry.theorem,.file_entry.entries])'
+```
+
+[`check_composed.sh`](check_composed.sh) は、配布時の 2 ファイルと固定の `.rubocop.yml` のツリーを確認します。`Style/NumericPredicate`、`Style/ParallelAssignment`、`Style/SpecialGlobalVars` を対象に、Cop 別と一括の履歴を作ります。Cop 別の履歴で始点と終点を選ぶ全 6 区間を `intervals.jsonl` に記録します。適用順を反転した版や、`--explain` を付けずに作った版とも比較します。読み出し元や書き込み先などを 1 か所変えた 7 通りと、宣言を一つずつ外した 2 通りは保留を期待します。
+
+ここで使う 2 宣言は `numeric-predicates` と `global-alias:$>:$DEFAULT_OUTPUT` です。後者を指定しても `English` は読み込まれません。[宣言が成立しない環境での実行結果](../../doc/stdlib-observations.ja.md#一括で検証した版と-english-の読み込み)も記録しています。
+
+[`check_pristine.sh`](check_pristine.sh) の `--moves=DIR` は同じ 3 Cop、`--moves-all=DIR` は設定で有効な全 Cop を対象にします。`DIR/lib` に片方しかない場合は、そのファイルだけで履歴を作ります。両方がある場合に数値比較の宣言だけを使う例です。
+
+```sh
+printf '%s\n' numeric-predicates > "$runs/numeric"
+bash "$tool/check_pristine.sh" "--moves-all=$mri" "$checker" "$runs/numbers" 1 "$runs/numeric"
+cmp "$runs/numbers/cop/tree" "$runs/numbers/all/tree"
+cmp "$runs/numbers/cop/ends" "$runs/numbers/all/checked"
+```
+
+[59 宣言のファイル](#宣言を減らした履歴を再検査する)を `"$out/fewer"` とします。別名を許す宣言のうち `global-alias:` の 3 個を外した場合も、元の入力から履歴を作ります。
+
+```sh
+bash "$tool/check_pristine.sh" "--moves-all=$mri" "$checker" "$runs/with59" 1 "$out/fewer"
+grep -v '^global-alias:' "$out/fewer" > "$runs/without-english"
+bash "$tool/check_pristine.sh" "--moves-all=$mri" "$checker" "$runs/with56" 1 "$runs/without-english"
+jq '.explanation | map_values(.[0] | [.matched_by, .proof.assume])' "$runs/with59/endpoints.json"
+```
+
+親子の検証で使った宣言をファイルごとにまとめ、一括で使った宣言と比べます。全ファイルをまとめた 11 個だけで初版から作り直すと、コミット ID は変わりますが、同じ最終ツリーと同じ証明を再現できます。
+
+```sh
+pair59="$runs/with59"
+jq -es --slurpfile final "$pair59/all/checked" '
+  def terms: [.[] | .proof.assume[]?] | unique;
+  ($final[0] | map_values(terms)) as $used |
+  ([.[] | .explanation | to_entries[]] | group_by(.key) |
+    map({key: .[0].key, value: ([.[].value[]] | terms)}) | from_entries) == $used
+' "$pair59/cop/verify.jsonl"
+jq -r '[.[][] | .proof.assume[]?] | unique[]' "$pair59/all/checked" > "$runs/used"
+grep -Fxf "$runs/used" "$out/fewer" > "$runs/used-ordered"
+test "$(wc -l < "$runs/used-ordered")" -eq 11
+bash "$tool/check_pristine.sh" "--moves-all=$mri" "$checker" "$runs/with11" 1 "$runs/used-ordered"
+cmp "$pair59/all/tree" "$runs/with11/all/tree"
+cmp "$pair59/all/checked" "$runs/with11/all/checked"
+cmp "$pair59/cop/checked" "$runs/with11/cop/checked"
+```
+
+[`verify_intervals.rb`](verify_intervals.rb) は `cop/work` の直線状の履歴から、始点と終点のすべての組を取り出します。親子の並びと判定を `cop/verify.jsonl` と照合し、同じ条件で `--verify=all` を実行します。`first` と `last` は初版を 0 とするコミット番号です。3 Cop の例は 6 区間、59 宣言の例は 2,415 区間あります。
+
+```sh
+jq -r '[.first,.last,.event] | @tsv' "$runs/moves/intervals.jsonl"
+bundle exec ruby "$tool/verify_intervals.rb" "$runs/with59" "$checker" > "$runs/long.jsonl"
+jq -r .event "$runs/long.jsonl" | sort | uniq -c
+```
+
+#### 2 ファイルの変更を MRI のテストで確認する
+
+この実験では上で作った 56 宣言と 59 宣言の版を実際に読み込みます。`optparse/ac.rb` などは `require_relative '../optparse'` を使うため、`optparse.rb` の隣に配布時の `optparse` ディレクトリも置きます。テストの前後でメソッドの定義元を照合します。
+
+```sh
+probe_dir=$(mktemp -d)
+cp -R "$mri/lib/optparse" "$probe_dir/"
+cat > "$probe_dir/check_origin.rb" <<'RUBY'
+require "pp"
+require "optparse"
+check = lambda do
+  sources = { "pp.rb" => PP.method(:singleline_pp),
+              "optparse.rb" => OptionParser.instance_method(:parse_in_order) }
+  sources.each do |file, method|
+    path = method.source_location.first
+    raise "Unexpected #{file} from #{path}" unless File.identical?(path, File.join(__dir__, file))
+  end
+end
+check.call
+at_exit { check.call }
+RUBY
+for count in 56 59; do
+  cp "$runs/with$count/all/work/lib/"{pp,optparse}.rb "$probe_dir/"
+  for preload in '' -rEnglish; do
+    code=0
+    env -u RUBYOPT -u RUBYLIB ruby --disable-gems -I "$probe_dir" $preload -rcheck_origin \
+      "$mri/test/runner.rb" --color=never --tty=no --ruby "$(command -v ruby)" --seed 12345 \
+      test_pp.rb optparse || code=$?
+    printf '%s %s exit %s\n' "$count" "$preload" "$code"
+  done
+done
+```
+
+[今回の実行](../../doc/stdlib-observations.ja.md#一括で検証した版と-english-の読み込み)では、59 宣言かつ `English` の事前読み込みなしでのみ 63 件が失敗しました。
+
 ### time.rb と Matrix の一括検証
 
 [別々のメソッドを直した場合の結果](../../doc/composed-methods.ja.md)を再現します。`mri` は MRI 4.1.0preview2 のソースを展開した場所です。Matrix 0.4.3 をインストールした同じ MRI を使います。
@@ -1008,10 +1111,10 @@ mkdir -p "initial/$(dirname "$file")"
 cp "$sample/$file" "initial/$file"
 ```
 
-[`number_boundaries.rb`](number_boundaries.rb) の `returns` と `branches` は 717 組に別のメソッドの修正を加えます。`adjacent` は比較するメソッドの末尾の `return` を同時に省き、両方の変更を実際に実行します。数値比較の観測に使う入力は変えません。`branches` のみ分岐のために `non-false:local:x`、`unobserved-branch-polls` を追加します。
+[`number_boundaries.rb`](number_boundaries.rb) の `returns` と `branches` は 717 組に別のメソッドの修正を加えます。`moves` は同じフレームの代入と、親の変数を読むブロックの代入を通して、元の入力を数値比較に渡します。`adjacent` は比較するメソッドの末尾の `return` を同時に省き、両方の変更を実際に実行します。数値比較の観測に使う入力は変えません。`branches` のみ分岐のために `non-false:local:x`、`unobserved-branch-polls` を追加します。
 
 ```sh
-for mode in single adjacent returns branches
+for mode in single adjacent returns branches moves
 do
   bundle exec ruby "$tool/number_boundaries.rb" "$checker" "$mode" > "$runs/$mode.jsonl"
   jq -c '[.id,.status,.differences,
@@ -1021,6 +1124,7 @@ done
 cmp "$runs/single.numeric" "$runs/adjacent.numeric"
 cmp "$runs/single.numeric" "$runs/returns.numeric"
 cmp "$runs/single.numeric" "$runs/branches.numeric"
+cmp "$runs/single.numeric" "$runs/moves.numeric"
 ```
 
 ### 月の繰り上がりと繰り下がり

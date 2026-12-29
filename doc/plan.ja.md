@@ -8,11 +8,11 @@
 
 ## 現在地と次の一手
 
-**[前提を増やさずに `time.rb` と Matrix の修正を一括で検証できた](composed-methods.ja.md)。** `--assume=numeric-predicates` だけで、別々のメソッドの数値比較と `return` の修正をまとめた。2 ファイルで全 Cop を使った場合、Cop 別の 52 コミットと一括 1 コミットの最終ツリーが一致した。`--verify=all` は初版と最終版だけから同じ証明を作れた。途中の 1,378 区間もすべて検証できた。
+**[多重代入と別のメソッドの変更を一括で検証できた](mixed-frames.ja.md)。** `pp.rb` と `optparse.rb` で Cop 別なら 69 コミットになる変更を、`--commit=all` で一つにまとめた。`--verify=all` は初版と最終版から証明を再現した。一括で必要だった宣言は親子の検証で使ったのと同じ 11 個で、代入自体は宣言を使わない。
 
-[工程 16〜19](number-validation.ja.md) で Unsafe の修正 4 件から、変数名を使った前提を外せた。工程 20 では同じ 59 宣言で[一括で検証できるファイル](composed-methods.ja.md#工程-19-の履歴を再検査した結果)が標準ライブラリで 32 ファイル中 25 から 30 に、30 gem で 220 ファイル中 216 から 219 に増えた。`rubocop -a` 後の別の履歴では、`number:fraction_digits` を外した 65 宣言で 20 コミットを一括検証できた。個々の修正に対する前提なしの新規採用は 0 件。
+[工程 20](composed-methods.ja.md)で `time.rb` と Matrix の数値比較と `return` をまとめた。工程 21 では同じ 59 宣言で、標準ライブラリのうち変更のあった 32 ファイルすべてで初版と最終版の比較が通った。工程 20 では 30 ファイルだった。別名が使えるという宣言が成立しないと、[実行時には差が出る例](stdlib-observations.ja.md#一括で検証した版と-english-の読み込み)がある。
 
-次の課題は、[多重代入を分けたメソッドと別の修正](composed-methods.ja.md#残った-3-ファイル)を一緒に検証すること。`pp.rb` の同じフレーム内の書き込みと、`optparse.rb` の親フレームからの読み出しを分けて扱う。[最小例](#次に試す候補) · [完了条件](#次の工程)
+次の候補は [GetoptLong の一つの比較を 2 回書き換える例](composed-methods.ja.md#残った-3-ファイル)。[最小例](#次に試す候補)で、それぞれの変更の証明に使った宣言と両端の命令を照合する。[完了条件](#次の工程)
 
 一つのファイルで[命令からの証明と型の回答を併用できる](mixed-evidence.ja.md)。`--trust` と `--assume` の合成は、実際の修正をまとめられない原因がそこにあると分かった時点で進める。[引き継ぎ](#引き継ぎ)に再開用の入力と判断基準がある。
 
@@ -301,21 +301,33 @@ RBS と少なくとも一つの推論ツールで共通形式を試し、個別�
 | `rubocop -a` 後の `time.rb` で前提を戻さずに組み合わせる | [`ScopedPolls.full_step`](../tool/flow_check/ScopedPolls.lean) で数値比較のあるメソッドの割り込み確認をすべて保持した。[履歴を作り直した場合も検証できた](composed-methods.ja.md#rubocop--a-後の-timerb)。 |
 | 履歴の部分区間で一つの ISeq だけに変更が残る場合を調べる | [`Time.apply_offset` の比較と復帰命令](composed-methods.ja.md#履歴の途中から検証した場合)で、`Composed.disjoint` が二つの変更区間に重なりがないことを示した。 |
 
+## 工程 21 の記録
+
+**[多重代入と別のメソッドの修正](mixed-frames.ja.md)を、一つの証明にまとめた。** `pp.rb` と `optparse.rb` の両方で、`--commit=all` と `--verify=all` が同じ根拠を返した。Cop ごとの採否を両端の判定には使わない。
+
+| 完了条件 | 確認したこと |
+| --- | --- |
+| 同じフレーム内の変更と、親を参照する変更の両方を扱う | [`Mixed.at_store`](../tool/flow_check/FrameComposition.lean) が代入直後の状態を示す。`Mixed.addresses` と `Mixed.next_write` が両版の親と次の書き込み先を照合する。[数値比較の 717 組](../test/lean_numbers_check.rb)でも代入を二つ加えて採否と根拠が変わらないことを確認した。 |
+| 入口、作用、例外、割り込みを保つ | [`Trace.agreement`](../tool/flow_check/FrameTrace.lean) で実行を比較した。任意引数や例外処理表を変える対照例を拒否し、[計測用 MRI](../tool/flow_check/mri/mixed_frames.rb) でコールバックが親の値を変える場合や再試行を含む 64 組を照合した。 |
+| 前提を増やさずに親子と両端を検証する | [`Mixed.of_existing`](../tool/flow_check/FrameEntry.lean) で両モデルが扱う入力の実行条件を比較した。[3 Cop の検査](../tool/cop_audit/check_composed.sh)に加え、全 Cop・59 宣言で 69 コミット相当を一括検証できた。2 ファイルで使った 11 宣言は親子の検証で使ったものと一致した。 |
+| 実行時の前提を点検する | [`English` が読み込まれていない例](stdlib-observations.ja.md#一括で検証した版と-english-の読み込み)と [`arity` の結果を変えた例](stdlib-observations.ja.md#コールバックの-arity-が整数を返さない場合)で、修正後だけ例外が出た。必要な宣言を省くと保留した。 |
+| 工程 20 と同じ入力で比較する | [同じ履歴の比較](mixed-frames.ja.md#標準ライブラリと-30-gem)で標準ライブラリの保留が解消した。30 gem の判定は同じで、59 宣言では GetoptLong が残った。 |
+
 ## 次の工程
 
-**候補。多重代入を分ける修正の証明を、ほかの ISeq の証明と接続する。**
+**候補は、同じ演算を 2 回直した場合の検証。** GetoptLong 0.2.1 の `0 < arguments.length` は、`Style/YodaCondition` が `arguments.length > 0` に、続く `Style/NumericPredicate` が `arguments.length.positive?` に変える。1 回目の出力を 2 回目が使うため、二つの命令区間を分ける方法は使えない。
 
-1. **同じフレーム内の書き込み**　[`pp.rb` の最小例](#次に試す候補)を使う。`Frames.execute` と `Stack.advance` で `swap` を扱う条件が違う。[対照例](../tool/flow_check/ComposedTests.lean)を残し、MRI がローカルな操作として実行する命令をどこで保証できるか調べる。単に `.shift` を許可しても既存の定理の仮定を満たせない。
-2. **親フレームからの読み出し**　[`optparse.rb` 1767 行の例](frame-moves.ja.md)を使う。親と子のアドレス、読み出し元、書き込み先、直後の代入を両版で照合する。最初の保留までと後の修正を分けて測る。例外、再入、割り込みで親の値が変わり得る。
-3. **別の問題として残す例**　GetoptLong の `0 < arguments.length` から `arguments.length.positive?` への変更は二つの変更が同じ演算に及ぶ。`length` の呼び出し回数、評価中の例外や割り込み、比較と述語の契約を両端から照合できるまで、親子の成功だけでは通さない。
+1. [最小例](#次に試す候補)と 30 gem の履歴を固定する。両端の IBF から `length` の呼び出しを同定し、比較と述語の規則をどこまで再利用できるか調べる。両端だけから生成し直した中間の命令を使う場合も、その接続を Lean で検査する。
+2. 呼び出しの回数、引数、評価順、例外、割り込み確認時のスタック、通常の復帰と再開先を比較する。`length` が例外を投げた場合や、2 回目の結果だけが変わる例、演算子や定数を変えた例を含める。
+3. 既存の `integer-order:length` と `numeric-predicates` で十分かを調べる。宣言の一方を外しても通る場合は、どの命令から条件が導けたかを示す。実行時に宣言が成立しない例と、検査器が誤って採用した例を分ける。
 
-**着手条件**　元の二つの IBF から ISeq の対応を一意に決め、通常の入口、任意引数、親子の参照、呼び出し、復帰、例外、割り込みを扱えること。代入と呼び出しの順序、保持する命令の入力や作用を観測から外さない。成立しなければ、必要な条件と反例を先に記録する。
+**着手条件**　初版と最終版の命令、それぞれの前提、保持する観測を結び付けられること。中間コミットの採否、Cop 名、Safe の指定を根拠にしない。
 
-**完了条件**　新しい前提を加えずに最小例と少なくとも一つの実ファイルで `--commit=all` と `--verify=all` の証明が一致すること。既存の例と、読み出し元、書き込み先、入口や例外処理表を一つずつ変えた例でも検査する。[工程 20 の測定](composed-methods.ja.md)と同じ入力ごとに採否、前提、証拠を比較する。実装を見送る部分には再開条件を残す。
+**完了条件**　前提と観測の範囲を変えずに最小例と配布時の GetoptLong で両端まで検証できること。両形式のコミット、全 Cop での 30 gem の履歴、標準ライブラリ、公式 spec、反例で工程 21 と比較する。既存の観測や宣言で正当化できない場合は、差が生じる最小例と再開条件を残して保留を維持する。
 
 ## 引き継ぎ
 
-[`1bb20b6`](https://github.com/hanachin/queneau/commit/1bb20b62dee70bdf176f6f0f82c4dbd6f17be203) を基準に、まず [`pp.rb` の 2 Cop](#次に試す候補)から始める。`require "English"` がすでにある入力を使い、読み出すグローバル変数が同じという宣言を、ファイルの読み込みや副作用を許す根拠に使わない。`time.rb` と Matrix の [再現手順](../tool/cop_audit/README.md#timerb-と-matrix-の一括検証)は回帰検査に使う。[次の工程](#次の工程) · [持続モード用の依頼文](#持続モードに渡す依頼文)
+[工程 21 の検査器](https://github.com/hanachin/queneau/commit/44b98f253487535bf4cc10fabf540f95b77d4660)を基準に、[最小例](#次に試す候補)と [GetoptLong の例](composed-methods.ja.md#残った-3-ファイル)から始める。[`pp.rb` と `optparse.rb`](../tool/cop_audit/README.md#pprb-と-optparserb-の一括検証)、[`time.rb` と Matrix](../tool/cop_audit/README.md#timerb-と-matrix-の一括検証)は回帰検査に使う。[持続モード用の依頼文](#持続モードに渡す依頼文)
 
 ### 工程 16〜19 の記録
 
@@ -343,7 +355,7 @@ RBS と少なくとも一つの推論ツールで共通形式を試し、個別�
 
 ### 次に試す候補
 
-`pp.rb` の多重代入と別メソッドのグローバル変数の読み出しを 1 ファイルにした。`--verify=cop` は成功し、`--verify=all` は保留になる。最初から `--commit=all` を実行すると、終了コード 2 で初版のままになる。リポジトリのルートから Bash で実行する。
+GetoptLong の 467 行目を 1 メソッドにした。工程 21 では `0 < arguments.length` が 2 コミット後に `arguments.length.positive?` になる。`--verify=cop` は成功し、`--verify=all` と `--commit=all` は終了コード 2 で保留になる。リポジトリのルートから Bash で実行する。
 
 ```sh
 (
@@ -357,53 +369,45 @@ RBS と少なくとも一つの推論ツールで共通形式を試し、個別�
   git config user.email fixture@example.invalid
   git config commit.gpgsign false
   printf 'AllCops:\n  TargetRubyVersion: 4.1\n  NewCops: disable\n' > .rubocop.yml
-  cat > pair.rb <<'RUBY'
-require "English"
-
-verbose, $VERBOSE = $VERBOSE, nil
-$VERBOSE = verbose
-
-def output(out = $>)
-  out
+  cat > length.rb <<'RUBY'
+def given?(arguments)
+  0 < arguments.length
 end
 RUBY
-  git add .rubocop.yml pair.rb
+  git add .rubocop.yml length.rb
   git commit -qm distribution
   start=$(git rev-parse HEAD)
   q=(bundle exec ruby "$root/exe/queneau" "--lean=$root/tool/flow_check/.lake/build/bin/flow-check"
-     --sources=iseq,flow,guards -j1 --explain '--assume=global-alias:$>:$DEFAULT_OUTPUT')
-  only=--only=Style/ParallelAssignment,Style/SpecialGlobalVars
+     --sources=iseq,flow,guards -j1 --explain --assume=numeric-predicates,integer-order:length)
+  only=--only=Style/YodaCondition,Style/NumericPredicate
   status=0
-  "${q[@]}" "$only" --commit=all || status=$?
+  "${q[@]}" "$only" --commit=all > .git/all.jsonl 2> .git/all.err || status=$?
   test "$status" = 2
   test "$(git rev-parse HEAD)" = "$start"
   test -z "$(git status --porcelain)"
-  "${q[@]}" "$only" --commit=cop
+  "${q[@]}" "$only" --commit=cop > .git/cop.jsonl
   test "$(git rev-list --count "$start..HEAD")" = 2
-  "${q[@]}" --verify=cop "$start..HEAD"
+  "${q[@]}" --verify=cop "$start..HEAD" > .git/parents.jsonl
+  jq -c '.explanation["length.rb"][0] | [.matched_by,.proof.assume]' .git/parents.jsonl
   status=0
-  "${q[@]}" --verify=all "$start..HEAD" || status=$?
+  "${q[@]}" --verify=all "$start..HEAD" > .git/both.jsonl 2> .git/both.err || status=$?
+  cat length.rb
+  head -1 .git/both.err | jq -e '.event == "verification_failed"'
   test "$status" = 2
 )
 ```
 
-同じ設定で実際の `lib/pp.rb` でも 2 組の親子が通り、両端で保留した。`optparse.rb` は `--assume=numeric-predicates`、`--only=Style/NumericPredicate,Style/ParallelAssignment` で 2 組。次の 2 メソッドだけでも同じ結果になる。
+### 多重代入の一括検証を再現する
 
-```ruby
-def copy(eq, rest)
-  val = nil
-  2.times do
-    has_arg, val = eq, rest
-    observe(has_arg, val)
-  end
-  val
-end
+`pp.rb` と `optparse.rb` の変更を一つのファイルに集めた[インストール後の検査](../tool/cop_audit/check_installed.sh)では、`n = xs.length` の後の `n == 0` を `n.zero?` に直す。`number:n` を渡さず、親を参照する代入と同時に証明する。別名が使えるように、最初から `require "English"` がある入力を使っている。
 
-def empty(xs)
-  n = xs.length
-  n == 0
-end
+```sh
+(cd tool/flow_check && lake build flow-check site-inventory)
+bundle exec ruby test/lean_composed_check.rb -n '/move/'
+bash tool/cop_audit/check_installed.sh
 ```
+
+[配布時の 2 ファイルで一括検証を再現する手順](../tool/cop_audit/README.md#pprb-と-optparserb-の一括検証)には、全 Cop での測り方もある。
 
 ### 二つのメソッドで一括検証を再現する
 
@@ -486,4 +490,4 @@ bundle exec ruby "$tool/snapshot.rb" record mri-4.1.0-preview2@30054fe83a \
 
 ### 持続モードに渡す依頼文
 
-Queneau の dev/lean で doc/plan.ja.md の「次の工程」「引き継ぎ」、doc/composed-methods.ja.md と doc/development-cycle.ja.md を読み、工程 20 の結果を基準に進めてください。まず pp.rb の 2 Cop と最小例で、親子は通って両端が保留になることを再現してください。多重代入の証明と別のメソッドの証明をつなぐために、swap などを扱うモデルの差を解消できるか検証し、次に optparse.rb の親フレームを調べてください。既定の比較条件、前提の範囲、作用、例外、割り込みの観測を維持し、中間コミットの成功を根拠にしないでください。着手条件を満たしたら Lean の定理、対照例、実ファイルと両方の Git 履歴での再検証まで進め、結果と未達項目、再開地点を更新してください。
+Queneau の dev/lean で doc/plan.ja.md の「次の工程」「引き継ぎ」、doc/mixed-frames.ja.md と doc/development-cycle.ja.md を読み、工程 21 の結果を基準に進めてください。GetoptLong の最小例と配布時のファイルで、親子の検証が通り、両端の検証が保留になることを再現してください。0 < arguments.length を arguments.length.positive? に直す二つの修正を、既存の前提で一括検証できるか調べてください。既定の比較条件、呼び出しの回数と順序、作用、例外、割り込みの観測を維持し、途中のコミットの成功や Cop 名を根拠にしないでください。着手条件を満たしたら Lean の定理、対照例、実ファイルと両方の Git 履歴での再検証まで進め、結果と未達項目、再開地点を更新してください。

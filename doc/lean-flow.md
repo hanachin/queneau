@@ -165,6 +165,8 @@ bundle exec ruby mri/check.rb "$tmp/ruby/ruby" --corpus
 | `binary_machine` | スタック、条件分岐、割り込み確認を含む実行モデルで、共通の外部操作の下でトレースが一致する |
 | `Indexed.check_eq` | 索引を使った対応表の検査は、重複や不正な辺がある入力も含めてリストによる検査と同じ結果を返す |
 | [`Composed.binary`](../tool/flow_check/Composed.lean) | メソッドごとに異なる変更を対応付け、各訪問時の条件の下で、通常の入口と対応する任意引数の入口からの実行が一致する |
+| [`Mixed.binary`](../tool/flow_check/FrameComposition.lean) | [多重代入と別のメソッド](mixed-frames.ja.md)を同じフレームの実行モデルで検証する。前提を使う区間の外では、呼び出しや親への書き込みに渡す入力も比較する |
+| [`Mixed.Numbers.binary`](../tool/flow_check/FrameNumbers.lean) | 多重代入と数値比較が別々の ISeq にある場合に、明示されていない数値の変数名を両版の代入元までたどって検証する |
 | [`ScopedPolls.binary`](../tool/flow_check/ScopedPolls.lean) | [分岐で除外する割り込み確認](composed-methods.ja.md#rubocop--a-後の-timerb)に関する条件も満たせば、指定した観測範囲で実行が一致する。代入元を使って数値を確かめるメソッドでは割り込み確認を除外しない |
 
 `binary_runs` と `exact_sound` の出発点は [実行ファイル](../tool/flow_check/Main.lean) が呼ぶ `decideIBF` の判定です。**Lean に記述した読み取り・正規化の仕様と MRI の C 実装の一致は未証明です。** たとえば、同じビットを読み取りと書き出しで同じように誤解した場合や、MRI が IBF に出力しない情報の変化は、往復の定理だけでは検出できません。ソースとコンパイル結果の対応、プロセス間の受け渡し、実際の各命令の意味、観測対象の選び方も前提です。CLI はコンパイル済みの検査器を使います。後述のカーネルによる個別の再検査はグラフ単位の実験です。具体的な IBF を丸ごと `decide +kernel` で計算する試行では、Lean 4.24.0 の範囲ループ内で簡約が止まりました。個々の IBF の照合にはコンパイルした検査器を使っています。

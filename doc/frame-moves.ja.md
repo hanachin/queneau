@@ -1,6 +1,6 @@
 # ローカル変数への代入と末尾の return
 
-[配布時の 89 件とコミット後の再検証](delivery-results.ja.md) · [別の配布物での検証](#別の配布物での検証)
+[配布時の 89 件とコミット後の再検証](delivery-results.ja.md) · [別の配布物での検証](#別の配布物での検証) · [別のメソッドの修正と一括で検証する](mixed-frames.ja.md)
 
 ```sh
 queneau --lean --sources=iseq,flow,guards --explain --preview

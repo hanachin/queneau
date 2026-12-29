@@ -339,7 +339,9 @@ queneau --assume=string-concatenation,utf8:path --diff
 
 `sync-yield:map` assumes that `map` waits for each block call to finish, never lets the block escape and propagates exits and exceptions unchanged. The assumption applies to every call named `map`, including `xs.lazy.map`, where the assumption can fail. The argument condition must hold on every invocation. [Examples with ordinary blocks and with `rescue` and `ensure` (Japanese)](doc/repeated-yields.ja.md)
 
-Assumptions can be combined within a single method, including [changes on both sides of a branch (Japanese)](doc/forward-jumps.ja.md#同じメソッド内で別の修正と組み合わせる場合). Both `--commit=all` and `--verify=all` compare the original files directly with the final versions. [Verifying 234 standard library corrections in one commit (Japanese)](doc/aliases-and-slices.ja.md#234-件を-1-コミットで検証) · [What Lean proves across multiple edits (Japanese)](doc/whole-iseq.ja.md)
+Assumptions can be combined within a single method, including [changes on both sides of a branch (Japanese)](doc/forward-jumps.ja.md#同じメソッド内で別の修正と組み合わせる場合). With `--lean --sources=iseq,flow,guards`, Queneau can also verify a split parallel assignment alongside an edit in another method. In [the `optparse.rb` example (Japanese)](doc/mixed-frames.ja.md#それぞれの変更に必要な前提), only the change from `< 0` to `.negative?` needs `numeric-predicates`.
+
+Both `--commit=all` and `--verify=all` compare the original files directly with the final versions. [Verifying 234 standard library corrections in one commit (Japanese)](doc/aliases-and-slices.ja.md#234-件を-1-コミットで検証) · [What Lean proves across multiple edits (Japanese)](doc/whole-iseq.ja.md)
 
 A named assumption applies to every matching use across the selected files. Queneau holds a fix when it can [detect a conflicting literal (Japanese)](doc/entry-conditions.ja.md#定数と前提が矛盾する場合), such as a `false` default that reaches a use declared `non-false`. Queneau cannot check runtime types or [changes introduced by refinements](doc/safe-autocorrection.md#refinements-and-to_s).
 

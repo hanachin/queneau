@@ -124,6 +124,8 @@ queneau --preview --explain --lean --assume=hash-key-alias,boolean-negation --on
 
 [別々のメソッドで `return` の省略と数値比較をまとめた例](composed-methods.ja.md)では、`matched_by` は `prism_composed`。`proof.sites[]` の `record` はファイル内の ISeq 番号。[同じメソッドを 2 か所直す](composed-methods.ja.md#履歴の途中から検証した場合)ときは、同じ番号でそれぞれの命令区間が出る。`change` が `unreachable-tail` の箇所では、`saved` が割り込み処理に渡す PC、`resume` がその位置で有効な例外処理の継続先を修正前後の組で示す。ここには前提を使わないので `requires` は空になる。
 
+[多重代入と別のメソッドの変更](mixed-frames.ja.md)も `prism_composed` で検証できる。`change` が `local-write` の箇所では、`producer` が値を用意する命令、`slot` が書き込むローカル変数の番号。`optparse.rb` の例では、子のスロット 0 に書き、親のスロット 0 から読む。`parent` が親の ISeq 番号、`readSlot` が親での読み出し元、`nextWrite` が直後の書き込み先とその命令位置を示す。代入自体の `requires` は空で、別のメソッドで数値の前提を使った場所は別の `record` に出る。
+
 `prism_combined` で [分岐の割り込み確認と数値比較を別々のメソッドで扱う場合](composed-methods.ja.md#rubocop--a-後の-timerb)、`branch_polls.before` と `after` は観測から外す割り込み確認の PC を示す。`quiet_before` と `quiet_after` は、そのうち割り込みが起きないと仮定する必要がある位置。空でも `before` や `after` に位置があれば、その確認は観測から外れている。
 
 Queneau は実際に通った比較を、前提を減らして再実行する。別の組でも採用できる場合がある。提示した組が唯一であることや、あらゆる検査方法の中で最小であることは主張しない。`__LINE__` を両方の行番号で比較した場合は同じ組で両方を通し、`projections` に分けて記録する。
