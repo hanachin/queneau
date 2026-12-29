@@ -4,7 +4,7 @@
 
 RuboCop 本体の **35 Cop、62 例**を記録しています。Queneau の既定設定では 50 例を保留し、11 例を採用、1 例をスキップしました。拡張の結果は [RSpec と Rails の検証記録](extensions.ja.md)にまとめました。
 
-別の調査で、[`optparse.rb` の多重代入を分けるとブロックの戻り値が変わる例](stdlib-observations.ja.md#optparserb-で多重代入の値を返すブロック)を確認しました。上の 62 例には含めていません。
+別の調査で、[`optparse.rb` の多重代入を分けるとブロックの戻り値が変わる例](stdlib-observations.ja.md#optparserb-で多重代入の値を返すブロック)を確認しました。別の代入では、[行イベントを使って書き込みの途中で値を変えた場合](stdlib-observations.ja.md#optparserb-の補完中に代入の途中を観測する)に結果が分かれました。どちらも上の 62 例には含めていません。
 
 [初期化中の値を参照する例と戻り時の例外](#配布された-gem-での追加実験)も別に記録しています。
 

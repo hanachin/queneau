@@ -4,7 +4,7 @@
 
 This record covers **62 examples across 35 RuboCop core cops**. With default settings, Queneau held back 50 edits, accepted 11 and skipped one file. See also [the RSpec and Rails results](extensions.md).
 
-A separate [study of `optparse.rb` (Japanese)](stdlib-observations.ja.md#optparserb-で多重代入の値を返すブロック) found that splitting a parallel assignment changed a block’s return value. The 62 examples above exclude that study.
+A separate [study of `optparse.rb` (Japanese)](stdlib-observations.ja.md#optparserb-で多重代入の値を返すブロック) found that splitting a parallel assignment changed a block’s return value. At another site, [a line hook could change a value between assignments (Japanese)](stdlib-observations.ja.md#optparserb-の補完中に代入の途中を観測する). The 62 examples above exclude both observations.
 
 [Additional experiments with released gems](#additional-experiments-with-released-gems) cover reads during initialization and exceptions at method return.
 

@@ -491,6 +491,57 @@ MRI 4.1.0preview2（`30054fe83a`）、RuboCop 1.93.0、Queneau [ea97271](https:/
 
 1 件ずつ適用した版は [初期候補の抽出器](../tool/cop_audit/initial_offenses.rb)で `lib/optparse.rb:Style/ParallelAssignment:3` と `:4` の `versions` の後者を使いました。既定の Queneau と追加の前提なしの `--lean --sources=iseq,flow,guards` は、配布時のファイル全体と各修正後のファイルを比較すると、いずれの修正も保留しました。
 
+### optparse.rb の補完中に代入の途中を観測する
+
+2026 年 12 月 29 日、MRI 4.1.0preview2（`30054fe83a`）、RuboCop 1.93.0、[Queneau の検査器](https://github.com/hanachin/queneau/commit/18d7f7d155b8800131716bbde7b5c79ef2ed1fce)で調べました。**行イベントでローカル変数を変更する場合**の観測です。フックを付けずに補完すると、以下の入力では結果が一致します。
+
+`OptionParser::Completion#complete` のブロックで、次の候補が見つかったときに、外側のメソッドの変数を更新します。`rubocop -a --only Style/ParallelAssignment` と `-A` で配布時の `lib/optparse.rb` の 13 件が修正されました。485 行目は `correction.safe: true` の次の変更でした。
+
+```diff
+-              canon, sw, cn = k, v, kn
++              canon = k
++              sw = v
++              cn = kn
+```
+
+次の例は、`canon` に新しいキーが入り、`sw` がまだ古い値を指すときだけ、次に読み出すブロック引数 `v` を変えます。行番号は条件に使っていません。各版を `ruby --disable-gems sample.rb /path/to/optparse.rb` で別々に読み込みました。
+
+```ruby
+require File.expand_path(ARGV.fetch(0))
+
+sample = { abc: :symbol, 'abc' => :string }.extend(OptionParser::Completion)
+p sample.complete('ab')
+trace = TracePoint.new(:line) do |event|
+  next unless event.method_id == :complete
+
+  scope = event.binding
+  next unless scope.local_variable_defined?(:v)
+
+  canon, k, sw, v = %i[canon k sw v].map { |name| scope.local_variable_get(name) }
+  if canon.equal?(k) && !sw.equal?(v) && v == [:string]
+    scope.local_variable_set(:v, [:changed])
+  end
+end
+p trace.enable { sample.complete('ab') }
+```
+
+| 読み込んだ版 | フックなし | フックあり |
+| --- | --- | --- |
+| 配布時 | `["ab", :string]` | `["ab", :string]` |
+| 485 行目だけを分割 | `["ab", :string]` | `["ab", :changed]` |
+| 同じ Cop の 13 件を分割（`-a`、`-A`） | `["ab", :string]` | `["ab", :changed]` |
+| 対照例として 485 行目を `canon = k; sw = v; cn = kn` に変更 | `["ab", :string]` | `["ab", :string]` |
+
+[計測用 MRI の検査](../tool/flow_check/mri/parent_stores.rb)では、同じブロックを 2 回通り、2 回目にだけ介入する場合も確認しました。途中の状態を読むだけなら戻り値は両版で同じです。フックで `IOError` や `Interrupt` を明示的に投げると、分割後だけ例外になりました。これは通常の実行でこの位置に割り込み確認が増えたことを意味しません。[命令と観測の対応](frame-moves.ja.md#外側の変数への書き込みをどこまで証明できるか)
+
+#### Queneau が行イベントの差を許す場合
+
+485 行目の多重代入だけを分割した版は、Queneau の既定と `--lean --sources=iseq,flow,guards` の両方で保留しました。同じ Cop で 13 件を試したときに Lean が採用したのは、別の 1767 行目だけでした。
+
+一方、上表の最後の **1 行に三つの代入を書いた対照例** から始めると、命令を変えずに行イベントだけを増やせます。`rubocop -a --only Style/Semicolon` と `-A` はファイル全体でセミコロン 6 個を改行に変え、485 行目の 2 個も対象になりました。上のフックを付けると `:string` が `:changed` に変わりました。
+
+同じ対照例で `queneau --commit=all --only=Style/Semicolon` を実行しました。既定では `prism_ast`、Lean では `prism_iseq` で採用し、両方で `--verify=all` が成功しました。結果のファイルも RuboCop と一致しました。**どちらも既定では行イベントの一致を求めません。** `--compare=trace-events` を加えるとどちらも変更はなく、コミットも作りませんでした。表の最後の版と 485 行目だけを分割した版の直接比較でも同じ判定になりました。
+
 ### pp.rb でクラス定義を二段階に分けて直す
 
 配布時の `pp.rb` だけを対象にした結果です。各コマンドを再度実行して内容が変わらないことを確認しました。Queneau の 2 通りは同じファイルを出力しました。
