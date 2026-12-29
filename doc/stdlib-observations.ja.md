@@ -163,6 +163,32 @@ parser.candidate("--name").map { |s| [s, s.encoding.name] }
 
 ID 204 の `PP.new(out).object_group(Class.new.new) {}` で `out = +""` とすると、匿名クラスの `name` は `nil` です。`'#<' + nil` は `TypeError` を投げ、補間した版は `out` に `"#<>"` を残しました。
 
+### IPAddr が IPv6 アドレスを解析するときの文字コード
+
+[配布時と `-a` 後の個別比較](unsafe-baseline.ja.md)で、`IPAddr#in6_addr` の 2 件を調べました。上の 42 件とは別の試験です。配布時の式は `$1 + ':'` と `$3 + '0:0'` です。`-a` 後は `::Regexp.last_match(1)` と `::Regexp.last_match(3)` を使います。後者の版では `string-concatenation,utf8:last_match` の下で補間への修正が通りました。
+
+MRI 4.1.0preview2（`30054fe83a`）で、`IPAddr.new` に次の 2 種類のアドレスを渡しました。配布時と `-a` 後のそれぞれで、該当する 1 件だけを直す前後のファイルを別プロセスで読み込みました。`TracePoint` で `l = left.split(':')` の実行直前に変数を読みました。
+
+| 入力 | 読んだ変数 | 修正前後に共通する内容 |
+| --- | --- | --- |
+| `0:0:0:0:0:ffff:127.0.0.1` | `left` | `0:0:0:0:0:ffff::` |
+| `::ffff:127.0.0.1` | `right` | `ffff:0:0` |
+
+どちらのアドレスでも、連結で作った変数の文字コードは入力と同じ UTF-8、ASCII-8BIT、US-ASCII のいずれかでした。補間で作った変数はすべて UTF-8 でした。**24 回とも `IPAddr.new(input).to_s` は `"::ffff:127.0.0.1"` を返しました。** 途中の値について `utf8:last_match` が成立しない入力があります。今回、最終的な表示には差がありませんでした。
+
+次の例で `-a` 後のファイルを読み、同じ正規表現で取り出した値の文字コードを確認できます。
+
+```ruby
+require File.expand_path(ARGV.fetch(0))
+[[IPAddr::RE_IPV6ADDRLIKE_FULL, 1, "0:0:0:0:0:ffff:127.0.0.1"],
+ [IPAddr::RE_IPV6ADDRLIKE_COMPRESSED, 3, "::ffff:127.0.0.1"]].each do |pattern, index, addr|
+  [addr, addr.b, addr.encode("US-ASCII")].each do |input|
+    raise unless pattern === input
+    p [input.encoding.name, Regexp.last_match(index).encoding.name]
+  end
+end
+```
+
 ### 補間を `to_s` に変える
 
 `Style/RedundantInterpolation` の ID 134 は `OptionParser::Switch#compsys` の `yield("#{opt}", ...)` を `yield(opt.to_s, ...)` に変えます。
@@ -198,6 +224,40 @@ p value(Probe.new)
 `--only Style/StringConcatenation` を付けて比較しました。`rubocop -a` では元の式が残り、`rubocop -A` で `"tagged literal 83440957 #{x.tr(':', ' ')}"` になりました。[修正前後を別々に実行](../test/lean_body_check.rb)すると、前者が `"tagged literal 83440957 seen"`、後者が `"tagged literal 83440957 missing"` を出力しました。
 
 元の式では `tr` を呼ぶ前に、凍結されていない接頭辞を作ります。補間ではそのコピーがありません。どちらの `tr` も通常の文字列を返します。Queneau の既定値と `--lean` 単独では保留し、`--lean --assume=string-concatenation` で採用しました。この入力では[一時オブジェクトが観測されないという前提](entry-conditions.ja.md#補間の前に作る文字列)が成立しません。
+
+## 二つのブロックが同じ引数名を使う場合
+
+MRI 4.1.0preview2（`30054fe83a`）の配布時の `open3.rb` 1365 行と `pp.rb` 648 行に、RuboCop 1.93.0 の `Style/NumericPredicate` が `i == 0` を `i.zero?` にする修正を提案しました。[両方の修正](unsafe-baseline.ja.md#名前を使う段階で通った-85-件)が `--lean --sources=iseq,flow,guards --assume=numeric-predicates,number:i` で通りました。宣言を外すと両方が保留になります。
+
+`open3.rb` の `i` は `cmds.each_with_index` が渡す値です。`pp.rb` の `MatchData#pretty_print` では、引数のプリンターが `seplist` を通して値を渡します。下の例では、一つのプリンターで `seplist` の動作を変え、`to_int` はあるが `zero?` はないオブジェクトを渡しました。
+
+```ruby
+require File.expand_path(ARGV.fetch(0))
+match = /a/.match("a")
+p PP.pp(match, +"")
+index = Object.new
+def index.to_int = 0
+def index.pretty_print(q) = q.text("index")
+out = +""
+q = PP.new(out)
+q.define_singleton_method(:seplist) { |*_, &block| block.call(index) }
+begin
+  q.guard_inspect_key { match.pretty_print(q) }
+  q.flush
+  p out
+rescue NoMethodError => e
+  p [e.class, e.name, e.receiver.equal?(index)]
+end
+```
+
+配布時の `pp.rb` と 648 行だけを直した版を、それぞれ `ruby --disable-gems -I "$mri/lib" example.rb /path/to/pp.rb` で読み込んだ結果です。通常の `PP.pp` は両方とも同じ文字列を返しました。
+
+| プリンター | 修正前 | 修正後 |
+| --- | --- | --- |
+| 通常の `PP.pp` | `#<MatchData "a">` と改行 | 同じ |
+| `seplist` を変更 | `#<MatchData index:"a">` | 渡したオブジェクトの `zero?` で `NoMethodError` |
+
+この入力では `number:i` が成立しません。`open3.rb` の同名の引数が常に数値であるかは、この試験からは分かりません。
 
 ## 例外、型と分岐
 
