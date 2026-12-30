@@ -8,11 +8,11 @@
 
 ## 現在地と次の一手
 
-**同じ式を二度直しても、最初と最後の版だけで検証できる例が増えた。** [GetoptLong](ordered-predicates.ja.md) の `0 < arguments.length` から `arguments.length.positive?` までを、個々の変更に使った二つの前提で検証できた。途中のコミットは要らない。
+**[Timeout のゼロ比較](timeout-comparison.ja.md)を初版から直接検証できた。** `0 > sec` から `sec.negative?` への修正には、`numeric-predicates` と `integer-order:sec` の 2 宣言で足りた。入力が整数であることは依然として前提に含まれる。初版がすでに `sec < 0` の場合には、この組では検証できない。
 
-標準ライブラリ 35 ファイルと 30 gem を[一つのリポジトリで修正](ordered-predicates.ja.md#標準ライブラリと-30-gem-を一緒に直す)した。37 宣言の下で、Cop 別の 164 コミットと一括の 1 コミットは同じ最終版になった。変更した **252 ファイルすべて**で初版と最終版の比較が通った。宣言のうちどれかを外すと、少なくとも 1 ファイルで同じ最終版を検証できなくなった。
+[GetoptLong](ordered-predicates.ja.md) では同じ式を 2 Cop で直した。標準ライブラリ 35 ファイルと 30 gem を[一緒に直した記録](ordered-predicates.ja.md#標準ライブラリと-30-gem-を一緒に直す)では、Cop 別の 164 コミットと一括の 1 コミットで同じツリーになり、変更した 252 ファイルで初版と最終版の比較が通った。
 
-**実行時に必要な前提を、比較まで進む場合に絞った。** [分岐を通る値](guarded-numbers.ja.md)、[受け手](guarded-receivers.ja.md)、[呼び出し元](guarded-calls.ja.md)をたどり、[比較までに値が変わる場合](guarded-slots.ja.md)を調べた。`FileUtils` と `Time` で外せた宣言は 2 個中 0 個。[Shellwords](match-offsets.ja.md)でも 1 個中 0 個。[残る 8 個の数値の宣言](number-intervals.ja.md)は 7 ファイルの 25 か所で使われた。[次の工程](#次の工程)では、すでに整数の条件がある `Timeout.timeout` を調べる。
+**実行時に必要な前提を、比較まで進む場合に絞った。** [分岐を通る値](guarded-numbers.ja.md)、[受け手](guarded-receivers.ja.md)、[呼び出し元](guarded-calls.ja.md)をたどり、[比較までに値が変わる場合](guarded-slots.ja.md)を調べた。`FileUtils` と `Time` で外せた宣言は 2 個中 0 個。[Shellwords](match-offsets.ja.md)でも 1 個中 0 個。[残る 8 個の数値の宣言](number-intervals.ja.md)は 7 ファイルの 25 か所で使われた。[次の工程](#次の工程)では、名前の同じ演算に対する宣言を、使いたいファイルだけに限定できるかを調べる。
 
 一つのファイルで[命令からの証明と型の回答を併用できる](mixed-evidence.ja.md)。`--trust` と `--assume` の合成は、実際の修正をまとめられない原因がそこにあると分かった時点で進める。[引き継ぎ](#引き継ぎ)に再開用の入力と判断基準がある。
 
@@ -350,31 +350,33 @@ RBS と少なくとも一つの推論ツールで共通形式を試し、個別�
 
 [数値の 8 宣言を外した 29 宣言で最初から直す](number-intervals.ja.md#標準ライブラリと-30-gem-を一緒に直す)と、上の 25 か所は元のまま残った。変更した 252 ファイルすべてで両端の比較が通り、Cop 別の 164 コミットと一括の 1 コミットは同じ最終版になった。7 ファイル以外の判定は途中も含め 6,957 件すべてで一致した。
 
-## 次の工程
+## 工程 27 の記録
 
 ### 27. 一つのローカル変数の読み出しに既存の整数の条件を使う
 
-**問い**　`lib/timeout.rb` 280 行の `0 > sec` を `sec.negative?` に直すとき、すでに `integer-order:sec` と `numeric-predicates` があれば `number:sec` を追加せずに検証できるか。前者はこの比較で読む値が整数であることを含む。通常の `Timeout.timeout` の入力がすべて整数であるとは仮定しない。
+[結果と再現手順](timeout-comparison.ja.md) · [実装](https://github.com/hanachin/queneau/commit/8d8d980fa79a49e8a5bc7d52a57efc1e0da866f3) · [初版の指摘を追跡する集計](https://github.com/hanachin/queneau/commit/22948e0dd6bf61403fa821350e7b91121f77351b)
 
-1. 最初と最後の IBF から、整数のゼロ、現在のフレームでの同じ読み出し、比較と述語の組を照合する。別の読み出しや同名の呼び出しへ条件を広げない。途中の状態が変わる場合は、比較に進んだ回の値を使う。
-2. 整数同士の比較と数値の述語についての既存の条件から、変更区間の実行に必要な性質を Lean で示す。別の定数、スロット、分岐、例外処理表を使った対照例と、[実行差のある入力](held-assumptions.ja.md#実際のファイルで結果が変わった例)を確認する。
-3. 2 宣言だけで両端を扱える場合にだけ、明示的な宣言を使う検査に組み込む。`--explain` に出た宣言だけで再検査し、どちらかを外した場合と比べる。`sec < 0` が始点の履歴で何が必要かも調べる。
+- **使った前提**　`Timeout.timeout` の同じ比較に使う整数の条件を再利用し、`number:sec` を加えずに済んだ。別のスロットや呼び出しには適用しない。親子の検証と一括検証で[必要な前提が違う履歴](timeout-comparison.ja.md#どこから検証するか)もある。
+- **証明と実行**　[実際の命令と定理](timeout-comparison.ja.md#lean-で示した範囲)を照合した。計測用の MRI で 384 回、通常の MRI で各版 1,557 回実行した。[前提が崩れた例](timeout-comparison.ja.md#前提が崩れた例)も記録した。
+- **実コードと回帰検査**　配布時の `timeout.rb` を全 Cop で直すと 18 コミットと 1 コミットで同じ最終版になった。両端、親子と 171 区間の検証がすべて通った。[標準ライブラリと 30 gem の測定](timeout-comparison.ja.md#採用数の変化)で採用が増えた式は 1 件。公式 spec と既知の反例では[判定に差がなかった](timeout-comparison.ja.md#回帰検査)。
 
-**完了条件**　実ファイルの命令、計測用 MRI の実行、Lean の定理と検査の結果を対応付ける。両形式のコミットと検証、公式 spec、既知の反例、配布物の初期指摘と収束後の版を[開発サイクル](development-cycle.ja.md)に従って確認する。既存の宣言を別の仮定に移さずに `number:sec` を外せたかを記録する。
+## 次の工程
+
+### 28. 同じ名前への前提をファイル単位で絞る
+
+**問い**　`number:%` は整数の剰余にも文字列の書式指定にも掛かる。[同じ宣言が使われた 14 か所](number-intervals.ja.md)のうち、素数判定だけに許可を出し、`Time.parse` の 2 か所は保留できるか。
+
+1. 現行の数値の条件を変えずに、ファイルと名前を両方指定できるようにする。既定の動作と宣言のない場合の判定を保つ。名前が同じで別のファイルの式と、値の読み出しが異なる式で対照を取る。
+2. 許可に必要なパスと名前を双方の IBF から照合する。探索中の候補名が許可として残らないことを Lean で示す。別の代入から値が分かるときは、その根拠を説明に残せるか確認する。
+3. `%` と `x` の適用先を変え、もとの宣言を使った検証と比較する。対照に使うファイルでは、宣言を明示すると結果が変わり得る入力でも採用されることを記録する。
+
+**完了条件**　許可した組だけを使っていることを定理と実ファイルの検査で確かめる。公式 spec、既知の反例、個別判定、両形式でのコミットと検証、表示した宣言だけでの再検査を行う。ファイル内で同じ名前を使うすべての式に残る前提を説明できる。
 
 ## 引き継ぎ
 
-[工程 26 で調べた 7 ファイル](number-intervals.ja.md#前提を外して履歴を作り直す)と[検査の再現手順](../tool/cop_audit/README.md#数値の前提を変えて同じ修正を検査する)を参照する。比較の基準は [`1f653d9`](https://github.com/hanachin/queneau/commit/1f653d9a88d5c4a4d123d99cf8444f6210cd1fb0)。[一括履歴を作る手順](../tool/cop_audit/README.md#標準ライブラリと-30-gem-を一緒に直す)の `dir` があれば、`Timeout.timeout` について 37 宣言の下でどちらの Cop が通ったかを確認できる。
+基準は [`22948e0`](https://github.com/hanachin/queneau/commit/22948e0dd6bf61403fa821350e7b91121f77351b)。[7 ファイルの履歴の作り方](../tool/cop_audit/README.md#数値の前提を変えて同じ修正を検査する)と[入力ごとの結果](number-intervals.ja.md#前提を外して履歴を作り直す)を参照する。数値を名前で指定しない 29 宣言の組と、それに `number:%` を足した組を対照とする。
 
-```sh
-jq -c 'select(.event=="decision" and .path=="lib/timeout.rb" and
-              (.cop=="Style/NumericPredicate" or .cop=="Style/YodaCondition")) |
-       [.pass,.cop,.status,.matched_by]' "$dir/cop/create.jsonl"
-```
-
-最初の周に `Style/NumericPredicate` は保留、`Style/YodaCondition` は採用となる。以降は `sec < 0` のまま。`number:sec` を明示すると前者も通る。
-
-[GetoptLong](#一つの比較を二度直す最小例)、[`pp.rb` と `optparse.rb`](../tool/cop_audit/README.md#pprb-と-optparserb-の一括検証)、[`time.rb` と Matrix](../tool/cop_audit/README.md#timerb-と-matrix-の一括検証)は回帰検査に使う。[持続モード用の依頼文](#持続モードに渡す依頼文)
+[Timeout のゼロ比較](../tool/cop_audit/README.md#timeout-のゼロ比較を検査する)、[GetoptLong](#一つの比較を二度直す最小例)、[`pp.rb` と `optparse.rb`](../tool/cop_audit/README.md#pprb-と-optparserb-の一括検証)、[`time.rb` と Matrix](../tool/cop_audit/README.md#timerb-と-matrix-の一括検証)は回帰検査に使う。[持続モード用の依頼文](#持続モードに渡す依頼文)
 
 ### 工程 16〜19 の記録
 
@@ -542,4 +544,4 @@ bundle exec ruby "$tool/snapshot.rb" record mri-4.1.0-preview2@30054fe83a \
 
 ### 持続モードに渡す依頼文
 
-Queneau の dev/lean で doc/plan.ja.md の「次の工程」「引き継ぎ」、doc/number-intervals.ja.md と doc/development-cycle.ja.md を読み、工程 27 から進めてください。Timeout.timeout の 0 > sec を sec.negative? に変えるとき、既存の整数の条件を同じ読み出しに使い、number:sec を外せるかを調べてください。既定の採用条件と観測を保ち、新しい前提を加えずに Lean で示せる場合だけ検査に組み込み、両形式のコミットと検証で確認してください。実行差が出る条件と残った課題も記録してください。
+Queneau の dev/lean で doc/plan.ja.md の「次の工程」「引き継ぎ」、doc/number-intervals.ja.md と doc/development-cycle.ja.md を読み、工程 28 を進めてください。数値の前提をファイル単位で絞り、prime.rb の修正を残したまま time.rb に許可が広がらないことを確かめてください。既定の判定を保ち、探索時の名前が許可にすり替わらないことを Lean で証明し、両形式のコミットと検証、既存の反例と公式 spec で確認してください。より狭い前提でも実行結果が変わり得る条件を記録してください。

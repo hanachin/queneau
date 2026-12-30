@@ -10,6 +10,8 @@ queneau --diff --assume=integer-order:mon
 
 `0 < arguments.length` から `arguments.length.positive?` までを一度に検査する場合は、`--assume=numeric-predicates,integer-order:length` を使います。[一つの呼び出しに二つの規則を使う条件](ordered-predicates.ja.md#二つの宣言が必要な理由)と[途中の版がない場合の Git 検証](ordered-predicates.ja.md#git-履歴のどこから検証できるか)も記録しています。
 
+`0 > sec` を `sec.negative?` に変えるときは、`numeric-predicates` と `integer-order:sec` があれば同じ読み出しに `number:sec` を重ねる必要はありません。初版がすでに `sec < 0` なら必要な前提が変わります。[両端と親子の違い](timeout-comparison.ja.md#どこから検証するか)に `Timeout.timeout` の検査例があります。
+
 ## 評価順が変わる範囲
 
 一方の式が MRI の命令で直接積まれる小整数であれば、他方の式の評価中にスタックの下にその整数がある場合とない場合を比較できます。メソッドの呼び出し同士は入れ替えません。`12 < measure(42)` では、`measure(42)` の正常な戻り値だけに整数の条件があります。評価中の書き込みや例外は両側で同じように起きる必要があります。`measure(41) > 12` のように引数まで変わると保留します。

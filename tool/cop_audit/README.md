@@ -1438,6 +1438,41 @@ ruby "$tool/getoptlong_observations.rb" "$runs/two"
 ruby "$tool/getoptlong_observations.rb" "$runs/all"
 ```
 
+### Timeout のゼロ比較を検査する
+
+[`0 > sec` から `sec.negative?` までの検査](../../doc/timeout-comparison.ja.md)を再現します。`mri` は MRI 4.1.0preview2 のソースを展開した絶対パスです。`--timeout` では `Style/YodaCondition` と `Style/NumericPredicate`、`--timeout-all` では設定で有効な全 Cop を試します。どちらも配布時の `lib/timeout.rb` と設定をコピーして、初版のツリーを照合します。
+
+```sh
+tool="$PWD/tool/cop_audit"
+checker="$PWD/tool/flow_check/.lake/build/bin/flow-check"
+(cd tool/flow_check && lake build flow-check site-inventory)
+runs=$(mktemp -d)
+printf '%s\n' numeric-predicates integer-order:sec > "$runs/pair"
+for kind in timeout timeout-all; do
+  dir="$runs/$kind"
+  bash "$tool/check_pristine.sh" "--$kind=$mri" "$checker" "$dir" 1 "$runs/pair" || exit 1
+  cmp "$dir/cop/tree" "$dir/all/tree"
+  cmp "$dir/cop/ends" "$dir/all/checked"
+  jq '.explanation["lib/timeout.rb"][0].proof.sites[] | select(.order_test) |
+      {record,before,after,requires,numeric_source,order_test}' "$dir/endpoints.json"
+  bundle exec ruby "$tool/verify_groups.rb" --withhold "$dir" "$checker" > "$dir/withdraw.jsonl"
+  bundle exec ruby "$tool/verify_intervals.rb" "$dir" "$checker" > "$dir/intervals.jsonl"
+  jq -s 'group_by(.event) | map([.[0].event,length])' "$dir/intervals.jsonl"
+done
+bundle exec ruby tool/flow_check/experiments/site_inventory.rb \
+  --sources=iseq,flow,guards --require-entries "$runs/timeout/all/work" "$(paste -sd, "$runs/pair")" |
+  jq '.files["lib/timeout.rb"].file_entry | {bodies,entries,input_dependent,theorem}'
+bundle exec ruby "$tool/timeout_values.rb" "$mri" "$checker"
+```
+
+2 Cop で 1 区間、全 Cop で 171 区間です。`withdraw.jsonl` には各宣言を一つ外した結果が出ます。`timeout_values.rb` は 2 Cop の提案と配布時のファイルを別々のプロセスで読み込み、通常の数値と前提を崩した入力で結果を比較します。
+
+[計測用 MRI](../../doc/lean-flow.md#照合の再現)の `miniruby` がある場合は、同じファイルの IBF と実行中の位置を照合できます。`probe` はそのビルドディレクトリの絶対パスです。割り込みを入れる試験にはスケジューラーを固定した実行を使います。
+
+```sh
+(cd tool/flow_check && ruby mri/timeout_probe.rb "$probe/miniruby")
+```
+
 ### pp.rb と optparse.rb の一括検証
 
 [多重代入と別のメソッドを組み合わせた結果](../../doc/mixed-frames.ja.md)の再現手順です。`mri` は MRI 4.1.0preview2 のソースを展開した絶対パスです。

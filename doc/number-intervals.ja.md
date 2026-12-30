@@ -2,6 +2,8 @@
 
 [開発計画](plan.ja.md) · [37 宣言で作った履歴](ordered-predicates.ja.md#標準ライブラリと-30-gem-を一緒に直す) · [Shellwords の証明](match-offsets.ja.md) · [再現手順](../tool/cop_audit/README.md#数値の前提を変えて同じ修正を検査する)
 
+この記事は工程 26 の測定記録。[工程 27 の集計](timeout-comparison.ja.md#配布時の-unsafe-の指摘)では、同じ設定で `timeout.rb` の 1 件を追加で検証できた。ここで調べた 25 か所とは重ならない。
+
 **`numeric-predicates` に `number:%` を加えると、4 ファイルの 14 か所が変わる。** その中には整数の素数判定と、呼び出し元が年を文字列に変換できる `Time.parse` がある。`%` という名前だけでは戻り値を数値と判定できない。`number:` の宣言を 8 個とも外すと、7 ファイルで合計 25 か所を保留できた。同じファイルのほかの修正は残せた。
 
 ここで調べたのは `--assume` で利用者が明示する前提の範囲。いずれも RuboCop 1.93.0 の [`Style/NumericPredicate`](https://github.com/rubocop/rubocop/blob/v1.93.0/config/default.yml#L5390-L5399) の修正で、同 Cop の設定は `Safe: false`。設定のコメントにも、呼び出し先が変わるため変数の型の情報が要るとある。`rubocop -a` と Queneau の既定では 25 か所とも変更しない。

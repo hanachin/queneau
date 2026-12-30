@@ -55,6 +55,8 @@ queneau --assume=numeric-predicates,number:n,number:@offset --diff
 
 `numeric-predicates` は `x == 0`、`x > 0`、`x < 0` がそれぞれ `x.zero?`、`x.positive?`、`x.negative?` と同じ真偽値と効果を持つ、通常の数値比較を仮定します。モデルには `Float::NAN` のように大小や等値のどれも成立しない場合も含みます。ゼロを左に置いた `0 < n` で `number:n` を使う場合は現在のローカル変数を読み出す形に限ります。[呼び出しを含む `0 < args.length`](ordered-predicates.ja.md) では、別に `integer-order:length` が必要です。
 
+`0 > sec` の `sec` を現在のローカル変数から読む場合は、[`integer-order:sec` の整数という前提を使う](timeout-comparison.ja.md)こともできます。`numeric-predicates` と組み合わせると `sec.negative?` まで検証できます。比較する式が `sec < 0` から始まる場合には、この組み合わせだけでは足りません。
+
 数値リテラルと `size`、`length`、`bytesize`、`arity`、`to_i` の結果を対象にします。`number:NAME` でローカル変数、インスタンス変数、メソッドの結果を追加できます。`size` が `nil` を返す独自実装などは前提の範囲外です。`String#casecmp` は正常時にも `nil` を返せるため、自動では含めません。
 
 `number:NAME` は同じ名前の別の場所にも及びます。たとえば [`number:%` を 4 ファイルで使った例](number-intervals.ja.md)には、整数の剰余と文字列の書式指定の両方がありました。
