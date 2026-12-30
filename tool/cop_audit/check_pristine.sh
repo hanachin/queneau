@@ -5,6 +5,7 @@
 # library and all 30 gems in a single project, the two-method fixtures
 # (--methods=DIR or --methods-all=DIR), --moves=DIR or --moves-all=DIR
 # for mixed assignments, --order=DIR or --order-all=DIR for GetoptLong,
+# --number-sites=DIR for the seven files with number: declarations,
 # or --after-a=DIR for check_history.sh.
 # A held combined verification exits 2 even when every parent passed.
 set -euo pipefail
@@ -32,6 +33,15 @@ if [[ $sample == --gems || $sample == --gems-all || $sample == --joined=* ]]; th
     expected=7f6c014bc38756c51963ceab5a6304a1c9e5e5a8
     new_cops=disable
   fi
+elif [[ $sample == --number-sites=* ]]; then
+  files=${sample#*=}
+  for path in lib/{ipaddr,resolv,shellwords,time}.rb bigdecimal-4.1.3/lib/bigdecimal{,/math}.rb \
+      prime-0.1.4/lib/prime.rb; do
+    mkdir -p "$out/base/$(dirname "$path")"
+    cp "$files/$path" "$out/base/$path"
+  done
+  expected=e2bbca277580b2e35175c33573189c3c47f72b12
+  new_cops=disable
 elif [[ $sample == --after-a=* ]]; then
   mkdir "$out/base"
   git -C "${sample#--after-a=}" archive HEAD | tar -x -C "$out/base"

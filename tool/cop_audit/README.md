@@ -1071,6 +1071,214 @@ RUBY
 
 出力は有効にした宣言と、二つの版で通ったファイル数です。各ファイルで初版と最終版を直接比較します。
 
+### 数値の前提を変えて同じ修正を検査する
+
+[7 ファイルの 25 か所](../../doc/number-intervals.ja.md)を追跡します。[一括履歴](#標準ライブラリと-30-gem-を一緒に直す)で使った `tool`、`mri`、`checker`、`out`、`dir`、`laws` は絶対パスです。`dir` は `history-joined`、`laws` は 37 行のファイルです。4 通りとも配布時の版から修正を繰り返します。
+
+```sh
+audit="$out/numbers"
+mkdir "$audit"
+cp "$laws" "$audit/37.used"
+grep -Fxv 'number:%' "$laws" > "$audit/36.used"
+grep -v '^number:' "$laws" > "$audit/29.used"
+grep -Ev '^number:[^%]' "$laws" > "$audit/30.used"
+for n in 37 36 30 29; do
+  history="$audit/number$n"
+  bash "$tool/check_pristine.sh" "--number-sites=$dir/base" "$checker" \
+    "$history" 2 "$audit/$n.used" || exit 1
+  jq '[.tree,.all,(.counts | map(.steps) | add),(.explanation | length)]' "$history/endpoints.json"
+done
+
+bundle exec ruby "$tool/number_intervals.rb" "$mri" "$checker" \
+  "$dir/roots" "$dir/endpoints.json" "$audit"/number{37,36,30,29} \
+  > "$audit/replayed.jsonl" || exit 1
+jq -s 'group_by(.site.subject) | map([first.site.subject, length, first.answers])' "$audit/replayed.jsonl"
+bundle exec ruby "$tool/number_controls.rb" "$dir/base" \
+  "$audit"/number{37,36,30,29}/all/work
+```
+
+`number_intervals.rb` は RuboCop の指摘ごとの修正を作り、既定、宣言なしの Lean、`numeric-predicates` だけ、必要な `number:` を加えた場合の順で照合します。履歴の両端と比べるのはパス、ISeq の番号、元の命令区間、対象の名前と値の出所、規則と宣言です。`answers` は修正前、修正後の順で、それぞれ通常の入力と条件を崩した入力の結果を並べます。`revisions` は履歴の最終版で同じ入力を試した結果です。
+
+実行対象はソースの SHA-256 を照合した配布物、その指摘だけを直した版、または照合済みの最終版です。別プロセスで実行し、組み込みを差し替える試行もあります。`number_controls.rb` は組み込みを変えずに、入力を増やして各版の結果を照合します。BigDecimal 4.1.3 のネイティブ拡張が必要です。
+
+各最終版に対し、8 宣言の部分集合すべてで初版との比較をやり直します。`number_subsets.rb` は CLI と同じオプション解析と比較器を使います。修正案の再生成と Git コミットは行いません。
+
+```sh
+for n in 37 36 30 29; do
+  bundle exec ruby "$tool/number_subsets.rb" "$checker" "$audit/number37" "$audit/number$n" \
+    > "$audit/subsets-$n.jsonl" || exit 1
+  jq -s '[length, (map(select(.matched_by)) | length),
+          (group_by(.enabled) | map(select(all(.matched_by))) | length)]' "$audit/subsets-$n.jsonl"
+done
+```
+
+表示するのは 7 ファイルと 256 通りの組の数、比較が通った組の数、7 ファイルとも通った設定の数です。
+
+履歴の作成と検証で宣言を変えたときは、次の手順で CLI の終了コードと説明も確認できます。4 種類の履歴に 4 種類の宣言を使い、コミットと検証の形式をそれぞれ 2 通り試します。64 回の内訳は成功 36 回、必要な宣言が足りず保留 28 回です。
+
+```sh
+bash "$tool/check_number_policies.sh" "$audit" "$checker" "$audit/policies" > "$audit/policies.log" || exit 1
+awk '{ print $2 }' "$audit/policies.log" | sort | uniq -c
+```
+
+次は 29 宣言で直し終えたところから、`number:%` と残る 7 個を加える順を入れ替えます。各段階で `numeric-predicates` とその段階の名前だけを渡します。対象は `Style/NumericPredicate` と、その結果に残る括弧を整理する `Style/RedundantParentheses` です。2 通りの順序と一度で直す場合を比べ、最終版のコードと証明が一致することを調べます。
+
+```sh
+bash "$tool/check_number_order.sh" "$audit" "$checker" "$audit/order"
+```
+
+最後に 29 宣言で全配布物の履歴を作り、7 ファイルだけの履歴、37 宣言での全配布物の履歴と両端の証明を照合します。
+
+```sh
+whole="$audit/whole29"
+bash "$tool/check_pristine.sh" "--joined=$mri" "$checker" "$whole" 2 "$audit/29.used" || exit 1
+jq -es '.[0].explanation == (.[1].explanation + .[2].explanation)' \
+  "$whole/endpoints.json" "$dir/endpoints.json" "$audit/number29/endpoints.json"
+bundle exec ruby "$tool/pristine_intervals.rb" "$whole/cop" "$checker" "$audit/29.used" \
+  > "$audit/intervals.jsonl"
+```
+
+作成時の各判定も照合できます。`$dir` と `$whole` に含まれる `decision` を、上の 7 ファイルとそれ以外に分けます。7 ファイルは同じ宣言を使った単独の実験と、それ以外は 29 宣言と 37 宣言の間で比べます。
+
+```sh
+for n in 37 29; do
+  project="$dir"
+  if [ "$n" = 29 ]; then project="$whole"; fi
+  for mode in cop all; do
+    jq -cS 'select(.event=="decision")' "$project/$mode/create.jsonl" > "$audit/$n-$mode.decisions"
+  done
+  cmp "$audit/$n-cop.decisions" "$audit/$n-all.decisions" || exit 1
+  jq -cS 'select(.event=="decision")' "$audit/number$n/cop/create.jsonl" > "$audit/$n-small"
+  for where in inside outside; do
+    jq -cS --slurpfile small "$audit/number$n/endpoints.json" --arg scope "$where" '
+      .path as $path |
+      select(($small[0].explanation | has($path)) == ($scope=="inside"))' \
+      "$audit/$n-cop.decisions" > "$audit/$n-$where"
+  done
+  cmp "$audit/$n-inside" "$audit/$n-small" || exit 1
+done
+cmp "$audit/37-outside" "$audit/29-outside"
+```
+
+#### 同じ初期指摘を 1 件ずつ検査する
+
+[宣言を減らした履歴の再検査](#宣言を減らした履歴を再検査する)で作った 3 組の入力を再利用します。指摘ごとのハッシュと宣言なしの比較結果、判定が変わった場所と上の `replayed.jsonl` を照合します。
+
+```sh
+for sample in library discovery validation; do
+  input="$out/$sample/input.jsonl"
+  if [ "$sample" = library ]; then input="$out/unsafe.jsonl"; fi
+  for n in 37 36 30 29; do
+    bundle exec ruby "$tool/snapshot.rb" record "$sample" "$checker" "$audit/$n.used" "$input" \
+      > "$audit/$sample-$n.record" || exit 1
+    jq -s 'map(select(.id)) |
+      [length, (map(select(.plain.status=="matched"))|length),
+               (map(select(.declared.status=="matched"))|length)]' "$audit/$sample-$n.record"
+  done
+done
+
+jq -cs 'map(select(.id)) | group_by(.id)[] |
+   if length!=4 or (unique_by(del(.declared)) | length)!=1 then error("input mismatch")
+   elif (unique_by(.declared)|length)>1 then
+     .[0] | [.id,.before,.after,.declared.proof.sites]
+   else empty end' "$audit"/{library,discovery,validation}-{37,36,30,29}.record \
+  > "$audit/differences"
+jq -cs 'sort_by(.id)[] | [.id,.before,.after,[.site]]' "$audit/replayed.jsonl" > "$audit/expected"
+cmp "$audit/expected" "$audit/differences"
+```
+
+#### 数値比較だけを直す
+
+`$audit/number37/base` から毎回コピーを取り、作成時と検証時に同じ宣言を渡します。結果は 2、16、13、27 か所の順です。最後の `--preview` では別の 8 個も仮に許した場合を表示します。
+
+```sh
+(
+  set -eu
+  root=$PWD
+  export BUNDLE_GEMFILE="$root/Gemfile"
+  q=(bundle exec ruby -I"$root/lib" "$root/exe/queneau" -j2 --explain
+     "--lean=$checker" --sources=iseq,flow,guards)
+  for mode in predicates percent rest names more; do
+    dest="$audit/only-$mode"
+    cp -R "$audit/number37/base" "$dest"
+    case "$mode" in
+      predicates) terms=numeric-predicates ;;
+      percent) terms=numeric-predicates,number:% ;;
+      rest) terms=$(grep -E '^(number:|numeric-predicates$)' "$audit/36.used" | paste -sd, -) ;;
+      names|more) terms=$(grep -E '^(number:|numeric-predicates$)' "$audit/37.used" | paste -sd, -) ;;
+    esac
+    (
+      cd "$dest"
+      git init -q --object-format=sha1 -b main
+      git config core.hooksPath .git/local-hooks
+      git config user.name Fixture
+      git config user.email fixture@example.invalid
+      git config commit.gpgsign false
+      git add -f -- .
+      git commit -qm distribution
+      if [ "$mode" = more ]; then
+        extra=number:x,number:y,number:exponent,number:r,number:value,number:offset,number:mod,number:prec
+        "${q[@]}" "--assume=$terms,$extra" --only Style/NumericPredicate --preview |
+          jq 'select(.event=="step") | [.explanation[][].proof.sites[].subject] |
+              group_by(.) | map([first,length])'
+        exit
+      fi
+      "${q[@]}" "--assume=$terms" --only Style/NumericPredicate --commit=all > "$dest.create"
+      "${q[@]}" "--assume=$terms" --verify=all HEAD^..HEAD > "$dest.verify"
+      jq -cS 'select(.event=="complete") | .explanation' "$dest.create" > "$dest.made"
+      jq -cS .explanation "$dest.verify" > "$dest.checked"
+      cmp "$dest.made" "$dest.checked"
+      jq '[.[][].proof.sites[]] | length' "$dest.checked"
+    )
+  done
+)
+```
+
+`number:x` などの追加がほかのファイルにも及ぶかを調べる場合は、全配布物の初期指摘から同じ Cop のものを選びます。
+
+```sh
+jq -c 'select(.cop=="Style/NumericPredicate")' "$out/unsafe.jsonl" \
+  "$out"/{discovery,validation}/input.jsonl > "$audit/142.jsonl"
+grep -E '^(number:|numeric-predicates$)' "$audit/37.used" > "$audit/9.used"
+printf 'number:%s\n' x y exponent r value offset mod prec > "$audit/add"
+cat "$audit/9.used" "$audit/add" > "$audit/17.used"
+cat "$audit/37.used" "$audit/add" > "$audit/45.used"
+for n in 9 17 37 45; do
+  bundle exec ruby "$tool/snapshot.rb" record numeric-combined "$checker" \
+    "$audit/$n.used" "$audit/142.jsonl" > "$audit/more-$n.record" || exit 1
+  jq -s 'map(select(.declared.status=="matched")) | length' "$audit/more-$n.record"
+done
+jq -s 'map(select(.id)) | group_by(.id)[] |
+  select(.[0].declared.status=="held" and .[1].declared.status=="matched") |
+  [.[0].id,.[0].location,.[1].declared.proof.assume]' "$audit"/more-{9,17}.record
+```
+
+#### 配布時のテストを実行する
+
+テスト本体は `mri` のものを使い、読み込んだ 4 ファイルの場所を確認します。
+
+```sh
+for version in base 37 36 30 29; do
+  src="$audit/number$version/all/work"
+  if [ "$version" = base ]; then src="$dir/base"; fi
+  stage="$audit/test-$version"
+  mkdir "$stage"
+  cp "$src"/lib/{ipaddr,resolv,shellwords,time}.rb "$stage/"
+  (
+    cd "$stage" || exit 1
+    cat > preload.rb <<'RUBY'
+%w[ipaddr resolv shellwords time].each do |name|
+  require name
+  raise name unless $LOADED_FEATURES.include?(File.realpath("#{name}.rb"))
+end
+RUBY
+    TZ=UTC ruby --disable-gems -I"$PWD" -r./preload "$mri/test/runner.rb" \
+      --ruby "$(command -v ruby)" --color=never --tty=no --seed 12345 \
+      test_ipaddr.rb test_shellwords.rb test_time.rb resolv/test_svcb_https.rb
+  ) || exit 1
+done
+```
+
 ### 別名の定義を切り替えて MRI のテストを実行する
 
 [4 ファイルの実行結果](../../doc/stdlib-observations.ja.md#4-ファイルで別名を一つずつ有効にした結果)を比べる手順です。`mri` は MRI 4.1.0preview2 のソース、`out` は[配布時から修正した履歴](#宣言を外して配布時の版から作り直す)の出力先です。この手順で作った版だけを実行します。オプション解析の補助ファイルは同じ配布物を使います。

@@ -152,9 +152,9 @@ module CopAudit
       check('lib/time.rb', 471, STRPTIME, [before, after]) { |path, pair| declared(path, pair, 'seconds') }
     end
 
-    def copy_gems(roots)
+    def copy_gems(roots, files = GEM_FILES)
       paths = File.readlines(roots, chomp: true)
-      GEM_FILES.each do |path, expected|
+      files.each do |path, expected|
         root, file = path.split('/lib/')
         directory = paths.fetch(paths.index { |item| item.end_with?("/#{root}/lib") })
         data = File.binread(File.join(directory, file))

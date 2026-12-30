@@ -12,7 +12,7 @@
 
 標準ライブラリ 35 ファイルと 30 gem を[一つのリポジトリで修正](ordered-predicates.ja.md#標準ライブラリと-30-gem-を一緒に直す)した。37 宣言の下で、Cop 別の 164 コミットと一括の 1 コミットは同じ最終版になった。変更した **252 ファイルすべて**で初版と最終版の比較が通った。宣言のうちどれかを外すと、少なくとも 1 ファイルで同じ最終版を検証できなくなった。
 
-**実行時に必要な前提を、比較まで進む場合に絞った。** [分岐を通る値](guarded-numbers.ja.md)、[受け手](guarded-receivers.ja.md)、[呼び出し元](guarded-calls.ja.md)をたどり、[比較までに値が変わる場合](guarded-slots.ja.md)を調べた。`FileUtils` と `Time` で外せた宣言は 2 個中 0 個。[次の工程](#次の工程)では `Shellwords` の例を調べる。
+**実行時に必要な前提を、比較まで進む場合に絞った。** [分岐を通る値](guarded-numbers.ja.md)、[受け手](guarded-receivers.ja.md)、[呼び出し元](guarded-calls.ja.md)をたどり、[比較までに値が変わる場合](guarded-slots.ja.md)を調べた。`FileUtils` と `Time` で外せた宣言は 2 個中 0 個。[Shellwords](match-offsets.ja.md)でも 1 個中 0 個。[残る 8 個の数値の宣言](number-intervals.ja.md)は 7 ファイルの 25 か所で使われた。[次の工程](#次の工程)では、すでに整数の条件がある `Timeout.timeout` を調べる。
 
 一つのファイルで[命令からの証明と型の回答を併用できる](mixed-evidence.ja.md)。`--trust` と `--assume` の合成は、実際の修正をまとめられない原因がそこにあると分かった時点で進める。[引き継ぎ](#引き継ぎ)に再開用の入力と判断基準がある。
 
@@ -342,29 +342,37 @@ RBS と少なくとも一つの推論ツールで共通形式を試し、個別�
 - `Time.strptime` 132 回、`FileUtils.compare_stream` 84 回で、代入元の呼び出しが戻ってから比較まで進んだか、どんな値を読んだかを照合した。命令とキーや呼び出し先を取り違えた例は実験の検査で拒否した。実際の戻り値や分岐後の変数が条件を満たさない場合には、同じ場所でも結果が変わった。
 - `number:seconds` と `number:s` のうち外せた宣言は **0 個**。追加採用、採用減とも 0 件。CLI への組み込みは保留。再開には、その回の受け手と戻り値、比較までの外部操作について根拠が要る。既存の `--trust` は数値の性質を扱わない。
 
+## 工程 26 の記録
+
+[工程 25](https://github.com/hanachin/queneau/commit/1dbe4317a087946a82526c864231730875be0f82)に続き、[Shellwords のマッチの開始位置](match-offsets.ja.md)を調べた。[Lean の実験](https://github.com/hanachin/queneau/commit/1f653d9a88d5c4a4d123d99cf8444f6210cd1fb0)では、全体一致の `begin(0)` が返す位置と、後で `$~[0]` が読む文字列を区別した。IBF の 32 組と 96 回の実行を照合した。最初のマッチの呼び出し先、実際の戻り値、比較までに書き換わる場合の根拠は残る。外せた `number:b` は **0 / 1**。誤った仮定の下で実行差があることを確認し、この推論の CLI への組み込みを見送った。
+
+[37 宣言を使う履歴](ordered-predicates.ja.md#最終版を検証するのに必要だったもの)の `number:` 8 個に依存した 25 か所すべてで、[条件を一つずつ崩す例](number-intervals.ja.md)を作れた。たとえば `number:%` は整数の剰余と文字列の書式指定を区別できない。宣言を減らす場合は、どの入力でどの値が使われるかを確かめる必要がある。既定の比較や明示された宣言の解釈は変えていない。
+
+[数値の 8 宣言を外した 29 宣言で最初から直す](number-intervals.ja.md#標準ライブラリと-30-gem-を一緒に直す)と、上の 25 か所は元のまま残った。変更した 252 ファイルすべてで両端の比較が通り、Cop 別の 164 コミットと一括の 1 コミットは同じ最終版になった。7 ファイル以外の判定は途中も含め 6,957 件すべてで一致した。
+
 ## 次の工程
 
-### 26. 解消できた条件だけを検査器に戻す
+### 27. 一つのローカル変数の読み出しに既存の整数の条件を使う
 
-**候補調査**　工程 25 の 2 件は実装の着手条件を満たさなかった。[37 宣言の一括履歴](ordered-predicates.ja.md#最終版を検証するのに必要だったもの)に残る `number:` は 8 宣言、25 か所。次は `lib/shellwords.rb` の `b = $~.begin(0)` から `b > 0` までを調べる。ISeq 13 の位置 7 で呼び、10 で代入し、20 で読み直す。その間に `$~[0]` がある。
+**問い**　`lib/timeout.rb` 280 行の `0 > sec` を `sec.negative?` に直すとき、すでに `integer-order:sec` と `numeric-predicates` があれば `number:sec` を追加せずに検証できるか。前者はこの比較で読む値が整数であることを含む。通常の `Timeout.timeout` の入力がすべて整数であるとは仮定しない。
 
-1. `begin` の受け手と引数を両版で確かめる。正規表現の全体一致と、任意のキャプチャーで一致しない場合を区別する。署名、通常の実行、呼び出し先や戻り値が変わった場合を調べる。
-2. `$~[0]` の途中で対象や別の変数が変わった場合、例外で戻らない場合を照合する。名前の一致を根拠にしない。外部からの回答を使うときは両版の対象、命令位置、呼び出し先、必要な性質、有効な時点を照合する。
-3. 既存の条件だけで `number:b` を外せるか、実行差の例を保留できるかを記録する。外せなければ実装に進まず、残る候補について必要な根拠を特定する。
+1. 最初と最後の IBF から、整数のゼロ、現在のフレームでの同じ読み出し、比較と述語の組を照合する。別の読み出しや同名の呼び出しへ条件を広げない。途中の状態が変わる場合は、比較に進んだ回の値を使う。
+2. 整数同士の比較と数値の述語についての既存の条件から、変更区間の実行に必要な性質を Lean で示す。別の定数、スロット、分岐、例外処理表を使った対照例と、[実行差のある入力](held-assumptions.ja.md#実際のファイルで結果が変わった例)を確認する。
+3. 2 宣言だけで両端を扱える場合にだけ、明示的な宣言を使う検査に組み込む。`--explain` に出た宣言だけで再検査し、どちらかを外した場合と比べる。`sec < 0` が始点の履歴で何が必要かも調べる。
 
-**実装の着手条件**　配布時の実ファイルで、観測を弱めず、同じ条件を別の前提に移すことなく、少なくとも一つの宣言を外せる見通しがあること。
-
-**完了条件**　両端の IBF を使う Lean の定理、命令を取り違えた対照例、計測用 MRI の実行をそろえる。`--explain` で残る条件を照合し、`--commit=cop` と `--commit=all` の両方で修正を生成し直し、両方の `--verify` で再検査する。既存の 37 宣言での判定と宣言を減らした場合を比較し、公式 spec、反例、配布物を[開発サイクル](development-cycle.ja.md)に従って確認する。
+**完了条件**　実ファイルの命令、計測用 MRI の実行、Lean の定理と検査の結果を対応付ける。両形式のコミットと検証、公式 spec、既知の反例、配布物の初期指摘と収束後の版を[開発サイクル](development-cycle.ja.md)に従って確認する。既存の宣言を別の仮定に移さずに `number:sec` を外せたかを記録する。
 
 ## 引き継ぎ
 
-[工程 25 の検査](guarded-slots.ja.md#再現手順)が基準。[呼び出し元](guarded-calls.ja.md#再現手順)と[受け手](guarded-receivers.ja.md#検査の再現)の例を再実行する。[一括履歴を作る手順](../tool/cop_audit/README.md#標準ライブラリと-30-gem-を一緒に直す)の `dir` があれば、次のコマンドで `number:b` を使った場所が分かる。
+[工程 26 で調べた 7 ファイル](number-intervals.ja.md#前提を外して履歴を作り直す)と[検査の再現手順](../tool/cop_audit/README.md#数値の前提を変えて同じ修正を検査する)を参照する。比較の基準は [`1f653d9`](https://github.com/hanachin/queneau/commit/1f653d9a88d5c4a4d123d99cf8444f6210cd1fb0)。[一括履歴を作る手順](../tool/cop_audit/README.md#標準ライブラリと-30-gem-を一緒に直す)の `dir` があれば、`Timeout.timeout` について 37 宣言の下でどちらの Cop が通ったかを確認できる。
 
 ```sh
-jq '.explanation["lib/shellwords.rb"][].proof.sites[]
-    | select(.requires | index("number:b"))
-    | {record, before, after, numeric_source, requires}' "$dir/endpoints.json"
+jq -c 'select(.event=="decision" and .path=="lib/timeout.rb" and
+              (.cop=="Style/NumericPredicate" or .cop=="Style/YodaCondition")) |
+       [.pass,.cop,.status,.matched_by]' "$dir/cop/create.jsonl"
 ```
+
+最初の周に `Style/NumericPredicate` は保留、`Style/YodaCondition` は採用となる。以降は `sec < 0` のまま。`number:sec` を明示すると前者も通る。
 
 [GetoptLong](#一つの比較を二度直す最小例)、[`pp.rb` と `optparse.rb`](../tool/cop_audit/README.md#pprb-と-optparserb-の一括検証)、[`time.rb` と Matrix](../tool/cop_audit/README.md#timerb-と-matrix-の一括検証)は回帰検査に使う。[持続モード用の依頼文](#持続モードに渡す依頼文)
 
@@ -534,4 +542,4 @@ bundle exec ruby "$tool/snapshot.rb" record mri-4.1.0-preview2@30054fe83a \
 
 ### 持続モードに渡す依頼文
 
-Queneau の dev/lean で doc/plan.ja.md の「次の工程」「引き継ぎ」、doc/guarded-slots.ja.md と doc/development-cycle.ja.md を読み、工程 26 の候補調査から進めてください。Shellwords の $~.begin(0) から b の比較を調べ、命令から分かることと、実行時の前提を区別してください。実行差がある場合は再現例を残し、既定の比較条件と観測を保ってください。既存の宣言を別の仮定に移さず外せる場合だけ CLI に組み込み、両形式のコミットと再検証で確認してください。満たさなければ保留を維持し、根拠と再開条件を記録してください。
+Queneau の dev/lean で doc/plan.ja.md の「次の工程」「引き継ぎ」、doc/number-intervals.ja.md と doc/development-cycle.ja.md を読み、工程 27 から進めてください。Timeout.timeout の 0 > sec を sec.negative? に変えるとき、既存の整数の条件を同じ読み出しに使い、number:sec を外せるかを調べてください。既定の採用条件と観測を保ち、新しい前提を加えずに Lean で示せる場合だけ検査に組み込み、両形式のコミットと検証で確認してください。実行差が出る条件と残った課題も記録してください。
