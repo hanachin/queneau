@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative 'test_helper'
+require_relative '../tool/cop_audit/number_reference'
 require_relative '../tool/cop_audit/number_revision'
 
 class CopAuditNumbersTest < RepoTest
@@ -48,7 +49,60 @@ class CopAuditNumbersTest < RepoTest
     refute_equal REVISION.key(prime, site), REVISION.key(prime, broad)
   end
 
+  def test_reference_preserves_other_sites_in_the_same_file
+    global = %w[numeric-predicates number:%]
+    local = "file-number:#{PATH}:%"
+    broad = CopAudit::NumberReference.new(global)
+    scoped = CopAudit::NumberReference.new(['numeric-predicates', local])
+    remainder = interval.merge('subject' => '%', 'requires' => global)
+    count = interval.merge('subject' => 'int_part', 'requires' => ['numeric-predicates'], 'record' => 2)
+    tail = interval.merge('subject' => 'return', 'requires' => [], 'record' => 3)
+
+    row = reference(global, [remainder, count, tail])
+    expected = reference(['numeric-predicates', local], [remainder.merge('requires' => [local]), count, tail])
+    assert_equal expected, scoped.translate(row)
+    assert_equal row, broad.translate(expected)
+    assert_equal global, remainder.fetch('requires')
+
+    # With only an unconditional return next to %, the shared grant can disappear.
+    row = reference(global, [remainder, tail])
+    expected = reference([local], [remainder.merge('requires' => [local]), tail])
+    assert_equal expected, scoped.translate(row)
+    assert_equal row, broad.translate(expected)
+    assert_equal row, CopAudit::NumberReference.new(['file-number:other.rb:%']).translate(row)
+  end
+
+  def test_reference_keeps_missing_requirements_visible
+    global = %w[numeric-predicates number:%]
+    local = "file-number:#{PATH}:%"
+    remainder = interval.merge('subject' => '%', 'requires' => global)
+    other = interval.merge('record' => 2)
+    row = reference(global + ['number:n'], [remainder, other])
+    expected = reference(['numeric-predicates', local, 'number:n'], [remainder.merge('requires' => [local]), other])
+    assert_equal expected, CopAudit::NumberReference.new(['numeric-predicates', local]).translate(row)
+  end
+
+  def test_reference_rejects_unrelated_or_incomplete_evidence
+    wide = %w[numeric-predicates number:%]
+    scoped = CopAudit::NumberReference.new(["file-number:#{PATH}:%"])
+    remainder = interval.merge('subject' => '%', 'requires' => wide)
+    wrong = remainder.merge('subject' => 'n')
+    assert_raises(RuntimeError) { scoped.translate(reference(wide, [wrong])) }
+    assert_raises(RuntimeError) { scoped.translate(reference(wide, [])) }
+    row = reference(wide, [remainder])
+    row.fetch(PATH).first.fetch('proof').fetch('contracts').last['origin'] = 'builtin'
+    assert_raises(RuntimeError) { scoped.translate(row) }
+  end
+
   private
+
+  def reference(terms, sites)
+    contracts = terms.map do |term|
+      { 'name' => term, 'origin' => term == 'numeric-predicates' ? 'builtin' : 'user' }
+    end
+    proof = { 'assume' => terms, 'contracts' => contracts, 'sites' => sites }
+    { PATH => [{ 'proof' => proof }, { 'status' => 'matched' }] }
+  end
 
   def interval
     { 'record' => 1, 'before' => [0, 6], 'after' => [0, 5], 'subject' => 'n',

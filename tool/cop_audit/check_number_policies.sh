@@ -20,26 +20,7 @@ esac
 # and its exact file-specific versions. Translate the reference for each
 # path, keeping the full proof including its instruction locations.
 reference() {
-  jq -cS --rawfile terms "$1" '
-    def contracts:
-      map({name: ., origin: (if .=="numeric-predicates" then "builtin" else "user" end)});
-    def translate($from;$to):
-      if ((.proof.assume // []) | index($from[-1])) == null then .
-      elif .proof.assume != $from or .proof.contracts != ($from|contracts) or
-           (.proof.sites | length) == 0 or any(.proof.sites[]; .requires != $from)
-        then error("not a separate remainder comparison")
-      else
-        .proof.assume = $to | .proof.contracts = ($to|contracts) | .proof.sites[].requires = $to
-      end;
-    ($terms|split("\n")) as $enabled |
-    ["numeric-predicates","number:%"] as $wide |
-    with_entries(["file-number:" + .key + ":%"] as $local |
-      if ($enabled|index("number:%")) then
-        .value |= map(translate($local;$wide))
-      elif ($enabled|index($local[0])) then
-        .value |= map(translate($wide;$local))
-      else . end)
-  ' "$2"
+  ruby "$root/tool/cop_audit/number_reference.rb" "$1" "$2" | jq -cS .
 }
 
 for source in "${policies[@]}"; do
@@ -62,19 +43,26 @@ for source in "${policies[@]}"; do
           ref="$run/checked"
           if [[ $verify == all ]]; then ref="$group/all/checked"; fi
           reference "$dir/$target.used" "$ref" > "$file.expected"
-          covered=$(jq -s --rawfile terms "$dir/$target.used" '
-            ($terms|split("\n")) as $allowed |
-            length > 0 and (([.[][][].proof.assume[]?] - $allowed) == [])
+          # Rows follow verification order, paths within each row are sorted.
+          missing=$(jq -cs --rawfile terms "$dir/$target.used" '
+            if length == 0 then error("no reference steps") else . end |
+            ($terms | split("\n")) as $allowed |
+            [.[] | to_entries[] | .key as $path | .value[] |
+              select(((.proof.assume // []) - $allowed) != []) |
+              [$path,.before,.after]][0]
           ' "$file.expected")
-          if [[ $source == "$target" ]]; then test "$covered" = true; fi
+          if [[ $source == "$target" ]]; then test "$missing" = null; fi
           code=0
           bundle exec ruby -I"$root/lib" "$root/exe/queneau" -j2 --explain \
             "--lean=$checker" --sources=iseq,flow,guards "--assume=$laws" \
             "--verify=$verify" "$start..HEAD" > "$file.jsonl" 2> "$file.err" || code=$?
-          if [[ $covered == false ]]; then
+          if [[ $missing != null ]]; then
             test "$code" = 2
-            head -1 "$file.err" | jq -e '.event=="verification_failed" and
-              any(.explanation[][]; .status=="held" and .reason=="ISeq")' > /dev/null
+            head -1 "$file.err" | jq -e --arg mode "$verify" --argjson want "$missing" '
+              .event == "verification_failed" and .mode == $mode and
+              ([.explanation | to_entries[] | .key as $path | .value[] |
+                [$path,.before,.after,.status,.reason]] == [$want + ["held","ISeq"]])
+            ' > /dev/null
             echo "$name held"
           else
             test "$code" = 0 && test ! -s "$file.err" || exit 1
