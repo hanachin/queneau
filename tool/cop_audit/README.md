@@ -681,6 +681,37 @@ for mode in all cop; do
 done
 ```
 
+### 最初の指摘がどうなったかを調べる
+
+`audit` は上の `check_history.sh` が表示したディレクトリです。[post_offenses.rb](post_offenses.rb) は `details-cop` の履歴と `details-cop.out` を使います。Git の親、各ツリー、採用した各版の前後の SHA-256 を確認します。その都度 RuboCop の置換を取り直し、同じ内容を再現してから次に進みます。
+
+```sh
+bundle exec ruby tool/cop_audit/post_offenses.rb "$audit" > "$audit/offenses.jsonl"
+jq -s 'group_by([.id == null,.status]) |
+  map({later: (.[0].id == null), status: .[0].status, count: length})' "$audit/offenses.jsonl"
+jq -c 'select(.path == "lib/timeout.rb" and .source == "0 > sec") |
+  [.cop,.source,.current,.status,.touched_by]' "$audit/offenses.jsonl"
+```
+
+最初の 347 件をパス、Cop、指摘の文字範囲で追跡します。`applied` はその指摘の修正を採用、`remaining` は最後も同じ Cop がその範囲を指摘、`overlap` は別の修正がその範囲に入り指摘が消えた場合です。後から現れた指摘には `id` がありません。`source` と `location` は初版での文字列と位置、`current` は採用直前または最終版での文字列です。
+
+この入力で観測した置換を照合するための集計です。`Style/YodaCondition` が同じ式の末尾に挿入した部分も追跡します。大きな式を置き換えたときは、内側の指摘の文字列が置換先に一つだけ残った場合に限って対応させます。置換の一部だけが重なって対応が分からない場合や、どの修正も触れずに指摘が消えた場合は集計を中止します。
+
+[個別判定の記録](#同じ入力で二つの検査器を比較する)の `stdlib.record` とも照合できます。`before` と `after` は初版からその指摘だけを直した場合のファイル全体のハッシュです。
+
+```sh
+record="$work/current/stdlib.record"
+for file in "$record" "$audit/offenses.jsonl"; do
+  jq -c 'select(.id) | [.id,.path,.cop,.location,.before,.after,.safe]' "$file" |
+    LC_ALL=C sort > "$file.ids"
+done
+cmp "$record.ids" "$audit/offenses.jsonl.ids"
+jq -s --slurpfile records "$record" '
+  ($records | map(select(.id)) | INDEX(.id)) as $r |
+  map(select(.id) | select(($r[.id].declared.status == "matched") != (.status == "applied")) |
+    [.id,$r[.id].declared.status,.status])' "$audit/offenses.jsonl"
+```
+
 ### 履歴の途中から途中までを検査する
 
 `check_history.sh` が作った `details-cop` の初版と 20 コミットから、順序を保って 2 版を選びます。`--verify=cop` がすべて成功した履歴でも、途中の区間の両端が一致するかは個別に検査する必要があります。210 区間を `--verify=all` で調べ、初版を 0 とした両端の番号を `i`、`j` に記録します。保留した場合も次の区間に進みます。
