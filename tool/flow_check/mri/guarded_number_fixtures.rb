@@ -1,9 +1,12 @@
 # frozen_string_literal: true
 
-# Run only the two small methods. The bundled sources and all mutations
-# are compiled for the Lean experiment without evaluating their contents.
+require_relative 'guarded_argument_fixtures'
+
+# Only SECOND, KEYED and the four ACCESS snippets are executed in this
+# experiment. The bundled library sources and controls are compiled only.
 class GuardedNumberFixtures
   PATH = '<queneau-vm-test>'
+  ACCESS = %w[afterGuard afterReturn fall sideExit].freeze
   SECOND = 'def probe(st, y); x = st.blksize; return nil unless x; st.blksize; x == 0; end'
   KEYED = 'def probe(st, y); x = st[:seconds]; return nil unless x; st[:zone]; x < 0; end'
   ZONE = <<~RUBY
@@ -27,6 +30,25 @@ class GuardedNumberFixtures
     'bypass' => 'return nil unless x || st', 'notnil' => 'return nil if x.nil?'
   }.freeze
 
+  # Statements between st.lookup and d[:seconds].
+  PATHS = {
+    'afterGuard' => 'raise("empty") unless d;',
+    'afterReturn' => 'return nil unless d;',
+    'fall' => 'if d then',
+    'clobber' => 'd[:seconds] = y;',
+    'clobberAfter' => 'raise("empty") unless d; d[:seconds] = y;',
+    'clobberPath' => 'd[:seconds] = y if y;',
+    'call' => 'st.note;',
+    'testY' => 'raise("empty") unless y;',
+    'sideExit' => 'st.warn unless d;',
+    'branchY' => 'return nil unless y;',
+    'alias' => 'a = d; a[:seconds] = y;',
+    'reassign' => 'd = st.other;',
+    'nilTest' => 'raise("empty") if d.nil?;',
+    'rescueRead' => 'begin; st.note; rescue; st.note; end;',
+    'again' => 'while y; y = st.note; end;'
+  }.freeze
+
   def self.pairs(lib)
     rows = {}
     if lib
@@ -39,7 +61,7 @@ class GuardedNumberFixtures
     rows['keyed'] = [KEYED, KEYED.sub('x < 0', 'x.negative?')]
     return rows unless lib
 
-    mutations(rows)
+    mutations(rows).merge(projections, GuardedArgumentFixtures.pairs)
   end
 
   def self.tables
@@ -50,6 +72,14 @@ class GuardedNumberFixtures
     versions.to_h do |name, extra|
       key = name == 'bypassKey' ? 'st ? :seconds : :zone' : ':seconds'
       source = "def f(st); d = st.lookup; #{extra} x = d[#{key}]; return nil unless x; x < 0; end"
+      [name, [source, source.sub('x < 0', 'x.negative?')]]
+    end
+  end
+
+  def self.projections
+    PATHS.to_h do |name, middle|
+      source = "def probe(st, y); d = st.lookup; #{middle} x = d[:seconds]; return nil unless x; x < 0; end"
+      source += '; end' if name == 'fall'
       [name, [source, source.sub('x < 0', 'x.negative?')]]
     end
   end
@@ -106,7 +136,7 @@ class GuardedNumberFixtures
   def self.execute(dir, lib = nil)
     pairs(lib).each do |name, sources|
       live = %w[second keyed].include?(name)
-      path = live ? PATH : "lib/#{name}.rb"
+      path = live || ACCESS.include?(name) ? PATH : "lib/#{name}.rb"
       puts name
       sources.each_with_index do |body, side|
         image = RubyVM::InstructionSequence.compile_prism(body, path, path, 1, specialized_instruction: false)

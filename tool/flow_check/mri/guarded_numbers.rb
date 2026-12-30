@@ -4,6 +4,7 @@ require 'digest/sha2'
 require 'open3'
 require 'tmpdir'
 require_relative 'branch_samples'
+require_relative 'guarded_access'
 
 # Check the same images under Lean and a series of interruptions on MRI.
 module GuardedNumbers
@@ -117,11 +118,34 @@ module GuardedNumbers
     end
   end
 
-  def self.check_lean(paths)
-    out, err, status = Open3.capture3('lake', 'env', 'lean', '--run', 'experiments/GuardedNumbers.lean',
-                                      *paths, chdir: File.expand_path('..', __dir__))
-    abort "#{err}#{out}" unless status.success? && out.lines.last == "checked guarded number origins\n"
-    abort out if out.include?('sorryAx')
+  # Build the experiment in the test directory. It is independent of
+  # the installed checker and does not write to the project's Lake cache.
+  def self.lean(dir, *)
+    env = { 'LEAN_PATH' => [dir, ENV.fetch('LEAN_PATH', nil)].compact.join(File::PATH_SEPARATOR) }
+    out, err, status = Open3.capture3(env, 'lake', 'env', 'lean', '-R', 'experiments',
+                                      *, chdir: File.expand_path('..', __dir__))
+    abort "#{err}#{out}" unless status.success? && !out.include?('sorryAx') && !err.include?('sorryAx')
+
+    out
+  end
+
+  def self.check_module(dir, unit)
+    src = "experiments/#{unit}.lean"
+    count = File.foreach(File.expand_path("../#{src}", __dir__)).count { |line| line.start_with?('#print axioms ') }
+    out = lean(dir, '-o', File.join(dir, "#{unit}.olean"), src)
+    deps = out.scan(/depends on axioms:\s*\[([^\]]*)\]/)
+    independent = out.scan('does not depend on any axioms').size
+    abort "missing axiom report for #{unit}\n#{out}" unless count.positive? && deps.size + independent == count
+
+    names = deps.flatten.flat_map { |list| list.split(',').map(&:strip) }
+    unexpected = names - %w[propext Classical.choice Quot.sound]
+    abort "unexpected axioms for #{unit}: #{unexpected.join(', ')}" unless unexpected.empty?
+  end
+
+  def self.check_lean(dir, paths)
+    %w[GuardedNumbers GuardedAccess GuardedArguments].each { |unit| check_module(dir, unit) }
+    out = lean(dir, '--run', 'experiments/GuardedNumberTests.lean', *paths)
+    abort out unless out.lines.last == "checked guarded number origins and receiver paths\n"
   end
 
   def self.library(ruby)
@@ -140,8 +164,9 @@ module GuardedNumbers
       Dir.mkdir(folder)
       abort "changed images for #{point}" unless images(collect(ruby, folder, point)) == originals
     end
-    check_lean(paths)
-    puts "#{paths.size / 3} guarded number pairs, #{POINTS.size * TRACES.size} executions including control cases"
+    check_lean(dir, paths)
+    reads = GuardedAccess::Check.run(ruby, paths)
+    puts "#{paths.size / 3} guarded number pairs, #{POINTS.size * TRACES.size} predicate, #{reads} receiver runs"
   end
 end
 

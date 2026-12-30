@@ -1,7 +1,6 @@
 import BodyRequirements
 import BodyFile
 import NumberStores
-import experiments.Observation
 
 /-! This development experiment restricts the hypothesis about an
     assigned number to one reachable producer. Unrelated executions of
@@ -378,101 +377,3 @@ theorem file {left right : IBF.Input} {rows : Context.Rows Demand}
 #print axioms file
 
 end GuardedNumbers
-
--- Fixed fixtures. The grant on the local allows the structural comparison
--- to produce a candidate. The extra analysis must independently account
--- for every numeric site and must find the same provider on both sides.
-namespace GuardedNumbers.Fixture
-open Flow Flow.Machine Site Site.Exec Site.Exec.Stack Site.Exec.Stack.Context
-
-structure Expected where
-  bodies : Nat
-  index : Nat
-  slot : Nat
-  pcs : Nat × Nat × Nat × Nat
-  calls : Nat
-  method : String
-  test : String
-  symbol : Option String
-
-def origin (a : Image) (i : Nat) (q : Demand) (name : String) : Option (String × Nat × Nat × Nat × Nat) := do
-  let id ← key a i q name
-  let r ← receiver a i q id
-  let provider ← producer a.pool (atIndex a i) r.store.source
-  return (provider,r.slot,r.store.fromPC,r.store.pc,r.read q id)
-
-def checkSite (a : Image) (c : Claim Demand) (e : Expected) : Bool :=
-  let q := c.demand
-  let op := q.store.source
-  let sent := (atIndex a c.index).code.toList.filter (·.label == op)
-  let source := producer a.pool (atIndex a c.index) op
-  c.index == e.index && q.root == c.index && q.slot == e.slot &&
-    (q.store.fromPC,q.store.pc,q.read,c.pc) == e.pcs && sent.length == e.calls &&
-    (key a c.index q "seconds").isSome == (e.symbol == some "seconds") &&
-    (key a c.index q "zone").isSome == (e.symbol == some "zone") &&
-    source == some e.method && q.test.op == e.test
-
-def positive : List (String × Expected) :=
-  [("fileutils",⟨209,108,0,(2,5,13,15),1,"blksize","==",none⟩),
-   ("time",⟨22,13,6,(52,56,81,83),21,"[]","<",some "seconds"⟩),
-   ("second",⟨2,1,0,(2,5,19,21),2,"blksize","==",none⟩),
-   ("keyed",⟨2,1,0,(4,7,23,25),2,"[]","<",some "seconds"⟩),
-   ("otherKey",⟨2,1,0,(4,7,23,25),2,"[]","<",some "zone"⟩),
-   ("zone",⟨2,1,0,(15,18,26,28),1,"[]","==",some "zone"⟩),
-   ("seconds",⟨2,1,0,(15,18,26,28),1,"[]","==",some "seconds"⟩),
-   ("sourced",⟨2,1,0,(11,14,22,24),1,"[]","<",some "seconds"⟩),
-   ("different",⟨2,1,0,(22,25,33,35),1,"[]","<",some "seconds"⟩),
-   ("bypassKey",⟨2,1,0,(19,22,30,32),1,"[]","<",none⟩),
-   ("substitute",⟨2,1,0,(18,21,29,31),1,"[]","<",some "seconds"⟩)]
-
-def provider : String → Option (String × Nat × Nat × Nat × Nat)
-  | "time" => some ("_strptime",7,12,15,48)
-  | "zone" | "seconds" => some ("_strptime",1,6,9,11)
-  | "sourced" => some ("lookup",1,2,5,7)
-  | "substitute" => some ("other",1,9,12,14)
-  | _ => none
-
-def negative := ["drop","other","late","join","revisit","bypass","notnil"]
-
-def run (name before after : String) : IO Unit := do
-  let x ← Observation.input before
-  let y ← Observation.input after
-  let localName := match name with
-    | "fileutils" => "s"
-    | "time" => "seconds"
-    | "zone" | "seconds" => "zone"
-    | _ => "x"
-  let laws := ["numeric-predicates","number:" ++ localName]
-  let result ← IO.ofExcept (GuardedNumbers.audit laws x y)
-  match positive.lookup name with
-  | some e =>
-    let some (a,b,rows) := result | throw (IO.userError s!"{name}: no guarded demand")
-    let [c] := rows.flatten | throw (IO.userError s!"{name}: expected one claim")
-    unless rows.length == e.bodies && checkSite a c e && checkSite b c e do
-      throw (IO.userError s!"{name}: changed origin")
-    for image in [a,b] do
-      unless origin image c.index c.demand (e.symbol.getD "seconds") == provider name do
-        throw (IO.userError s!"{name}: changed table receiver")
-  | none =>
-    unless result.isNone do throw (IO.userError s!"{name}: unexpected guarded demand")
-    let some (a,b) ← IO.ofExcept (Site.readPair laws x y) | throw (IO.userError s!"{name}: unreadable")
-    let comparable := Site.Exec.check 128 laws a b
-    if negative.contains name then
-      unless comparable && (Context.numbers.inventory laws a (plans 128 laws a b)).isSome do
-        throw (IO.userError s!"{name}: failed before guarded analysis")
-    else if comparable then
-      throw (IO.userError s!"{name}: missed a change to the call or predicate")
-
-end GuardedNumbers.Fixture
-
-open GuardedNumbers.Fixture in
-def main (args : List String) : IO Unit := do
-  let names := positive.map Prod.fst ++ negative ++ ["changedKey","changedPredicate"]
-  let mut rest := args
-  for name in names do
-    let n :: before :: after :: more := rest | throw (IO.userError s!"missing {name}")
-    unless name == n do throw (IO.userError s!"expected {name}, got {n}")
-    run name before after
-    rest := more
-  unless rest.isEmpty do throw (IO.userError "extra arguments")
-  IO.println "checked guarded number origins"
