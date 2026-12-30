@@ -2,7 +2,7 @@
 
 [開発計画](plan.ja.md) · [37 宣言で作った履歴](ordered-predicates.ja.md#標準ライブラリと-30-gem-を一緒に直す) · [Shellwords の証明](match-offsets.ja.md) · [再現手順](../tool/cop_audit/README.md#数値の前提を変えて同じ修正を検査する)
 
-この記事は工程 26 の測定記録。[工程 27 の集計](timeout-comparison.ja.md#配布時の-unsafe-の指摘)では、同じ設定で `timeout.rb` の 1 件を追加で検証できた。ここで調べた 25 か所とは重ならない。
+この記事は工程 26 の測定記録。[工程 27 の集計](timeout-comparison.ja.md#配布時の-unsafe-の指摘)では、同じ設定で `timeout.rb` の 1 件を追加で検証できた。ここで調べた 25 か所とは重ならない。[ファイルを指定して前提を絞った結果](file-numbers.ja.md)では、素数判定の 10 か所だけを選べた。
 
 **`numeric-predicates` に `number:%` を加えると、4 ファイルの 14 か所が変わる。** その中には整数の素数判定と、呼び出し元が年を文字列に変換できる `Time.parse` がある。`%` という名前だけでは戻り値を数値と判定できない。`number:` の宣言を 8 個とも外すと、7 ファイルで合計 25 か所を保留できた。同じファイルのほかの修正は残せた。
 

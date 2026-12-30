@@ -57,9 +57,20 @@ queneau --assume=numeric-predicates,number:n,number:@offset --diff
 
 `0 > sec` の `sec` を現在のローカル変数から読む場合は、[`integer-order:sec` の整数という前提を使う](timeout-comparison.ja.md)こともできます。`numeric-predicates` と組み合わせると `sec.negative?` まで検証できます。比較する式が `sec < 0` から始まる場合には、この組み合わせだけでは足りません。
 
-数値リテラルと `size`、`length`、`bytesize`、`arity`、`to_i` の結果を対象にします。`number:NAME` でローカル変数、インスタンス変数、メソッドの結果を追加できます。`size` が `nil` を返す独自実装などは前提の範囲外です。`String#casecmp` は正常時にも `nil` を返せるため、自動では含めません。
+数値リテラルと `size`、`length`、`bytesize`、`arity`、`to_i` の結果を対象にします。`number:NAME` でローカル変数、インスタンス変数、メソッドの結果を追加できます。[`"hello".each_line` の `size` が `nil` になる例](file-numbers.ja.md#ファイル指定が制限する範囲)は前提の範囲外です。`String#casecmp` は正常時にも `nil` を返せるため、自動では含めません。
 
 `number:NAME` は同じ名前の別の場所にも及びます。たとえば [`number:%` を 4 ファイルで使った例](number-intervals.ja.md)には、整数の剰余と文字列の書式指定の両方がありました。
+
+[`file-number:PATH:NAME`](file-numbers.ja.md) は、指定したファイルでだけ `number:NAME` と同じ前提を使います。次の例で `%` の結果を数値とみなすのは `lib/prime.rb` だけです。`numeric-predicates` 自体の前提は全ファイルに及びます。
+
+```sh
+queneau --assume=numeric-predicates,file-number:lib/prime.rb:% --diff
+```
+
+- `PATH` は通常のファイルでは実行ディレクトリ、Git のコミット・検証ではリポジトリのルートからの相対パスです。`--stdin PATH` では指定した名前をそのまま照合します。大文字と小文字を区別します。
+- パスの各部分には半角英数字と `_`、`.`、`+`、`-` を使えます。区切りは `/` です。空の部分、`.` や `..` だけの部分、ワイルドカードは使えません。
+- 同じファイル内で `NAME` が一致する場所すべてが対象です。たとえば `x` ならローカル変数 `x` と `obj.x` の両方に及びます。`@x` は別の名前です。
+- 複数のファイルを指定するときは `file-number:` を個別に並べます。同名の `number:` や、同じファイルで同名の `block-number:` とは併用できません。
 
 `n = xs.size` の後の `n > 0` など、[両版の命令から代入元を特定できる場合](number-stores.ja.md)は `number:n` を省けます。途中で呼び出しや割り込みなどを挟む場合、外部からその変数を書き換えないことも仮定します。`TracePoint` で実行中のローカル変数を書き換える場合は、代入の直後でもこのモデルの範囲外です。
 

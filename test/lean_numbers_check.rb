@@ -97,6 +97,25 @@ class LeanNumbersTest < RepoTest
     assert_equal compare([builtin], [RULE]), compare([builtin], [RULE, "file-number:#{PATH}:length"])
   end
 
+  def test_numeric_predicates_still_assumes_a_numeric_size_in_other_files
+    pair = ['def empty_count?(items); items.size == 0; end', 'def empty_count?(items); items.size.zero?; end']
+    assert_held [pair], []
+    baseline = compare([pair], [RULE]).first
+    assert_equal [RULE], baseline.dig(:proof, :sites, 0, :requires)
+    %w[% size].each do |name|
+      assert_equal baseline, compare([pair], [RULE, "file-number:other.rb:#{name}"]).first
+    end
+
+    original, edited = pair.map { |source| Class.new { class_eval(source) }.new }
+    [[], [1]].each { |xs| assert_equal original.empty_count?(xs), edited.empty_count?(xs) }
+    lines = 'hello'.each_line
+    assert_nil lines.size
+    refute original.empty_count?(lines)
+    error = assert_raises(NoMethodError) { edited.empty_count?(lines) }
+    assert_equal :zero?, error.name
+    assert_nil error.receiver
+  end
+
   def test_applies_only_to_the_named_parameter_and_replays_the_displayed_terms
     extra = %w[hash-key-alias program-name-alias boolean-negation nil-comparison number:other number:@i]
     result = compare([[BEFORE, AFTER]], [*POLICY, *extra]).first

@@ -1,6 +1,6 @@
 # 数値の前提を一つのブロック引数に限定する
 
-[工程 17](plan.ja.md#17-一つのブロック引数にだけ前提を許す) · [名前の重複を調べた結果](named-evidence.ja.md) · [数値の比較](assumption-laws.ja.md) · [別の修正と一緒に検証した結果](number-validation.ja.md#複数の-cop-を一緒に使う)
+[工程 17](plan.ja.md#17-一つのブロック引数にだけ前提を許す) · [名前の重複を調べた結果](named-evidence.ja.md) · [数値の比較](assumption-laws.ja.md) · [ファイル単位の指定](file-numbers.ja.md) · [別の修正と一緒に検証した結果](number-validation.ja.md#複数の-cop-を一緒に使う)
 
 `number:i` は、別のファイルの `i` にも適用される。`block-number` は、受け手と呼び出しを指定して、ブロックの仮引数を一つだけ選ぶ。`each_with_index` が毎回数値を渡すことや、そのメソッドが実行時にどの実装を呼ぶかは、命令からは分からない。
 

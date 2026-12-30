@@ -748,6 +748,16 @@ bundle exec ruby -Ilib "$audit/intervals.rb" "$audit/details-cop" \
   > "$audit/intervals.jsonl"
 jq -s 'group_by(.event) | map([.[0].event, length, (map(.paths | length) | add)])' \
   "$audit/intervals.jsonl"
+
+# 説明に出た宣言だけに絞って同じ 210 区間を再検査する
+jq -r '.explanation[][] | .proof.assume[]?' "$audit/intervals.jsonl" | sort -u > "$audit/interval-terms"
+grep -Fxf "$audit/interval-terms" tool/cop_audit/stdlib-assumptions.txt > "$audit/terms64"
+test "$(wc -l < "$audit/terms64")" -eq 64 || exit 1
+bundle exec ruby -Ilib "$audit/intervals.rb" "$audit/details-cop" \
+  tool/flow_check/.lake/build/bin/flow-check "$audit/terms64" 20 > "$audit/intervals-64.jsonl"
+jq -se 'length==210 and all(.event=="verified")' "$audit/intervals-64.jsonl"
+cmp <(jq -cS 'del(.assume)' "$audit/intervals.jsonl") \
+    <(jq -cS 'del(.assume)' "$audit/intervals-64.jsonl")
 ```
 
 ### 標準ライブラリのローカル変数に関する宣言を外す
@@ -1307,6 +1317,166 @@ RUBY
       --ruby "$(command -v ruby)" --color=never --tty=no --seed 12345 \
       test_ipaddr.rb test_shellwords.rb test_time.rb resolv/test_svcb_https.rb
   ) || exit 1
+done
+```
+
+### ファイルごとに数値の前提を変える
+
+[`%` と `x` を指定した結果](../../doc/file-numbers.ja.md)を再現します。[数値の前提を変えた 4 通り](#数値の前提を変えて同じ修正を検査する)の `audit`、`dir`、`mri`、`checker`、`tool` と、[数値比較だけを直す場合](#数値比較だけを直す)に作った `142.jsonl` を使います。Bash で実行します。
+
+RuboCop の単独実行と比べる場合は、配布時の 1,808 ファイルを別々にコピーします。`-a` では指摘が残るため終了コードは 1 です。`-A` で直る 144 件のうち `lib/mkmf.rb` の 2 件は Queneau が文字コードの検査で除外します。残る 142 件をパス、行、列で照合します。
+
+```sh
+(
+  set -euo pipefail
+  export BUNDLE_GEMFILE="$PWD/Gemfile"
+  jq -r '[.path,.location[]]|@tsv' "$audit/142.jsonl" | LC_ALL=C sort > "$audit/142.tsv"
+  for opt in a A; do
+    dest="$audit/rubocop-$opt"
+    cp -R "$dir/base" "$dest"
+    code=0
+    (cd "$dest" && bundle exec rubocop "-$opt" --only Style/NumericPredicate \
+      --no-parallel --cache false --format json) > "$dest.json" || code=$?
+    if [ "$opt" = a ]; then test "$code" = 1; else test "$code" = 0; fi
+    jq -e --arg opt "$opt" '.summary.offense_count==144 and
+      all(.files[].offenses[]; .cop_name=="Style/NumericPredicate" and .corrected==($opt=="A"))' \
+      "$dest.json"
+    jq -r '.files[] | .path as $path | .offenses[] |
+      [$path,.location.start_line,.location.start_column] | @tsv' "$dest.json" | LC_ALL=C sort > "$dest.tsv"
+    grep -v '^lib/mkmf\.rb[[:space:]]' "$dest.tsv" | cmp - "$audit/142.tsv"
+  done
+  cmp "$audit/rubocop-a.tsv" "$audit/rubocop-A.tsv"
+)
+```
+
+`file_numbers.rb` が指摘 ID、パス、修正前後の SHA-256 を照合し、`numeric-predicates` のみの場合と `number:%,number:x` も加えた場合を比較します。増えた 29 件について、説明に出た名前とファイルの 8 組を特定します。8 組の部分集合すべてで 142 件を判定し直します。期待する修正と違ったり、該当する宣言を置き換えた以外の部分で説明が変わったりすると停止します。
+
+```sh
+bundle exec ruby "$tool/file_numbers.rb" "$checker" "$audit/142.jsonl" > "$audit/subsets-files.jsonl" || exit 1
+jq -es 'if map(.mask) == [range(256)] and all(.pairs==142)
+  then [length,(map(.pairs)|add),(map(.matched)|add)]
+  else error("incomplete subsets") end' "$audit/subsets-files.jsonl"
+```
+
+**7 ファイルを全 Cop で直す。** `30-prime` は素数判定だけに `%` を許す 30 宣言です。全ファイルに `%` を許す `30` と区別します。`32-gems` と `39-gems` はさらに BigDecimal の 2 ファイルに `%` を許します。この二つの差は `%` 以外の `number:` 7 個です。
+
+```sh
+printf '%s\n' 'file-number:prime-0.1.4/lib/prime.rb:%' > "$audit/prime"
+printf '%s\n' 'file-number:bigdecimal-4.1.3/lib/bigdecimal.rb:%' \
+  'file-number:bigdecimal-4.1.3/lib/bigdecimal/math.rb:%' > "$audit/decimal"
+cat "$audit/29.used" "$audit/prime" > "$audit/30-prime.used"
+cat "$audit/30-prime.used" "$audit/decimal" > "$audit/32-gems.used"
+cat "$audit/36.used" "$audit/prime" "$audit/decimal" > "$audit/39-gems.used"
+
+for n in 30-prime 32-gems 39-gems; do
+  run="$audit/number$n"
+  bash "$tool/check_pristine.sh" "--number-sites=$dir/base" "$checker" "$run" 2 "$audit/$n.used" || exit 1
+  jq '[.tree,.all,(.counts | map(.steps) | add),(.counts | map(.versions) | add)]' "$run/endpoints.json"
+  bundle exec ruby "$tool/verify_groups.rb" --withhold "$run" "$checker" > "$run/without.jsonl" || exit 1
+  jq -s 'group_by(.reduced,.alternate) | map([first.reduced,first.alternate,length])' "$run/without.jsonl"
+done
+
+bash "$tool/check_number_policies.sh" "$audit" "$checker" "$audit/seven" --file-numbers \
+  > "$audit/seven.log" || exit 1
+awk '{ print $2 }' "$audit/seven.log" | sort | uniq -c
+```
+
+`--file-numbers` は上記 3 組と元の 4 組を組み合わせて検査します。作成と検証にそれぞれ 7 通りの宣言と 2 種類のモードがあるため、計 196 通りです。パスに対応する `file-number:` と `number:%` を検証側の宣言に合わせてから、必要な宣言がそろっていれば説明全体の一致、不足があれば `ISeq` での保留を確認します。
+
+**どの修正が残ったかを調べる。** 元の 25 か所と同じ命令区間を追跡し、個別の修正で試した入力を各最終版でもう一度実行します。`number_controls.rb` は組み込みを変更せずに実行します。
+
+```sh
+versions=("$audit"/number{37,36,30,29,30-prime,32-gems,39-gems})
+bundle exec ruby "$tool/number_intervals.rb" "$mri" "$checker" "$dir/roots" "$dir/endpoints.json" \
+  "${versions[@]}" > "$audit/seven.jsonl" || exit 1
+jq -es 'length==25 and all(.revisions|length==7)' "$audit/seven.jsonl"
+bundle exec ruby "$tool/number_controls.rb" "$dir/base" "${versions[@]/%//all/work}"
+```
+
+**履歴の途中を検査する。** 7 ファイルと `.rubocop.yml` からなる入力のツリーを指定します。型情報は使いません。
+
+```sh
+for n in 30-prime 32-gems 39-gems; do
+  run="$audit/number$n"
+  bundle exec ruby -r"$tool/pristine_intervals.rb" - "$run/cop" "$checker" "$audit/$n.used" \
+    > "$run/intervals.jsonl" <<'RUBY' || exit 1
+audit = CopAudit::PristineIntervals.new(*ARGV, initial_trees: ['e2bbca277580b2e35175c33573189c3c47f72b12'])
+summary = audit.run { |row| puts JSON.generate(row) }
+warn JSON.generate(summary)
+RUBY
+done
+```
+
+**全配布物をまとめて検査する。** [標準ライブラリと 30 gem の履歴](#標準ライブラリと-30-gem-を一緒に直す)と同じ初版を使います。
+
+```sh
+whole="$audit/whole39"
+bash "$tool/check_pristine.sh" "--joined=$mri" "$checker" "$whole" 2 "$audit/39-gems.used" || exit 1
+bundle exec ruby "$tool/pristine_intervals.rb" "$whole/cop" "$checker" "$audit/39-gems.used" \
+  > "$whole/intervals.jsonl" || exit 1
+bundle exec ruby "$tool/verify_groups.rb" --withhold "$whole" "$checker" > "$whole/without.jsonl"
+```
+
+[計測用 MRI](../../doc/lean-flow.md#照合の再現) を使う場合は、`tool/flow_check` で `lake build flow-check ibf-view experiments.Observation` の後に `ruby mri/file_numbers.rb /path/to/miniruby` を実行します。同じ内容を二つのパスでコンパイルし、MRI の内部記録と照合してから、同じ検査器で入力や宣言を切り替えます。
+
+#### 1 Cop で直した箇所を初期指摘と照合する
+
+`numeric-predicates` だけの場合と、`%` を素数判定にだけ追加した場合を比較します。まず同じ入力で `number:%` と `number:x` を許可した場合の命令区間を記録します。次に、宣言を絞って配布時のツリーから一括コミットを作ります。実験用のリポジトリの別ブランチを使い、初版を共通にします。
+
+```sh
+printf '%s\n' numeric-predicates > "$audit/base.used"
+cat "$audit/base.used" "$audit/prime" > "$audit/prime.used"
+printf '%s\n' numeric-predicates number:% number:x > "$audit/both.used"
+bundle exec ruby "$tool/snapshot.rb" record numeric-combined "$checker" \
+  "$audit/both.used" "$audit/142.jsonl" > "$audit/both.record" || exit 1
+(
+  set -eu
+  root=$PWD
+  export BUNDLE_GEMFILE="$root/Gemfile"
+  cp -R "$dir/base" "$audit/one-cop"
+  cd "$audit/one-cop"
+  git init -q --object-format=sha1 -b main
+  git config core.hooksPath .git/local-hooks
+  git config user.name Fixture
+  git config user.email fixture@example.invalid
+  git config commit.gpgsign false
+  git add -f -- .
+  git commit -qm distribution
+  test "$(git rev-parse 'HEAD^{tree}')" = d5164c6e6f1a054e0785b2d07f8af76add6c27dd
+  for n in base prime; do
+    q=(bundle exec ruby -I"$root/lib" "$root/exe/queneau" -j2 --explain
+       "--lean=$checker" --sources=iseq,flow,guards "--assume=$(paste -sd, "$audit/$n.used")")
+    "${q[@]}" --only=Style/NumericPredicate --commit=all --branch "check-$n" > "$audit/$n.made"
+    "${q[@]}" --verify=all "main..check-$n" > "$audit/$n.result"
+    cmp <(jq -cS 'select(.event=="complete")|.explanation' "$audit/$n.made") \
+        <(jq -cS .explanation "$audit/$n.result")
+  done
+)
+```
+
+次の比較では、ファイル、修正前の SHA-256、ISeq の番号、元の命令区間、名前、数値の出所、規則、宣言を照合します。ファイル指定に対応する宣言だけを読み替えます。
+
+```sh
+cat > "$audit/commit-sites.jq" <<'JQ'
+def key($path;$sha): [$path,$sha,.record,.before,.subject,.numeric_source,.rule,.requires];
+$verified[0] as $v | $v.assume as $terms |
+[.[] | select(.declared.status=="matched") | . as $r | .declared.proof.sites[] |
+  ("file-number:" + $r.path + ":" + .subject) as $term |
+  if ($terms | index($term)) then
+    .requires |= map(if startswith("number:") then $term else . end)
+  else . end |
+  select((.requires - $terms)==[]) | key($r.path;$r.before)] as $expected |
+[$v.explanation | to_entries[] | .key as $path | .value[] |
+  .before as $sha | .proof.sites[] | key($path;$sha)] as $actual |
+if ($verified|length)==1 and $v.event=="verified" and $v.mode=="all" and
+   ($expected|length)==($expected|unique|length) and
+   ($actual|sort)==($expected|sort)
+then [($v.paths|length),($actual|length)]
+else error("unexpected numeric proof") end
+JQ
+for n in base prime; do
+  jq -es --slurpfile verified "$audit/$n.result" -f "$audit/commit-sites.jq" \
+    "$audit/both.record" || exit 1
 done
 ```
 
@@ -1953,3 +2123,5 @@ XDG_CACHE_HOME=$(mktemp -d) bash tool/cop_audit/check_installed.sh
 続いて、`length` の戻り値を代入する箇所と、別々のメソッドで同じ名前のブロック引数を使う 2 か所を含むファイルを試します。代入と許可した一方の引数だけで修正を採用し、許可を外すと検証に失敗することを確かめます。
 
 同じ実行ファイルで、`length` の結果を使う数値比較に別メソッドの `return` の削除と分岐の変更をそれぞれ組み合わせます。作成時と `--verify=all` の証明を照合し、分岐の例では割り込み確認を除く位置が数値比較のメソッドに含まれないことを検査します。
+
+最後に同じソースの `lib/prime.rb` と `other/prime.rb` を使います。一方にだけ `file-number:` を指定して修正し、履歴の説明と照合します。検証時にもう一方のファイル名に替えると保留になることも確認します。
