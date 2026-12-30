@@ -122,15 +122,22 @@ def skipClause (c : Fallthrough.Change) : Option String :=
 def decisionTerms (d : Exec.Decision.Cut) :=
   if d.gate.canReplay then (Exec.Elision.name :: d.required).eraseDups else d.required
 
+-- The producer is the last instruction before the comparison on the
+-- left, and before the predicate on the right, including in the local case.
 open Exec.Stack.Origin in
-private def orderTest (part : Exec.Part) : List (String × Json) :=
+private def exchangeInfo (q : OrderTest) (u v : Nat) : List (String × Json) :=
+  let left := previous (previous u q.exchange.test.call) q.call
+  let right := previous (previous v (send q.test.pred 0)) q.call
+  [("order_test",Json.mkObj [("producer_pc",toJson [left,right]),("literal",toJson 0),
+    ("comparison",.str q.exchange.test.name),("intermediate",.str q.test.op),
+    ("predicate",.str q.test.pred)])]
+
+private def orderTest (args : List String) (p : Pool) (x : Body) (part : Exec.Part) :=
   match part with
-  | .law _ (.orderTest q) u v =>
-    let left := previous (previous u q.exchange.test.call) q.call
-    let right := previous (previous v (send q.test.pred 0)) q.call
-    [("order_test",Json.mkObj [("producer_pc",toJson [left,right]),("literal",toJson 0),
-      ("comparison",.str q.exchange.test.name),("intermediate",.str q.test.op),
-      ("predicate",.str q.test.pred)])]
+  | .law _ (.orderTest q) u v => exchangeInfo q u v
+  | .law _ (.reversed l event t) u v =>
+    if numeric args p x l || !OrderedRead.valid args p x l event t then []
+    else exchangeInfo (OrderedRead.pair l event t) u v
   | _ => []
 
 def obligation (args : List String) (a : Image) (i : Nat) (x y : Body) (t : Exec.Point) :
@@ -143,6 +150,10 @@ def obligation (args : List String) (a : Image) (i : Nat) (x y : Body) (t : Exec
         | .interpolation .. => ["literal-interpolation"]
         | .offset q => ((q.required p x).getD []).eraseDups
         | .orderTest q => witness args (fun terms => q.valid terms p x)
+        | .reversed l .. =>
+          -- Keep the original number: proof when both routes are available.
+          let key := if numeric args p x l then "number:" else "integer-order:"
+          name rule :: ((producer p x l).map (key ++ ·)).toList
         | .exchange q => (q.changes.filterMap fun w => w.change.declaration (producer p x)).eraseDups
         | .aliasRead (.globalRead q) _ => witness args (q.valid · p)
         | .aliasRead (.method q) _ => witness args (q.valid · p)
@@ -186,7 +197,7 @@ def obligation (args : List String) (a : Image) (i : Nat) (x y : Body) (t : Exec
       let required := witness args fun keep =>
         (Guard.proveGraphs keep p g h).any (fun proof => proof.kind == kind)
       pure (u,v,kind,source,required)
-  return Json.mkObj <| orderTest t.part ++ [("before",toJson [t.x,u]), ("after",toJson [t.y,v]),
+  return Json.mkObj <| orderTest args p x t.part ++ [("before",toJson [t.x,u]), ("after",toJson [t.y,v]),
     ("numeric_source",origin a i t), ("exception_source",factory args a i t),
     ("uniform",.bool (!Exec.Elision.fork t.part && Exec.Stack.Uniform.supports args a.pool t.part)),
     ("rule",toJson mode), ("subject",toJson source), ("requires",toJson declared),

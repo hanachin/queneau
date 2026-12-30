@@ -440,6 +440,46 @@ private def altered (x : Body) (i n : Nat) :=
 
 end Order
 
+-- Integer order only covers a read in the very comparison with the
+-- literal on the left. Reuse both branches and all entries from a/b.
+namespace LocalOrder
+
+private def terms := ["numeric-predicates","integer-order:n"]
+private def lhs : Body := {a with code := #[
+    ⟨flag,0,none⟩,⟨plain "branchunless",2,some 12⟩,
+    ⟨zero,4,none⟩,⟨load,5,none⟩,⟨send "<" 1,7,none⟩,⟨plain "jump",10,some 18⟩,
+    ⟨zero,12,none⟩,⟨load,13,none⟩,⟨send ">" 1,15,none⟩,⟨plain "leave",18,none⟩]}
+private def picked :=
+  ((Site.pair 128 terms pool lhs b).bind fun c => schedule lhs b c.hints).getD []
+private def verified (x y : Body) (p := pool) (ts := terms) :=
+  Exec.Index.validate 128 ts p x y picked
+
+#guard verified lhs b
+#guard Exec.validate 128 terms pool lhs b picked
+#guard verified lhs b pool args
+#guard link picked 4 4 && !link picked 5 4 && !link picked 7 6 && link picked 12 11
+#guard !(verified lhs b pool ["numeric-predicates"])
+#guard !(verified lhs b pool ["integer-order:n"])
+#guard !(verified lhs b pool ["numeric-predicates","integer-order:condition"])
+#guard !(Exec.validate 128 terms pool a b plan)
+#guard !(verified lhs b (pool.setIfInBounds atoms.size (symbol "m")))
+#guard !(verified lhs b (pool.setIfInBounds (atomId (symbol ">")) (symbol ">=")))
+#guard !(verified lhs b (pool.setIfInBounds (atomId (symbol "<")) (symbol ">")))
+#guard !(verified lhs b (pool.setIfInBounds (atomId (symbol "negative?")) (symbol "positive?")))
+#guard !(verified (Order.replace lhs 2 ⟨plain "putobject_INT2FIX_1_",4,none⟩) b)
+#guard !(verified (Order.replace lhs 3 ⟨flag,5,none⟩) b)
+#guard !(verified (Order.replace lhs 3 ⟨{load with event := 1},5,none⟩) b)
+#guard !(verified lhs (set 6 ⟨flag,11,none⟩))
+#guard !(verified lhs (set 7 ⟨send "positive?" 0,13,none⟩))
+#guard !(verified (Order.redirect lhs 5) (Order.redirect b 4))
+#guard !(verified (Order.redirect lhs 7) (Order.redirect b 6))
+#guard !(verified {lhs with frame := {lhs.frame with optional := optional 13}}
+  {b with frame := {b.frame with optional := optional 11}})
+#guard !(verified (Order.altered lhs 3 5) (change 3 4))
+#guard !(verified (Order.altered lhs 4 7) (change 4 6))
+
+end LocalOrder
+
 -- A link must include the exact intermediate prefix and suffix.
 -- Joining two locally valid rewrites at an unrelated body is invalid.
 private def outer : Exchange.Change :=

@@ -9,8 +9,8 @@ export BUNDLE_GEMFILE="$root/Gemfile"
 checker="$root/tool/flow_check/.lake/build/bin/flow-check"
 base=$(git -C "$audit/base" rev-parse HEAD)
 test "$(git -C "$audit/base" rev-parse 'HEAD^{tree}')" = ec37ad9861b2d1080bf618978057e7048badf0f0
-test "$(git -C "$audit/details-cop" rev-parse 'HEAD^{tree}')" = ba7bb3f11beee0f323907efa843f10892817456a
-test "$(git -C "$audit/details-all" rev-parse 'HEAD^{tree}')" = ba7bb3f11beee0f323907efa843f10892817456a
+test "$(git -C "$audit/details-cop" rev-parse 'HEAD^{tree}')" = 2d5c88fcc2e6521bb0b166b053e473e12af56cdb
+test "$(git -C "$audit/details-all" rev-parse 'HEAD^{tree}')" = 2d5c88fcc2e6521bb0b166b053e473e12af56cdb
 
 for law in non-false:local:not_style non-false:local:now nil-result:respond_to?/sym/getlocal:false; do
   name=Style/SafeNavigation

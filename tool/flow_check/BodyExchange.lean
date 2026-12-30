@@ -54,7 +54,7 @@ theorem push {l : Label} {x : Int} (found : immediate p l = some x) (e : Nat)
       simp [scalar,step,Flow.Machine.advance,h,record,put]
   · contradiction
 
-private theorem comparison (ops : comparisons p vm) {r : Exchange.Relation}
+theorem comparison (ops : comparisons p vm) {r : Exchange.Relation}
     (op : p[r.index]? = some (symbol r.name)) (x y : Int) (s : State H) (log : History) :
     scalar p vm r.call (.live (put (put s (.integer x)) (.integer y)) log) =
       .live (put s (.bool (r.eval x y))) log := by

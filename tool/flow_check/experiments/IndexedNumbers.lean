@@ -1,4 +1,5 @@
 import GuardedNumbers
+import Collected
 
 /-! A global receiver, a constant integer argument, then a send.
     Extract evidence on both images. The name is a search key only,
@@ -136,27 +137,14 @@ def scheme (b : Image) (g m : String) (arg : Int) : Context.Scheme Query where
 
 -- Invert the two collects in a row. This also checks that an output
 -- claim names the point where it was produced, including handler rows.
-private theorem member {α β : Type} {f : α → Option (List β)} {xs : List α} {ys : List β} {y : β}
-    (ok : Context.collect f xs = some ys) (mem : y ∈ ys) :
-    ∃ x ∈ xs, ∃ zs, f x = some zs ∧ y ∈ zs := by
-  induction xs generalizing ys with
-  | nil => simp [Context.collect] at ok; subst ys; contradiction
-  | cons x xs ih =>
-    simp [Context.collect,Option.bind_eq_some_iff] at ok
-    obtain ⟨first,found,last,more,rfl⟩ := ok
-    rcases List.mem_append.mp mem with here | later
-    · exact ⟨x,by simp,first,found,here⟩
-    · obtain ⟨z,h,rest⟩ := ih more later
-      exact ⟨z,by simp [h],rest⟩
-
 theorem emitted {α : Type} {f : Context.Scheme α} {cs : List (Context.Claim α)}
     {c : Context.Claim α} {maps : Maps}
     (ok : f.gather args a maps root = some cs) (mem : c ∈ cs) :
     ∃ point ∈ maps c.index, point.x = c.pc ∧
       f.inspect args a root c.index c.pc point.part = some c.demand := by
   simp [Context.Scheme.gather,guard,Option.bind_eq_some_iff] at ok
-  obtain ⟨j,_,_,row,inside⟩ := member ok.2 mem
-  obtain ⟨site,location,_,result,inList⟩ := member row inside
+  obtain ⟨j,_,_,row,inside⟩ := Context.sourceOfMember ok.2 mem
+  obtain ⟨site,location,_,result,inList⟩ := Context.sourceOfMember row inside
   unfold Context.Scheme.point at result
   split at result <;> try (cases result; contradiction)
   obtain ⟨d,there,rfl⟩ := Option.map_eq_some_iff.mp result

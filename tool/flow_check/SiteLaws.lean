@@ -170,6 +170,21 @@ def Rule.mode : Rule → Nat
   | .aliasRead (.method _) _ => 131072
   | .slice .. => 2048
 
+-- A local in a reversed comparison with integer zero already needs
+-- to be an integer at this very read under the named order contract.
+-- Do not turn that fact into a general permission on its name.
+def OrderedRead.pair (l : Label) (event : Nat) (t : Test) : OrderTest :=
+  ⟨#[],{l with event},t.reverse⟩
+
+def OrderedRead.valid (args : List String) (p : Pool) (b : Body)
+    (l : Label) (event : Nat) (t : Test) : Bool :=
+  match l with
+  | ⟨"getlocal_WC_0",0,[.word (_+3)]⟩ =>
+    args.contains "numeric-predicates" &&
+      (pair l event t).exchange.valid args p (producer p b) &&
+      decide (p[atomId (symbol t.reverse.pred)]? = some (symbol t.reverse.pred))
+  | _ => false
+
 def authorized (args : List String) (p : Pool) (f : Body) : Rule → Bool
   | .interpolation q => q.valid args p
   | .offset q => q.valid args p f
@@ -193,8 +208,9 @@ def authorized (args : List String) (p : Pool) (f : Body) : Rule → Bool
     unless numeric args p f first do return false
     return load.size == 1 || (load.size == 3 && load[1]? = some (plain "dup") &&
       load[2]?.any fun l => l.opcode == "setlocal_WC_0")
-  | .reversed l _ _ =>
-    l.opcode == "getlocal_WC_0" && l.event == 0 && numeric args p f l
+  | .reversed l event t =>
+    (l.opcode == "getlocal_WC_0" && l.event == 0 && numeric args p f l) ||
+      OrderedRead.valid args p f l event t
   | .leading l v w =>
     (utf8 p l).isSome && text args p f v true &&
       w.all (fun x => x.event == 0 && (utf8 p x).isSome)
@@ -237,6 +253,41 @@ theorem OrderTest.components {q : OrderTest} {args p f}
     rw [q.middle]
     simp [Rule.old,expression]
   · exact Array.append_push (xs := q.inputs) (ys := #[q.call]) (a := send q.test.pred 0)
+
+namespace OrderedRead
+variable {args : List String} {p : Pool} {b : Body} {l : Label} {event : Nat} {t : Test}
+
+theorem needed (ok : authorized args p b (.reversed l event t))
+    (notNumeric : numeric args p b l = false) : valid args p b l event t := by
+  simpa [authorized,notNumeric] using ok
+
+theorem components (ok : valid args p b l event t) :
+    let q := pair l event t
+    let swap := Rule.exchange q.swap
+    let pred := Rule.number #[q.call] t.reverse
+    let r := Rule.reversed l event t
+    "numeric-predicates" ∈ args ∧
+      (∃ n name, l = word "getlocal_WC_0" (n+3) ∧ producer p b l = some name ∧
+        ("integer-order:" ++ name) ∈ args ∧
+        Exec.Stack.Operands.identify q.expression.toList.reverse = some (.slot n)) ∧
+      authorized args p b swap ∧ r.old = swap.old ∧ swap.new = pred.old ∧ pred.new = r.new := by
+  unfold valid at ok
+  split at ok <;> try contradiction
+  rename_i n
+  simp only [Bool.and_eq_true,List.contains_iff_mem] at ok
+  obtain ⟨⟨numeric,check⟩,_⟩ := ok
+  have permission := check
+  simp only [Exchange.Change.valid,Bool.and_eq_true] at permission
+  have named := permission.1.1.2
+  simp [Exchange.Change.declaration,OrderTest.exchange,OrderTest.expression,pair,
+        Option.any_eq_true,Option.bind_eq_some_iff] at named
+  obtain ⟨_,⟨name,got,rfl⟩,allow⟩ := named
+  refine ⟨numeric,⟨n,name,rfl,?_,allow,rfl⟩,?_,?_,?_,?_⟩
+  · simpa [producer,word] using got
+  · simp [authorized,Exchange.valid,OrderTest.swap,check,Series.links,Substitution.code]
+  all_goals cases t <;> rfl
+
+end OrderedRead
 
 structure Edit where
   start : Nat

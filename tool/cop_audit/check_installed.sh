@@ -346,3 +346,41 @@ for term in numeric-predicates integer-order:length; do
   grep -q 'verification failed' "$dir/order-missing"
 done
 echo "Installed executable verified the two rules at one comparison at $(git rev-parse 'HEAD^{tree}')"
+
+# A local order proof needs precisely the read in the original comparison.
+# Neither a declaration about this name as a number nor an intermediate
+# commit is supplied to the installed executable.
+mkdir "$dir/local-order"
+cp .rubocop.yml "$dir/local-order/"
+cd "$dir/local-order"
+init_repo
+cat > sign.rb <<'RUBY'
+def invalid?(sec)
+  0 > sec
+end
+RUBY
+git add .rubocop.yml sign.rb
+git commit -qm original
+start=$(git rev-parse HEAD)
+permit=--assume=numeric-predicates,integer-order:sec
+"${q[@]}" -j2 "$permit" "$only" --commit=all > "$dir/local-all"
+test "$(git rev-parse HEAD^)" = "$start"
+test -z "$(git status --porcelain)"
+grep -Fxq '  sec.negative?' sign.rb
+"${q[@]}" -j1 "$permit" --verify=all "$start..HEAD" > "$dir/local-verify"
+jq -cS 'select(.event=="complete") | .explanation' "$dir/local-all" > "$dir/local-ends"
+cmp "$dir/local-ends" <(jq -cS .explanation "$dir/local-verify")
+jq -e '.["sign.rb"][0] | .matched_by == "prism_numeric_predicates" and
+  .proof.assume == ["numeric-predicates","integer-order:sec"] and
+  (.proof.sites | length == 1 and .[0].subject == "sec" and
+    .[0].requires == ["numeric-predicates","integer-order:sec"] and
+    .[0].numeric_source.slot == 0 and .[0].numeric_source.reversed and
+    (.[0].order_test | [.comparison,.intermediate,.literal,.predicate,.producer_pc] ==
+                      [">","<",0,"negative?",[1,0]]))' "$dir/local-ends" > /dev/null
+for term in numeric-predicates integer-order:sec numeric-predicates,integer-order:other; do
+  code=0
+  "${q[@]}" -j1 "--assume=$term" --verify=all "$start..HEAD" > "$dir/local-missing" 2>&1 || code=$?
+  test "$code" = 2
+  grep -q 'verification failed' "$dir/local-missing"
+done
+echo "Installed executable verified local ordering at $(git rev-parse 'HEAD^{tree}')"

@@ -587,6 +587,42 @@ class LeanLawsTest < RepoTest
     check_pairs('combined', [['[x[x.size - 1], x[2..-1]]', '[x[-1], x[2..]]']], laws + ['endless-slice'])
   end
 
+  def test_integer_order_applies_only_at_the_matching_local_read_with_zero_on_the_left
+    laws = %w[numeric-predicates integer-order:n]
+    signs = { '<' => 'positive?', '>' => 'negative?', '==' => 'zero?' }
+    grid = %w[0 1 -1 0.0].product(%w[< > == <= >= !=], signs.values)
+    pairs = grid.map { |value, op, pred| ["#{value} #{op} n", "n.#{pred}"] }
+    grid.zip(compare(pairs, laws)).each do |(value, op, pred), result|
+      if value == '0' && signs[op] == pred
+        assert_equal 'prism_numeric_predicates', result.matched_by
+      else
+        assert_equal 'ISeq', result.reason, [value, op, pred].inspect
+      end
+    end
+    valid = [['0 > n', 'n.negative?'], ['work; 0 < n', 'work; n.positive?'],
+             ['[n < 0, 0 > n]', '[n < 0, n.negative?]'], ['[0 < n, 0 > n]', '[n.positive?, n.negative?]']]
+    check_pairs('numeric_predicates', valid, laws)
+    laws.each { |term| held(valid, laws - [term]) }
+    held(valid, %w[numeric-predicates integer-order:x])
+    held(valid.map(&:reverse), laws)
+    held([['0 > n', 'x.negative?'], ['0 > x', 'n.negative?'], ['0 > n', 'n.negative?(x)'],
+          ['0 > n', 'work; n.negative?'], ['0 > n', 'n.negative? { work }'],
+          ['0 > n', 'n&.negative?'], ['0 > n', 'n.negative?; work'],
+          ['0 > x.n', 'x.n.negative?'], ['0 > n()', 'n().negative?'],
+          ['0 > @n', '@n.negative?'], ['tap { 0 > n }', 'tap { n.negative? }'],
+          ['0 > (n || x)', '(n || x).negative?']], laws)
+  end
+
+  def test_a_local_order_check_cannot_supply_another_comparison_or_a_send_with_the_same_name
+    terms = %w[numeric-predicates integer-order:n]
+    direct = ['n < 0', 'n.negative?']
+    other = ['[n < 0, 0 > n]', '[n.negative?, n.negative?]']
+    call = ['[0 > n, 0 > x.n]', '[n.negative?, x.n.negative?]']
+    held([direct, other, call], terms)
+    check_pairs('numeric_predicates', [direct, other], [*terms, 'number:n'])
+    check_pairs('combined', [call], [*terms, 'number:n'])
+  end
+
   def test_a_predicate_can_consume_the_result_of_exchanging_an_integer_comparison
     args = %w[numeric-predicates integer-order:length]
     ops = { '<' => 'positive?', '>' => 'negative?', '==' => 'zero?' }

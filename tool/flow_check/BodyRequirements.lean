@@ -494,4 +494,68 @@ theorem orderTests_requires {H : Type} (args : List String) (a : Image) (host : 
     cases v <;> try contradiction
     exact standard _ trivial
 
+-- The named order test already checks the comparison against zero.
+-- Use its dispatch and only the ordinary, non-reversed numeric law.
+theorem orderedRead_standard {args : List String} {p : Pool} {b : Body} {l : Label}
+    {event : Nat} {t : Test} (ok : OrderedRead.valid args p b l event t)
+    {H : Type} {vm : Runtime H} (ops : Integers.comparisons p vm)
+    (ordinary : Source.Standard p vm Arithmetic.integers false t.reverse) :
+    Source.Standard p vm Arithmetic.integers true t := by
+  let q := OrderedRead.pair l event t
+  have op : p[q.exchange.test.index]? = some (symbol q.exchange.test.name) := by
+    unfold OrderedRead.valid at ok
+    split at ok <;> try contradiction
+    simp only [Exchange.Change.valid,Bool.and_eq_true,decide_eq_true_eq] at ok
+    exact ok.1.2.1.1.1.1.2
+  intro v typed s log
+  cases v <;> try contradiction
+  rename_i n
+  obtain ⟨d⟩ := ordinary (.integer n) trivial s log
+  refine ⟨⟨d.order,d.typed,?_,d.pred⟩⟩
+  have order : d.order = some (compare n 0) := d.typed
+  rw [order]
+  change scalar p vm (send t.op 1) (.live (put (put s (.integer 0)) (.integer n)) log) =
+    boolean s log (compareZero ((some (compare n 0)).map Ordering.swap) t)
+  rw [← (Arithmetic.sign n t).2.1]
+  have eval := Integers.comparison ops op 0 n s log
+  cases t <;> exact eval
+
+-- Every visit uses the local value at this very entry. No property
+-- of another read, call or slot follows from this authorization.
+theorem orderedRead {args : List String} {p : Pool} {b : Body} {l : Label}
+    {event : Nat} {t : Test} (ok : authorized args p b (.reversed l event t))
+    (notNumeric : Site.numeric args p b l = false) :
+    ∃ n, l = word "getlocal_WC_0" (n+3) ∧
+      Operands.identify (OrderedRead.pair l event t).expression.toList.reverse = some (.slot n) ∧
+      ∀ {H : Type} (vm : Runtime H) (s : State H) (log : History),
+        Integers.supplied p vm s (.slot n) → Integers.comparisons p vm →
+        Source.Standard p vm Arithmetic.integers false t.reverse →
+        Exec.Local p vm s log (.reversed l event t) := by
+  have valid := OrderedRead.needed ok notNumeric
+  obtain ⟨_,⟨n,_,load,_,_,slot⟩,_⟩ := OrderedRead.components valid
+  refine ⟨n,load,slot,?_⟩
+  intro H vm s log input ops ordinary
+  obtain ⟨v,read,typed⟩ := input
+  refine ⟨n,v,load,read,orderedRead_standard valid ops ordinary _ ?_ s log⟩
+  cases v <;> trivial
+
+-- Input properties used by the entry checker are shared even when
+-- the source is a join of several assignments or formal arguments.
+theorem orderedRead_requires {args : List String} {a : Image} {l : Label}
+    {event i : Nat} {t : Test} {H : Type} {host : Host H}
+    {s : State H} {x n : Nat} {src : Binding.Requirement}
+    (ok : OrderedRead.valid args a.pool (atIndex a i) l event t)
+    (load : l = word "getlocal_WC_0" (n+3))
+    (typed : Binding.Holds a host s x i n Integers.integer src)
+    (ops : Integers.comparisons a.pool (host.vm i))
+    (ordinary : Source.Standard a.pool (host.vm i) Arithmetic.integers false t.reverse) :
+    numbers.requires args a host s x i ⟨.slot n src,true,t⟩ := by
+  subst l
+  refine ⟨Arithmetic.integers,orderedRead_standard ok ops ordinary,?_⟩
+  have same : Source.IsNumber Arithmetic.integers = Integers.integer := by
+    funext v
+    cases v <;> rfl
+  rw [same]
+  exact typed
+
 end Site.Exec.Stack.Context

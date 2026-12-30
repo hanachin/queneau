@@ -31,6 +31,29 @@ class LeanExplanationTest < RepoTest
     end
   end
 
+  def test_a_local_order_witness_replays_with_just_the_two_disclosed_terms
+    pair = ["def f(sec)\n  0 > sec\nend\n", "def f(sec)\n  sec.negative?\nend\n"]
+    terms = %w[numeric-predicates integer-order:sec]
+    row = compare(pair, *terms, 'number:x', 'integer-order:x', jobs: 2)
+    assert_equal 'prism_numeric_predicates', row[:matched_by]
+    assert_equal terms, row.dig(:proof, :assume)
+    site = row.fetch(:proof).fetch(:sites).fetch(0)
+    assert_equal 'sec', site[:subject]
+    assert_equal terms, site[:requires]
+    assert_equal [0, 6], site[:before]
+    assert_equal [0, 5], site[:after]
+    assert_equal({ comparison: '>', intermediate: '<', predicate: 'negative?', literal: 0, producer_pc: [1, 0] },
+                 site[:order_test])
+    assert_equal({ kind: 'local', via: 'formal', slot: 0, pc: 0, argument: 0, reversed: true }, site[:numeric_source])
+    assert_equal row, compare(pair, *site[:requires])
+    terms.each { |term| assert_equal 'held', compare(pair, term)[:status] }
+    number = %w[numeric-predicates number:sec]
+    previous = compare(pair, *number)
+    refute previous.dig(:proof, :sites, 0).key?(:order_test)
+    assert_equal previous, compare(pair, *number, terms.last)
+    assert_equal row, compare(pair, *terms, number.last)
+  end
+
   def test_exact_and_flow_matches_do_not_spend_any_assumption
     [%w[iseq flow], %w[flow], %w[guards]].each do |sources|
       row = compare(['def f = 1', 'def f =  1'], 'truthy:other', sources: sources)

@@ -5,6 +5,7 @@
 # library and all 30 gems in a single project, the two-method fixtures
 # (--methods=DIR or --methods-all=DIR), --moves=DIR or --moves-all=DIR
 # for mixed assignments, --order=DIR or --order-all=DIR for GetoptLong,
+# --timeout=DIR or --timeout-all=DIR for the local comparison in Timeout,
 # --number-sites=DIR for the seven files with number: declarations,
 # or --after-a=DIR for check_history.sh.
 # A held combined verification exits 2 even when every parent passed.
@@ -32,6 +33,14 @@ if [[ $sample == --gems || $sample == --gems-all || $sample == --joined=* ]]; th
   else
     expected=7f6c014bc38756c51963ceab5a6304a1c9e5e5a8
     new_cops=disable
+  fi
+elif [[ $sample == --timeout=* || $sample == --timeout-all=* ]]; then
+  mkdir -p "$out/base/lib"
+  cp "${sample#*=}/lib/timeout.rb" "$out/base/lib/"
+  expected=c398a5061a446258dbb0d703811fbcee327265a3
+  new_cops=disable
+  if [[ $sample == --timeout=* ]]; then
+    only=(--only=Style/NumericPredicate,Style/YodaCondition)
   fi
 elif [[ $sample == --number-sites=* ]]; then
   files=${sample#*=}

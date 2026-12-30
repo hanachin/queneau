@@ -227,6 +227,43 @@ class LeanComposedTest < RepoTest
     assert_equal 1, results.uniq.size
   end
 
+  def test_the_local_order_contract_can_verify_endpoints_but_cannot_be_borrowed_from_a_parent
+    before = "def invalid?(sec)\n  0 > sec\nend\n"
+    after = before.sub('0 > sec', 'sec.negative?')
+    flags = [*OPTIONS, '--assume=numeric-predicates,integer-order:sec', '-j1']
+    only = '--only=Style/NumericPredicate,Style/YodaCondition'
+    rows = %w[cop all separate].map do |mode|
+      project({ PATH => before }) do
+        base = git('rev-parse', 'HEAD')
+        if mode == 'separate'
+          cli(*flags, '--only=Style/YodaCondition', '--commit=cop')
+          middle = before.sub('0 > sec', 'sec < 0')
+          assert_equal middle, File.read(PATH)
+          cli(*flags, '--only=Style/NumericPredicate', '--commit=cop')
+          assert_equal middle, File.read(PATH)
+          cli(*OPTIONS, '--assume=numeric-predicates,number:sec', '--only=Style/NumericPredicate', '--commit=cop')
+          range = "#{base}..HEAD"
+          assert_includes cli(*flags, '--verify=cop', range, exit_code: 2), 'verification failed'
+          both = [*OPTIONS, '--assume=numeric-predicates,integer-order:sec,number:sec']
+          assert_equal 2, cli(*both, '--verify=cop', range).length
+        else
+          made = cli(*flags, only, "--commit=#{mode}").last
+          assert_equal 1, made[:commits]
+          range = "#{base}..HEAD"
+          assert_equal 1, cli(*flags, '--verify=cop', range).length
+        end
+        assert_equal after, File.read(PATH)
+        result = cli(*flags, '--verify=all', range).first
+        proof = result.dig(:explanation, PATH.to_sym, 0, :proof)
+        assert_equal %w[numeric-predicates integer-order:sec], proof[:assume]
+        assert_equal proof[:assume], proof.dig(:sites, 0, :requires)
+        assert_empty git('status', '--porcelain')
+        [git('rev-parse', 'HEAD^{tree}'), proof]
+      end
+    end
+    assert_equal 1, rows.uniq.size
+  end
+
   def test_a_second_family_and_the_guard_are_verified_independently
     pair = ["#{SOURCE}def b(h) = h.has_key?(:a)", "#{TARGET}def b(h) = h.key?(:a)"]
     grants = [RULE, 'hash-key-alias']

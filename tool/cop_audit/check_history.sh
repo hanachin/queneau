@@ -44,7 +44,7 @@ for mode in all cop; do
       if [[ "$run-$mode" == details-cop ]]; then
         "${q[@]}" --verify=all "$initial..HEAD" > "$tag.direct"
       fi
-      test "$(git rev-parse 'HEAD^{tree}')" = ba7bb3f11beee0f323907efa843f10892817456a
+      test "$(git rev-parse 'HEAD^{tree}')" = 2d5c88fcc2e6521bb0b166b053e473e12af56cdb
     )
   done
   tag="$audit/details-$mode"

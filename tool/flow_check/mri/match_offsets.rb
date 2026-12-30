@@ -32,7 +32,7 @@ module MatchOffsets
     root = File.dirname(File.realpath(ruby))
     paths = images(ruby, root, dir)
     observe(ruby, root, dir, paths)
-    %w[GuardedSlots GuardedReturns GuardedNumbers IndexedNumbers MatchOffsets MatchDispatch].each do |unit|
+    %w[GuardedSlots GuardedReturns GuardedNumbers Collected IndexedNumbers MatchOffsets MatchDispatch].each do |unit|
       GuardedNumbers.check_module(dir, unit)
     end
     out = GuardedNumbers.lean(dir, '--run', 'experiments/OffsetTests.lean', dir, *paths)
