@@ -30,10 +30,7 @@ def parse (text : String) : Option Key := do
 
 -- The body path and method identifier are references into the IBF
 -- literal table. Do not use the displayed "block in ..." string.
-def file (a : Image) (b : Body) : Option String := do
-  let lit ← a.pool[← b.frame.metadata[7]?]?
-  guard (lit.tag == 69 && lit.fields == #[1,1])
-  String.fromUTF8? lit.bytes
+def file (a : Image) (b : Body) := FileNumber.path a.pool b
 
 def identifier (a : Image) (b : Body) : Option String := do
   guard (b.frame.metadata[0]? == some 1)

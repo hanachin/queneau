@@ -113,7 +113,7 @@ module CopAudit
     def self.check(base)
       files = NumberIntervals::TRIALS.keys.sort.to_h { |path| [path, File.binread(File.join(base, path))] }
       digest = Pristine.fingerprint(files)
-      version = digest == NumberRevision::BASE ? 'distribution' : NumberRevision::COUNTS.fetch(digest)
+      version = digest == NumberRevision::BASE ? 'distribution' : NumberRevision::VERSIONS.fetch(digest)
       Dir.mktmpdir('queneau-controls-') do |dir|
         files.each do |path, bytes|
           file = File.join(dir, path)
@@ -130,11 +130,12 @@ module CopAudit
       raise "#{version} #{err}" unless err.empty? && status.success?
 
       results = JSON.parse(out)
-      other = [37, 30].include?(version) ? 'cross_to_s_missing' : 'cross_to_s_ok'
+      time_version = NumberRevision.reference(version, 'lib/time.rb')
+      other = [37, 30].include?(time_version) ? 'cross_to_s_missing' : 'cross_to_s_ok'
       times = { 'same_to_i_ok' => 1600, 'same_to_s_ok' => 1600, 'cross_to_i_ok' => 1600, other => 1600 }
       raise out unless results.fetch('times') == times
 
-      method = [37, 36].include?(version) ? 'negative?' : '<'
+      method = [37, 36].include?(NumberRevision.reference(version, 'lib/ipaddr.rb')) ? 'negative?' : '<'
       raise out unless results.fetch('addresses') == [324, [method] * 4]
 
       puts JSON.generate(results.merge(version: version))

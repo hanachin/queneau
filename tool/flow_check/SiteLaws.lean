@@ -25,13 +25,38 @@ def producer (p : Pool) (f : Body) (l : Label) : Option String := do
     sym p i
   | _ => none
 
-def numeric (args : List String) (p : Pool) (f : Body) (l : Label) : Bool := Id.run do
+-- A path restricts an existing named numeric declaration. It does not
+-- supply a runtime type or identify the implementation of a method.
+namespace FileNumber
+
+def path (p : Pool) (b : Body) : Option String := do
+  let lit ← p[← b.frame.metadata[7]?]?
+  guard (lit.tag == 69 && lit.fields == #[1,1])
+  String.fromUTF8? lit.bytes
+
+def term (file name : String) := "file-number:" ++ file ++ ":" ++ name
+
+def permit (args : List String) (p : Pool) (b : Body) (l : Label) : Option String := do
+  guard (args.any (·.startsWith "file-number:"))
+  let file ← path p b
+  let name ← producer p b l
+  let key := term file name
+  guard (args.contains key && args.contains "numeric-predicates")
+  guard (key.splitOn ":" == ["file-number",file,name])
+  return key
+
+end FileNumber
+
+def ordinaryNumber (args : List String) (p : Pool) (b : Body) (l : Label) : Bool := Id.run do
   if ["putobject_INT2FIX_0_","putobject_INT2FIX_1_"].contains l.opcode then return true
   if let ⟨"putobject",_,[.word i]⟩ := l then
     return p[i]?.any fun v => [4,10,21].contains (v.tag % 32)
-  let some name := producer p f l | return false
+  let some name := producer p b l | return false
   return args.contains ("number:" ++ name) ||
     (l.opcode == "send" && ["size","length","bytesize","arity","to_i"].contains name)
+
+def numeric (args : List String) (p : Pool) (b : Body) (l : Label) : Bool :=
+  ordinaryNumber args p b l || (FileNumber.permit args p b l).isSome
 
 def text (args : List String) (p : Pool) (f : Body) (xs : Array Label) (leading : Bool) : Bool := Id.run do
   unless expression xs do return false
@@ -288,6 +313,117 @@ theorem components (ok : valid args p b l event t) :
   all_goals cases t <;> rfl
 
 end OrderedRead
+
+namespace FileNumber
+
+def operand : Rule → Option Label
+  | .number load _ => load[0]?
+  | .reversed l .. => some l
+  | .orderTest q => some q.call
+  | _ => none
+
+-- Apply the two-sided check to the original instruction templates.
+-- A temporary number: hint during search cannot turn this check off.
+def aligned (args : List String) (p : Pool) (a b : Body) (r : Rule) : Bool :=
+  match operand r with
+  | none => true
+  | some l => (permit args p a l).isNone ||
+      decide (path p a = path p b ∧ producer p a l = producer p b l)
+
+variable {args : List String} {p : Pool} {a b : Body} {l : Label} {r : Rule}
+
+theorem path_source {file : String} (ok : path p a = some file) :
+    ∃ index lit, a.frame.metadata[7]? = some index ∧ p[index]? = some lit ∧
+      lit.tag = 69 ∧ lit.fields = #[1,1] ∧ String.fromUTF8? lit.bytes = some file := by
+  simpa [path,guard,Option.bind_eq_some_iff,and_assoc] using ok
+
+theorem bound {key : String} (ok : permit args p a l = some key) :
+    ∃ file name, path p a = some file ∧ producer p a l = some name ∧
+      key = term file name ∧ key ∈ args ∧ "numeric-predicates" ∈ args ∧
+      key.splitOn ":" = ["file-number",file,name] := by
+  simp [permit,guard,Option.bind_eq_some_iff] at ok
+  obtain ⟨_,file,left,name,got,⟨mem,required⟩,parts,rfl⟩ := ok
+  exact ⟨file,name,left,got,rfl,mem,required,parts⟩
+
+theorem wide {name : String} (got : producer p a l = some name) :
+    ordinaryNumber (("number:" ++ name) :: args) p a l := by
+  unfold ordinaryNumber
+  simp only [Id.run]
+  split
+  · rfl
+  split
+  · contradiction
+  · simp [got]
+    rfl
+
+-- Exactly the three numeric families can spend this kind of grant.
+-- For the reversed form, an order witness may independently suffice.
+def independent (args : List String) (p : Pool) (b : Body) (r : Rule) : Bool :=
+  match r with
+  | .number load _ => load[0]?.any (ordinaryNumber args p b)
+  | .reversed l event t => ordinaryNumber args p b l || OrderedRead.valid args p b l event t
+  | .orderTest q => ordinaryNumber args p b q.call
+  | _ => true
+
+theorem used (ok : authorized args p a r) (only : independent args p a r = false) :
+    ∃ l key, operand r = some l ∧ permit args p a l = some key := by
+  cases r <;> try contradiction
+  case number load t =>
+    simp only [authorized,Id.run] at ok
+    split at ok <;> try contradiction
+    rename_i first read
+    simp only [independent, read, Option.any_some] at only
+    simp [numeric,only] at ok
+    split at ok <;> try contradiction
+    rename_i found
+    obtain ⟨key,matching⟩ := Option.isSome_iff_exists.mp found
+    exact ⟨first,key,read,matching⟩
+  case reversed l event t =>
+    simp only [independent,Bool.or_eq_false_iff] at only
+    simp [authorized,numeric,only] at ok
+    obtain ⟨key,matching⟩ := Option.isSome_iff_exists.mp ok.2
+    exact ⟨l,key,rfl,matching⟩
+  case orderTest q =>
+    change ordinaryNumber args p a q.call = false at only
+    simp only [authorized,OrderTest.valid,Bool.and_eq_true] at ok
+    have h := ok.1.2
+    simp [numeric,only] at h
+    obtain ⟨key,matching⟩ := Option.isSome_iff_exists.mp h
+    exact ⟨q.call,key,rfl,matching⟩
+
+-- The grant can be spent only on a common file and producer name.
+-- Replacing this scoped permission with its unqualified counterpart
+-- would have allowed that same numeric operand on either side.
+structure Witness (args : List String) (p : Pool) (a b : Body) (r : Rule)
+    (l : Label) (file name : String) : Prop where
+  source : operand r = some l
+  before : path p a = some file
+  after : path p b = some file
+  old : producer p a l = some name
+  new : producer p b l = some name
+  granted : term file name ∈ args
+  protocol : "numeric-predicates" ∈ args
+  spelling : (term file name).splitOn ":" = ["file-number",file,name]
+  wider : ∀ other, ordinaryNumber (("number:" ++ name) :: other) p a l ∧
+    ordinaryNumber (("number:" ++ name) :: other) p b l
+
+theorem selected {key : String} (pair : aligned args p a b r)
+    (source : operand r = some l) (found : permit args p a l = some key) :
+    ∃ file name, key = term file name ∧ Witness args p a b r l file name := by
+  obtain ⟨file,name,atFile,called,rfl,allowed,required,parts⟩ := bound found
+  simp [aligned,source,found] at pair
+  have right := pair.2.symm.trans called
+  exact ⟨file,name,rfl,source,atFile,pair.1.symm.trans atFile,called,right,allowed,required,parts,
+    fun _ => ⟨wide called,wide right⟩⟩
+
+theorem checked (ok : authorized args p a r) (pair : aligned args p a b r)
+    (only : independent args p a r = false) :
+    ∃ l file name, Witness args p a b r l file name := by
+  obtain ⟨l,key,source,found⟩ := used ok only
+  obtain ⟨file,name,_,witness⟩ := selected pair source found
+  exact ⟨l,file,name,witness⟩
+
+end FileNumber
 
 structure Edit where
   start : Nat

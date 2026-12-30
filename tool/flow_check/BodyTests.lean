@@ -440,6 +440,48 @@ private def altered (x : Body) (i n : Nat) :=
 
 end Order
 
+-- Require the same declared source path and operand on both sides.
+namespace FileOperand
+
+private def grants := ["numeric-predicates", "file-number:lib/a.rb:n"]
+private def paths := pool ++ #[⟨69,#[1,1],"lib/a.rb".toUTF8⟩,⟨69,#[1,1],"test/a.rb".toUTF8⟩]
+private def located (body : Body) (i := pool.size) :=
+  {body with frame := {body.frame with metadata := body.frame.metadata.setIfInBounds 7 i}}
+private def old := located a
+private def new := located b
+private def other := pool.size+1
+private def renamed (body : Body) :=
+  {body with frame := {body.frame with locals := #[atoms.size+1,atoms.size+1]}}
+private def checks (x y : Body) (values := grants) (p := paths) :=
+  Exec.Index.validate 128 values p x y plan
+
+#guard checks old new
+#guard Exec.validate 128 grants paths old new plan
+#guard FileNumber.permit grants paths old load == some "file-number:lib/a.rb:n"
+#guard FileNumber.permit grants paths new load == some "file-number:lib/a.rb:n"
+#guard !(checks old new ["file-number:lib/a.rb:n"])
+#guard !(checks old new ["numeric-predicates"])
+#guard !(checks old new ["numeric-predicates", "file-number:lib/a.rb:condition"])
+#guard !(checks old new ["numeric-predicates", "file-number:a.rb:n"])
+#guard !(checks old new ["numeric-predicates", "file-number:lib/A.rb:n"])
+#guard !(checks (located a other) new)
+#guard !(checks old (located b other))
+#guard !(checks (located a other) (located b other))
+#guard !(checks (renamed old) new)
+#guard !(checks old (renamed new))
+#guard !(checks old new grants (paths.setIfInBounds pool.size ⟨69,#[1,0],"lib/a.rb".toUTF8⟩))
+#guard !(checks old new grants (paths.setIfInBounds pool.size (symbol "lib/a.rb")))
+#guard !(checks old new grants (paths.setIfInBounds pool.size ⟨69,#[1,1],"lib/a.rb ".toUTF8⟩))
+#guard !(checks old new grants (paths.setIfInBounds pool.size ⟨69,#[1,1],⟨#[255]⟩⟩))
+#guard !(checks (located a paths.size) (located b paths.size))
+#guard checks (located a other) (located b other) args
+#guard checks (located a other) (located b other) ["numeric-predicates", "file-number:test/a.rb:n"]
+-- No ambiguous colon splitting, even in a direct non-CLI query.
+#guard !(checks old new ["numeric-predicates", "file-number:lib/a.rb:m:n"]
+  (paths.setIfInBounds atoms.size (symbol "m:n")))
+
+end FileOperand
+
 -- Integer order only covers a read in the very comparison with the
 -- literal on the left. Reuse both branches and all entries from a/b.
 namespace LocalOrder

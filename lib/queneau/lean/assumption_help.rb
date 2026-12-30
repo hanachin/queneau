@@ -14,6 +14,7 @@ module Queneau
               'yield-non-false:method:param or yield-truthy:method:param: on every entry, including retry and redo',
               'numeric-predicates: ordinary numeric comparisons (extend with number:NAME)',
               '  includes locals assigned numeric results and left unchanged by external code',
+              '  file-number:PATH:NAME limits number:NAME to one exact source path',
               '  block-number:PATH:METHOD:LOCAL.CALL:POSITION:NAME limits a number to one block parameter',
               '  count from 1. Assume a numeric value on every entry and no external writes to that slot.',
               'integer-order:NAME: an integer operand compared with a literal uses ordinary integer order',

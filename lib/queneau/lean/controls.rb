@@ -31,6 +31,8 @@ module Queneau
         'returns' => ['def f(x); x.a&.b; end', 'def f(x); x.a.b; end', 'non-nil:a'],
         'exception-construction' => ['raise ArgumentError.new("a")', 'raise ArgumentError, "a"'],
         'numeric-predicates' => ['def f(x); x == 0; end', 'def f(x); x.zero?; end', 'number:x'],
+        'file-number' => ['def f(n); n % 2 == 0; end', 'def f(n); (n % 2).zero?; end',
+                          'numeric-predicates', 'file-number:probe.rb:%'],
         'block-number' => ['def check(xs); xs.each { |n| n == 0 }; end',
                            'def check(xs); xs.each { |n| n.zero? }; end',
                            'numeric-predicates', 'block-number:probe.rb:check:xs.each:1:n'],
@@ -97,7 +99,8 @@ module Queneau
         (@extra - [Checker::COMPOSED]).each do |flag|
           flag == Checker::STRING_CONVERSION ? probe_string_conversion! : probe_law!(flag)
         end
-        probe_block_number! if @args.grep(Assumptions::BLOCK_NUMBER).any?
+        probe_number_scope!('file-number') if @args.grep(Assumptions::FILE_NUMBER).any?
+        probe_number_scope!('block-number') if @args.grep(Assumptions::BLOCK_NUMBER).any?
         probe_captures! if @args.include?(Assumptions::CAPTURES)
         probe_branch_polls! if @args.include?('unobserved-branch-polls')
       end
@@ -121,12 +124,12 @@ module Queneau
         probe_law!(Checker::COMBINED, 'boolean-result') if @args.any? { |arg| arg.start_with?('boolean:') }
       end
 
-      def probe_block_number!
+      def probe_number_scope!(law)
         flag = Assumptions::MODES.fetch('numeric-predicates')
-        probe_law!(flag, 'block-number')
-        before, after, *args = PAIRS.fetch('block-number')
+        probe_law!(flag, law)
+        before, after, *args = PAIRS.fetch(law)
         pair = [before, after].map { |s| Binary.compile(s, 'other.rb', specialized_instruction: false) }
-        raise Error, 'Lean checker accepted a different block' if query(*pair, flag, args)
+        raise Error, "Lean checker accepted #{law} in another file" if query(*pair, flag, args)
       end
 
       def probe_string_conversion!

@@ -22,20 +22,26 @@ module CopAudit
     end
 
     def run
+      raise 'expected unscoped declarations' unless @final.version.is_a?(Integer)
+
       (2**@numbers.length).times do |mask|
         enabled = @numbers.select.with_index { |_, i| mask[i] == 1 }
-        options = comparison(@all - (@numbers - enabled))
-        Queneau::VerificationPool.open(1, lean: @checker, assume: options.assume) do |pool|
-          pool.map(@initial.keys) do |path, worker|
-            check = worker.verifier(@initial.fetch(path), path, **options.policy)
-            result = check.compare(@final.files.fetch(path).dup.force_encoding(Encoding::UTF_8))
-            inspect_result(path, enabled, result)
-          end
-        end
+        check_selection(enabled)
       end
     end
 
     private
+
+    def check_selection(enabled)
+      options = comparison(@all - (@numbers - enabled))
+      Queneau::VerificationPool.open(1, lean: @checker, assume: options.assume) do |pool|
+        pool.map(@initial.keys) do |path, worker|
+          check = worker.verifier(@initial.fetch(path), path, **options.policy)
+          result = check.compare(@final.files.fetch(path).dup.force_encoding(Encoding::UTF_8))
+          inspect_result(path, enabled, result)
+        end
+      end
+    end
 
     def comparison(terms)
       options = Queneau::ComparisonOptions.new
@@ -55,7 +61,7 @@ module CopAudit
         raise "#{path} #{enabled} #{result}"
       end
 
-      puts JSON.generate(version: @final.count, path: path, enabled: enabled, needed: needed,
+      puts JSON.generate(version: @final.version, path: path, enabled: enabled, needed: needed,
                          matched_by: result.matched_by)
     end
   end

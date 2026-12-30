@@ -32,6 +32,22 @@ class CopAuditNumbersTest < RepoTest
     assert_raises(RuntimeError) { read(entry) }
   end
 
+  def test_scoped_replays_use_the_file_name_and_keep_the_exact_declaration
+    time = 'lib/time.rb'
+    prime = 'prime-0.1.4/lib/prime.rb'
+    decimal = 'bigdecimal-4.1.3/lib/bigdecimal/math.rb'
+    { 30 => [30, 30, 30], '30-prime' => [29, 30, 29], '32-gems' => [29, 30, 30], '39-gems' => [36, 37, 37] }
+      .each do |version, expected|
+        assert_equal(expected, [time, prime, decimal].map { |path| REVISION.reference(version, path) })
+      end
+    term = "file-number:#{prime}:%"
+    site = interval.merge('subject' => '%', 'requires' => ['numeric-predicates', term])
+    input = { prime => [{ 'proof' => { 'sites' => [site] } }] }
+    assert_equal [REVISION.key(prime, site)], REVISION.intervals(input)
+    broad = site.merge('requires' => %w[numeric-predicates number:%])
+    refute_equal REVISION.key(prime, site), REVISION.key(prime, broad)
+  end
+
   private
 
   def interval

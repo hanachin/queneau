@@ -79,7 +79,7 @@ module Queneau
                   BodyDestructure.lean BodyDestructureVM.lean BodySelected.lean BodyInitial.lean
                   BodyCompatibility.lean BodyProjection.lean
                   NumberScope.lean NumberStores.lean NumberEvidence.lean NumberAdmission.lean
-                  Composed.lean ScopedPolls.lean SiteDetails.lean ContractDetails.lean
+                  Composed.lean ScopedPolls.lean FileNumberProof.lean SiteDetails.lean ContractDetails.lean
                   YieldLaw.lean YieldGuards.lean BlockGuards.lean Wire.lean Main.lean] + CONTEXTS).freeze
 
       module_function

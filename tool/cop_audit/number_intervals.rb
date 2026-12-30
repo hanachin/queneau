@@ -97,9 +97,9 @@ module CopAudit
         program = build(code, site.fetch('subject'), *location, rev.location(location.first))
         reply = observe(path, rev.files.fetch(path), program)
         expected = rev.changed?(path, site) ? answers.last : answers.first
-        raise "#{row[:id]} with #{rev.count} declarations: #{reply}" unless reply == expected
+        raise "#{row[:id]} on revision #{rev.version}: #{reply}" unless reply == expected
 
-        [rev.count, reply]
+        [rev.version, reply]
       end
     end
 

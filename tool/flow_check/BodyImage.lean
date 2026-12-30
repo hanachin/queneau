@@ -53,6 +53,31 @@ theorem linked_image {left right : IBF.Input} {n : Nat}
   obtain ⟨_,a,b,l,ev,all⟩ := binary ok
   exact ⟨a,b,l,linked_certificates ev all⟩
 
+-- Any numeric rule in an accepted pair that depends on the file
+-- restriction has a witness on the corresponding uncollapsed bodies.
+theorem file_number_binary {left right : IBF.Input} {n : Nat}
+    (ok : verify m args left right = .ok (some n))
+    (read : readPair args left right = .ok (some (a,b)))
+    {i first u v : Nat} {t : Point} {rule : Rule}
+    (mem : t ∈ plans m args a b i) (part : t.part = .law first rule u v)
+    (only : FileNumber.independent args a.pool (atIndex a i) rule = false) :
+    a.pool = b.pool ∧ ∃ l file name,
+      FileNumber.Witness args a.pool (atIndex a i) (atIndex b i) rule l file name := by
+  obtain ⟨x,y,same,h⟩ := linked_image ok
+  rw [read] at same
+  cases same
+  refine ⟨h.pool,?_⟩
+  have each {x y : Body} {w : Plan} (pair : Pair m args a.pool x y w)
+      (member : t ∈ w) (needed : FileNumber.independent args a.pool x rule = false) : ∃ l file name,
+      FileNumber.Witness args a.pool x y rule l file name := by
+    cases pair with
+    | same => contradiction
+    | changed verified =>
+      have check := verified.checked
+      simp only [validate,Bool.and_eq_true,List.all_eq_true] at check
+      exact file_number_at (check.2 t member) part needed
+  exact each (h.bodies i) mem only
+
 theorem block_bodies {left right : IBF.Input} {n : Nat}
     (ok : verify m args left right = .ok (some n))
     (l : readPair args left right = .ok (some (a,b)))

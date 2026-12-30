@@ -100,7 +100,8 @@ def checkUsing (left right : Nat → Option Op) (m : Nat) (args : List String) (
     | _,_ => false
   | .law first full u v =>
     let rule := core full
-    decide (full.mode ∈ modes m args) && authorized args p a full &&
+    decide (full.mode ∈ modes m args) && FileNumber.aligned args p a b full &&
+      authorized args p a full &&
       straight a (active a u) t.x first (setup full).toList &&
       r u v && Join.check a b u v (sharedPrefix rule) t.x t.y rule.old.toList rule.new.toList
   | .read c i j u v => c.permitted m args p a && Replay.check a b r t.x t.y i j u v c
@@ -125,11 +126,21 @@ def Permitted (m : Nat) (args : List String) (p : Pool) (a : Body) (t : Point) :
   | .guard kind g h _ _ => Guard.allowed m kind ∧ Guard.Agrees args p g h kind
   | _ => True
 
+-- This check is shared by the ordinary, projected and mixed routes.
+-- It takes the two actual bodies, before any synthetic law is executed.
+theorem file_number_at {t : Point} {r : Links} {first u v : Nat} {rule : Rule}
+    (ok : checkPoint m args p a b r t)
+    (part : t.part = .law first rule u v)
+    (only : FileNumber.independent args p a rule = false) :
+    ∃ l file name, FileNumber.Witness args p a b rule l file name := by
+  simp only [checkPoint,checkUsing,part,Bool.and_eq_true] at ok
+  exact FileNumber.checked ok.1.1.1.2 ok.1.1.1.1.2 only
+
 theorem permitted {t : Point} {r : Links} (ok : checkPoint m args p a b r t) :
     Permitted m args p a t := by
   obtain ⟨i,j,part⟩ := t
   cases part <;> simp only [checkPoint,checkUsing,Permitted,Bool.and_eq_true,decide_eq_true_eq,beq_iff_eq] at ok ⊢
-  · exact ⟨ok.1.1.1.1,ok.1.1.1.2,ok.1.1.2⟩
+  · exact ⟨ok.1.1.1.1.1,ok.1.1.1.2,ok.1.1.2⟩
   · refine ⟨ok.1,?_⟩
     have h := ok.2
     unfold Region.check at h

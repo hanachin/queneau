@@ -17,6 +17,86 @@ class LeanNumbersTest < RepoTest
   BEFORE = 'def run(xs); xs.visit { |x, i| i == 0 }; end'
   AFTER = BEFORE.sub('i == 0', 'i.zero?').freeze
 
+  def test_file_numbers_follow_the_input_path_across_workers_and_cached_comparisons
+    term = "file-number:#{PATH}:%"
+    pair = ['def div(n); n % 2 == 0; end', 'def div(n); (n % 2).zero?; end']
+    paths = [PATH, 'bin/sample.rb', 'sample.rb', PATH, "sub/#{PATH}", 'lib/Sample.rb', PATH]
+    pairs = paths.map { |path| [*pair, path] }
+    rows = compare(pairs, [RULE, term, 'file-number:other.rb:%', 'file-number:lib/sample.rb:n'])
+    assert_equal rows, compare(pairs, [RULE, term], jobs: 1)
+    paths.zip(rows).each do |path, row|
+      if path == PATH
+        assert_equal [RULE, term], row.dig(:proof, :assume)
+        site = row.dig(:proof, :sites, 0)
+        assert_equal [RULE, term], site[:requires]
+        assert_equal '%', site[:subject]
+      else
+        assert_equal 'held', row[:status], path
+      end
+    end
+    assert_held [pair], [RULE, 'file-number:other.rb:%', "file-number:#{PATH}:n"]
+    compare(pairs, [RULE, 'number:%']).each { |row| assert_equal 'matched', row[:status] }
+  end
+
+  def test_a_file_number_only_restricts_the_ordinary_named_permission
+    regular = ['def f(n); n < 0; end', 'def f(n); n.negative?; end']
+    reversed = ['def f(n); 0 < n; end', 'def f(n); n.positive?; end']
+    pairs = [regular, reversed, ['def f; obj.n > 0; end', 'def f; obj.n.positive?; end'],
+             ['def f(n); work { n == 0 }; end', 'def f(n); work { n.zero? }; end']]
+    term = "file-number:#{PATH}:n"
+    policy = [RULE, term]
+    compare(pairs, policy).each do |row|
+      assert_equal 'matched', row[:status]
+      assert_equal policy, row.dig(:proof, :assume)
+      assert_equal policy, row.dig(:proof, :sites, 0, :requires)
+    end
+    assert_held pairs, [RULE]
+    assert_held pairs, [RULE, "file-number:#{PATH}:m"]
+    assert_held pairs, [RULE, 'file-number:sample.rb:n']
+    assert_held [['def f(n); n < 0; end', 'def f(n); n.positive?; end']], policy
+    ivar = ['def f; @n < 0; end', 'def f; @n.negative?; end']
+    assert_held [ivar], policy
+    ivar_terms = [RULE, "file-number:#{PATH}:@n"]
+    assert_equal ivar_terms, compare([ivar], ivar_terms).first.dig(:proof, :assume)
+  end
+
+  def test_a_file_number_and_an_integer_order_share_one_call
+    pair = ['def f(s); 0 < s.x; end', 'def f(s); s.x.positive?; end']
+    terms = [RULE, "file-number:#{PATH}:x", 'integer-order:x']
+    step = compare([pair], terms).first
+    assert_equal 'prism_combined', step[:matched_by]
+    assert_equal terms, step.dig(:proof, :assume)
+    assert_equal terms, step.dig(:proof, :sites, 0, :requires)
+    assert_equal 'positive?', step.dig(:proof, :sites, 0, :order_test, :predicate)
+    assert_held [pair], terms.take(2)
+    assert_held [pair], [RULE, 'integer-order:x']
+    assert_held [[*pair, 'sample.rb']], terms
+  end
+
+  def test_file_scope_and_an_inferred_number_coexist_in_different_methods
+    named = 'def pos(x); x > 0; end'
+    left, right = assigned('n = xs.length')
+    start = "#{named}\n#{left}"
+    tip = "#{named.sub('x > 0', 'x.positive?')}\n#{right}"
+    moves = ["def move(p, q)\n  a, b = p, q\n  [a, b]\nend", "def move(p, q)\n  a = p\n  b = q\n  [a, b]\nend"]
+    branch = ['def safe(k); k.run if k; end', 'def safe(k); k&.run; end']
+    assert_file_and_store([start, tip], 'prism_numeric_predicates')
+    assert_file_and_store(["#{moves.first}\n#{start}", "#{moves.last}\n#{tip}"], 'prism_composed')
+    assert_file_and_store(["#{branch.first}\n#{start}", "#{branch.last}\n#{tip}"], 'prism_combined',
+                          %w[unobserved-branch-polls non-false:local:k])
+  end
+
+  def test_a_superfluous_file_number_does_not_hide_a_store_or_an_order_witness
+    stored = assigned('n = xs.length')
+    reversed = ['def f(n); 0 > n; end', 'def f(n); n.negative?; end']
+    extra = ["file-number:#{PATH}:n", 'file-number:other.rb:n']
+    assert_equal compare([stored], [RULE]), compare([stored], [RULE, *extra])
+    terms = [RULE, 'integer-order:n']
+    assert_equal compare([reversed], terms), compare([reversed], [*terms, *extra])
+    builtin = ['def f(xs); xs.length > 0; end', 'def f(xs); xs.length.positive?; end']
+    assert_equal compare([builtin], [RULE]), compare([builtin], [RULE, "file-number:#{PATH}:length"])
+  end
+
   def test_applies_only_to_the_named_parameter_and_replays_the_displayed_terms
     extra = %w[hash-key-alias program-name-alias boolean-negation nil-comparison number:other number:@i]
     result = compare([[BEFORE, AFTER]], [*POLICY, *extra]).first
@@ -398,6 +478,24 @@ class LeanNumbersTest < RepoTest
     %w[before after].each { |side| assert_equal call.fetch(side).last, tail.fetch(side).first }
   end
 
+  def assert_file_and_store(pair, engine, other = [])
+    number = [RULE, "file-number:#{PATH}:x"]
+    terms = number + other
+    direct, elsewhere = compare([pair, [*pair, 'other.rb']], terms)
+    assert_equal engine, direct[:matched_by]
+    assert_equal terms, direct.dig(:proof, :assume)
+    from_path, inferred = direct.dig(:proof, :sites).select { |s| s[:rule] == 128 }
+    assert_equal number, from_path[:requires]
+    refute from_path.key?(:assigned_number)
+    assert_equal [RULE], inferred[:requires]
+    assert inferred.key?(:assigned_number)
+    refute_equal from_path[:record], inferred[:record]
+    assert_equal 'held', elsewhere[:status]
+    assert_held [pair], [RULE, *other]
+    broken = pair.map { |side| side.sub('n = xs.length', 'n = xs.score') }
+    assert_held [broken], terms
+  end
+
   def assigned(code, params = 'xs, c')
     src = "def f(#{params}); #{code}; n == 0; end"
     [src, src.sub('n == 0', 'n.zero?')]
@@ -444,6 +542,48 @@ class LeanNumberHistoryTest < RepoTest
   FLAGS = ["--lean=#{BIN}", '--sources=iseq,flow,guards', '--explain', '-j1'].freeze
   ONLY = '--only=Style/NumericPredicate,Style/RedundantReturn,Style/ParallelAssignment'
   COUNT = "def empty(xs)\n  n = xs.length\n  n == 0\nend\n"
+
+  def test_stdin_uses_the_exact_supplied_file_name
+    text = "def even(n)\n  n % 2 == 0\nend\n"
+    fixed = "def even(n)\n  (n % 2).zero?\nend\n"
+    flags = [*FLAGS, '--assume=numeric-predicates,file-number:lib/a.rb:%', '--only=Style/NumericPredicate']
+    project({ 'lib/a.rb' => text }) do
+      %w[lib/a.rb ./lib/a.rb a.rb test/a.rb].each do |path|
+        output = StringIO.new
+        errors = StringIO.new
+        status = Queneau::CLI.run([*flags, '--stdin', path], input: StringIO.new(text), out: output, err: errors)
+        assert_equal 0, status, errors.string
+        assert_equal path == 'lib/a.rb' ? fixed : text, output.string
+      end
+      assert_equal text, File.read('lib/a.rb')
+    end
+  end
+
+  def test_scoping_the_same_operator_to_one_file_survives_both_histories
+    accepted = 'lib/math.rb'
+    excluded = 'other/math.rb'
+    text = "def even(n)\n  n % 2 == 0\nend\n"
+    flags = [*FLAGS, "--assume=numeric-predicates,file-number:#{accepted}:%"]
+    expected = %w[cop all].map do |mode|
+      project({ accepted => text, excluded => text, 'plain.rb' => "print \"done\"\n" }) do
+        start = git('rev-parse', 'HEAD')
+        report = cli(*flags, '--only=Style/NumericPredicate,Style/StringLiterals', "--commit=#{mode}").last
+        assert_equal mode == 'cop' ? 2 : 1, report[:commits]
+        assert_equal text, File.read(excluded)
+        assert_equal "def even(n)\n  (n % 2).zero?\nend\n", File.read(accepted)
+        range = "#{start}..HEAD"
+        assert_equal report[:commits], cli(*flags, '--verify=cop', range).length
+        proof = cli(*flags, '--verify=all', range).first.fetch(:explanation)
+        assert_equal [accepted, 'plain.rb'], proof.keys.map(&:to_s).sort
+        assert_equal ['numeric-predicates', "file-number:#{accepted}:%"],
+                     proof.fetch(accepted.to_sym).first.dig(:proof, :assume)
+        wrong = "--assume=numeric-predicates,file-number:#{excluded}:%"
+        assert_includes cli(*FLAGS, wrong, '--verify=all', range, exit_code: 2), accepted
+        [git('rev-parse', 'HEAD^{tree}'), proof]
+      end
+    end
+    assert_equal(*expected)
+  end
 
   def test_checks_actual_endpoints_and_rejects_a_replaced_parent
     histories(COUNT) do |dir, audit|

@@ -65,6 +65,28 @@ class LeanTest < RepoTest
     assert_equal [4_194_304], Queneau::Lean::Assumptions.modes(values)
   end
 
+  def test_file_number_matches_one_exact_path_and_requires_a_named_numeric_source
+    checks = Queneau::Lean::Assumptions
+    rule = 'numeric-predicates'
+    term = 'file-number:lib/a.rb:i'
+    same_block = 'block-number:lib/a.rb:run:xs.each:2:i'
+    other_block = same_block.sub('a.rb', 'b.rb')
+    valid = %w[file-number:lib/a.rb:i file-number:lib/a.rb:@n file-number:b.rb:i
+               file-number:prime-0.1.4/lib/prime.rb:% file-number:lib/a.rb:[]]
+    terms = checks.parse([rule, *valid, other_block].join(','))
+    assert_equal [128], checks.modes(terms)
+    assert_includes cli("--assume=#{term}", exit_code: 2), rule
+    ['number:i', same_block].each do |overlap|
+      args = ["--assume=#{term},#{rule}", "--assume=#{overlap}"]
+      [args, args.reverse].each { |flags| assert_includes cli(*flags, exit_code: 2), 'overlapping' }
+    end
+    %w[/a.rb:x ../a.rb:x a/./b.rb:x a/../b.rb:x a//b.rb:x ./a.rb:x a.rb a.rb:x:y
+       *.rb:x lib/a.rb: :x a.rb:@ a.rb:@@n a.rb:* a.rb:1x].each do |bad|
+      assert_raises(Queneau::Error) { checks.parse("file-number:#{bad}") }
+    end
+    assert_raises(Queneau::Error) { checks.parse("#{term}\nwrong") }
+  end
+
   def test_block_number_requires_the_rule_and_an_unambiguous_scope
     term = 'block-number:lib/a.rb:run:xs.each:2:i'
     assert_includes cli("--assume=#{term}", exit_code: 2), 'numeric-predicates'
