@@ -8,9 +8,9 @@
 
 ## 現在地と次の一手
 
-**[素数判定だけに `%` の前提を指定できる](file-numbers.ja.md)。** `prime.rb` では 10 か所を採用し、`time.rb` の 2 か所は保留できた。ファイルと名前の組を修正前後の命令列に照合する。
+**[`file-number:lib/prime.rb:%` だけで素数判定の 10 か所を直せる](standalone-numbers.ja.md)。** 同じファイルの `size` と `time.rb` の `%` には数値の前提を置かない。[多重代入を含む `pp.rb` と `optparse.rb`](standalone-numbers.ja.md#pprb-と-optparserb-の修正で使う場合)でも、数値に関する前提を `optparse.rb` の `arity` に限って一括検証できた。
 
-**[次の工程](#次の工程)では、指定した名前以外に必要な前提を減らす。** 今は `numeric-predicates` が全ファイルで有効になる。別のファイルで `items.size == 0` が `items.size.zero?` に変わると、[`Enumerator#size` が `nil` の場合に例外になる](file-numbers.ja.md#ファイル指定が制限する範囲)。この前提を引き受けずに、素数判定の 10 か所だけを直せるか確かめる。
+[工程 29](#次の工程)で残った問題は、[同じファイルの同名の値](standalone-numbers.ja.md#matrix-の同じ名前に及んだ例)に前提が及ぶこと。たとえば Matrix の `size` は、あるメソッドでは配列の要素数、別のメソッドでは呼び出し元が渡した引数を表す。
 
 [Timeout](timeout-comparison.ja.md) と [GetoptLong](ordered-predicates.ja.md) では、比較の左右を入れ替えた後に述語に直しても、初版と最終版から検証できた。[標準ライブラリ 35 ファイルと 30 gem の一括検証](file-numbers.ja.md#標準ライブラリと-30-gem-を一緒に直す)では、Cop 別の 164 コミットと一括の 1 コミットで同じツリーになり、変更した 252 ファイルすべてで両端の検証が通った。
 

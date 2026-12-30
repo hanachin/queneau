@@ -130,6 +130,8 @@ queneau --preview --explain --lean --assume=hash-key-alias,boolean-negation --on
 
 `prism_combined` で [分岐の割り込み確認と数値比較を別々のメソッドで扱う場合](composed-methods.ja.md#rubocop--a-後の-timerb)、`branch_polls.before` と `after` は観測から外す割り込み確認の PC を示す。`quiet_before` と `quiet_after` は、そのうち割り込みが起きないと仮定する必要がある位置。空でも `before` や `after` に位置があれば、その確認は観測から外れている。
 
+ファイル全体の `proof.assume` と、各命令区間の `requires` は区別できる。[`optparse.rb` の一括修正](standalone-numbers.ja.md#pprb-と-optparserb-の修正で使う場合)では、`file-number:lib/optparse.rb:arity` が `cb.arity` の比較に現れ、別のメソッドの多重代入では `requires` は空だった。[同じ比較を二つの根拠で許可できる場合](standalone-numbers.ja.md#一つの比較に二つの根拠がある場合)は、選んだ方を表示する。
+
 Queneau は実際に通った比較を、前提を減らして再実行する。[別の組でも同じ修正を採用できる場合](ordered-predicates.ja.md#宣言を一つずつ外す)がある。提示した組が唯一であることや、あらゆる検査方法の中で最小であることは主張しない。`__LINE__` を両方の行番号で比較した場合は同じ組で両方を通し、`projections` に分けて記録する。
 
 行番号を変えた比較で保留したときは、`proof.status` が `projection` なら `lines` に失敗した方の行番号を示す。`before` は修正前、`after` は修正後。`different-rules` は両方で同じ規則を使えなかった場合を示す。

@@ -385,7 +385,8 @@ for term in numeric-predicates integer-order:sec numeric-predicates,integer-orde
 done
 echo "Installed executable verified local ordering at $(git rev-parse 'HEAD^{tree}')"
 
-# Two copies have the same source hash and basename. Only one is covered.
+# Two copies share a source hash and basename. Only one remainder
+# is covered. Neither a direct nor a stored size has a numeric grant.
 mkdir -p "$dir/file-number/lib" "$dir/file-number/other"
 cp .rubocop.yml "$dir/file-number/"
 cd "$dir/file-number"
@@ -394,22 +395,36 @@ cat > lib/prime.rb <<'RUBY'
 def divisible?(n)
   n % 7 == 0
 end
+
+def empty_count?(xs)
+  xs.size == 0
+end
+
+def stored_count?(xs)
+  n = xs.size
+  n == 0
+end
 RUBY
 cp lib/prime.rb other/prime.rb
 git add .rubocop.yml lib/prime.rb other/prime.rb
 git commit -qm original
 start=$(git rev-parse HEAD)
-permit=--assume=numeric-predicates,file-number:lib/prime.rb:%
+permit=--assume=file-number:lib/prime.rb:%
 "${q[@]}" -j2 "$permit" --only=Style/NumericPredicate --commit=all > "$dir/file-all"
 test "$(git rev-parse HEAD^)" = "$start"
 test "$(git diff --name-only "$start" HEAD)" = lib/prime.rb
 test -z "$(git status --porcelain)"
-grep -Fxq '  (n % 7).zero?' lib/prime.rb
+cmp lib/prime.rb <(sed 's/n % 7 == 0/(n % 7).zero?/' other/prime.rb)
+for file in lib/prime.rb other/prime.rb; do
+  "$dir/gems/bin/queneau" "$permit" --only=Style/NumericPredicate --stdin "$file" \
+    < other/prime.rb > "$dir/file-stdin" 2> "$dir/file-stdin.log"
+  cmp "$file" "$dir/file-stdin"
+done
 "${q[@]}" -j1 "$permit" --verify=all "$start..HEAD" > "$dir/file-verify"
 jq -cS 'select(.event=="complete")|.explanation' "$dir/file-all" > "$dir/file-ends"
 cmp "$dir/file-ends" <(jq -cS .explanation "$dir/file-verify")
 jq -e '.["lib/prime.rb"][0].proof |
-  .assume == ["numeric-predicates","file-number:lib/prime.rb:%"] and
+  .assume == ["file-number:lib/prime.rb:%"] and
   (.sites|length)==1 and .sites[0].requires == .assume' "$dir/file-ends" > /dev/null
 code=0
 "${q[@]}" -j2 --assume=numeric-predicates,file-number:other/prime.rb:% \

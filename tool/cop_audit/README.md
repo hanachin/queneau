@@ -1322,7 +1322,7 @@ done
 
 ### ファイルごとに数値の前提を変える
 
-[`%` と `x` を指定した結果](../../doc/file-numbers.ja.md)を再現します。[数値の前提を変えた 4 通り](#数値の前提を変えて同じ修正を検査する)の `audit`、`dir`、`mri`、`checker`、`tool` と、[数値比較だけを直す場合](#数値比較だけを直す)に作った `142.jsonl` を使います。Bash で実行します。
+[`%` と `x` のファイル指定を単独で使った結果](../../doc/standalone-numbers.ja.md)と[併用した結果](../../doc/file-numbers.ja.md)を再現します。[数値の前提を変えた 4 通り](#数値の前提を変えて同じ修正を検査する)の `audit`、`dir`、`mri`、`checker`、`tool` と、[数値比較だけを直す場合](#数値比較だけを直す)に作った `142.jsonl` を使います。Bash で実行します。
 
 RuboCop の単独実行と比べる場合は、配布時の 1,808 ファイルを別々にコピーします。`-a` では指摘が残るため終了コードは 1 です。`-A` で直る 144 件のうち `lib/mkmf.rb` の 2 件は Queneau が文字コードの検査で除外します。残る 142 件をパス、行、列で照合します。
 
@@ -1349,12 +1349,12 @@ RuboCop の単独実行と比べる場合は、配布時の 1,808 ファイル�
 )
 ```
 
-`file_numbers.rb` が指摘 ID、パス、修正前後の SHA-256 を照合し、`numeric-predicates` のみの場合と `number:%,number:x` も加えた場合を比較します。増えた 29 件について、説明に出た名前とファイルの 8 組を特定します。8 組の部分集合すべてで 142 件を判定し直します。期待する修正と違ったり、該当する宣言を置き換えた以外の部分で説明が変わったりすると停止します。
+`file_numbers.rb` が指摘 ID、パス、修正前後の SHA-256 を照合し、`numeric-predicates` のみの場合と `number:%,number:x` も加えた場合を比較します。増えた 29 件について、説明に出た名前とファイルの 8 組を特定します。8 組の部分集合すべてについて、`numeric-predicates` と併用したときと単独のときの 2 回、142 件を判定し直します。期待する修正と違ったり、該当する宣言を置き換えた以外の部分で説明が変わったりすると停止します。
 
 ```sh
 bundle exec ruby "$tool/file_numbers.rb" "$checker" "$audit/142.jsonl" > "$audit/subsets-files.jsonl" || exit 1
 jq -es 'if map(.mask) == [range(256)] and all(.pairs==142)
-  then [length,(map(.pairs)|add),(map(.matched)|add)]
+  then [length,(map(.pairs)|add),(map(.matched)|add),(map(.standalone)|add)]
   else error("incomplete subsets") end' "$audit/subsets-files.jsonl"
 ```
 
@@ -1421,10 +1421,11 @@ bundle exec ruby "$tool/verify_groups.rb" --withhold "$whole" "$checker" > "$who
 
 #### 1 Cop で直した箇所を初期指摘と照合する
 
-`numeric-predicates` だけの場合と、`%` を素数判定にだけ追加した場合を比較します。まず同じ入力で `number:%` と `number:x` を許可した場合の命令区間を記録します。次に、宣言を絞って配布時のツリーから一括コミットを作ります。実験用のリポジトリの別ブランチを使い、初版を共通にします。
+`numeric-predicates` だけの場合、素数判定の `%` だけを指定した場合、両方の場合を比較します。まず同じ入力で `number:%` と `number:x` を許可した場合の命令区間を記録します。次に、宣言を絞って配布時のツリーから一括コミットを作ります。実験用のリポジトリの別ブランチを使い、初版を共通にします。
 
 ```sh
 printf '%s\n' numeric-predicates > "$audit/base.used"
+cp "$audit/prime" "$audit/only-prime.used"
 cat "$audit/base.used" "$audit/prime" > "$audit/prime.used"
 printf '%s\n' numeric-predicates number:% number:x > "$audit/both.used"
 bundle exec ruby "$tool/snapshot.rb" record numeric-combined "$checker" \
@@ -1443,7 +1444,7 @@ bundle exec ruby "$tool/snapshot.rb" record numeric-combined "$checker" \
   git add -f -- .
   git commit -qm distribution
   test "$(git rev-parse 'HEAD^{tree}')" = d5164c6e6f1a054e0785b2d07f8af76add6c27dd
-  for n in base prime; do
+  for n in base only-prime prime; do
     q=(bundle exec ruby -I"$root/lib" "$root/exe/queneau" -j2 --explain
        "--lean=$checker" --sources=iseq,flow,guards "--assume=$(paste -sd, "$audit/$n.used")")
     "${q[@]}" --only=Style/NumericPredicate --commit=all --branch "check-$n" > "$audit/$n.made"
@@ -1462,8 +1463,8 @@ def key($path;$sha): [$path,$sha,.record,.before,.subject,.numeric_source,.rule,
 $verified[0] as $v | $v.assume as $terms |
 [.[] | select(.declared.status=="matched") | . as $r | .declared.proof.sites[] |
   ("file-number:" + $r.path + ":" + .subject) as $term |
-  if ($terms | index($term)) then
-    .requires |= map(if startswith("number:") then $term else . end)
+  if ($terms | index($term)) and any(.requires[]; startswith("number:")) then
+    .requires = [$term]
   else . end |
   select((.requires - $terms)==[]) | key($r.path;$r.before)] as $expected |
 [$v.explanation | to_entries[] | .key as $path | .value[] |
@@ -1474,10 +1475,104 @@ if ($verified|length)==1 and $v.event=="verified" and $v.mode=="all" and
 then [($v.paths|length),($actual|length)]
 else error("unexpected numeric proof") end
 JQ
-for n in base prime; do
+for n in base only-prime prime; do
   jq -es --slurpfile verified "$audit/$n.result" -f "$audit/commit-sites.jq" \
     "$audit/both.record" || exit 1
 done
+```
+
+#### 一つのファイルだけを指定して全 Cop を実行する
+
+上で作った `$audit/prime` は Prime の `%` を指定する 1 行だけです。宣言なしの対照と、1 行だけを渡した版を独立に作ります。どちらも [標準ライブラリと 30 gem](#標準ライブラリと-30-gem-を一緒に直す)の入力を使います。
+
+```sh
+plain="$audit/whole-plain"
+limited="$audit/whole-prime"
+bash "$tool/check_pristine.sh" "--joined=$mri" "$checker" "$plain" 2 || exit 1
+bash "$tool/check_pristine.sh" "--joined=$mri" "$checker" "$limited" 2 "$audit/prime" || exit 1
+bundle exec ruby "$tool/verify_groups.rb" --withhold "$limited" "$checker" > "$limited/without.jsonl" || exit 1
+bundle exec ruby "$tool/pristine_intervals.rb" "$limited/cop" "$checker" "$audit/prime" \
+  > "$limited/intervals.jsonl" || exit 1
+```
+
+`check_pristine.sh` は Cop 別と一括の最終ツリーが等しいこと、作成と検証で説明が等しいことも検査します。次は修正したファイルの内容を比較し、数値の前提を使った箇所を数値比較だけの履歴と照合します。
+
+```sh
+(
+  set -eu -o pipefail
+  path=prime-0.1.4/lib/prime.rb
+  for mode in cop all; do
+    git -C "$plain/$mode/work" ls-tree -r HEAD > "$plain/$mode/blobs"
+    git -C "$limited/$mode/work" ls-tree -r HEAD > "$limited/$mode/blobs"
+    for run in "$plain" "$limited"; do
+      awk -F '\t' -v p="$path" '$2!=p' "$run/$mode/blobs" > "$run/$mode/rest"
+    done
+    cmp "$plain/$mode/rest" "$limited/$mode/rest"
+    if git diff --no-index -- "$plain/$mode/work/$path" "$limited/$mode/work/$path"; then
+      exit 1
+    else
+      test "$?" = 1
+    fi
+  done
+  jq -e --arg path "$path" --slurpfile one "$audit/only-prime.result" '
+    $one[0] as $n |
+    .event == "verified" and .mode == "all" and
+    .assume == [("file-number:" + $path + ":%")] and $n.assume == .assume and
+    $n.paths == [$path] and
+    ([.explanation|to_entries[]|select(.value[0].proof.assume|length>0)|.key] == [$path]) and
+    .explanation[$path][0].before == $n.explanation[$path][0].before and
+    .explanation[$path][0].proof == $n.explanation[$path][0].proof and
+    (.explanation[$path][0].proof.sites|length) == 10
+  ' "$limited/all/verify.jsonl"
+)
+```
+
+#### 以前の数値比較の根拠をファイルごとの指定に移す
+
+[以前の 37 宣言](../../doc/timeout-comparison.ja.md#採用数の変化)で通った 48 件を、使っていた根拠別に並べます。元の名前指定に対応する分、戻り値を使った分、戻り値とゼロの左右を入れ替えた分、残る変数の順です。最後の段階は、以前より広く仮定したときの測定です。一つのブロック引数だけに掛かる条件も、同じファイルの同じ名前すべてに及びます。4 段階目では [Matrix の別の引数](../../doc/standalone-numbers.ja.md#matrix-の同じ名前に及んだ例)が 1 件増えることを確認します。
+
+```sh
+bundle exec ruby "$tool/snapshot.rb" record numeric-combined "$checker" \
+  "$audit/37.used" "$audit/142.jsonl" > "$audit/37.record" || exit 1
+jq -r 'select(.declared.status=="matched") | . as $r | .declared.proof.sites[] |
+  (if any(.requires[]; startswith("number:")) then 1
+   elif .numeric_source.kind=="result" then 2
+   elif .order_test and .numeric_source==null then 3
+   else 4 end) as $stage |
+  [$stage,$r.id,("file-number:" + $r.path + ":" + .subject)] | @tsv' \
+  "$audit/37.record" > "$audit/sources.tsv"
+for stage in 1 2 3 4; do
+  base="$audit/stage$stage"
+  awk -F '\t' -v n="$stage" '$1<=n {print $3}' "$audit/sources.tsv" | LC_ALL=C sort -u > "$base.used"
+  if [ "$stage" -ge 3 ]; then echo integer-order:length >> "$base.used"; fi
+  bundle exec ruby "$tool/snapshot.rb" record numeric-combined "$checker" \
+    "$base.used" "$audit/142.jsonl" > "$base.record" || exit 1
+  awk -F '\t' -v n="$stage" '$1<=n {print $2}' "$audit/sources.tsv" | LC_ALL=C sort > "$base.expected"
+  jq -r 'select(.declared.status=="matched") | .id' "$base.record" | LC_ALL=C sort > "$base.actual"
+  if [ "$stage" = 4 ]; then
+    echo matrix-0.4.3/lib/matrix.rb:Style/NumericPredicate:25 >> "$base.expected"
+    LC_ALL=C sort -o "$base.expected" "$base.expected"
+  fi
+  cmp "$base.expected" "$base.actual" || exit 1
+  wc -l "$base.used" "$base.actual"
+done
+```
+
+上の一括コミットの例で `base only-prime prime` を `stage1 stage2 stage3 stage4` に替えると同じ設定でコミットを作れます。次の比較では、各行の個別判定をそのまま参照します。命令位置は初版の位置を使います。
+
+```sh
+for n in stage1 stage2 stage3 stage4; do
+  jq -es --slurpfile verified "$audit/$n.result" -f "$audit/commit-sites.jq" \
+    "$audit/$n.record" || exit 1
+done
+```
+
+`number_observations.rb` を [gem のルート一覧付きで実行](#数値を代入した後の比較を調べる)すると、Matrix 0.4.3 の `Matrix.diagonal`（145 行）と `Vector.zero`（2,014 行）を別々に検査します。`step` は `numeric-predicates`、`declared` は `file-number:matrix-0.4.3/lib/matrix.rb:size` のみの場合です。
+
+```sh
+bundle exec ruby "$tool/number_observations.rb" "$mri" "$checker" "$dir/roots" |
+  jq -c 'select(.path=="matrix-0.4.3/lib/matrix.rb" and .declared) |
+    [.location, .step.status, .declared.proof.sites[0].numeric_source.via, .results]'
 ```
 
 ### 別名の定義を切り替えて MRI のテストを実行する
@@ -1711,9 +1806,49 @@ bundle exec ruby "$tool/verify_intervals.rb" "$runs/with59" "$checker" > "$runs/
 jq -r .event "$runs/long.jsonl" | sort | uniq -c
 ```
 
+#### 数値の前提を arity に限定する
+
+`optparse.rb` で `cb.arity` を読む比較にだけ数値の前提が現れることを、[ファイル指定を単独で使った版](../../doc/standalone-numbers.ja.md#pprb-と-optparserb-の修正で使う場合)で調べます。`one` は数値の前提 1 個のみ、`moves-by-file` は特殊変数の別名を含む 2 個、`moves-all-by-file` は 11 個を使います。`nine` は 11 個から別名の宣言を二つ外したものです。`moves-all-by-file` は各コミットのツリーを `numeric-predicates` を使った履歴と照合します。どの版でも両端の証明をコミットの作成時と検証時で照合します。
+
+```sh
+(
+  set -euo pipefail
+  small=file-number:lib/optparse.rb:arity
+  printf '%s\n' "$small" > "$runs/arity-only"
+  bash "$tool/check_pristine.sh" "--moves-all=$mri" "$checker" "$runs/one" 2 "$runs/arity-only"
+  cmp "$runs/numbers/all/tree" "$runs/one/all/tree"
+  printf '%s\n' "$small" 'global-alias:$>:$DEFAULT_OUTPUT' > "$runs/arity"
+  sed "s|^numeric-predicates$|$small|" "$runs/used-ordered" > "$runs/arity-all"
+  grep -v '^global-alias:' "$runs/arity-all" > "$runs/arity-nine"
+  bash "$tool/check_pristine.sh" "--moves-all=$mri" "$checker" "$runs/nine" 2 "$runs/arity-nine"
+  cmp "$runs/nine/all/tree" "$runs/with56/all/tree"
+  bundle exec ruby "$tool/verify_groups.rb" --withhold "$runs/nine" "$checker" > "$runs/nine/without.jsonl"
+  for mode in moves moves-all; do
+    root="$runs/$mode-by-file"
+    policy="$runs/arity"
+    if test "$mode" = moves-all; then policy="$runs/arity-all"; fi
+    bash "$tool/check_pristine.sh" "--$mode=$mri" "$checker" "$root" 2 "$policy"
+    jq -e --arg permit "$small" '
+      [.explanation[][] | .proof.sites[] | select(.requires|index($permit))] |
+      length==1 and .[0].numeric_source.kind=="result" and .[0].subject=="arity" and
+      .[0].requires==[$permit]
+    ' "$root/endpoints.json"
+    bundle exec ruby "$tool/verify_groups.rb" --withhold "$root" "$checker" > "$root/without.jsonl"
+    bundle exec ruby "$tool/verify_intervals.rb" "$root" "$checker" > "$root/intervals.jsonl"
+    jq -es '[length, all(.event=="verified")]' "$root/intervals.jsonl"
+  done
+  for mode in cop all; do
+    for variant in with11 moves-all-by-file; do
+      git -C "$runs/$variant/$mode/work" log --reverse --format=%T > "$runs/$variant/$mode/trees"
+    done
+    cmp "$runs/with11/$mode/trees" "$runs/moves-all-by-file/$mode/trees"
+  done
+)
+```
+
 #### 2 ファイルの変更を MRI のテストで確認する
 
-この実験では上で作った 56 宣言と 59 宣言の版を実際に読み込みます。`optparse/ac.rb` などは `require_relative '../optparse'` を使うため、`optparse.rb` の隣に配布時の `optparse` ディレクトリも置きます。テストの前後でメソッドの定義元を照合します。
+配布時の版と、上で作った 6 種類の一括コミットのファイルを読み込みます。`optparse/ac.rb` などは `require_relative '../optparse'` を使うため、`optparse.rb` の隣に配布時の `optparse` ディレクトリも置きます。テストの前後でメソッドの定義元を照合します。
 
 ```sh
 probe_dir=$(mktemp -d)
@@ -1728,23 +1863,36 @@ check = lambda do
     path = method.source_location.first
     raise "Unexpected #{file} from #{path}" unless File.identical?(path, File.join(__dir__, file))
   end
+  warn "English=#{$LOADED_FEATURES.any? { |f| f.end_with?('/English.rb') }}"
 end
 check.call
 at_exit { check.call }
+if $PROGRAM_NAME == __FILE__
+  [-> { PP.singleline_pp(:queneau).class }, -> { OptionParser.new.parse!(["--no-such-option"]) }].each do |run|
+    p run.call
+  rescue NoMethodError => e
+    p [e.class, e.name]
+  rescue StandardError => e
+    p e.class
+  end
+end
 RUBY
-for count in 56 59; do
-  cp "$runs/with$count/all/work/lib/"{pp,optparse}.rb "$probe_dir/"
+for version in base one nine moves-by-file moves-all-by-file with56 with59; do
+  lib="$runs/$version/all/work/lib"
+  if test "$version" = base; then lib="$mri/lib"; fi
+  cp "$lib/"{pp,optparse}.rb "$probe_dir/" || exit 1
   for preload in '' -rEnglish; do
+    env -u RUBYOPT -u RUBYLIB ruby --disable-gems -I "$probe_dir" $preload "$probe_dir/check_origin.rb"
     code=0
     env -u RUBYOPT -u RUBYLIB ruby --disable-gems -I "$probe_dir" $preload -rcheck_origin \
       "$mri/test/runner.rb" --color=never --tty=no --ruby "$(command -v ruby)" --seed 12345 \
       test_pp.rb optparse || code=$?
-    printf '%s %s exit %s\n' "$count" "$preload" "$code"
+    printf '%s %s exit %s\n' "$version" "$preload" "$code"
   done
 done
 ```
 
-[今回の実行](../../doc/stdlib-observations.ja.md#一括で検証した版と-english-の読み込み)では、59 宣言かつ `English` の事前読み込みなしでのみ 63 件が失敗しました。
+[`English` を読み込まなかった場合](../../doc/stdlib-observations.ja.md#一括で検証した版と-english-の読み込み)、`with59` と `moves-all-by-file` では 63 件が失敗しました。[`moves-by-file`](../../doc/standalone-numbers.ja.md#テストと実行結果) ではテストは通りましたが、出力先を省いた呼び出しで例外になりました。
 
 ### time.rb と Matrix の一括検証
 

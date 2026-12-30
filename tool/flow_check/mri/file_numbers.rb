@@ -12,24 +12,31 @@ module FileNumberProbe
   SIMPLE = 'def f(n); n < 0; end'
   STORED = 'def g(xs); m = xs.length; m == 0; end'
   MIXED = "#{SIMPLE}\n#{STORED}".freeze
+  DIVISOR = 'def f(x); x % 2 == 0; end'
+  SIZE = 'def g(xs); xs.size == 0; end'
   INPUTS = {
     'local' => SIMPLE,
     'outer' => 'def f(n); work { n < 0 }; end',
     'ivar' => 'def f; @n < 0; end',
     'result' => 'def f(x); x.n < 0; end',
-    'remainder' => 'def f(x); x % 2 == 0; end',
+    'remainder' => DIVISOR,
     'reversed' => 'def f(n); 0 > n; end',
     'ordered' => 'def f(x); 0 > x.n; end',
     'rescue' => 'def f(n); n < 0; rescue; nil; end',
     'stored' => MIXED,
     'moves' => "def move(x,y)\n  a, b = x, y\n  [a, b]\nend\n#{MIXED}",
     'tail' => "def split(a,b); return a, b; end\n#{MIXED}",
-    'polls' => "def safe(k); k.run if k; end\n#{MIXED}"
+    'polls' => "def safe(k); k.run if k; end\n#{MIXED}",
+    'size' => SIZE,
+    'ordered-size' => 'def g(xs); 0 > xs.size; end',
+    'separate' => "#{DIVISOR}\n#{SIZE}",
+    'assignment' => "#{DIVISOR}\n#{STORED.sub('length', 'size')}"
   }.freeze
 
   def self.correct(source)
     source.sub('x % 2 == 0', '(x % 2).zero?').sub('0 > x.n', 'x.n.negative?')
           .sub('0 > n', 'n.negative?').sub('n < 0', 'n.negative?').sub('m == 0', 'm.zero?')
+          .sub('xs.size == 0', 'xs.size.zero?').sub('0 > xs.size', 'xs.size.negative?')
           .sub('a, b = x, y', "a = x\n  b = y").sub('return a, b', '[a, b]').sub('k.run if k', 'k&.run')
   end
 
@@ -59,6 +66,7 @@ module FileNumberProbe
     end
     compare(cases.flat_map { |_, *paths| paths })
     GuardedNumbers.check_module(dir, 'FileNumberAudit')
+    GuardedNumbers.check_module(dir, 'FileNumberReport')
     out = GuardedNumbers.lean(dir, '--run', 'experiments/FileNumberTests.lean', *cases.flatten)
     abort out unless out.lines.last == "verified #{INPUTS.size} scoped numeric examples\n"
 

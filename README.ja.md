@@ -306,7 +306,7 @@ queneau --assume=string-concatenation,utf8:path --diff
 | [`integer-order:mon`](doc/integer-order.ja.md) | `mon` は整数で、整数リテラルとの比較が通常の整数の順序に従う | `12 < mon` → `mon > 12` |
 | [`numeric-predicates`](doc/number-stores.ja.md) | 全ファイルで `size` などの戻り値を数値として比較でき、代入先を外部から書き換えない | `n = xs.size` に続く `n > 0` → `n.positive?` |
 | [`numeric-predicates,integer-order:sec`](doc/timeout-comparison.ja.md) | この比較で読むローカル変数 `sec` は整数で、比較と述語が通常の整数演算として動作する | `0 > sec` → `sec.negative?` |
-| [`numeric-predicates,file-number:lib/prime.rb:%`](doc/file-numbers.ja.md) | `lib/prime.rb` に限り、比較に使う `%` の戻り値も数値として扱える | `n % 7 == 0` → `(n % 7).zero?` |
+| [`file-number:lib/prime.rb:%`](doc/standalone-numbers.ja.md) | `lib/prime.rb` の `%` の戻り値だけを数値として比較できる | `n % 7 == 0` → `(n % 7).zero?` |
 | [`numeric-predicates,block-number:lib/a.rb:run:xs.each_with_index:2:i`](doc/number-scope.ja.md) | 指定したブロックの第 2 引数 `i` に毎回数値が入り、外部から書き換えられない | `i == 0` → `i.zero?` |
 | `string-concatenation,utf8:path` | `path` は UTF-8 の文字列で、連結と補間で値や副作用が変わらない | `path + "/"` → `"#{path}/"` |
 | `program-name-alias` | `$0` と `$PROGRAM_NAME` は同じ変数を読み出す | `File.basename($0)` → `File.basename($PROGRAM_NAME)` |

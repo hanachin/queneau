@@ -11,9 +11,9 @@ variable {args hints : List String} {p : Pool} {a b : Body} {l : Label} {r : Rul
 
 theorem keep {key : String} (more : args ⊆ hints)
     (ok : permit args p a l = some key) : permit hints p a l = some key := by
-  simp [permit,guard,Option.bind_eq_some_iff] at ok ⊢
-  obtain ⟨⟨entry,present,kind⟩,file,left,name,got,⟨mem,required⟩,parts,rfl⟩ := ok
-  exact ⟨⟨entry,more present,kind⟩,file,left,name,got,⟨more mem,more required⟩,parts,rfl⟩
+  simp [permit,enabled,guard,Option.bind_eq_some_iff] at ok ⊢
+  obtain ⟨⟨entry,present,kind⟩,file,left,name,got,mem,parts,rfl⟩ := ok
+  exact ⟨⟨entry,more present,kind⟩,file,left,name,got,more mem,parts,rfl⟩
 
 -- Proposal search may temporarily supply additional unqualified names.
 -- Removing them can only remove grants, never introduce a different path.

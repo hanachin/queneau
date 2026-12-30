@@ -459,7 +459,19 @@ private def checks (x y : Body) (values := grants) (p := paths) :=
 #guard Exec.validate 128 grants paths old new plan
 #guard FileNumber.permit grants paths old load == some "file-number:lib/a.rb:n"
 #guard FileNumber.permit grants paths new load == some "file-number:lib/a.rb:n"
-#guard !(checks old new ["file-number:lib/a.rb:n"])
+private def fileOnly := ["file-number:lib/a.rb:n"]
+#guard checks old new fileOnly
+#guard Exec.validate 4096 fileOnly paths old new plan
+#guard !(checks (located a other) new fileOnly)
+#guard !(checks old (located b other) fileOnly)
+#guard !(checks (renamed old) new fileOnly)
+#guard !(checks old (renamed new) fileOnly)
+#guard !(checks old new ["number:n"])
+#guard !(checks old new ["number:n","file-number:test/a.rb:n"])
+#guard !(checks old new ["file-number:lib/a.rb:condition"])
+#guard !(checks old new [])
+#guard !Site.numeric fileOnly paths old (plain "putobject_INT2FIX_1_")
+#guard Site.numeric grants paths old (plain "putobject_INT2FIX_1_")
 #guard !(checks old new ["numeric-predicates"])
 #guard !(checks old new ["numeric-predicates", "file-number:lib/a.rb:condition"])
 #guard !(checks old new ["numeric-predicates", "file-number:a.rb:n"])

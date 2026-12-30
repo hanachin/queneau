@@ -61,10 +61,10 @@ queneau --assume=numeric-predicates,number:n,number:@offset --diff
 
 `number:NAME` は同じ名前の別の場所にも及びます。たとえば [`number:%` を 4 ファイルで使った例](number-intervals.ja.md)には、整数の剰余と文字列の書式指定の両方がありました。
 
-[`file-number:PATH:NAME`](file-numbers.ja.md) は、指定したファイルでだけ `number:NAME` と同じ前提を使います。次の例で `%` の結果を数値とみなすのは `lib/prime.rb` だけです。`numeric-predicates` 自体の前提は全ファイルに及びます。
+[`file-number:PATH:NAME`](standalone-numbers.ja.md) は単独で指定できます。この例では `lib/prime.rb` の `%` の結果にだけ通常の数値比較を仮定します。同じファイルの `size` については何も仮定しません。
 
 ```sh
-queneau --assume=numeric-predicates,file-number:lib/prime.rb:% --diff
+queneau --assume=file-number:lib/prime.rb:% --diff
 ```
 
 - `PATH` は通常のファイルでは実行ディレクトリ、Git のコミット・検証ではリポジトリのルートからの相対パスです。`--stdin PATH` では指定した名前をそのまま照合します。大文字と小文字を区別します。
@@ -72,7 +72,9 @@ queneau --assume=numeric-predicates,file-number:lib/prime.rb:% --diff
 - 同じファイル内で `NAME` が一致する場所すべてが対象です。たとえば `x` ならローカル変数 `x` と `obj.x` の両方に及びます。`@x` は別の名前です。
 - 複数のファイルを指定するときは `file-number:` を個別に並べます。同名の `number:` や、同じファイルで同名の `block-number:` とは併用できません。
 
-`n = xs.size` の後の `n > 0` など、[両版の命令から代入元を特定できる場合](number-stores.ja.md)は `number:n` を省けます。途中で呼び出しや割り込みなどを挟む場合、外部からその変数を書き換えないことも仮定します。`TracePoint` で実行中のローカル変数を書き換える場合は、代入の直後でもこのモデルの範囲外です。
+たとえば `xs.size == 0` は `file-number:lib/a.rb:size` で比較できます。同じファイルでも、`n = xs.size` の後の `n == 0` では読み出す名前は `n` です。`file-number:lib/a.rb:n` なら、そのファイルのすべての `n` に前提が及びます。
+
+[`numeric-predicates` を併用](file-numbers.ja.md)すると、`size` などについて**全ファイル**で前提を置きます。このときは `n = xs.size` の後の `n > 0` など、[両版の命令から代入元を特定できる場合](number-stores.ja.md)は `number:n` を省けます。途中で呼び出しや割り込みなどを挟む場合、外部からその変数を書き換えないことも仮定します。`TracePoint` で実行中のローカル変数を書き換える場合は、代入の直後でもこのモデルの範囲外です。
 
 ```sh
 queneau --assume=numeric-predicates,block-number:lib/a.rb:run:xs.each_with_index:2:i --diff

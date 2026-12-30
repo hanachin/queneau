@@ -1,5 +1,7 @@
 # 数値の前提を一つのファイルに絞る
 
+ここで測定した版では、ファイルを指定するのに `numeric-predicates` が必要だった。[`file-number:` を単独で使う](standalone-numbers.ja.md)と、同じファイルでも指定した名前以外は数値とみなさずに済む。説明にも、その比較に必要な宣言だけが現れる。
+
 **素数判定の 10 か所を直し、`time.rb` の 2 か所をそのままにできた。** いずれも RuboCop の `Style/NumericPredicate` が、`%` の結果とゼロを比較する式に提案した修正だった。素数判定では整数の剰余を計算する。時刻の解析では、呼び出し元のブロックが年を文字列で返すと、同じ `%` で文字列の書式指定が行われる。
 
 ```sh
@@ -8,11 +10,11 @@ queneau --assume=numeric-predicates,file-number:lib/prime.rb:% --diff
 
 この例では `lib/prime.rb` の該当する比較で、`%` の戻り値が数値として振る舞うことを仮定する。たとえば `n % 7 == 0` を `(n % 7).zero?` にできる。他のファイルを検査するときにこの前提は使わない。`number:%` を使うと全ファイルに及ぶ。
 
-[パスと名前の指定方法](assumption-laws.ja.md#数値をゼロと比較する) · [実装](https://github.com/hanachin/queneau/commit/a9b165c2c16478aca11b6003950f57187b78bbcd) · [測定の再現手順](../tool/cop_audit/README.md#ファイルごとに数値の前提を変える)
+[パスと名前の指定方法](assumption-laws.ja.md#数値をゼロと比較する) · [実装](https://github.com/hanachin/queneau/commit/a9b165c2c16478aca11b6003950f57187b78bbcd) · [測定の再現手順](https://github.com/hanachin/queneau/blob/c33a4f28e2497790689b9b3f25a711c51cecc450/tool/cop_audit/README.md#ファイルごとに数値の前提を変える)
 
 ## ファイル指定が制限する範囲
 
-**`file-number` で限定できるのは、追加した名前だけ。** 必要な `numeric-predicates` は全ファイルで有効になる。たとえば `size` の戻り値を数値とみなす。これは Ruby 標準のオブジェクトでも成り立たない場合がある。
+**二つを併用すると、ファイルを限定できるのは追加した名前だけ。** `numeric-predicates` は全ファイルで有効になる。たとえば `size` の戻り値を数値とみなす。これは Ruby 標準のオブジェクトでも成り立たない場合がある。
 
 ```ruby
 def empty_count?(items)

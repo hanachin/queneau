@@ -14,52 +14,154 @@ def previous (rule : Rule) (name : String) : List String :=
 variable {args : List String} {p : Pool} {a b : Body} {r : Rule}
   {l : Label} {file name : String}
 
+-- A path grant identifies the same operand on both sides. When the
+-- compiler also reverses the order of a call, changing the scope of
+-- the numeric premise cannot create the required order permission.
 private theorem exchange {q : OrderTest}
-    (w : Witness args p a b (.orderTest q) l file name)
-    (ok : q.exchange.valid args p (producer p a)) :
+    (w : Witness args p a b (.orderTest q) l file name) :
     "integer-order:" ++ name ∈ args ∧
-      q.exchange.valid (previous (.orderTest q) name) p (producer p a) := by
+      ∀ keep : List String, "integer-order:" ++ name ∈ keep →
+        q.exchange.valid keep p (producer p a) := by
   have source := w.source
   simp only [operand,Option.some.injEq] at source
-  have read := w.old
   have required : q.exchange.declaration (producer p a) = some ("integer-order:" ++ name) := by
-    simp [Exchange.Change.declaration,OrderTest.exchange,OrderTest.expression,source,read]
+    simp [Exchange.Change.declaration,OrderTest.exchange,OrderTest.expression,source,w.old]
+  have ok := (OrderTest.permissions w.permission).2.2.1
   simp only [Exchange.Change.valid,required,Option.any_some,List.contains_iff_mem,Bool.and_eq_true] at ok ⊢
-  exact ⟨ok.1.1.2,⟨⟨ok.1.1.1,by simp [previous]⟩,ok.1.2⟩,ok.2⟩
+  exact ⟨ok.1.1.2,fun _ order => ⟨⟨⟨ok.1.1.1,order⟩,ok.1.2⟩,ok.2⟩⟩
 
--- Replay just this law. The only broader permission is the named
--- operand itself. Any integer order it also needs was already granted.
-theorem Witness.replay (w : Witness args p a b r l file name)
-    (ok : authorized args p a r) (only : independent args p a r = false) :
-    (∀ k ∈ previous r name, k = "number:" ++ name ∨ k ∈ args) ∧
-      authorized (previous r name) p a r ∧ independent (previous r name) p a r := by
-  have before : ∀ more, ordinaryNumber (("number:" ++ name) :: more) p a l :=
-    fun more => (w.wider more).1
-  have narrow : ∀ more, numeric (("number:" ++ name) :: more) p a l = true := by
-    intro more
-    simp [numeric,before]
+private theorem again (w : Witness args p a b r l file name)
+    {keep : List String}
+    (active : numericEnabled keep) (allowed : numeric keep p a l)
+    (order : ∀ q, r = .orderTest q → "integer-order:" ++ name ∈ keep) :
+    authorized keep p a r := by
   have old := w.source
-  have protocol := w.protocol
+  have ok := w.permission
   cases r <;> try contradiction
   case number load t =>
     simp only [operand] at old
-    cases numericLoad : numeric args p a l
-    · simp [authorized,old,numericLoad] at ok
-    · simpa [previous,protocol,authorized,old,narrow,numericLoad,independent,before] using ok
+    cases given : numeric args p a l
+    · simp [authorized,old,given] at ok
+    · simpa [authorized,old,given,allowed] using ok
   case reversed q event t =>
     simp only [operand,Option.some.injEq] at old
     subst q
-    simp only [independent,Bool.or_eq_false_iff] at only
-    simp [authorized,only.2] at ok
-    simp [previous,protocol,authorized,ok.1.1,ok.1.2,narrow,independent,before]
+    have read : l.opcode = "getlocal_WC_0" ∧ l.event = 0 := by
+      simp only [authorized,Bool.or_eq_true,Bool.and_eq_true,beq_iff_eq] at ok
+      rcases ok with ⟨direct,_⟩ | ordered
+      · exact direct
+      obtain ⟨_,⟨_,_,rfl,_⟩,_⟩ := OrderedRead.components ordered
+      exact ⟨rfl,rfl⟩
+    simp [authorized,read,allowed]
   case orderTest q =>
-    obtain ⟨prior,rest⟩ := exchange w (OrderTest.permissions ok).2.2.1
     simp only [operand,Option.some.injEq] at old
-    simp only [authorized,OrderTest.valid,Bool.and_eq_true] at ok
-    refine ⟨by simp [previous,protocol,prior],?_,?_⟩
-    · simp only [authorized,OrderTest.valid,Bool.and_eq_true]
-      exact ⟨⟨⟨⟨rfl,ok.1.1.1.2⟩,rest⟩,by simp [previous,old,narrow]⟩,ok.2⟩
-    · simp [independent,old,previous,before]
+    simp only [authorized,OrderTest.valid,Bool.and_eq_true] at ok ⊢
+    exact ⟨⟨⟨⟨active,ok.1.1.1.2⟩,(exchange w).2 keep (order q rfl)⟩,old.symm ▸ allowed⟩,ok.2⟩
+
+-- Replay just this rule using the two older global declarations. Any
+-- additional order permission comes from the original caller.
+theorem Witness.replay (w : Witness args p a b r l file name) :
+    (∀ k ∈ previous r name, k = "number:" ++ name ∨ k = "numeric-predicates" ∨ k ∈ args) ∧
+      authorized (previous r name) p a r ∧ independent (previous r name) p a r := by
+  have order : ∀ q, r = .orderTest q → "integer-order:" ++ name ∈ args := by
+    rintro q rfl
+    exact (exchange w).1
+  have before : ordinaryNumber (previous r name) p a l := by
+    unfold previous
+    split <;> exact (w.wider _).1
+  refine ⟨?_,again w ?_ (by simp [numeric,before]) ?_,?_⟩
+  · unfold previous
+    split
+    · rename_i q
+      simp [order q rfl]
+    · simp
+  · unfold previous
+    split <;> rfl
+  · rintro q rfl
+    simp [previous]
+  · have old := w.source
+    cases r <;> simp [operand] at old
+    case number => simp [independent,old,before]
+    case reversed => subst l; exact Bool.or_eq_true_iff.mpr (.inl before)
+    case orderTest => simp [independent,old,before]
+
+-- The report for a standalone use names just the file grant and, for
+-- a swap followed by a predicate, the separate integer-order contract.
+theorem Witness.standalone (w : Witness args p a b r l file name)
+    (only : independent args p a r = false) :
+    let keep := terms r file name
+    declared args p a r = some keep ∧ required p b r = some keep ∧
+      keep ⊆ args ∧ "numeric-predicates" ∉ keep ∧
+      permit keep p a l = some (term file name) ∧ permit keep p b l = some (term file name) ∧
+      aligned keep p a b r ∧ authorized keep p a r := by
+  let keep := terms r file name
+  have haveKey : term file name ∈ keep := by unfold keep terms; split <;> simp
+  have on : enabled keep = true := by
+    apply List.any_eq_true.mpr
+    exact ⟨_,haveKey,by simp [term]⟩
+  have receipt : ∀ z, path p z = some file → producer p z l = some name →
+      permit keep p z l = some (term file name) := by
+    intro z atPath got
+    simp [permit,guard,on,atPath,got,haveKey,w.spelling]
+  have first := receipt a w.before w.old
+  refine ⟨by simp [declared,guard,only,w.receipt,required,w.source,w.before,w.old],
+    by simp [required,w.source,w.after,w.new],?_,?_,first,receipt b w.after w.new,
+    by simp [aligned,w.source,w.before,w.after,w.old,w.new],
+    again w (keep := keep) (by simp [numericEnabled,on]) (by simp [numeric,first]) ?_⟩
+  · unfold terms
+    split
+    · simp [List.cons_subset,w.granted,(exchange w).1]
+    · simp [List.cons_subset,w.granted]
+  · have different : "numeric-predicates" ≠ term file name := by
+      intro eq
+      have tagged : "file-number:".toList.isPrefixOf (term file name).toList := by simp [term]
+      rw [← eq] at tagged
+      contradiction
+    unfold terms
+    split
+    · have distinct : "numeric-predicates" ≠ "integer-order:" ++ name := by
+        intro eq
+        have tagged : "integer-order:".toList.isPrefixOf ("integer-order:" ++ name).toList := by simp
+        rw [← eq] at tagged
+        contradiction
+      simp [different,distinct]
+    · simp [different]
+  · rintro q rfl
+    simp [keep,terms]
+
+-- For a fixed comparison and its actual producer, a file grant is
+-- necessary as well as sufficient when no global numeric law is available.
+-- This says nothing about a different point map or a different rule.
+theorem Witness.exact_without_global (w : Witness args p a b r l file name)
+    {other : List String} (absent : "numeric-predicates" ∉ other) :
+    authorized other p a r ↔ terms r file name ⊆ other := by
+  constructor
+  · intro allowed
+    have target : comparison r := by
+      have old := w.source
+      cases r <;> first | rfl | contradiction
+    have same : aligned other p a b r := by
+      simp [aligned,w.source,w.before,w.after,w.old,w.new]
+    have only := needs_file (p := p) (a := a) absent target
+    obtain ⟨k,f,n,actual⟩ := checked allowed same only
+    have heq : k = l := Option.some.inj (actual.source.symm.trans w.source)
+    subst k
+    have hfile : f = file := Option.some.inj (actual.before.symm.trans w.before)
+    have hname : n = name := Option.some.inj (actual.old.symm.trans w.old)
+    subst f
+    subst n
+    exact (actual.standalone only).2.2.1
+  · intro sub
+    have key : term file name ∈ other := sub (by unfold terms; split <;> simp)
+    have on : enabled other = true := by
+      apply List.any_eq_true.mpr
+      exact ⟨_,key,by simp [term]⟩
+    have grant : permit other p a l = some (term file name) := by
+      simp [permit,guard,on,w.before,w.old,key,w.spelling]
+    refine again w (by simp [numericEnabled,on]) (by simp [numeric,grant]) ?_
+    rintro q rfl
+    apply sub
+    simp [terms]
 
 end Site.FileNumber
 
@@ -343,19 +445,46 @@ theorem ScopedPlan.replay {args : List String} {a b : Image} {f : Maps}
     (only : FileNumber.independent args a.pool (atIndex a i) rule = false) :
     ∃ l file name,
       FileNumber.Witness args a.pool (atIndex a i) (atIndex b i) rule l file name ∧
-      (∀ k ∈ FileNumber.previous rule name, k = "number:" ++ name ∨ k ∈ args) ∧
+      (∀ k ∈ FileNumber.previous rule name,
+        k = "number:" ++ name ∨ k = "numeric-predicates" ∨ k ∈ args) ∧
       authorized (FileNumber.previous rule name) a.pool (atIndex a i) rule ∧
       FileNumber.independent (FileNumber.previous rule name) a.pool (atIndex a i) rule := by
   rcases checked.2 mem part only with ⟨l,file,name,w⟩ | ⟨absent,_⟩
-  · simp only [NumberAdmission.ordinary,part] at permitted
-    exact ⟨l,file,name,w,w.replay permitted only⟩
+  · exact ⟨l,file,name,w,w.replay⟩
   · simp [permitted] at absent
+
+-- No global declaration means no contract on a built-in name, no
+-- implicit order for a local and no receipt inferred through a write.
+-- Every comparison in the selected plan has its own replayable grant.
+theorem ScopedPlan.standalone {args : List String} {a b : Image} {f : Maps}
+    (checked : ScopedPlan args a b f) (absent : "numeric-predicates" ∉ args)
+    {i first u v : Nat} {t : Point} {rule : Rule}
+    (mem : t ∈ f i) (part : t.part = .law first rule u v)
+    (target : FileNumber.comparison rule) :
+    let x := atIndex a i
+    let y := atIndex b i
+    ∃ l file name, FileNumber.Witness args a.pool x y rule l file name ∧
+      let keep := FileNumber.terms rule file name
+      FileNumber.declared args a.pool x rule = some keep ∧
+      FileNumber.required b.pool y rule = some keep ∧
+      keep ⊆ args ∧ "numeric-predicates" ∉ keep ∧
+      FileNumber.permit keep a.pool x l = some (FileNumber.term file name) ∧
+      FileNumber.permit keep b.pool y l = some (FileNumber.term file name) ∧
+      FileNumber.aligned keep a.pool x y rule ∧ authorized keep a.pool x rule := by
+  have only := FileNumber.needs_file (p := a.pool) (a := atIndex a i) absent target
+  rcases checked.2 mem part only with ⟨l,file,name,w⟩ | ⟨_,_,_,valid⟩
+  · rw [← checked.1]
+    exact ⟨l,file,name,w,w.standalone only⟩
+  · exact (absent valid.1).elim
 
 end Site.Details
 
 #print axioms Site.FileNumber.Witness.replay
+#print axioms Site.FileNumber.Witness.standalone
+#print axioms Site.FileNumber.Witness.exact_without_global
 #print axioms Site.Exec.Stack.Composed.file_number
 #print axioms Site.Details.scoped_selection
 #print axioms Site.Details.scoped_dispatch
 #print axioms Site.Details.scoped_inspect
 #print axioms Site.Details.ScopedPlan.replay
+#print axioms Site.Details.ScopedPlan.standalone

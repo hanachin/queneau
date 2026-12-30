@@ -6,6 +6,8 @@
 
 ここで数えた前提は `--assume` で指定した宣言。既定の比較条件は変えていない。今回増えたのは、一緒に検証できる修正の組み合わせ。`--verify=all` は初版と最終版をコンパイルし直す。Cop ごとの検証結果や修正の順序を渡す必要はない。
 
+[`cb.arity` に使う数値の前提を `optparse.rb` の `arity` に絞った版](standalone-numbers.ja.md#pprb-と-optparserb-の修正で使う場合)でも、同じ 69 コミット分をまとめて検証できた。
+
 ## それぞれの変更に必要な前提
 
 まず 3 Cop に絞った。ファイルごとに `Style/ParallelAssignment` と、別のメソッドを直す 1 Cop が関係する。

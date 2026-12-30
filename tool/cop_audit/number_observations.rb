@@ -29,33 +29,6 @@ module CopAudit
       end
       puts JSON.generate(result)
     RUBY
-    MATRIX = <<~RUBY
-      path = File.realpath(ARGV.first)
-      require path
-      result = [Matrix.diagonal.to_a, Matrix.diagonal(2,-3).to_a, Matrix[[1]].normal?]
-      class Cell
-        def conj = self
-        def *(_x) = self
-        def -(_x) = self
-        def coerce(_x) = [self, self]
-        def +(_x) = Object.new
-      end
-      begin
-        result << Matrix[[Cell.new]].normal?
-      rescue NoMethodError => e
-        result << e.name
-      end
-      hook = TracePoint.new(:line) do |event|
-        next unless event.path == path && event.lineno == 145
-        event.binding.local_variable_set(:size, nil)
-      end
-      begin
-        result << hook.enable { Matrix.diagonal.to_a }
-      rescue TypeError, NoMethodError => e
-        result << e.class.name
-      end
-      puts JSON.generate(result)
-    RUBY
     STRUCT = <<~RUBY
       require File.realpath(ARGV.first)
       row = OpenStruct.new
@@ -98,10 +71,89 @@ module CopAudit
     RUBY
   end
 
+  # The two classes share a file and a local name. Check their inputs
+  # separately so a new assumption cannot go unnoticed.
+  module MatrixNumberProbes
+    MATRIX = <<~RUBY
+      path = File.realpath(ARGV.first)
+      require path
+      result = [Matrix.diagonal.to_a, Matrix.diagonal(2,-3).to_a, Matrix[[1]].normal?]
+      class Cell
+        def conj = self
+        def *(_x) = self
+        def -(_x) = self
+        def coerce(_x) = [self, self]
+        def +(_x) = Object.new
+      end
+      begin
+        result << Matrix[[Cell.new]].normal?
+      rescue NoMethodError => e
+        result << e.name
+      end
+      hook = TracePoint.new(:line) do |event|
+        next unless event.path == path && event.lineno == 145
+        event.binding.local_variable_set(:size, nil)
+      end
+      begin
+        result << hook.enable { Matrix.diagonal.to_a }
+      rescue TypeError, NoMethodError => e
+        result << e.class.name
+      end
+      puts JSON.generate(result)
+    RUBY
+    VECTOR = <<~RUBY
+      path = File.realpath(ARGV.first)
+      require path
+      raise path unless Vector.method(:zero).source_location == [path, 2013]
+      class Count
+        include Comparable
+        def initialize(n)
+          @n = n
+        end
+        def <=>(other) = @n <=> other
+        def to_int = @n
+      end
+      results = [0, 2, -1, Count.new(2), Count.new(-1), nil].map do |size|
+        Vector.zero(size).to_a
+      rescue ArgumentError
+        'invalid'
+      rescue NoMethodError => e
+        raise unless e.receiver.equal?(size)
+        [e.class.name, e.name]
+      end
+      puts JSON.generate(results)
+    RUBY
+
+    private
+
+    # Matrix.diagonal reads a local initialized from an array. Another
+    # class in the same file takes a formal argument with the same name.
+    def vector(path)
+      normal = [[], [0, 0], 'invalid']
+      missing = %w[NoMethodError negative?]
+      before = [*normal, [0, 0], 'invalid', %w[NoMethodError <]]
+      after = [*normal, missing, missing, missing]
+      check(path, 2014, VECTOR, [before, after]) { |file, pair| file_size(file, pair, 'formal') }
+    end
+
+    def file_size(path, versions, via)
+      policy = ["file-number:#{path}:size"]
+      step = compare(path, versions, policy)
+      raise path unless step.fetch(:status) == 'matched' && step.dig(:proof, :assume) == policy
+
+      site = step.dig(:proof, :sites, 0)
+      raise path unless site.fetch('subject') == 'size' && site.fetch('requires') == policy &&
+                        site.dig('numeric_source', 'via') == via
+
+      step
+    end
+  end
+
   # Run only the pinned files, one RuboCop correction at a time. The
   # deliberate failures in these examples are outside the numeric laws.
   class NumberObservations
     include NumberProbes
+    include MatrixNumberProbes
     include GuardedNumberProbes
 
     COP = 'Style/NumericPredicate'
@@ -129,7 +181,10 @@ module CopAudit
         rows = [[], [[2, 0], [0, -3]], true]
         before = [*rows, false, 'TypeError']
         path = 'matrix-0.4.3/lib/matrix.rb'
-        check(path, 145, MATRIX, [before, [*rows, false, 'NoMethodError']], 'size')
+        check(path, 145, MATRIX, [before, [*rows, false, 'NoMethodError']], 'size') do |file, pair|
+          file_size(file, pair, 'assigned')
+        end
+        vector(path)
         check(path, 882, MATRIX, [before, [*rows, 'zero?', 'TypeError']])
         check('ostruct-0.6.3/lib/ostruct.rb', 284, STRUCT, [[12, nil, 'missing']] * 2, 'length')
         powers = %w[0.125 1.0 8.0]

@@ -36,24 +36,32 @@ def path (p : Pool) (b : Body) : Option String := do
 
 def term (file name : String) := "file-number:" ++ file ++ ":" ++ name
 
+def enabled (args : List String) := args.any fun arg => "file-number:".toList.isPrefixOf arg.toList
+
 def permit (args : List String) (p : Pool) (b : Body) (l : Label) : Option String := do
-  guard (args.any (·.startsWith "file-number:"))
+  guard (enabled args)
   let file ← path p b
   let name ← producer p b l
   let key := term file name
-  guard (args.contains key && args.contains "numeric-predicates")
+  guard (args.contains key)
   guard (key.splitOn ":" == ["file-number",file,name])
   return key
 
 end FileNumber
 
-def ordinaryNumber (args : List String) (p : Pool) (b : Body) (l : Label) : Bool := Id.run do
-  if ["putobject_INT2FIX_0_","putobject_INT2FIX_1_"].contains l.opcode then return true
-  if let ⟨"putobject",_,[.word i]⟩ := l then
-    return p[i]?.any fun v => [4,10,21].contains (v.tag % 32)
-  let some name := producer p b l | return false
-  return args.contains ("number:" ++ name) ||
-    (l.opcode == "send" && ["size","length","bytesize","arity","to_i"].contains name)
+def numericEnabled (args : List String) :=
+  args.contains "numeric-predicates" || FileNumber.enabled args
+
+-- Even an implicit numeric producer such as #size spends the global
+-- declaration. A selected family or a named operand is not enough.
+def ordinaryNumber (args : List String) (p : Pool) (b : Body) (l : Label) : Bool :=
+  args.contains "numeric-predicates" && Id.run do
+    if ["putobject_INT2FIX_0_","putobject_INT2FIX_1_"].contains l.opcode then return true
+    if let ⟨"putobject",_,[.word i]⟩ := l then
+      return p[i]?.any fun v => [4,10,21].contains (v.tag % 32)
+    let some name := producer p b l | return false
+    return args.contains ("number:" ++ name) ||
+      (l.opcode == "send" && ["size","length","bytesize","arity","to_i"].contains name)
 
 def numeric (args : List String) (p : Pool) (b : Body) (l : Label) : Bool :=
   ordinaryNumber args p b l || (FileNumber.permit args p b l).isSome
@@ -99,7 +107,7 @@ def exchange (q : OrderTest) : Exchange.Change :=
   ⟨plain "putobject_INT2FIX_0_",q.expression,op,false⟩
 
 def valid (q : OrderTest) (args : List String) (p : Pool) (f : Body) : Bool :=
-  args.contains "numeric-predicates" && q.call.opcode == "send" &&
+  numericEnabled args && q.call.opcode == "send" &&
     q.exchange.valid args p (producer p f) && numeric args p f q.call &&
     decide (p[atomId (symbol q.test.pred)]? = some (symbol q.test.pred))
 
@@ -251,10 +259,10 @@ theorem OrderTest.middle (q : OrderTest) :
 
 theorem OrderTest.permissions {q : OrderTest} {args p f}
     (ok : authorized args p f (.orderTest q)) :
-    "numeric-predicates" ∈ args ∧ q.call.opcode = "send" ∧
+    numericEnabled args ∧ q.call.opcode = "send" ∧
     q.exchange.valid args p (producer p f) ∧
     authorized args p f (.number #[q.call] q.test) := by
-  simp only [authorized,OrderTest.valid,Bool.and_eq_true,List.contains_iff_mem,beq_iff_eq] at ok
+  simp only [authorized,OrderTest.valid,Bool.and_eq_true,beq_iff_eq] at ok
   obtain ⟨⟨⟨⟨selected,send⟩,valid⟩,number⟩,_⟩ := ok
   exact ⟨selected,send,valid,by simp [authorized,number]⟩
 
@@ -322,6 +330,17 @@ def operand : Rule → Option Label
   | .orderTest q => some q.call
   | _ => none
 
+-- A standalone declaration covers the numeric operand. In a combined
+-- swap and predicate it still cannot discharge the integer-order law.
+def terms (r : Rule) (file name : String) : List String :=
+  match r with
+  | .orderTest .. => [term file name,"integer-order:" ++ name]
+  | _ => [term file name]
+
+def required (p : Pool) (b : Body) (r : Rule) : Option (List String) := do
+  let l ← operand r
+  return terms r (← path p b) (← producer p b l)
+
 -- Apply the two-sided check to the original instruction templates.
 -- A temporary number: hint during search cannot turn this check off.
 def aligned (args : List String) (p : Pool) (a b : Body) (r : Rule) : Bool :=
@@ -339,16 +358,16 @@ theorem path_source {file : String} (ok : path p a = some file) :
 
 theorem bound {key : String} (ok : permit args p a l = some key) :
     ∃ file name, path p a = some file ∧ producer p a l = some name ∧
-      key = term file name ∧ key ∈ args ∧ "numeric-predicates" ∈ args ∧
+      key = term file name ∧ key ∈ args ∧
       key.splitOn ":" = ["file-number",file,name] := by
   simp [permit,guard,Option.bind_eq_some_iff] at ok
-  obtain ⟨_,file,left,name,got,⟨mem,required⟩,parts,rfl⟩ := ok
-  exact ⟨file,name,left,got,rfl,mem,required,parts⟩
+  obtain ⟨_,file,left,name,got,mem,parts,rfl⟩ := ok
+  exact ⟨file,name,left,got,rfl,mem,parts⟩
 
 theorem wide {name : String} (got : producer p a l = some name) :
-    ordinaryNumber (("number:" ++ name) :: args) p a l := by
+    ordinaryNumber (("number:" ++ name) :: "numeric-predicates" :: args) p a l := by
   unfold ordinaryNumber
-  simp only [Id.run]
+  simp only [List.contains_cons,beq_self_eq_true,Bool.true_or,Bool.or_true,Bool.true_and,Id.run]
   split
   · rfl
   split
@@ -356,14 +375,40 @@ theorem wide {name : String} (got : producer p a l = some name) :
   · simp [got]
     rfl
 
--- Exactly the three numeric families can spend this kind of grant.
--- For the reversed form, an order witness may independently suffice.
+-- Is the selected numeric evidence independent of the file grant?
+-- On a reversed local, authorization tries a numeric read before the
+-- order witness. Account for that same choice in the explanation.
 def independent (args : List String) (p : Pool) (b : Body) (r : Rule) : Bool :=
   match r with
   | .number load _ => load[0]?.any (ordinaryNumber args p b)
-  | .reversed l event t => ordinaryNumber args p b l || OrderedRead.valid args p b l event t
+  | .reversed l event t => ordinaryNumber args p b l ||
+      ((permit args p b l).isNone && OrderedRead.valid args p b l event t)
   | .orderTest q => ordinaryNumber args p b q.call
   | _ => true
+
+def comparison : Rule → Bool
+  | .number .. | .reversed .. | .orderTest .. => true
+  | _ => false
+
+-- A declared name and a derivation through stores are different kinds
+-- of evidence. A compiler-derived store has no file grant to display.
+def declared (args : List String) (p : Pool) (b : Body) (r : Rule) : Option (List String) := do
+  guard (!independent args p b r)
+  let _ ← permit args p b (← operand r)
+  required p b r
+
+theorem needs_file (absent : "numeric-predicates" ∉ args) (target : comparison r) :
+    independent args p a r = false := by
+  have off : ∀ value, ordinaryNumber args p a value = false := by
+    intro value
+    simp [ordinaryNumber,absent]
+  cases r <;> try contradiction
+  case number load t =>
+    cases eq : load[0]? <;> simp [independent,eq,off]
+  case reversed q event t =>
+    simp [independent,off,OrderedRead.valid]
+    split <;> simp [absent]
+  case orderTest q => exact off _
 
 theorem used (ok : authorized args p a r) (only : independent args p a r = false) :
     ∃ l key, operand r = some l ∧ permit args p a l = some key := by
@@ -379,10 +424,11 @@ theorem used (ok : authorized args p a r) (only : independent args p a r = false
     obtain ⟨key,matching⟩ := Option.isSome_iff_exists.mp found
     exact ⟨first,key,read,matching⟩
   case reversed l event t =>
-    simp only [independent,Bool.or_eq_false_iff] at only
-    simp [authorized,numeric,only] at ok
-    obtain ⟨key,matching⟩ := Option.isSome_iff_exists.mp ok.2
-    exact ⟨l,key,rfl,matching⟩
+    cases receipt : permit args p a l with
+    | some key => exact ⟨l,key,rfl,receipt⟩
+    | none =>
+      simp [independent,receipt] at only
+      simp [authorized,numeric,receipt,only] at ok
   case orderTest q =>
     change ordinaryNumber args p a q.call = false at only
     simp only [authorized,OrderTest.valid,Bool.and_eq_true] at ok
@@ -402,25 +448,26 @@ structure Witness (args : List String) (p : Pool) (a b : Body) (r : Rule)
   old : producer p a l = some name
   new : producer p b l = some name
   granted : term file name ∈ args
-  protocol : "numeric-predicates" ∈ args
+  permission : authorized args p a r
+  receipt : permit args p a l = some (term file name)
   spelling : (term file name).splitOn ":" = ["file-number",file,name]
-  wider : ∀ other, ordinaryNumber (("number:" ++ name) :: other) p a l ∧
-    ordinaryNumber (("number:" ++ name) :: other) p b l
+  wider : ∀ other, ordinaryNumber (("number:" ++ name) :: "numeric-predicates" :: other) p a l ∧
+    ordinaryNumber (("number:" ++ name) :: "numeric-predicates" :: other) p b l
 
-theorem selected {key : String} (pair : aligned args p a b r)
+theorem selected {key : String} (ok : authorized args p a r) (pair : aligned args p a b r)
     (source : operand r = some l) (found : permit args p a l = some key) :
     ∃ file name, key = term file name ∧ Witness args p a b r l file name := by
-  obtain ⟨file,name,atFile,called,rfl,allowed,required,parts⟩ := bound found
+  obtain ⟨file,name,atFile,called,rfl,allowed,parts⟩ := bound found
   simp [aligned,source,found] at pair
   have right := pair.2.symm.trans called
-  exact ⟨file,name,rfl,source,atFile,pair.1.symm.trans atFile,called,right,allowed,required,parts,
+  exact ⟨file,name,rfl,source,atFile,pair.1.symm.trans atFile,called,right,allowed,ok,found,parts,
     fun _ => ⟨wide called,wide right⟩⟩
 
 theorem checked (ok : authorized args p a r) (pair : aligned args p a b r)
     (only : independent args p a r = false) :
     ∃ l file name, Witness args p a b r l file name := by
   obtain ⟨l,key,source,found⟩ := used ok only
-  obtain ⟨file,name,_,witness⟩ := selected pair source found
+  obtain ⟨file,name,_,witness⟩ := selected ok pair source found
   exact ⟨l,file,name,witness⟩
 
 end FileNumber
@@ -441,11 +488,12 @@ def modes (mode : Nat) (args : List String) : List Nat :=
     let aliases := if args.any (fun s => (Methods.parse s).isSome) then [131072] else []
     let globals := if Globals.enabled args then [Globals.mode] else []
     let orders := if !Exchange.enabled args then [] else
-      if args.contains "numeric-predicates" then [Exchange.mode,OrderTest.mode] else [Exchange.mode]
+      if numericEnabled args then [Exchange.mode,OrderTest.mode] else [Exchange.mode]
     aliases ++ ([("exception-construction",64), ("numeric-predicates",128), ("string-concatenation",256),
      ("program-name-alias",512), ("hash-key-alias",1024), ("endless-slice",2048),
      ("array-index",Offsets.mode), ("literal-interpolation",Pieces.mode)].filterMap
-      fun (name,flag) => if args.contains name then some flag else none) ++ globals ++ orders
+      fun (name,flag) => if args.contains name || (flag == 128 && FileNumber.enabled args)
+        then some flag else none) ++ globals ++ orders
 
 -- Outside the window all instructions and addresses must agree. No
 -- handler, dispatch table or jump may enter the middle of either side.

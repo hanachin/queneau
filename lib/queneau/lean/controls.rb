@@ -30,9 +30,10 @@ module Queneau
                               'def f(x); y = x ? false : 1; y.name; end', 'preserved-stack'],
         'returns' => ['def f(x); x.a&.b; end', 'def f(x); x.a.b; end', 'non-nil:a'],
         'exception-construction' => ['raise ArgumentError.new("a")', 'raise ArgumentError, "a"'],
-        'numeric-predicates' => ['def f(x); x == 0; end', 'def f(x); x.zero?; end', 'number:x'],
+        'numeric-predicates' => ['def f(x); x == 0; end', 'def f(x); x.zero?; end',
+                                 'numeric-predicates', 'number:x'],
         'file-number' => ['def f(n); n % 2 == 0; end', 'def f(n); (n % 2).zero?; end',
-                          'numeric-predicates', 'file-number:probe.rb:%'],
+                          'file-number:probe.rb:%'],
         'block-number' => ['def check(xs); xs.each { |n| n == 0 }; end',
                            'def check(xs); xs.each { |n| n.zero? }; end',
                            'numeric-predicates', 'block-number:probe.rb:check:xs.each:1:n'],
@@ -130,6 +131,11 @@ module Queneau
         before, after, *args = PAIRS.fetch(law)
         pair = [before, after].map { |s| Binary.compile(s, 'other.rb', specialized_instruction: false) }
         raise Error, "Lean checker accepted #{law} in another file" if query(*pair, flag, args)
+        return unless law == 'file-number'
+
+        size = ['def f(xs); xs.size == 0; end', 'def f(xs); xs.size.zero?; end']
+        pair = size.map { |s| Binary.compile(s, 'probe.rb', specialized_instruction: false) }
+        raise Error, 'Lean checker assumed a numeric size without permission' if query(*pair, flag, args)
       end
 
       def probe_string_conversion!

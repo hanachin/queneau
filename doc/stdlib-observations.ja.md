@@ -145,7 +145,7 @@ alias $DEFAULT_OUTPUT $>
 
 ### コールバックの arity が整数を返さない場合
 
-`optparse.rb` の `OptionParser#callback!` では、`Style/NumericPredicate` によって `(arity = cb.arity) < 0` が `(arity = cb.arity).negative?` になります。この修正は上の 3 Cop での `-a` には含まれず、`-A` に含まれます。Queneau では `numeric-predicates` を明示したときに採用しました。
+`optparse.rb` の `OptionParser#callback!` では、`Style/NumericPredicate` によって `(arity = cb.arity) < 0` が `(arity = cb.arity).negative?` になります。この修正は上の 3 Cop での `-a` には含まれず、`-A` に含まれます。Queneau では `numeric-predicates` を明示したときに採用しました。[`file-number:lib/optparse.rb:arity` で前提を絞った場合](standalone-numbers.ja.md#pprb-と-optparserb-の修正で使う場合)にも、この比較は採用されました。
 
 通常の `Proc#arity` は整数を返します。次の例では、このコールバックだけ `arity` の戻り値を意図的に変えています。`<` と `>` に応答しても `negative?` には応答しない値です。
 

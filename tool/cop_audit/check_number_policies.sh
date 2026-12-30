@@ -21,12 +21,23 @@ esac
 # path, keeping the full proof including its instruction locations.
 reference() {
   jq -cS --rawfile terms "$1" '
+    def contracts:
+      map({name: ., origin: (if .=="numeric-predicates" then "builtin" else "user" end)});
+    def translate($from;$to):
+      if ((.proof.assume // []) | index($from[-1])) == null then .
+      elif .proof.assume != $from or .proof.contracts != ($from|contracts) or
+           (.proof.sites | length) == 0 or any(.proof.sites[]; .requires != $from)
+        then error("not a separate remainder comparison")
+      else
+        .proof.assume = $to | .proof.contracts = ($to|contracts) | .proof.sites[].requires = $to
+      end;
     ($terms|split("\n")) as $enabled |
-    with_entries(.key as $path | ("file-number:" + $path + ":%") as $key |
+    ["numeric-predicates","number:%"] as $wide |
+    with_entries(["file-number:" + .key + ":%"] as $local |
       if ($enabled|index("number:%")) then
-        .value |= walk(if . == $key then "number:%" else . end)
-      elif ($enabled|index($key)) then
-        .value |= walk(if . == "number:%" then $key else . end)
+        .value |= map(translate($local;$wide))
+      elif ($enabled|index($local[0])) then
+        .value |= map(translate($wide;$local))
       else . end)
   ' "$2"
 }

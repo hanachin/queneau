@@ -24,11 +24,12 @@ class LeanNumbersTest < RepoTest
     pairs = paths.map { |path| [*pair, path] }
     rows = compare(pairs, [RULE, term, 'file-number:other.rb:%', 'file-number:lib/sample.rb:n'])
     assert_equal rows, compare(pairs, [RULE, term], jobs: 1)
+    assert_equal rows, compare(pairs, [term], jobs: 1)
     paths.zip(rows).each do |path, row|
       if path == PATH
-        assert_equal [RULE, term], row.dig(:proof, :assume)
+        assert_equal [term], row.dig(:proof, :assume)
         site = row.dig(:proof, :sites, 0)
-        assert_equal [RULE, term], site[:requires]
+        assert_equal [term], site[:requires]
         assert_equal '%', site[:subject]
       else
         assert_equal 'held', row[:status], path
@@ -45,10 +46,12 @@ class LeanNumbersTest < RepoTest
              ['def f(n); work { n == 0 }; end', 'def f(n); work { n.zero? }; end']]
     term = "file-number:#{PATH}:n"
     policy = [RULE, term]
-    compare(pairs, policy).each do |row|
+    rows = compare(pairs, policy)
+    assert_equal rows, compare(pairs, [term])
+    rows.each do |row|
       assert_equal 'matched', row[:status]
-      assert_equal policy, row.dig(:proof, :assume)
-      assert_equal policy, row.dig(:proof, :sites, 0, :requires)
+      assert_equal [term], row.dig(:proof, :assume)
+      assert_equal [term], row.dig(:proof, :sites, 0, :requires)
     end
     assert_held pairs, [RULE]
     assert_held pairs, [RULE, "file-number:#{PATH}:m"]
@@ -57,7 +60,7 @@ class LeanNumbersTest < RepoTest
     ivar = ['def f; @n < 0; end', 'def f; @n.negative?; end']
     assert_held [ivar], policy
     ivar_terms = [RULE, "file-number:#{PATH}:@n"]
-    assert_equal ivar_terms, compare([ivar], ivar_terms).first.dig(:proof, :assume)
+    assert_equal ivar_terms.drop(1), compare([ivar], ivar_terms).first.dig(:proof, :assume)
   end
 
   def test_a_file_number_and_an_integer_order_share_one_call
@@ -65,12 +68,120 @@ class LeanNumbersTest < RepoTest
     terms = [RULE, "file-number:#{PATH}:x", 'integer-order:x']
     step = compare([pair], terms).first
     assert_equal 'prism_combined', step[:matched_by]
-    assert_equal terms, step.dig(:proof, :assume)
-    assert_equal terms, step.dig(:proof, :sites, 0, :requires)
+    assert_equal step, compare([pair], terms.drop(1)).first
+    assert_equal terms.drop(1), step.dig(:proof, :assume)
+    assert_equal terms.drop(1), step.dig(:proof, :sites, 0, :requires)
     assert_equal 'positive?', step.dig(:proof, :sites, 0, :order_test, :predicate)
     assert_held [pair], terms.take(2)
     assert_held [pair], [RULE, 'integer-order:x']
     assert_held [[*pair, 'sample.rb']], terms
+  end
+
+  def test_standalone_file_grant_cannot_provide_a_protocol_for_other_operands
+    mod = ['def div(n); n % 2 == 0; end', 'def div(n); (n % 2).zero?; end']
+    term = "file-number:#{PATH}:%"
+    size = ['def f(xs); xs.size == 0; end', 'def f(xs); xs.size.zero?; end']
+    other = %w[size length bytesize arity to_i].flat_map do |name|
+      [size.map { |source| source.sub('size', name) }, assigned("n = xs.#{name}")]
+    end
+    other << assigned('n = 1')
+    other << ['def f(n); 0 > n; end', 'def f(n); n.negative?; end']
+    assert_held other, [term, 'integer-order:n']
+    assert_held other.map { |pair| [*pair, 'other.rb'] }, [term]
+    combined = other.map { |pair| mod.zip(pair).map { |parts| parts.join("\n") } }
+    assert_held combined, [term]
+    assert_held [mod], ["file-number:#{PATH}:size"]
+    assert_held [assigned('n = xs.size')], ["file-number:#{PATH}:size"]
+    [mod, size].zip(['%', 'size']).each do |pair, name|
+      grant = ["file-number:#{PATH}:#{name}"]
+      row = compare([pair], grant).first
+      assert_equal grant, row.dig(:proof, :assume)
+      assert_equal grant, row.dig(:proof, :sites, 0, :requires)
+    end
+    keep = [term, "file-number:#{PATH}:size"]
+    both = compare([combined.first], keep).first
+    assert_equal keep, both.dig(:proof, :assume)
+    assert_equal(keep.map { |key| [key] }, both.dig(:proof, :sites).map { |site| site[:requires] })
+  end
+
+  def test_same_file_grant_includes_a_call_and_a_local_with_the_same_name
+    source = 'def check(xs, size); [xs.size == 0, size == 0]; end'
+    call_only = source.sub('xs.size == 0', 'xs.size.zero?')
+    both = call_only.sub('size == 0', 'size.zero?')
+    assert_held [[source, both]], [RULE]
+    assert_equal 'matched', compare([[source, call_only]], [RULE]).first[:status]
+
+    term = "file-number:#{PATH}:size"
+    row = compare([[source, both]], [term]).first
+    assert_equal [term], row.dig(:proof, :assume)
+    sites = row.dig(:proof, :sites)
+    assert_equal(%w[result local], sites.map { |site| site.dig(:numeric_source, :kind) })
+    assert_equal([[term], [term]], sites.map { |site| site[:requires] })
+    versions = [source, call_only, both].map { |text| Class.new { class_eval(text) }.new }
+    versions.each { |program| assert_equal [true, false], program.check([], 1) }
+    versions.take(2).each { |program| assert_equal [true, false], program.check([], nil) }
+    error = assert_raises(NoMethodError) { versions.last.check([], nil) }
+    assert_equal :zero?, error.name
+    assert_nil error.receiver
+  end
+
+  def test_file_number_must_hold_on_every_visit_to_a_comparison
+    before = <<~RUBY
+      def check(items, events)
+        items.map do |xs|
+          events << :read
+          xs.size == 0
+        rescue NoMethodError
+          events << :caught
+          :absent
+        ensure
+          events << :after
+        end
+      end
+    RUBY
+    pair = [before, before.sub('xs.size == 0', 'xs.size.zero?')]
+    terms = ["file-number:#{PATH}:size"]
+    step = compare([pair], terms).first
+    assert_equal 'prism_numeric_predicates', step[:matched_by]
+    assert_equal terms, step.dig(:proof, :sites, 0, :requires)
+    assert_held [pair], ["file-number:#{PATH}:%"]
+    assert_held [[*pair, 'other.rb']], terms
+
+    pair.each_with_index do |text, version|
+      program = Class.new { class_eval(text) }.new
+      events = []
+      assert_equal [true, false], program.check([[], [1]], events)
+      assert_equal %i[read after read after], events
+
+      events = []
+      value = program.check([[], 'abc'.each_line], events)
+      assert_equal [[true, false], [true, :absent]][version], value
+      assert_equal [%i[read after read after], %i[read after read caught after]][version], events
+
+      events = []
+      query = lambda do
+        events << :size
+        raise Interrupt
+      end
+      interrupted = Enumerator.new(query) { |y| y << 1 }
+      assert_raises(Interrupt) { program.check([[], interrupted], events) }
+      assert_equal %i[read after read size after], events
+    end
+  end
+
+  def test_file_grants_can_be_replayed_across_a_handler_or_another_method
+    term = "file-number:#{PATH}:n"
+    pair = ['def pos(n); n > 0; rescue; nil; end', 'def pos(n); n.positive?; rescue; nil; end']
+    moves = ['def move(p, q); a, b = p, q; [a, b]; end', 'def move(p, q); a = p; b = q; [a, b]; end']
+    joined = moves.zip(pair).map { |parts| parts.join("\n") }
+    rows = compare([pair, joined], [term])
+    rows.each do |row|
+      assert_equal [term], row.dig(:proof, :assume)
+      assert_equal([[term]], row.dig(:proof, :sites).filter_map { |s| s[:requires] if s[:rule] == 128 })
+    end
+    assert_equal 'prism_composed', rows.last[:matched_by]
+    assert_held [[*pair, 'other.rb'], [*joined, 'other.rb']], [term]
+    assert_held [[joined.first, joined.last.sub('nil', '1')]], [term]
   end
 
   def test_file_scope_and_an_inferred_number_coexist_in_different_methods
@@ -84,6 +195,37 @@ class LeanNumbersTest < RepoTest
     assert_file_and_store(["#{moves.first}\n#{start}", "#{moves.last}\n#{tip}"], 'prism_composed')
     assert_file_and_store(["#{branch.first}\n#{start}", "#{branch.last}\n#{tip}"], 'prism_combined',
                           %w[unobserved-branch-polls non-false:local:k])
+  end
+
+  def test_each_numeric_site_explains_only_its_own_contract_when_an_order_witness_overlaps
+    before = <<~RUBY
+      def f(n); 0 > n; end
+      def g(n); n < 0; end
+      def h(xs); xs.size == 0; end
+      def ord(n); 0 > n; end
+    RUBY
+    after = <<~RUBY
+      def f(n); n.negative?; end
+      def g(n); n.negative?; end
+      def h(xs); xs.size.zero?; end
+      def ord(n); n < 0; end
+    RUBY
+    scoped = "file-number:#{PATH}:n"
+    terms = [RULE, 'integer-order:n', scoped]
+    unused = %w[other a b c d].map { |name| "file-number:#{name}.rb:n" }
+    [terms, terms.reverse, unused + terms].each do |args|
+      step = compare([[before, after]], args).first
+      assert_equal terms.sort, step.dig(:proof, :assume).sort
+      sites = step.dig(:proof, :sites)
+      declarations = sites.map { |site| site.fetch(:requires) }
+      assert_equal [[scoped], [scoped], [RULE], ['integer-order:n']], declarations
+      refute sites.first.key?(:order_test)
+      before.lines.zip(after.lines, sites).each do |left, right, site|
+        pair = [[left, right]]
+        assert_equal 'matched', compare(pair, site.fetch(:requires)).first.fetch(:status)
+        assert_held pair, []
+      end
+    end
   end
 
   def test_a_superfluous_file_number_does_not_hide_a_store_or_an_order_witness
@@ -504,7 +646,8 @@ class LeanNumbersTest < RepoTest
     assert_equal engine, direct[:matched_by]
     assert_equal terms, direct.dig(:proof, :assume)
     from_path, inferred = direct.dig(:proof, :sites).select { |s| s[:rule] == 128 }
-    assert_equal number, from_path[:requires]
+    assert_equal number.drop(1), from_path[:requires]
+    assert_held [pair], terms.drop(1)
     refute from_path.key?(:assigned_number)
     assert_equal [RULE], inferred[:requires]
     assert inferred.key?(:assigned_number)
@@ -565,7 +708,7 @@ class LeanNumberHistoryTest < RepoTest
   def test_stdin_uses_the_exact_supplied_file_name
     text = "def even(n)\n  n % 2 == 0\nend\n"
     fixed = "def even(n)\n  (n % 2).zero?\nend\n"
-    flags = [*FLAGS, '--assume=numeric-predicates,file-number:lib/a.rb:%', '--only=Style/NumericPredicate']
+    flags = [*FLAGS, '--assume=file-number:lib/a.rb:%', '--only=Style/NumericPredicate']
     project({ 'lib/a.rb' => text }) do
       %w[lib/a.rb ./lib/a.rb a.rb test/a.rb].each do |path|
         output = StringIO.new
@@ -575,6 +718,47 @@ class LeanNumberHistoryTest < RepoTest
         assert_equal path == 'lib/a.rb' ? fixed : text, output.string
       end
       assert_equal text, File.read('lib/a.rb')
+    end
+  end
+
+  def test_only_the_arity_comparison_needs_a_grant_when_combined_with_a_move
+    path = 'lib/options.rb'
+    term = "file-number:#{path}:arity"
+    original = <<~RUBY
+      def parse(eq, rest)
+        has_arg, val = eq, rest
+        [has_arg, val]
+      end
+
+      def callback(cb)
+        (arity = cb.arity) < 0 and arity = (1-arity)
+        arity
+      end
+
+      def empty?(xs)
+        xs.size == 0
+      end
+    RUBY
+    project({ path => original }) do
+      flags = [*FLAGS, "--assume=#{term}"]
+      range = "#{git('rev-parse', 'HEAD')}..HEAD"
+      report = cli(*flags, ONLY, '--commit=all').last
+      assert_equal 1, report[:commits]
+      assert_equal original.sub('has_arg, val = eq, rest', "has_arg = eq\n  val = rest")
+                           .sub('cb.arity) < 0', 'cb.arity).negative?'), File.read(path)
+      proof = cli(*flags, '--verify=all', range).first.fetch(:explanation)
+      assert_equal report[:explanation], proof
+      step = proof.fetch(path.to_sym).first
+      assert_equal 'prism_composed', step[:matched_by]
+      assert_equal [term], step.dig(:proof, :assume)
+      assert_equal 2, step.dig(:proof, :sites).size
+      move, comparison = step.dig(:proof, :sites)
+      assert_equal 'local-write', move[:change]
+      assert_empty move[:requires]
+      refute_equal move[:record], comparison[:record]
+      assert_equal [term], comparison[:requires]
+      assert_equal 'result', comparison.dig(:numeric_source, :kind)
+      assert_includes cli(*FLAGS, '--assume=file-number:lib/other.rb:arity', '--verify=all', range, exit_code: 2), path
     end
   end
 
@@ -594,7 +778,7 @@ class LeanNumberHistoryTest < RepoTest
         assert_equal report[:commits], cli(*flags, '--verify=cop', range).length
         proof = cli(*flags, '--verify=all', range).first.fetch(:explanation)
         assert_equal [accepted, 'plain.rb'], proof.keys.map(&:to_s).sort
-        assert_equal ['numeric-predicates', "file-number:#{accepted}:%"],
+        assert_equal ["file-number:#{accepted}:%"],
                      proof.fetch(accepted.to_sym).first.dig(:proof, :assume)
         wrong = "--assume=numeric-predicates,file-number:#{excluded}:%"
         assert_includes cli(*FLAGS, wrong, '--verify=all', range, exit_code: 2), accepted

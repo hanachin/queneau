@@ -306,7 +306,7 @@ queneau --assume=string-concatenation,utf8:path --diff
 | [`integer-order:mon`](doc/integer-order.ja.md) | `mon` is an integer and comparisons with an integer literal follow ordinary integer ordering | `12 < mon` → `mon > 12` |
 | [`numeric-predicates`](doc/number-stores.ja.md) | In every file, calls such as `size` return numbers. External code leaves the assigned locals unchanged. | `n = xs.size` followed by `n > 0` → `n.positive?` |
 | [`numeric-predicates,integer-order:sec`](doc/timeout-comparison.ja.md) | At this comparison the local `sec` holds an integer. The comparison and predicate use ordinary integer operations. | `0 > sec` → `sec.negative?` |
-| [`numeric-predicates,file-number:lib/prime.rb:%`](doc/file-numbers.ja.md) | The additional assumption that `%` returns a number applies only to `lib/prime.rb` | `n % 7 == 0` → `(n % 7).zero?` |
+| [`file-number:lib/prime.rb:%`](doc/standalone-numbers.ja.md) | Only `%` in `lib/prime.rb` is assumed to return a number | `n % 7 == 0` → `(n % 7).zero?` |
 | [`numeric-predicates,block-number:lib/a.rb:run:xs.each_with_index:2:i`](doc/number-scope.ja.md) | This block's second parameter `i` receives a number on every call and external code leaves it unchanged | `i == 0` → `i.zero?` |
 | `string-concatenation,utf8:path` | `path` is a UTF-8 string and interpolation preserves the result and effects of concatenation | `path + "/"` → `"#{path}/"` |
 | `program-name-alias` | `$0` and `$PROGRAM_NAME` read the same global variable | `File.basename($0)` → `File.basename($PROGRAM_NAME)` |

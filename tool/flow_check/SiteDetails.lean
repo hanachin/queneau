@@ -151,14 +151,15 @@ def obligation (args : List String) (a : Image) (i : Nat) (x y : Body) (t : Exec
         | .offset q => ((q.required p x).getD []).eraseDups
         | .orderTest q => witness args (fun terms => q.valid terms p x)
         | .reversed l .. =>
-          let term := if ordinaryNumber args p x l then (producer p x l).map ("number:" ++ ·)
-            else (FileNumber.permit args p x l).orElse fun _ => (producer p x l).map ("integer-order:" ++ ·)
-          name rule :: term.toList
+          -- FileNumber.declared supplies the scoped alternative below.
+          let kind := if ordinaryNumber args p x l then "number:" else "integer-order:"
+          name rule :: ((producer p x l).map (kind ++ ·)).toList
         | .exchange q => (q.changes.filterMap fun w => w.change.declaration (producer p x)).eraseDups
         | .aliasRead (.globalRead q) _ => witness args (q.valid · p)
         | .aliasRead (.method q) _ => witness args (q.valid · p)
         | _ => name rule :: args.filter fun arg => arg != name rule && !authorized (args.erase arg) p x rule
-      pure (u,v,rule.mode,subject p x rule,contracts)
+      let required := (FileNumber.declared args p x rule).getD contracts
+      pure (u,v,rule.mode,subject p x rule,required)
     | .identity c u v =>
       pure (u,v,Identity.mode,some c.info.type,c.requires)
     | .skip c u v =>

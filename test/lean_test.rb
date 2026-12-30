@@ -75,7 +75,12 @@ class LeanTest < RepoTest
                file-number:prime-0.1.4/lib/prime.rb:% file-number:lib/a.rb:[]]
     terms = checks.parse([rule, *valid, other_block].join(','))
     assert_equal [128], checks.modes(terms)
-    assert_includes cli("--assume=#{term}", exit_code: 2), rule
+    assert_equal [128], checks.modes(checks.parse(valid.join(',')))
+    assert_equal [128], checks.modes([term])
+    assert_equal [128, 64], checks.modes([term, 'exception-construction'])
+    assert_equal [64, 128], checks.modes([term, 'exception-construction', rule])
+    assert_includes cli("--assume=#{term},number:j", exit_code: 2), rule
+    assert_includes cli("--assume=#{term},#{other_block}", exit_code: 2), rule
     ['number:i', same_block].each do |overlap|
       args = ["--assume=#{term},#{rule}", "--assume=#{overlap}"]
       [args, args.reverse].each { |flags| assert_includes cli(*flags, exit_code: 2), 'overlapping' }

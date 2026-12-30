@@ -9,6 +9,7 @@ module CopAudit
   class FileNumbers
     INPUT = 'd6d6a173e65487f1aa6e2c9fc55046426d961aad7c3dbd541a5f4414c314d70d'
     WIDE = %w[number:% number:x].freeze
+    GLOBAL = 'numeric-predicates'
 
     def initialize(checker, input)
       @checker = File.realpath(checker)
@@ -28,19 +29,21 @@ module CopAudit
 
       (2**names.size).times do |mask|
         terms = names.select.with_index { |_, i| mask[i] == 1 }
-        result = check(terms)
-        result.each { |id, step| inspect_step(id, step, terms) }
-        count = result.count { |_, step| step[:status] == 'matched' }
-        yield({ mask: mask, terms: terms, pairs: result.size, matched: count })
+        local = check_set(terms, @plain)
+        count = check_set([GLOBAL, *terms], @base)
+        yield({ mask: mask, terms: terms, pairs: @pairs.size, matched: count, standalone: local })
       end
     end
 
     private
 
     def prepare
-      @base = check([])
+      @plain = check([])
+      raise 'expected held examples' unless @plain.values.all? { |step| step[:status] == 'held' }
+
+      @base = check([GLOBAL])
       @names = {}
-      @expected = check(WIDE).to_h do |id, step|
+      @expected = check([GLOBAL, *WIDE]).to_h do |id, step|
         term = declaration(id, step)
         @names[id] = term if term
         [id, term ? scope(step, term) : step]
@@ -63,7 +66,9 @@ module CopAudit
       options = Queneau::ComparisonOptions.new
       parser = OptionParser.new
       options.register(parser)
-      parser.parse!(%W[--lean --sources=iseq,flow,guards --assume=#{(['numeric-predicates'] + terms).join(',')}])
+      flags = %w[--lean --sources=iseq,flow,guards]
+      flags << "--assume=#{terms.join(',')}" unless terms.empty?
+      parser.parse!(flags)
       options
     end
 
@@ -92,19 +97,27 @@ module CopAudit
       "file-number:#{@pairs.fetch(id).path}:#{names.first.delete_prefix('number:')}"
     end
 
-    def scope(value, term)
-      case value
-      when Hash then value.transform_values { |v| scope(v, term) }
-      when Array then value.map { |v| scope(v, term) }
-      else WIDE.include?(value) ? term : value
+    def scope(step, term)
+      proof = step.fetch(:proof)
+      site = proof.fetch(:sites).fetch(0)
+      unless proof.fetch(:sites).one? && site.fetch('requires') == proof.fetch(:assume) &&
+             proof.fetch(:assume) == [GLOBAL, "number:#{site.fetch('subject')}"]
+        raise "not a single named comparison: #{term}"
       end
+
+      step.merge(proof: proof.merge(assume: [term], contracts: [{ name: term, origin: 'user' }],
+                                    sites: [site.merge('requires' => [term])]))
     end
 
-    def inspect_step(id, step, terms)
-      target = terms.include?(@names[id]) ? @expected : @base
-      return if target.fetch(id) == step
+    def check_set(terms, baseline)
+      result = check(terms)
+      result.each do |id, step|
+        target = terms.include?(@names[id]) ? @expected : baseline
+        next if target.fetch(id) == step
 
-      raise "unexpected result for #{id} with #{terms.inspect}: #{step.inspect} vs #{target.fetch(id).inspect}"
+        raise "unexpected result for #{id} with #{terms.inspect}: #{step.inspect} vs #{target.fetch(id).inspect}"
+      end
+      result.count { |_, step| step[:status] == 'matched' }
     end
   end
 end

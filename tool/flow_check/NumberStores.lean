@@ -30,7 +30,7 @@ def supported (a : Image) (i : Nat) (w : Write) :=
   match w.provider a.pool with
   | .constant (.integer _) => true
   | .operation ⟨"send",_,[.call (_+1) 16 0 [],.word 0]⟩ =>
-    Site.numeric [] a.pool (atIndex a i) w.source
+    Site.numeric ["numeric-predicates"] a.pool (atIndex a i) w.source
   | _ => false
 
 def describe (b : Body) (n : Nat) (op : Op) : Option (List Write) := do

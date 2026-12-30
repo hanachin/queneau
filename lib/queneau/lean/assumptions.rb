@@ -6,7 +6,8 @@ require_relative 'return_types'
 module Queneau
   module Lean
     # Only these ASCII declarations can enter an IBF header or Git trailer.
-    # A typed operand refines a law, and never enables one implicitly.
+    # A scoped declaration can select a checker without granting the
+    # corresponding assumption across the project.
     module Assumptions
       CAPTURES = 'closed-captures'
       POLLS = %w[unobserved-forward-jumps unobserved-branch-polls].freeze
@@ -23,7 +24,7 @@ module Queneau
                 'unobserved-forward-jumps' => 67_108_864, 'unobserved-branch-polls' => BRANCH_POLLS,
                 'preserved-stack' => PRESERVED_STACK }.freeze
       REQUIRES = { 'exception' => 'exception-construction', 'number' => 'numeric-predicates',
-                   'block-number' => 'numeric-predicates', 'file-number' => 'numeric-predicates',
+                   'block-number' => 'numeric-predicates',
                    'stable-read' => 'unobserved-branch-polls',
                    'utf8' => 'string-concatenation', 'string' => 'string-concatenation' }.freeze
       METHOD = /[a-zA-Z_]\w*[!?]?/
@@ -111,7 +112,10 @@ module Queneau
 
       def modes(values)
         validate(values)
+        # Keep the order of explicit modes when both forms are present.
+        numeric = MODES.fetch('numeric-predicates') unless values.include?('numeric-predicates')
         values.filter_map do |value|
+          next numeric if FILE_NUMBER.match?(value)
           next if value == CAPTURES || PARAMETER.match?(value) || NIL_RESULT.match?(value)
           next MODES.fetch('repeated-read') if READ.match?(value)
           next MODES.fetch('identity') if RESULT.match?(value)

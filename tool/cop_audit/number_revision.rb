@@ -94,9 +94,7 @@ module CopAudit
       reference = self.class.reference(version, path)
       remainder = site.fetch('subject') == '%'
       enabled = [37, remainder ? 30 : 36].include?(reference)
-      if remainder && reference != version
-        site = site.merge('requires' => ['numeric-predicates', "file-number:#{path}:%"])
-      end
+      site = site.merge('requires' => ["file-number:#{path}:%"]) if remainder && reference != version
       present = @sites.delete(self.class.key(path, site))
       raise "#{path} at #{site.fetch('before')}" unless enabled == !present.nil?
 

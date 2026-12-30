@@ -41,7 +41,7 @@ class CopAuditNumbersTest < RepoTest
         assert_equal(expected, [time, prime, decimal].map { |path| REVISION.reference(version, path) })
       end
     term = "file-number:#{prime}:%"
-    site = interval.merge('subject' => '%', 'requires' => ['numeric-predicates', term])
+    site = interval.merge('subject' => '%', 'requires' => [term])
     input = { prime => [{ 'proof' => { 'sites' => [site] } }] }
     assert_equal [REVISION.key(prime, site)], REVISION.intervals(input)
     broad = site.merge('requires' => %w[numeric-predicates number:%])
