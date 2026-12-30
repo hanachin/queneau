@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Use two independent copies of a distribution or an existing fixture.
 # SAMPLE is an MRI source, --gems (three cops), --gems-all, the six-file
-# fixture from check_numbers.sh (--numbers=DIR), the two-method fixtures
+# fixture from check_numbers.sh (--numbers=DIR), --joined=MRI for the
+# library and all 30 gems in a single project, the two-method fixtures
 # (--methods=DIR or --methods-all=DIR), --moves=DIR or --moves-all=DIR
 # for mixed assignments, --order=DIR or --order-all=DIR for GetoptLong,
 # or --after-a=DIR for check_history.sh.
@@ -16,12 +17,17 @@ jobs=${4:-1}
 only=()
 author=Fixture
 message=distribution
-if [[ $sample == --gems || $sample == --gems-all ]]; then
+if [[ $sample == --gems || $sample == --gems-all || $sample == --joined=* ]]; then
   ruby "$root/tool/cop_audit/frame_gems.rb" "$out/base" > "$out/roots"
   if [[ $sample == --gems ]]; then
     expected=c490cd325784909475b44c0c40d3a578ec484ca5
     new_cops=enable
     only=(--only=Style/GuardClause,Style/ParallelAssignment,Style/RedundantReturn)
+  elif [[ $sample == --joined=* ]]; then
+    mkdir "$out/base/lib"
+    cp "${sample#*=}"/lib/*.rb "$out/base/lib/"
+    expected=d5164c6e6f1a054e0785b2d07f8af76add6c27dd
+    new_cops=disable
   else
     expected=7f6c014bc38756c51963ceab5a6304a1c9e5e5a8
     new_cops=disable

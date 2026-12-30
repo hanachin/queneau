@@ -954,7 +954,7 @@ done
 
 [全区間の検査](#配布時から作った履歴の途中を調べる)では、`pristine_intervals.rb` の第 3 引数で宣言を指定します。配布時のツリー、ファイルのパスとモード、履歴の親子関係を照合します。`--verify=cop` と `--verify=all` の記録と、宣言の順序を含めた比較条件や判定方法が異なると停止します。
 
-`verify_groups.rb --withhold` は、初版と最終版の `proof.assume` に宣言があるファイルを一つずつ取り出します。そのファイルだけを変えた一時コミットを作り、表示された宣言だけで `--verify=all` が同じ証明を返すことを確認します。続いて宣言を一つずつ外し、同じ二つの版を再検査します。`reduced` は表示された組から、`alternate` は元の 59 個から外した結果。`other` は後者で検証できた場合の宣言です。`numeric-predicates` を外すときの `number:s` のように、同時に外した従属する宣言は `removed` に含まれます。
+`verify_groups.rb --withhold` は、初版と最終版の `proof.assume` に宣言があるファイルを一つずつ取り出します。そのファイルだけを変えた一時コミットを作り、表示された宣言だけで `--verify=all` が同じ証明を返すことを確認します。続いて宣言を一つずつ外し、同じ二つの版を再検査します。`reduced` は表示された組から、`alternate` は履歴の作成時に指定した全宣言（ここでは 59 個）から外した結果。`other` は後者で検証できた場合の宣言です。`numeric-predicates` を外すときの `number:s` のように、同時に外した従属する宣言は `removed` に含まれます。
 
 次は、親子と両端でそれぞれ使った宣言を元の順序で取り出し、親子で使った組で配布時から再度修正します。続いて `global-alias:` を外し、さらに `number:s` を外して同じ操作を繰り返します。出力先は新しいディレクトリに分けます。
 
@@ -986,6 +986,218 @@ done
 ```
 
 `library` では `parents.used` と `ends.used` が 1 項目異なります。両方の組に共通する宣言が 40 個あります。`gems` では二つの組が一致します。最後の二つの `diff` は各段階で外した宣言による最終版の違いを表示します。
+
+### 標準ライブラリと 30 gem を一緒に直す
+
+[宣言を外す手順](#宣言を外して配布時の版から作り直す)から続けます。標準ライブラリで残した 37 個に 30 gem で残した 7 個もすべて含まれます。同じ 37 個で 1 リポジトリの履歴を作り、別々に直した結果と比較します。
+
+```sh
+laws="$out/history-library-new/no-s.used"
+dir="$out/history-joined"
+bash "$tool/check_pristine.sh" "--joined=$mri" "$checker" "$dir" 2 "$laws"
+jq -s '.[0].explanation == (.[1].explanation + .[2].explanation)' \
+  "$dir/endpoints.json" "$out/history-library-no-s/endpoints.json" \
+  "$out/history-gems-no-s/endpoints.json"
+git -C "$dir/all/work" diff --name-only HEAD^ HEAD | wc -l
+bundle exec ruby "$tool/pristine_intervals.rb" "$dir/cop" "$checker" "$laws" > "$dir/intervals.jsonl"
+
+for mode in cop all; do
+  jq -csS 'map(select(.event=="decision")) | sort_by(.pass,.cop,.path)[]' \
+    "$dir/$mode/create.jsonl" > "$dir/$mode/joined"
+  jq -csS 'map(select(.event=="decision")) | sort_by(.pass,.cop,.path)[]' \
+    "$out/history-library-no-s/$mode/create.jsonl" \
+    "$out/history-gems-no-s/$mode/create.jsonl" > "$dir/$mode/separate"
+  cmp "$dir/$mode/joined" "$dir/$mode/separate" || exit 1
+done
+
+bundle exec ruby "$tool/verify_groups.rb" --withhold "$dir" "$checker" > "$dir/withheld.jsonl"
+jq -s '[length, (map(.path)|unique|length), (map(.drop)|unique|length),
+        (map(select(.reduced=="held" and .alternate=="held"))|length)]' "$dir/withheld.jsonl"
+bundle exec ruby tool/flow_check/experiments/site_inventory.rb --sources=iseq,flow,guards \
+  "$dir/all/work" "$(paste -sd, "$laws")" > "$dir/sites.json"
+jq '[.files[].file_entry | select(.)] | [length, (map(.bodies)|add), (map(.entries)|add),
+     (map(.with_conditions)|add), (map(.input_dependent|length)|add)]' "$dir/sites.json"
+```
+
+`cmp` は各周の修正案について、採否と説明をまとめて照合します。`withheld.jsonl` からはファイルと宣言の組、ファイル、宣言、両方の検査で保留した組の順で件数を表示します。`sites.json` からは入口の証明を得たファイル、本体、入口、条件がある本体、入口の値に依存する本体を数えます。[測定結果と条件](../../doc/ordered-predicates.ja.md#標準ライブラリと-30-gem-を一緒に直す)
+
+次の検査では配布時のファイルを基準に、`number:s` と 3 種類の `global-alias:` を戻す全 16 通りを試します。59 宣言の最終版と、この 4 個を外した場合の最終版に差があるファイルだけを選びます。どの宣言を使ったかという記録は、比較器の判定を得た後の照合に使います。
+
+```sh
+bundle exec ruby -Ilib -rqueneau -rjson - "$out" "$checker" <<'RUBY'
+out, checker = ARGV
+base = File.join(out, "history-library-new")
+small = File.readlines(File.join(base, "no-s.used"), chomp: true)
+all = File.readlines(File.join(base, "parents.used"), chomp: true)
+extra = all - small
+raise unless extra.size == 4 && (small - all).empty?
+
+pairs = {}
+%w[library gems].each do |sample|
+  old, new = %w[new no-s].map { |set| File.join(out, "history-#{sample}-#{set}") }
+  report = JSON.parse(File.read(File.join(old, "endpoints.json"))).fetch("explanation")
+  report.each do |path, (step)|
+    results = [old, new].map { |dir| File.read(File.join(dir, "all/work", path), encoding: "UTF-8") }
+    next if results.first == results.last
+
+    input = File.read(File.join(old, "base", path), encoding: "UTF-8")
+    pairs[path] = [input, results, step.fetch("proof")]
+  end
+end
+raise unless pairs.size == 9
+
+16.times do |mask|
+  enabled = extra.select.with_index { |_, i| mask[i] == 1 }
+  options = Queneau::ComparisonOptions.new
+  parser = OptionParser.new
+  options.register(parser)
+  terms = all - (extra - enabled)
+  parser.parse!(["--lean", "--sources=iseq,flow,guards", "--assume=#{terms.join(',')}"])
+  Queneau::VerificationPool.open(1, lean: checker, assume: options.assume) do |pool|
+    rows = pool.map(pairs.keys) do |path, worker|
+      input, results, proof = pairs.fetch(path)
+      check = worker.verifier(input, path, **options.policy)
+      full, reduced = results.map { |text| check.compare(text).matched_by }
+      used = proof.fetch("assume") & extra
+      raise path unless reduced && used.one? && (!!full == enabled.include?(used.first))
+
+      [!full.nil?, !reduced.nil?]
+    end
+    p [enabled, rows.transpose.map { |column| column.count(true) }]
+  end
+end
+RUBY
+```
+
+出力は有効にした宣言と、二つの版で通ったファイル数です。各ファイルで初版と最終版を直接比較します。
+
+### 別名の定義を切り替えて MRI のテストを実行する
+
+[4 ファイルの実行結果](../../doc/stdlib-observations.ja.md#4-ファイルで別名を一つずつ有効にした結果)を比べる手順です。`mri` は MRI 4.1.0preview2 のソース、`out` は[配布時から修正した履歴](#宣言を外して配布時の版から作り直す)の出力先です。この手順で作った版だけを実行します。オプション解析の補助ファイルは同じ配布物を使います。
+
+```sh
+(
+  set -eu
+  dir=$(mktemp -d)
+  cp -R "$mri/lib/optparse" "$dir/"
+  cat > "$dir/check.rb" <<'RUBY'
+mask = Integer(ENV.fetch('MASK'))
+alias $ERROR_INFO $! if mask[0] == 1
+alias $LAST_MATCH_INFO $~ if mask[1] == 1
+alias $DEFAULT_OUTPUT $> if mask[2] == 1
+require 'ipaddr'
+require 'optparse'
+require 'pp'
+require 'shellwords'
+def sources
+  checks = { ipaddr: IPAddr.instance_method(:to_s), pp: PP.method(:singleline_pp),
+             optparse: OptionParser.instance_method(:parse_in_order), shellwords: Shellwords.method(:shellsplit) }
+  checks.each do |name, method|
+    raise name.to_s unless File.identical?(method.source_location.first, File.join(__dir__, "#{name}.rb"))
+  end
+  warn "English=#{$LOADED_FEATURES.any? { |f| f.end_with?('/English.rb') }}"
+end
+sources
+at_exit { sources }
+if $PROGRAM_NAME == __FILE__
+  [-> { IPAddr.new('::ffff:127.0.0.1').to_s }, -> { PP.singleline_pp(:queneau).class },
+   -> { OptionParser.new.parse!(%w[--no-such-option]) }, -> { Shellwords.split(%q{"}) }].each do |example|
+    p example.call
+  rescue NoMethodError => e
+    p [e.class, e.name]
+  rescue StandardError => e
+    p e.class
+  end
+end
+RUBY
+  unset RUBYOPT RUBYLIB
+  for set in base new no-alias; do
+    src="$out/history-library-$set/all/work/lib"
+    if [ "$set" = base ]; then src="$mri/lib"; fi
+    cp "$src"/{ipaddr,optparse,pp,shellwords}.rb "$dir/"
+    for mode in 0 1 2 3 4 5 6 7 english; do
+      if [ "$set" != new ] && [ "$mode" != 0 ] && [ "$mode" != english ]; then continue; fi
+      echo "$set $mode"
+      cmd=(ruby --disable-gems -I "$dir")
+      if [ "$mode" = english ]; then
+        export MASK=0
+        cmd+=(-rEnglish)
+      else
+        export MASK=$mode
+      fi
+      "${cmd[@]}" "$dir/check.rb"
+      log="$dir/$set-$mode.log"
+      result=0
+      "${cmd[@]}" -rcheck "$mri/test/runner.rb" --tty=no --color=never \
+        --ruby "$(command -v ruby)" --seed 12345 test_ipaddr.rb test_pp.rb optparse test_shellwords.rb \
+        > "$log" 2>&1 || result=$?
+      echo "exit $result"
+      grep -E '^English=|tests, [0-9]+ assertions' "$log"
+    done
+  done
+)
+```
+
+`MASK` の下位 3 ビットがそれぞれ `$ERROR_INFO`、`$LAST_MATCH_INFO`、`$DEFAULT_OUTPUT` の定義に対応します。`new 0` は未定義のまま、`new 7` は 3 個を定義、`new english` は `-rEnglish` で起動します。`new` の一部の設定では同梱テストが失敗するので、終了コードと件数を記録して次へ進みます。
+
+### 連結と補間の実行を比べる
+
+[末尾のコピー](../../doc/entry-conditions.ja.md#末尾の文字列をコピーする場合)を含む二つのメソッドについて、配布時の版と修正後の版を比べます。`out` は[宣言を外す手順](#宣言を外して配布時の版から作り直す)の出力先です。`probe` は [計測用 MRI](../../doc/lean-flow.md#照合の再現) をビルドしたディレクトリです。
+
+```sh
+(cd tool/flow_check && lake build flow-check site-inventory)
+for set in new no-s; do
+  dir="$out/history-gems-$set"
+  ruby "$tool/string_copy_observations.rb" "$dir"
+  laws="$out/fewer"
+  if [ "$set" = no-s ]; then laws="$out/history-gems-new/no-s.used"; fi
+  bundle exec ruby tool/flow_check/experiments/site_inventory.rb --sources=iseq,flow,guards \
+    "$dir/all/work" "$(paste -sd, "$laws")" > "$dir/entries.json"
+  jq '[.files[] | select(.conditional)] |
+    {files:length, complete:map(select(.file_entry))|length, entries:map(.file_entry.entries)|add,
+     copies:[.[].bodies[].entry.claims[]? | select(.copied_suffix)]}' "$dir/entries.json"
+done
+(cd tool/flow_check && ruby mri/copied_suffix.rb "$probe/miniruby")
+```
+
+`string_copy_observations.rb` は Matrix 0.4.3 と BigDecimal 4.1.3 の記録とハッシュが一致する版だけを使います。BigDecimal 4.1.3 をインストールした MRI で、専用命令の有無を変えて、呼び出しを観測しない場合、回数を数える場合、2 回目の `String#+` で例外を投げる場合を比べます。`site_inventory.rb` はソースを実行せず、同じ履歴の入口の条件を集計します。`conditional` があるファイルだけを数え、単純な命令列の一致や別の定理で通ったファイルは除いています。
+
+### GetoptLong で一つの比較を二度直す
+
+[同じ比較に二つの規則を使う検証](../../doc/ordered-predicates.ja.md)の再現手順です。MRI 4.1.0preview2 と一緒に配布された getoptlong 0.2.1 を使います。`--order=DIR` は `Style/YodaCondition` と `Style/NumericPredicate`、`--order-all=DIR` は設定で有効な全 Cop を対象にします。配布物は読み取り専用で使い、初版のファイルと設定の Git ツリーを照合します。
+
+```sh
+tool="$PWD/tool/cop_audit"
+checker="$PWD/tool/flow_check/.lake/build/bin/flow-check"
+(cd tool/flow_check && lake build flow-check site-inventory)
+gems=$(ruby -e 'puts File.dirname(Gem::Specification.find_by_name("getoptlong", "0.2.1").full_gem_path)')
+runs=$(mktemp -d)
+printf '%s\n' numeric-predicates integer-order:length > "$runs/pair"
+printf '%s\n' numeric-predicates program-name-alias integer-order:length > "$runs/three"
+bash "$tool/check_pristine.sh" "--order=$gems" "$checker" "$runs/two" 1 "$runs/pair"
+bash "$tool/check_pristine.sh" "--order-all=$gems" "$checker" "$runs/all" 1 "$runs/three"
+for dir in "$runs/two" "$runs/all"; do
+  cmp "$dir/cop/tree" "$dir/all/tree"
+  cmp "$dir/cop/ends" "$dir/all/checked"
+  jq '.explanation[] | .[0].proof |
+      {assume, sites: (.sites | length), combined: [.sites[] | select(.order_test) |
+      {record, before, after, order_test, requires}]}' "$dir/endpoints.json"
+  bundle exec ruby "$tool/verify_intervals.rb" "$dir" "$checker" > "$dir/intervals.jsonl"
+  jq -s 'group_by(.event) | map([.[0].event,length])' "$dir/intervals.jsonl"
+done
+bundle exec ruby tool/flow_check/experiments/site_inventory.rb \
+  --sources=iseq,flow,guards --require-entries "$runs/two/all/work" "$(paste -sd, "$runs/pair")" |
+  jq '.files | map_values([.conditional,.file_entry.theorem,.file_entry.entries])'
+```
+
+`check_pristine.sh` は別々の初版から 2 種類の Git 履歴を作り、それぞれ `--verify=cop` と `--verify=all` を実行します。`verify_intervals.rb` は Cop 別の履歴から始点と終点を選ぶ全区間を検査します。2 Cop では 3 区間、全 Cop では 105 区間で、初版と最終版を比べると、どちらも `order_test` が 9 か所に出ます。`--order-all` に `"$runs/pair"` を渡すとプログラム名の別名は許可しない設定になります。
+
+配布時のファイルと一括コミット後のファイルで、オプションの解析結果、残った引数、例外、`length` を呼ぶ順序と値を比較する検査は次のとおりです。`getoptlong_observations.rb` は記録した SHA-256 と一致する版だけを子プロセスで読み込みます。`short` の 3 番目は [`index` が `nil` を返す対照例](../../doc/stdlib-observations.ja.md#getoptlong-で長いオプションを省略する)です。この対照例に限り、確認済みの一括コミット後の版で比較をもう一つ置き換えて実行します。
+
+```sh
+ruby "$tool/getoptlong_observations.rb" "$runs/two"
+ruby "$tool/getoptlong_observations.rb" "$runs/all"
+```
 
 ### pp.rb と optparse.rb の一括検証
 

@@ -8,11 +8,11 @@
 
 ## 現在地と次の一手
 
-**[多重代入と別のメソッドの変更を一括で検証できた](mixed-frames.ja.md)。** `pp.rb` と `optparse.rb` で Cop 別なら 69 コミットになる変更を、`--commit=all` で一つにまとめた。`--verify=all` は初版と最終版から証明を再現した。一括で必要だった宣言は親子の検証で使ったのと同じ 11 個で、代入自体は宣言を使わない。
+**同じ式を二度直しても、最初と最後の版だけで検証できる例が増えた。** [GetoptLong](ordered-predicates.ja.md) の `0 < arguments.length` から `arguments.length.positive?` までを、個々の変更に使った二つの前提で検証できた。途中のコミットは要らない。
 
-[工程 20](composed-methods.ja.md)で `time.rb` と Matrix の数値比較と `return` をまとめた。工程 21 では同じ 59 宣言で、標準ライブラリのうち変更のあった 32 ファイルすべてで初版と最終版の比較が通った。工程 20 では 30 ファイルだった。別名が使えるという宣言が成立しないと、[実行時には差が出る例](stdlib-observations.ja.md#一括で検証した版と-english-の読み込み)がある。
+標準ライブラリ 35 ファイルと 30 gem を[一つのリポジトリで修正](ordered-predicates.ja.md#標準ライブラリと-30-gem-を一緒に直す)した。37 宣言の下で、Cop 別の 164 コミットと一括の 1 コミットは同じ最終版になった。変更した **252 ファイルすべて**で初版と最終版の比較が通った。宣言のうちどれかを外すと、少なくとも 1 ファイルで同じ最終版を検証できなくなった。
 
-次の候補は [GetoptLong の一つの比較を 2 回書き換える例](composed-methods.ja.md#残った-3-ファイル)。[最小例](#次に試す候補)で、それぞれの変更の証明に使った宣言と両端の命令を照合する。[完了条件](#次の工程)
+**次は、実行時に成立するか分からない前提を減らす。** [分岐で使う値](guarded-numbers.ja.md)から[受け手と引数](guarded-receivers.ja.md)、さらに[呼び出し元](guarded-calls.ja.md)まで Lean でたどれた。まだ外せた宣言はない。[次の工程](#次の工程)では `FileUtils` と `Time` で、呼び出し先や値が途中で変わる場合にも使える根拠を調べる。
 
 一つのファイルで[命令からの証明と型の回答を併用できる](mixed-evidence.ja.md)。`--trust` と `--assume` の合成は、実際の修正をまとめられない原因がそこにあると分かった時点で進める。[引き継ぎ](#引き継ぎ)に再開用の入力と判断基準がある。
 
@@ -287,7 +287,7 @@ RBS と少なくとも一つの推論ツールで共通形式を試し、個別�
 ### 今回は見送る実装
 
 - **`lstat!` の型解析**　[33 組の質問](mixed-evidence.ja.md#型の質問が指すソース上の位置)は索引で止まり、解析器の起動は 0 回だった。RBS 同梱の署名にも `Entry_#lstat!` はない。`FileUtils` と `Bundler::FileUtils` の各 7 組は同名の別定義を区別する試験に使う。両版で呼び出し先と必要な性質を特定できる実例を得たら再開する。[型と宣言を合成する条件](#14-複数の根拠が必要な履歴を調べる)も維持する。
-- **`optparse.rb` 485 行の三つの代入**　[補完と誤代入の対照例](frame-moves.ja.md#次の入力は三つの外側の変数への代入)は Safe の保留例。今回は Unsafe の前提を優先する。再開時は `opt_reverse 3` と `setlocal_WC_1` の最初の書き込みで異なるスタックを、別のブロック、`Binding`、例外や割り込みから観測できるか調べる。
+- **`optparse.rb` 485 行の三つの代入**　[外側の変数に書き込む実験](frame-moves.ja.md#外側の変数への書き込みをどこまで証明できるか)で、読み出しと書き込みの間に介入がなければ、任意の個数で順序と結果が一致することを示した。[行フックが途中の値を変更する例](stdlib-observations.ja.md#optparserb-の補完中に代入の途中を観測する)では差が出る。現在の観測範囲では保留を維持する。
 
 ## 工程 20 の記録
 
@@ -313,21 +313,57 @@ RBS と少なくとも一つの推論ツールで共通形式を試し、個別�
 | 実行時の前提を点検する | [`English` が読み込まれていない例](stdlib-observations.ja.md#一括で検証した版と-english-の読み込み)と [`arity` の結果を変えた例](stdlib-observations.ja.md#コールバックの-arity-が整数を返さない場合)で、修正後だけ例外が出た。必要な宣言を省くと保留した。 |
 | 工程 20 と同じ入力で比較する | [同じ履歴の比較](mixed-frames.ja.md#標準ライブラリと-30-gem)で標準ライブラリの保留が解消した。30 gem の判定は同じで、59 宣言では GetoptLong が残った。 |
 
+## 工程 22 の記録
+
+**[同じ比較に対する二つの書き換え](ordered-predicates.ja.md)を一括で検証した。** [工程 21](https://github.com/hanachin/queneau/commit/44b98f253487535bf4cc10fabf540f95b77d4660)が比較の基準。検査器は [`18d7f7d`](https://github.com/hanachin/queneau/commit/18d7f7d155b8800131716bbde7b5c79ef2ed1fce)。
+
+| 完了条件 | 確認したこと |
+| --- | --- |
+| 最初と最後の IBF から同じ呼び出しと中間の演算を特定する | [最小例](#一つの比較を二度直す最小例)と GetoptLong の 9 か所で成功。`OrderTest.same` で等式をつなぎ、`Context.orderTests_requires` で[条件の同値性](ordered-predicates.ja.md#一つの区間として検証する)を示した。 |
+| 評価順、作用、例外、割り込み時の条件を維持する | [計測用 MRI の 108 組と配布時のコードの 10,848 入力](ordered-predicates.ja.md#計測用-mri-と配布時のコード)で照合。呼び出し元のスタックに残る一時値を観測しないという従来の条件が要る。 |
+| 宣言を増やさず、壊れる例も確かめる | `integer-order:length` と `numeric-predicates` の片方を外すと保留。[2 回目の結果が整数でない例](stdlib-observations.ja.md#2-回目の-length-が整数を返さない場合)では実行結果が変わった。 |
+| 個別の採否と最終版を分けて比べる | 59 宣言では [20 gem の Unsafe](ordered-predicates.ja.md#個別の修正案を再検査する)が 678 件中 66 件から 75 件に増えた。最終版は従来と同じ。[30 gem の両端](ordered-predicates.ja.md#配布時から全-cop-で修正を繰り返す)は 219 から 220 ファイルに増え、標準ライブラリは 32 のまま。公式 spec、反例と対照例も再検査した。 |
+
+[途中の区間を調べる検査](https://github.com/hanachin/queneau/commit/67810436d5a3075841f6680165aeb8a8ccabf2b3)で、一つにまとめた履歴の 13,530 区間すべてを検証した。[文字列末尾のコピー](entry-conditions.ja.md#末尾の文字列をコピーする場合)は [`220a7af`](https://github.com/hanachin/queneau/commit/220a7af0eb734dddd33a39b98e6516cce19e4dcd) で入口の条件を取り出せるようにした。宣言を使って検証した 27 ファイルすべてで、入口の条件を得た。
+
+## 工程 23 と 24 の記録
+
+**`s` や `seconds` という名前への前提を、実際の値を作った処理の条件に分解した。** 以下は実験用の定理。どちらの変数についても、実行時にその条件が成立することまでは示せず、CLI の判定には加えていない。
+
+| 工程 | 確かめたこと | 残った条件 |
+| --- | --- | --- |
+| 23　[分岐](guarded-numbers.ja.md)と[受け手](guarded-receivers.ja.md) | [`c9adfa8`](https://github.com/hanachin/queneau/commit/c9adfa8b11fe1e6a9cf8bdcbef19db8e5e939e94) と [`cf441a4`](https://github.com/hanachin/queneau/commit/cf441a485ebb357e8520c2fdad2b72d13d0be91a)。`Time.strptime` で `:seconds` を読む呼び出し、`fu_blksize` で先頭の引数を使う呼び出しを特定した。49 組の IBF と計測用 MRI の 232 回の実行を検査した。 | 戻り値の性質、途中の割り込みから復帰した状態、`raise` の経路から通常復帰しないことなど。 |
+| 24　[呼び出し元からの引数の受け渡し](guarded-calls.ja.md) | [`455e6d1`](https://github.com/hanachin/queneau/commit/455e6d1d89ab34d40324a3bfbe30031a30ea94c8)。`GuardedNumbers.Forward.whole` に接続できたのは 27 組中 8 組。計測用 MRI の 56 回と `FileUtils.compare_stream` の 48 回を検査した。 | 各回の呼び出し先、実際の引数についての `blksize` の戻り値など。`each` の実装は外部操作。メソッド入口で処理が挟まる場合は別の定理で条件を調べた。 |
+
 ## 次の工程
 
-**候補は、同じ演算を 2 回直した場合の検証。** GetoptLong 0.2.1 の `0 < arguments.length` は、`Style/YodaCondition` が `arguments.length > 0` に、続く `Style/NumericPredicate` が `arguments.length.positive?` に変える。1 回目の出力を 2 回目が使うため、二つの命令区間を分ける方法は使えない。
+### 25. 実際に使う値と外部の根拠を結び付ける
 
-1. [最小例](#次に試す候補)と 30 gem の履歴を固定する。両端の IBF から `length` の呼び出しを同定し、比較と述語の規則をどこまで再利用できるか調べる。両端だけから生成し直した中間の命令を使う場合も、その接続を Lean で検査する。
-2. 呼び出しの回数、引数、評価順、例外、割り込み確認時のスタック、通常の復帰と再開先を比較する。`length` が例外を投げた場合や、2 回目の結果だけが変わる例、演算子や定数を変えた例を含める。
-3. 既存の `integer-order:length` と `numeric-predicates` で十分かを調べる。宣言の一方を外しても通る場合は、どの命令から条件が導けたかを示す。実行時に宣言が成立しない例と、検査器が誤って採用した例を分ける。
+**`s` や `seconds` に広く許可を与えずに、どこまで前提を減らせるか。** [37 宣言の一括履歴](ordered-predicates.ja.md#最終版を検証するのに必要だったもの)で `number:seconds` を使ったのは `lib/time.rb` の ISeq 13 の 1 か所。`number:s` は外したため、`FileUtils` の比較は元のまま。
 
-**着手条件**　初版と最終版の命令、それぞれの前提、保持する観測を結び付けられること。中間コミットの採否、Cop 名、Safe の指定を根拠にしない。
+1. [`FileUtils` の 2 本目のストリーム](guarded-calls.ja.md#2-回目の結果が異なる場合)から始める。1 本目で終了、2 本目に到達、例外、割り込みの経路を分け、各回の `stat`、実際に選ばれたメソッド、`blksize` の戻り値にそれぞれ必要な条件を列挙する。`respond_to?` やクラス名だけで条件を満たしたとしない。
+2. [`Time` のキーの読み出し](guarded-receivers.ja.md#time-で読み出すのはどのキーか)を同じ手順で調べる。`:seconds` と別のキー、整数と有理数、読み出す前に値が変わる場合、割り込みから戻らない場合を区別する。
+3. 両端の命令から分かることと、型の回答や利用者の宣言を必要とすることを分ける。外部の回答がある場合は、両版の対象、命令位置、呼び出し先、必要な性質、有効な時点を照合する。既存の `--trust` は数値の性質を扱わない。既存の宣言を別名の仮定に移しただけなら、解消数に含めない。
 
-**完了条件**　前提と観測の範囲を変えずに最小例と配布時の GetoptLong で両端まで検証できること。両形式のコミット、全 Cop での 30 gem の履歴、標準ライブラリ、公式 spec、反例で工程 21 と比較する。既存の観測や宣言で正当化できない場合は、差が生じる最小例と再開条件を残して保留を維持する。
+**完了条件**　両例で命令と残る条件を対応させ、対応先を一つ変えた場合と実行時の条件が偽だった場合を区別できること。候補の件数、解消できた条件、実行時の反例、根拠が得られないときの再開条件を記録する。
+
+### 26. 解消できた条件だけを検査器に戻す
+
+**着手条件**　工程 25 の実ファイルで、観測を弱めず、同じ条件を別の前提に移すことなく、少なくとも一つの宣言を外せる見通しがあること。なければ採用条件は変えず、別の[配布時の指摘](number-validation.ja.md)を調べる。
+
+**完了条件**　両端の IBF を使う Lean の定理、命令を取り違えた対照例、計測用 MRI の実行をそろえる。`--explain` で残る条件を照合し、`--commit=cop` と `--commit=all` の両方で修正を生成し直し、両方の `--verify` で再検査する。既存の 37 宣言での判定と宣言を減らした場合を比較し、公式 spec、反例、配布物を[開発サイクル](development-cycle.ja.md)に従って確認する。
 
 ## 引き継ぎ
 
-[工程 21 の検査器](https://github.com/hanachin/queneau/commit/44b98f253487535bf4cc10fabf540f95b77d4660)を基準に、[最小例](#次に試す候補)と [GetoptLong の例](composed-methods.ja.md#残った-3-ファイル)から始める。[`pp.rb` と `optparse.rb`](../tool/cop_audit/README.md#pprb-と-optparserb-の一括検証)、[`time.rb` と Matrix](../tool/cop_audit/README.md#timerb-と-matrix-の一括検証)は回帰検査に使う。[持続モード用の依頼文](#持続モードに渡す依頼文)
+[工程 24 の実験](https://github.com/hanachin/queneau/commit/455e6d1d89ab34d40324a3bfbe30031a30ea94c8)が基準。[呼び出し元](guarded-calls.ja.md#再現手順)と[受け手](guarded-receivers.ja.md#検査の再現)の例を再実行する。[一括履歴を作る手順](../tool/cop_audit/README.md#標準ライブラリと-30-gem-を一緒に直す)の `dir` があれば、次のコマンドで `number:seconds` を使った場所が分かる。
+
+```sh
+jq '.explanation["lib/time.rb"][].proof.sites[]
+    | select(.requires | index("number:seconds"))
+    | {record, before, after, numeric_source, requires}' "$dir/endpoints.json"
+```
+
+[GetoptLong](#一つの比較を二度直す最小例)、[`pp.rb` と `optparse.rb`](../tool/cop_audit/README.md#pprb-と-optparserb-の一括検証)、[`time.rb` と Matrix](../tool/cop_audit/README.md#timerb-と-matrix-の一括検証)は回帰検査に使う。[持続モード用の依頼文](#持続モードに渡す依頼文)
 
 ### 工程 16〜19 の記録
 
@@ -353,13 +389,13 @@ RBS と少なくとも一つの推論ツールで共通形式を試し、個別�
 - **完了**　[工程 10c](argument-evidence.ja.md#10c-ブロック)。`ca5f97a` と比べ、19 組で新たに 1 組を外部の前提なしで採用。ブロック付きの許可で追加したのは RBS 8 組、Spinel 7 組、TypeProf 9 組。誤った署名を信頼すると `--verify=all` が実行差を見逃す例も確認した。
 - **完了**　[工程 11](proof-coverage.ja.md#工程-11-履歴と配布物での再検査)の実装は [`4e8ee13`](https://github.com/hanachin/queneau/commit/4e8ee13e3c29a81ace6fe7afafdfa5ac9c5d5e92)。[同じファイルの 7 組](mixed-evidence.ja.md)で RBS と TypeProf を併用すると、`2cb7697` と比べて全対象をまとめて証明できる組は 1 から 5 に増えた。CLI は両版とも 19 か所中 17 か所を選択。選んだ修正をまとめてコミットし再検査できたのは 3 か所から 17 か所に増えた。工程 6 の入力での再集計、反例、計測用 MRI、配布物の検査まで終えた。
 
-### 次に試す候補
+### 一つの比較を二度直す最小例
 
-GetoptLong の 467 行目を 1 メソッドにした。工程 21 では `0 < arguments.length` が 2 コミット後に `arguments.length.positive?` になる。`--verify=cop` は成功し、`--verify=all` と `--commit=all` は終了コード 2 で保留になる。リポジトリのルートから Bash で実行する。
+GetoptLong の 467 行目を 1 メソッドにした。最初は二つの Cop をまとめて指定し、次に同じ初版から左右の交換と述語への変更を別々にコミットする。工程 21 では 2 コミットの親子の検証だけが通った。工程 22 ではどちらも `--verify=all` で同じ証明を得る。リポジトリのルートから Bash で実行する。
 
 ```sh
 (
-  set -eu
+  set -euo pipefail
   root=$PWD
   export BUNDLE_GEMFILE="$root/Gemfile"
   (cd tool/flow_check && lake build flow-check)
@@ -379,23 +415,28 @@ RUBY
   start=$(git rev-parse HEAD)
   q=(bundle exec ruby "$root/exe/queneau" "--lean=$root/tool/flow_check/.lake/build/bin/flow-check"
      --sources=iseq,flow,guards -j1 --explain --assume=numeric-predicates,integer-order:length)
-  only=--only=Style/YodaCondition,Style/NumericPredicate
-  status=0
-  "${q[@]}" "$only" --commit=all > .git/all.jsonl 2> .git/all.err || status=$?
-  test "$status" = 2
-  test "$(git rev-parse HEAD)" = "$start"
-  test -z "$(git status --porcelain)"
-  "${q[@]}" "$only" --commit=cop > .git/cop.jsonl
+  "${q[@]}" --only=Style/YodaCondition,Style/NumericPredicate --commit=all > .git/all.jsonl
+  "${q[@]}" --verify=all "$start..HEAD" > .git/direct.jsonl
+  git switch -qc separate "$start"
+  for cop in Style/YodaCondition Style/NumericPredicate; do
+    "${q[@]}" "--only=$cop" --commit=cop > ".git/${cop#*/}.jsonl"
+  done
   test "$(git rev-list --count "$start..HEAD")" = 2
-  "${q[@]}" --verify=cop "$start..HEAD" > .git/parents.jsonl
-  jq -c '.explanation["length.rb"][0] | [.matched_by,.proof.assume]' .git/parents.jsonl
-  status=0
-  "${q[@]}" --verify=all "$start..HEAD" > .git/both.jsonl 2> .git/both.err || status=$?
+  git diff --exit-code main HEAD
+  "${q[@]}" --verify=cop "$start..HEAD" | jq -c '.matched_by["length.rb"]'
+  "${q[@]}" --verify=all "$start..HEAD" > .git/both.jsonl
+  for file in all direct both; do
+    jq -cS 'select(.event == "complete" or .event == "verified") | .explanation' \
+      ".git/$file.jsonl" > ".git/$file.proof"
+  done
+  cmp .git/all.proof .git/both.proof
+  cmp .git/direct.proof .git/both.proof
+  jq -e '.["length.rb"][0].proof.sites[0].order_test' .git/both.proof
   cat length.rb
-  head -1 .git/both.err | jq -e '.event == "verification_failed"'
-  test "$status" = 2
 )
 ```
+
+[GetoptLong のファイル全体で再現する手順](../tool/cop_audit/README.md#getoptlong-で一つの比較を二度直す)では、9 か所で同じ合成を使う。
 
 ### 多重代入の一括検証を再現する
 
@@ -490,4 +531,4 @@ bundle exec ruby "$tool/snapshot.rb" record mri-4.1.0-preview2@30054fe83a \
 
 ### 持続モードに渡す依頼文
 
-Queneau の dev/lean で doc/plan.ja.md の「次の工程」「引き継ぎ」、doc/mixed-frames.ja.md と doc/development-cycle.ja.md を読み、工程 21 の結果を基準に進めてください。GetoptLong の最小例と配布時のファイルで、親子の検証が通り、両端の検証が保留になることを再現してください。0 < arguments.length を arguments.length.positive? に直す二つの修正を、既存の前提で一括検証できるか調べてください。既定の比較条件、呼び出しの回数と順序、作用、例外、割り込みの観測を維持し、途中のコミットの成功や Cop 名を根拠にしないでください。着手条件を満たしたら Lean の定理、対照例、実ファイルと両方の Git 履歴での再検証まで進め、結果と未達項目、再開地点を更新してください。
+Queneau の dev/lean で doc/plan.ja.md の「次の工程」「引き継ぎ」、doc/guarded-calls.ja.md と doc/development-cycle.ja.md を読み、工程 25 から進めてください。FileUtils の 2 回目の stat と Time の :seconds の読み出しで、どの条件を命令から証明でき、どれが外部の前提として残るかを切り分けてください。実行時の反例と証拠の取り違えを分けて検査し、既定の比較条件と観測を保ってください。工程 26 の着手条件を満たした場合だけ CLI に組み込み、両形式のコミットと再検証で確認してください。満たさなければ保留を維持し、根拠と再開条件を記録してください。

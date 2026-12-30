@@ -76,6 +76,64 @@ h.key?(key(h))     # false
 
 [コピーを扱う証明](../tool/flow_check/BodyDuplicate.lean)ではさらに、先頭のコピーの作成が必ず成功し、外から見えず、内容が保たれると仮定します。`entry.claims` の `copied` がこのコピー、`protected` がその上で行う計算、`temporary` が末尾にもリテラルがある場合の中間結果を示します。`tr` が通常の文字列を返しても、[コピーの有無が返り値に現れる例](stdlib-observations.ja.md#補間の途中で一時オブジェクトを観測した場合)には適用できません。
 
+### 末尾の文字列をコピーする場合
+
+Matrix 0.4.3 の `Vector#to_s` では、`# frozen_string_literal: false` の下で次の変更があります。
+
+```ruby
+"Vector[" + @elements.join(", ") + "]"
+"Vector[#{@elements.join(', ')}]"
+```
+
+先頭と末尾はどちらも `dupstring` から `putobject` に変わります。二つのコピーに必要な条件は同じではありません。
+
+| 値 | いつまで必要か | 入口の条件に表示する項目 |
+| --- | --- | --- |
+| `"Vector["` のコピー | `join` が終わるまで。途中で起きた作用の後でも同じバイト列が読める | `copied`、`protected` |
+| 1 回目の `+` の結果 | 2 回目の `+` の左辺になるまで。作成は成功し、外部に作用しない | `temporary` |
+| `"]"` のコピー | 作成直後の `+` で読めれば足りる。作成は成功し、外部に作用しない | `copied_suffix: true` |
+
+[`Text.suffix`](../tool/flow_check/BodyStrings.lean) は、元の定数とコピーについて、その場で同じバイト列が読めることを導きます。先頭にリテラルがない `x + "]"` の形にも同じ補題を使います。より強い従来のコピーの条件があれば新しい条件を満たすことを [`Duplicate.immediate`](../tool/flow_check/BodyDuplicate.lean) で示しました。`Text.frozen_suffix` は定数を直接使う末尾に追加の条件がないことを示します。末尾がなければ中間の `+` もありません。
+
+[`Text.completed`](../tool/flow_check/BodyStrings.lean) は、左から順に連結した結果と補間で一度に連結した結果を比べます。`join` 自体の作用は両側に残り、そこで例外が出ればどちらも末尾を読みません。`join` が正常に戻る場合は連結と補間で同じように扱える文字列が必要です。コピーのオブジェクト ID、割り当て回数や [`+` を呼んだこと自体が外から見える場合](stdlib-observations.ja.md#2-回目の文字列の連結を観測する)は対象外です。
+
+[配布時から全 Cop で直した履歴](ordered-predicates.ja.md#配布時から全-cop-で修正を繰り返す)では、BigDecimal 4.1.3 の `Jacobian.dfdxi` にも同じ形がありました。例外メッセージ中の `i.to_s` が `join` に相当します。診断用の `site-inventory` では以下の 2 ファイルで、従来は各変更箇所を通るたびに必要だった条件を、実行の入口で要求する形にまとめられました。`--assume=string-concatenation` の意味と修正の採否は変えていません。
+
+| 対象 | 対象の ISeq と変更開始位置 | 動的な項の評価 | 入口をまとめた定理 | ファイル内の入口数 |
+| --- | --- | --- | --- | ---: |
+| `bigdecimal/jacobian.rb` | 3 番、PC 168 | `getlocal_WC_0`、`send` | `Site.Exec.Stack.Context.Scheme.file` | 10 |
+| `matrix.rb` | 156 番、PC 0 | `getinstancevariable`、`dupstring`、`send` | `Site.Exec.Stack.Composed.file` | 316 |
+
+入口数は ISeq ごとの通常の入口と省略可能な引数の入口を含みます。実際の呼び出し回数や修正箇所の数ではありません。ISeq 番号と PC はこの入力を専用命令なしでコンパイルしたときの 0 始まりの番号です。
+
+[計測用 MRI の例](../tool/flow_check/mri/copied_suffix.rb)では、`to_s` と `join` の二つの変更を同じ呼び出し元から実行します。正常終了、2 回目の変換での例外と割り込み、メソッドや呼び出し元からの復帰時、例外での巻き戻し中の割り込みを含め、専用命令の有無を合わせた 30 組で、結果、作用の順番、割り込み確認と `ensure` の記録が一致しました。[CLI テスト](../test/lean_body_check.rb)では同じ例を RuboCop に渡し、凍結の指定を変えた場合、末尾の記号だけを取り違えた場合、宣言を外した場合も照合します。
+
+59 宣言と 7 宣言で作った二つの Cop 別の履歴から、同じ内容の版を 1 回だけ選び、[MRI 内部の記録と Lean が読み取った IBF](lean-flow.md#照合の再現)を比較しました。Matrix は 57 版、16,986 ISeq、専用命令ありで 374,278 命令、なしで 362,935 命令。Jacobian は 14 版、112 ISeq、3,772 命令と 3,688 命令。両方とも一致しました。
+
+### 修正の採否が変わらないことをどう調べたか
+
+入口の条件を集める処理と、修正を採用する検査器は、一部の Lean の定義を共有しています。末尾のコピーへの対応で採用範囲も変わっていないか、[変更前の版](https://github.com/hanachin/queneau/commit/c9adfa8b11fe1e6a9cf8bdcbef19db8e5e939e94)と比べました。
+
+[`CompareChecker.lean`](../tool/flow_check/experiments/CompareChecker.lean) は、指定した宣言の型と本体が参照する宣言を再帰的にたどり、両方の環境から集めた名前ごとに `ConstantInfo` を比較します。以下の `old` は、同じ Lean 4.24.0 で `lake build flow-check` を済ませた変更前のリポジトリの絶対パスです。比較する二つのビルドは、内容が分かっているものを使います。
+
+```sh
+cd tool/flow_check
+lake build flow-check
+before="$old/tool/flow_check/.lake/build/lib/lean"
+after="$PWD/.lake/build/lib/lean"
+lake env lean --run experiments/CompareChecker.lean "$before" "$after" main
+lake env lean --run experiments/CompareChecker.lean "$before" "$after" Site.Exec.Stack.Context.strings
+```
+
+| 調べた起点 | 変更前 | 変更後 | 追加・削除・変更の合計 |
+| --- | ---: | ---: | ---: |
+| 検査器の `main` | 12,652 | 12,652 | 0 |
+| 文字列の入口の条件 `Site.Exec.Stack.Context.strings` | 6,469 | 6,472 | 12 |
+
+差を見つけた場合は終了コード 1 で、上の例では 2 回目に該当します。別に `main` が呼ぶ `serve` の出力を `ibf-v1` から `ibf-test` に変えると、`serve` だけが差として出ました。
+
+比較の対象は Lean が読み込んだ宣言です。コンパイラが生成した機械語、外部関数、Ruby 側の動作は含みません。実際の判定は[同じ修正案と Git 履歴](ordered-predicates.ja.md#個別の修正案を再検査する)でも照合しました。
+
 ## 文字列と例外を同じ環境で扱う
 
 [`MessageVM.certified`](../tool/flow_check/experiments/MessageVM.lean) は、冒頭の式を含む前後の IBF が検査を通り、必要な条件が実装した二つの規則の範囲に収まるとき、計測用モデルで実行が一致することを示します。第 1 引数が入力文字列を指すことが前提です。バイト列の長さや内容は限定しません。例外生成、文字列の各演算、スロットの保持の条件もこのモデルで証明しています。共通のモデル外の演算では両側とも未対応状態になり得ます。

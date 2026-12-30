@@ -109,6 +109,40 @@ PP.singleline_pp(/(a)/.match("a"), +"")
 
 同じ入力で RuboCop 1.93.0 に `-A --only Style/NumericPredicate,Style/ParallelAssignment,Style/SpecialGlobalVars` を渡すと、両ファイルに `require 'English'` が追加されました。Queneau が選んだ版にはこの追加がありません。別名から同じ値を読めると宣言しても、ライブラリを読み込む動作まで等価と判定する根拠にはなりません。Queneau が別名の有効性を実行環境で確かめることもありません。
 
+### 4 ファイルで別名を一つずつ有効にした結果
+
+[工程 22](ordered-predicates.ja.md)では、35 ファイルの配布時の版から全 Cop で一括コミットを作りました。59 宣言で初版と最終版の検証に成功した 32 ファイルのうち、`global-alias:` の宣言を使ったのは次の 4 ファイルでした。4 ファイルを一緒に読み込み、先ほどの 4 種類の呼び出しと MRI 同梱テストを実行しました。2026 年 12 月 29 日、MRI 4.1.0preview2（`30054fe83a`、Linux x86_64）、RuboCop 1.93.0、`TargetRubyVersion: 4.1`、`NewCops: disable` です。
+
+| ファイル | 別名への変更 | `English` を先に読み込まなかった場合 | 同梱テスト |
+| --- | --- | --- | --- |
+| `ipaddr.rb` | `$~` → `$LAST_MATCH_INFO` が 3 か所 | IPv4 を含む IPv6 アドレスの変換中に `nil.[]` | 44 件中 1 件失敗、10 件エラー |
+| `optparse.rb` | `$!` → `$ERROR_INFO` が 7 か所 | 未知のオプションで `nil.set_option` | 239 件中 63 件失敗 |
+| `pp.rb` | `$>` → `$DEFAULT_OUTPUT` が 1 か所 | 出力先を省略すると `nil.<<` | 36 件すべて成功 |
+| `shellwords.rb` | `$~` → `$LAST_MATCH_INFO` が 1 か所 | 閉じていない引用符で `nil.[]` | 12 件中 3 件失敗 |
+
+4 種類の呼び出しはすべて `NoMethodError` になりました。`-rEnglish` を指定すると、配布時の版と 4 種類の結果が一致し、331 件すべてが成功しました。テストは `--seed 12345` で、種類別に起動した場合と一度に実行した場合で失敗・エラーの内訳が一致しました。テストの前後でメソッドの定義元と `English.rb` の読み込みの有無を確認しました。
+
+続いて、同じ修正済みの版に対し、`English` を読み込まずに次の 3 行を使うかどうかを個別に切り替えました。組み合わせごとに新しいプロセスで実行しました。
+
+```ruby
+alias $ERROR_INFO $!
+alias $LAST_MATCH_INFO $~
+alias $DEFAULT_OUTPUT $>
+```
+
+| `$ERROR_INFO` | `$LAST_MATCH_INFO` | 331 件中の失敗 | エラー |
+| --- | --- | ---: | ---: |
+| なし | なし | 67 | 10 |
+| あり | なし | 4 | 10 |
+| なし | あり | 63 | 0 |
+| あり | あり | 0 | 0 |
+
+`$DEFAULT_OUTPUT` の有無で表の件数は変わりませんでした。**最後の行でも `$DEFAULT_OUTPUT` がなければ `PP.singleline_pp(:queneau)` は例外になります。** 各呼び出しで表の対応する別名を定義した場合に限り、配布時と結果が一致しました。[parallel 1.28.0](global-aliases.ja.md#parallel-で例外を呼び出し元に伝える) では、`$ERROR_INFO` の有無で、例外を呼び出し元に伝えるかどうかまで変わりました。
+
+そこで、親子の証明に現れた 41 個から `global-alias:` を 3 個とも外し、38 個の宣言で配布時の版から直し直しました。59 個で作った版とのコードの差は表の 12 か所だけです。**`English` を読み込まない場合も、読み込む場合も、4 種類の結果が配布時と一致し、331 件のテストすべてが成功しました**（3,971 アサーション）。初版と最終版の検証はどちらの設定でも 32 ファイルすべてで成功しました。
+
+ここで外したのは実行時に成立しなかった前提です。`require 'English'` を追加する提案の採用や、別名が既に有効かどうかの自動判定はしていません。[4 ファイルの再現手順](../tool/cop_audit/README.md#別名の定義を切り替えて-mri-のテストを実行する)
+
 ### コールバックの arity が整数を返さない場合
 
 `optparse.rb` の `OptionParser#callback!` では、`Style/NumericPredicate` によって `(arity = cb.arity) < 0` が `(arity = cb.arity).negative?` になります。この修正は上の 3 Cop での `-a` には含まれず、`-A` に含まれます。Queneau では `numeric-predicates` を明示したときに採用しました。
@@ -271,6 +305,63 @@ p value(Probe.new)
 `--only Style/StringConcatenation` を付けて比較しました。`rubocop -a` では元の式が残り、`rubocop -A` で `"tagged literal 83440957 #{x.tr(':', ' ')}"` になりました。[修正前後を別々に実行](../test/lean_body_check.rb)すると、前者が `"tagged literal 83440957 seen"`、後者が `"tagged literal 83440957 missing"` を出力しました。
 
 元の式では `tr` を呼ぶ前に、凍結されていない接頭辞を作ります。補間ではそのコピーがありません。どちらの `tr` も通常の文字列を返します。Queneau の既定値と `--lean` 単独では保留し、`--lean --assume=string-concatenation` で採用しました。この入力では[一時オブジェクトが観測されないという前提](entry-conditions.ja.md#補間の前に作る文字列)が成立しません。
+
+### 2 回目の文字列の連結を観測する
+
+RuboCop 1.93.0 の `Style/StringConcatenation`（`Safe: false`）が `-A` で提案する変更です。MRI 4.1.0preview2（`30054fe83a`）で確認しました。Queneau は `--lean --assume=string-concatenation` でこの例を採用し、宣言を外すと保留します。
+
+```ruby
+# frozen_string_literal: false
+def wrapped(i)
+  'start[' + i.to_s + ']'
+end
+# 修正後の式は "start[#{i.to_s}]"
+
+trace = TracePoint.new(:c_call) do |event|
+  next unless event.defined_class == String && event.method_id == :+
+  raise IOError if event.self == 'start[42'
+end
+p wrapped(42)
+p trace.enable { wrapped(42) }
+```
+
+1 回目の出力は両方とも `"start[42]"` です。2 回目は、元の式では `'start[42' + ']'` の呼び出しを観測して `IOError` が出ます。補間では `String#+` を呼ばないので `"start[42]"` が返ります。ここで例外を投げているのは観測用の処理です。`to_s` はどちらも文字列を返しています。
+
+[30 gem の修正結果](ordered-predicates.ja.md#配布時から全-cop-で修正を繰り返す)でも二つのメソッドで試しました。次の表は配布時の版と 59 宣言での最終版の比較です。7 宣言に絞って作り直した版でも同じ結果でした。
+
+| 対象と入力 | 入力数 | 例外を注入しないときに差が出た数 | 2 回目の `String#+` で `IOError` を投げ、差が出た数 |
+| --- | ---: | ---: | ---: |
+| Matrix 0.4.3 の `Vector#to_s`。空、整数、`nil`、複数の文字コード、変換中の例外など | 13 | 0 | 10 |
+| BigDecimal 4.1.3 の `Jacobian.dfdxi`。線形関数、定数関数、例外を投げる関数で添字 0 と 1 | 6 | 0 | 2 |
+
+観測をしない場合と呼び出し回数だけ数えた場合の両方で、戻り値または例外のクラスとメッセージ、引数の変化、変換の記録を比べました。文字列ではバイト列、文字コード、`valid_encoding?` と `frozen?` を比べました。専用命令が有効でも無効でも結果は同じでした。
+
+定数関数の例では `values` を 100 回呼び、`"Singular Jacobian matrix. No change at x[0]"` などのメッセージを作って `RuntimeError` を投げます。例外を注入すると、配布時の版ではメッセージの作成中に `IOError` が出て、補間した版は `RuntimeError` のままでした。これらは [`+` や一時的なコピーを外部から観測しないという前提](entry-conditions.ja.md#末尾の文字列をコピーする場合)が成り立たない例です。[再現手順](../tool/cop_audit/README.md#連結と補間の実行を比べる)
+
+## 同名の変数に一つの数値の前提を使う場合
+
+[全 Cop をかけた履歴](ordered-predicates.ja.md#宣言を一つずつ外す)で `number:s` を外すと、最終版で変わるのは `s == 0` が 2 か所、`s > 0` が 2 か所でした。同じ名前でも、入る値は異なります。
+
+- [`FileUtils.compare_stream`](guarded-numbers.ja.md#独自のストリームで比較する) は、`stat.blksize` が返す値を使います。`to_int` を持つ値を返す独自のストリームでは、内容が同じなら `true`、異なれば `false` だったところが、`s.zero?` への変更後はどちらも `NoMethodError` になりました。
+- [`Matrix#normal?`](number-stores.ja.md#実行して確かめた境界) は、ブロックの中で行列の要素を使って `s` を更新します。次の要素を使うと、`s.zero?` への変更後だけ `NoMethodError` になりました。
+
+```ruby
+require 'matrix'
+
+class Cell
+  def conj = self
+  def *(_n) = self
+  def -(_n) = self
+  def coerce(_n) = [self, self]
+  def +(_n) = Object.new
+end
+
+p Matrix[[Cell.new]].normal?
+```
+
+宣言を外して作り直した版では、これらの入力で配布時の結果に戻りました。両方とも、通常とは異なるオブジェクトを渡して `s` が数値という前提を崩した例です。残りの 2 か所は `matrix/eigenvalue_decomposition.rb` と `bigdecimal/math/gamma.rb` の `s.positive?` への修正です。この観測から、その 2 か所でも同じ差が出るとは言えません。
+
+[時刻の解析でハッシュのキーを変えた例](guarded-numbers.ja.md#同じ呼び出しでキーを変える)では、変数名と呼び出すメソッド名が同じでも、`:seconds` では数値、`:zone` では文字列が入りました。どの呼び出しがどの値を返したかまで区別する必要があります。
 
 ## 二つのブロックが同じ引数名を使う場合
 
@@ -563,6 +654,54 @@ p trace.enable { sample.complete('ab') }
 | さらに 1 件適用 | `module RubyVM` → `module AbstractSyntaxTree` → `class Node` | `TypeError: RubyVM is not a module` |
 
 MRI の `RubyVM` はクラスです。中間版に同じ Cop を再適用したファイルは、配布時から同じ Cop で一括修正した結果とバイト単位で一致しました。初期候補だけを実行しても 2 回目の読み込みエラーは現れません。
+
+### GetoptLong で長いオプションを省略する
+
+2026 年 12 月 29 日、MRI 4.1.0preview2（`30054fe83a`、Prism 2.1.0、Linux x86_64）、getoptlong 0.2.1、RuboCop 1.93.0 で確認しました。`TargetRubyVersion: 4.1`、`NewCops: disable` です。35 ファイルとは別に測った [30 gem の一つ](ordered-predicates.ja.md)です。
+
+`GetoptLong#get` は登録した名前の先頭と入力が一致するかを調べます。配布時の `lib/getoptlong.rb` 741 行目で、`Style/NumericPredicate` が次の変更を提案しました。この版の Cop の設定は `Safe: false` です。
+
+```diff
+-          if key.index(pattern) == 0
++          if key.index(pattern).zero?
+```
+
+`--alpha` と `-a` を同じオプションの名前として登録し、長い方を `--al` と省略します。
+
+```ruby
+# ruby --disable-gems sample.rb /path/to/getoptlong.rb --al
+require File.expand_path(ARGV.shift)
+options = GetoptLong.new(['--alpha', '-a', GetoptLong::NO_ARGUMENT])
+p options.get
+```
+
+`"--alpha".index("--al")` は `0` です。続いて調べる `"-a".index("--al")` は `nil` です。`nil == 0` は `false` になりますが、`nil.zero?` は `NoMethodError` になります。クラスやメソッドの再定義はしていません。
+
+| 配布時のファイルから始めた操作 | `options.get` の結果 |
+| --- | --- |
+| 変更なし、または `rubocop -a` | `["--alpha", ""]` |
+| `rubocop -A --only Style/NumericPredicate` | `NoMethodError`。受け手は `nil`、メソッドは `zero?` |
+| `rubocop -A --only Style/NumericPredicate,Style/YodaCondition` | 同じ例外 |
+| `rubocop -A` | 同じ例外 |
+| Queneau で二つの Cop を指定し、`numeric-predicates,integer-order:length` を宣言 | `["--alpha", ""]`。`index` の比較は元のまま |
+
+最後の版で `Style/NumericPredicate` をもう一度実行すると、残る提案は表の前の 1 か所です。`-a` では変わらず、`-A` では上の 1 行だけが変わり、同じ例外になりました。
+
+Queneau の検査では `--lean --sources=iseq,flow,guards` を使いました。`number:index` も宣言すると、その 1 行の変更を採用し、`--verify=all` も成功しました。証明に使ったのは `numeric-predicates` と `number:index` です。この入力では「`index` が正常に戻ったら数値」という前提が成り立ちません。`number:index` を外して同じコミットを再検査すると保留になりました。[再現用の検査](../tool/cop_audit/README.md#getoptlong-で一つの比較を二度直す)では、`short` に配布時、採用した版、さらにこの 1 行を変えた版の結果が順に出ます。
+
+### 2 回目の length が整数を返さない場合
+
+同じ GetoptLong で、`-a` という短いオプションを 1 個渡し、`ARGV.length` の 2 回目だけ挙動を変えました。`0 < ARGV.length` を `ARGV.length.positive?` に変えた場合の対照実験です。
+
+| 2 回目の `ARGV.length` | 配布時 | 一括コミット後 |
+| --- | --- | --- |
+| `IOError` を投げる | `IOError` | `IOError` |
+| `Interrupt` を投げる | `Interrupt` | `Interrupt` |
+| `nil` を返す | `ArgumentError` | `NoMethodError` |
+
+いずれも呼び出しは 2 回で、`ARGV` は `["-a"]` でした。最初の 2 行は正常に戻っていないので、整数を返すという条件を破りません。最後の行は `integer-order:length` が要求する条件に反します。[実験コード](../tool/cop_audit/getoptlong_observations.rb)
+
+[もう一つの対照例](../tool/flow_check/mri/order_fixture.rb)では、2 回目だけ `coerce` が `[0, 17]` を返し、`positive?` が `false` を返すオブジェクトを `length` の結果にしました。初版は `0 < 17` で真、最終版は偽の分岐を通りました。これも正常に戻った値が整数ではない例です。
 
 ### 追加調査の再現
 

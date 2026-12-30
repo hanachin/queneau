@@ -214,7 +214,7 @@ ISeq 番号と位置は 3 Cop の 2 ファイルの例。位置はソースの�
 
 保留の 2 通りでは一括コミットは作られず、作業ツリーは初版のままだった。[ファイルを分けて検証](../tool/cop_audit/verify_groups.rb)すると、219 ファイルだけをまとめたコミットは両方の検証方法で通り、残りの 1 ファイルは単独でも両端を検証できなかった。
 
-[GetoptLong 0.2.1](composed-methods.ja.md#残った-3-ファイル) では、`0 < arguments.length` を `arguments.length > 0` に変えた後、`arguments.length.positive?` に変える。同じ比較を二つの Cop が順に直す。両端から独立した二つの区間を取り出せず、引き続き保留した。[最小例と再開条件](plan.ja.md#次の工程)に記録した。
+[GetoptLong 0.2.1](composed-methods.ja.md#残った-3-ファイル) では、`0 < arguments.length` を `arguments.length > 0` に変えた後、`arguments.length.positive?` に変える。同じ比較を二つの Cop が順に直す。工程 21 では両端から独立した二つの区間を取り出せずに保留した。[工程 22 では一つの区間の中で二つの証明をつないだ](ordered-predicates.ja.md)。
 
 ### その他の回帰検査
 

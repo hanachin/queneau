@@ -2,7 +2,7 @@
 
 [工程 19](plan.ja.md#19-別の配布物と-git-履歴で確かめる) · [名前の重複](named-evidence.ja.md) · [ブロック引数の限定](number-scope.ja.md) · [代入元の証明](number-stores.ja.md) · [再現手順](../tool/cop_audit/README.md#宣言を減らした履歴を再検査する)
 
-> このページは工程 19 の測定記録。ここで止まった `time.rb` と Matrix の一括コミットは、[工程 20 の検査器](composed-methods.ja.md)では同じ宣言で作成・検証できる。`rubocop -a` 後の履歴についても、[65 宣言で再検査した結果](composed-methods.ja.md#rubocop--a-後の-timerb)を別にまとめた。
+> このページは工程 19 の測定記録。ここで止まった `time.rb` と Matrix の一括コミットは、[工程 20 の検査器](composed-methods.ja.md)では同じ宣言で作成・検証できる。`rubocop -a` 後の履歴についても、[65 宣言で再検査した結果](composed-methods.ja.md#rubocop--a-後の-timerb)を別にまとめた。[工程 22 の再測定](ordered-predicates.ja.md#個別の修正案を再検査する)では、20 gem で `Style/NumericPredicate` の採用が 9 件増えた。
 
 **変数名への宣言を外せた Unsafe の修正は 4 件。** `time.rb`、Matrix、OpenStruct の 3 件で規則を決めた後、先に分けておいた gem の BigDecimal で 1 件見つかった。4 件とも `--assume=numeric-predicates` は残る。これとは別に、Open3 のブロックの引数だけに許可を限定し、同じ名前を使う PP の 1 件を保留に戻せた。
 

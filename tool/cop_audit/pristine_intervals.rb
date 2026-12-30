@@ -9,9 +9,10 @@ module CopAudit
   class PristineIntervals
     LIBRARY = '5309fd7a9fe63e3551da637637ad7bb398fb1232'
     ALL_GEMS = '7f6c014bc38756c51963ceab5a6304a1c9e5e5a8'
+    JOINED = 'd5164c6e6f1a054e0785b2d07f8af76add6c27dd'
     Pair = Data.define(:path, :before, :after)
 
-    def initialize(dir, checker, laws = nil, initial_trees: [LIBRARY, ALL_GEMS])
+    def initialize(dir, checker, laws = nil, initial_trees: [LIBRARY, ALL_GEMS, JOINED])
       @repo = Queneau::Repository.new(File.join(dir, 'work'))
       @checker = File.realpath(checker)
       options = Queneau::ComparisonOptions.new
