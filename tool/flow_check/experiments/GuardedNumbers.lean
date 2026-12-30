@@ -127,19 +127,22 @@ private theorem single {w : NumberStores.Write} {n : Nat} {initial : Process H} 
   · intro op mem
     simp [Local.ending] at mem
 
-private theorem contributing {initial : Process H} {domain : Nat → Prop}
+-- Reuse the same proved location for numeric and guarded numeric
+-- predicates. The caller specifies which property the source supplies.
+theorem Demand.contributing {initial : Process H} {value : Value → Prop}
     (rows : NumberStores.rowsFor a i q.slot q.read = some [q.store])
     (calls : host.router.allow a.pool i = (fun _ => true))
-    (source : q.provides a host initial i domain) :
-    Slots.Results a host initial i q.slot q.read (Local.Contract domain true) := by
+    (source : ∀ u, At a host initial i q.store.fromPC u → ∀ k v,
+      (step a.pool (host.vm i) q.store.source u).2 = .take k v → q.feeds a host i v →
+      ∃ z tail, v.stack = z :: tail ∧ value z) :
+    Slots.Results a host initial i q.slot q.read value := by
   intro op mem loc found u _ visit k v go used
   rw [calls] at found
   have eq := only_write rows mem found
-  unfold Demand.provides at source
   rw [← eq] at source
-  have use : q.feeds a host i v := ⟨op,mem,by rw [← eq],used⟩
-  obtain ⟨z,tail,top,fact⟩ := source u visit k v go use
-  exact ⟨z,tail,top,(condition _ _).mp fact⟩
+  exact source u visit k v go ⟨op,mem,by rw [← eq],used⟩
+
+#print axioms Demand.contributing
 
 -- Calls outside this body may be routed to explicit method frames.
 theorem during {initial : Process H} {domain : Nat → Prop}
@@ -157,7 +160,10 @@ theorem during {initial : Process H} {domain : Nat → Prop}
   rw [calls,read]
   refine ⟨fun _ visit => ?_,ops⟩
   apply Slots.numeric init visit calls assigned tested stable
-  exact contributing rows calls source
+  apply Demand.contributing rows calls
+  intro u visit k v go used
+  obtain ⟨z,tail,top,fact⟩ := source u visit k v go used
+  exact ⟨z,tail,top,(condition _ _).mp fact⟩
 
 theorem sound (ok : inspect b a root i pc part = some q)
     (init : Started a (start root x s)) (seen : At a host (start root x s) i pc t)

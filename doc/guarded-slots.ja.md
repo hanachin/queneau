@@ -1,6 +1,6 @@
 # 比較まで進むときに必要な数値の条件
 
-[分岐と代入元](guarded-numbers.ja.md) · [受け手](guarded-receivers.ja.md) · [呼び出し元](guarded-calls.ja.md) · [再現手順](#再現手順)
+[分岐と代入元](guarded-numbers.ja.md) · [受け手](guarded-receivers.ja.md) · [呼び出し元](guarded-calls.ja.md) · [Shellwords のマッチ](match-offsets.ja.md) · [再現手順](#再現手順)
 
 **`seconds < 0` を `seconds.negative?` に直すときに、`seconds` は一度も変わってはいけないか。** `Time.strptime` で `-1` を `2` に替える処理を両版に挟むと、元の時刻とは異なるが、修正前後の結果は同じになった。`<` が使えて `negative?` のない値に替えると、秒の小数部があるときだけ結果が分かれた。
 
@@ -123,7 +123,7 @@ bundle exec ruby tool/cop_audit/number_observations.rb "$probe" "$checker" |
   jq -c 'select(.declared) | [.location, .step.status, .declared.status, .declared.proof.assume]'
 ```
 
-`Time` は date が利用できる同じ版の `ruby` で実行する。両ファイルともソースの SHA-256 を固定し、実行する ISeq のバイナリを Lean に渡した IBF と照合する。計測用 MRI で小さい 2 例を 7 入力、7 設定、両版で 196 回実行した。追加した 28 回には、分岐の割り込みから復帰するときに `0` を `-1`、`-1` を `0` に変更する経路がある。実験用の 8 モジュールで重複を除く 78 項目の `#print axioms` を確認した。依存は `propext`、`Classical.choice`、`Quot.sound` の範囲。
+`Time` は date が利用できる同じ版の `ruby` で実行する。両ファイルともソースの SHA-256 を固定し、実行する ISeq のバイナリを Lean に渡した IBF と照合する。計測用 MRI で小さい 2 例を 7 入力、7 設定、両版で 196 回実行した。追加した 28 回には、分岐の割り込みから復帰するときに `0` を `-1`、`-1` を `0` に変更する経路がある。[工程 25 の版](https://github.com/hanachin/queneau/commit/1dbe4317a087946a82526c864231730875be0f82)では実験用の 8 モジュールで重複を除く 78 項目の `#print axioms` を確認した。依存は `propext`、`Classical.choice`、`Quot.sound` の範囲。
 
 同じ位置でもキーや対象のメソッドが違う例、誤った位置や重複した証拠は、実験の検査で拒否した。正しい位置で条件自体が偽になる例では、条件付きの定理を適用できない。署名の [`Integer?`](guarded-calls.ja.md#モデルと外部の条件) だけでは 2 回目のメソッド選択や比較までの変更は分からない。[`Date._strptime` の署名](guarded-numbers.ja.md#time-の場合)もこの入力での有理数を表さない。
 
