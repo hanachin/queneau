@@ -12,7 +12,7 @@
 
 標準ライブラリ 35 ファイルと 30 gem を[一つのリポジトリで修正](ordered-predicates.ja.md#標準ライブラリと-30-gem-を一緒に直す)した。37 宣言の下で、Cop 別の 164 コミットと一括の 1 コミットは同じ最終版になった。変更した **252 ファイルすべて**で初版と最終版の比較が通った。宣言のうちどれかを外すと、少なくとも 1 ファイルで同じ最終版を検証できなくなった。
 
-**次は、実行時に成立するか分からない前提を減らす。** [分岐で使う値](guarded-numbers.ja.md)から[受け手と引数](guarded-receivers.ja.md)、さらに[呼び出し元](guarded-calls.ja.md)まで Lean でたどれた。まだ外せた宣言はない。[次の工程](#次の工程)では `FileUtils` と `Time` で、呼び出し先や値が途中で変わる場合にも使える根拠を調べる。
+**実行時に必要な前提を、比較まで進む場合に絞った。** [分岐を通る値](guarded-numbers.ja.md)、[受け手](guarded-receivers.ja.md)、[呼び出し元](guarded-calls.ja.md)をたどり、[比較までに値が変わる場合](guarded-slots.ja.md)を調べた。`FileUtils` と `Time` で外せた宣言は 2 個中 0 個。[次の工程](#次の工程)では `Shellwords` の例を調べる。
 
 一つのファイルで[命令からの証明と型の回答を併用できる](mixed-evidence.ja.md)。`--trust` と `--assume` の合成は、実際の修正をまとめられない原因がそこにあると分かった時点で進める。[引き継ぎ](#引き継ぎ)に再開用の入力と判断基準がある。
 
@@ -335,31 +335,34 @@ RBS と少なくとも一つの推論ツールで共通形式を試し、個別�
 | 23　[分岐](guarded-numbers.ja.md)と[受け手](guarded-receivers.ja.md) | [`c9adfa8`](https://github.com/hanachin/queneau/commit/c9adfa8b11fe1e6a9cf8bdcbef19db8e5e939e94) と [`cf441a4`](https://github.com/hanachin/queneau/commit/cf441a485ebb357e8520c2fdad2b72d13d0be91a)。`Time.strptime` で `:seconds` を読む呼び出し、`fu_blksize` で先頭の引数を使う呼び出しを特定した。49 組の IBF と計測用 MRI の 232 回の実行を検査した。 | 戻り値の性質、途中の割り込みから復帰した状態、`raise` の経路から通常復帰しないことなど。 |
 | 24　[呼び出し元からの引数の受け渡し](guarded-calls.ja.md) | [`455e6d1`](https://github.com/hanachin/queneau/commit/455e6d1d89ab34d40324a3bfbe30031a30ea94c8)。`GuardedNumbers.Forward.whole` に接続できたのは 27 組中 8 組。計測用 MRI の 56 回と `FileUtils.compare_stream` の 48 回を検査した。 | 各回の呼び出し先、実際の引数についての `blksize` の戻り値など。`each` の実装は外部操作。メソッド入口で処理が挟まる場合は別の定理で条件を調べた。 |
 
+## 工程 25 の記録
+
+[比較まで進むときの条件](guarded-slots.ja.md)を、[工程 24 後の版](https://github.com/hanachin/queneau/commit/7f3bd63dfb8253e123da9b28d95d80466a09cd3e)と比べた。途中の処理が変数の値を替えても、読み直した値が数値であることを導ける条件を Lean で示した。実際の呼び出し先が異なる回、比較を通らない分岐、例外で抜けた回を区別した。
+
+- `Time.strptime` 132 回、`FileUtils.compare_stream` 84 回で、代入元の呼び出しが戻ってから比較まで進んだか、どんな値を読んだかを照合した。命令とキーや呼び出し先を取り違えた例は実験の検査で拒否した。実際の戻り値や分岐後の変数が条件を満たさない場合には、同じ場所でも結果が変わった。
+- `number:seconds` と `number:s` のうち外せた宣言は **0 個**。追加採用、採用減とも 0 件。CLI への組み込みは保留。再開には、その回の受け手と戻り値、比較までの外部操作について根拠が要る。既存の `--trust` は数値の性質を扱わない。
+
 ## 次の工程
-
-### 25. 実際に使う値と外部の根拠を結び付ける
-
-**`s` や `seconds` に広く許可を与えずに、どこまで前提を減らせるか。** [37 宣言の一括履歴](ordered-predicates.ja.md#最終版を検証するのに必要だったもの)で `number:seconds` を使ったのは `lib/time.rb` の ISeq 13 の 1 か所。`number:s` は外したため、`FileUtils` の比較は元のまま。
-
-1. [`FileUtils` の 2 本目のストリーム](guarded-calls.ja.md#2-回目の結果が異なる場合)から始める。1 本目で終了、2 本目に到達、例外、割り込みの経路を分け、各回の `stat`、実際に選ばれたメソッド、`blksize` の戻り値にそれぞれ必要な条件を列挙する。`respond_to?` やクラス名だけで条件を満たしたとしない。
-2. [`Time` のキーの読み出し](guarded-receivers.ja.md#time-で読み出すのはどのキーか)を同じ手順で調べる。`:seconds` と別のキー、整数と有理数、読み出す前に値が変わる場合、割り込みから戻らない場合を区別する。
-3. 両端の命令から分かることと、型の回答や利用者の宣言を必要とすることを分ける。外部の回答がある場合は、両版の対象、命令位置、呼び出し先、必要な性質、有効な時点を照合する。既存の `--trust` は数値の性質を扱わない。既存の宣言を別名の仮定に移しただけなら、解消数に含めない。
-
-**完了条件**　両例で命令と残る条件を対応させ、対応先を一つ変えた場合と実行時の条件が偽だった場合を区別できること。候補の件数、解消できた条件、実行時の反例、根拠が得られないときの再開条件を記録する。
 
 ### 26. 解消できた条件だけを検査器に戻す
 
-**着手条件**　工程 25 の実ファイルで、観測を弱めず、同じ条件を別の前提に移すことなく、少なくとも一つの宣言を外せる見通しがあること。なければ採用条件は変えず、別の[配布時の指摘](number-validation.ja.md)を調べる。
+**候補調査**　工程 25 の 2 件は実装の着手条件を満たさなかった。[37 宣言の一括履歴](ordered-predicates.ja.md#最終版を検証するのに必要だったもの)に残る `number:` は 8 宣言、25 か所。次は `lib/shellwords.rb` の `b = $~.begin(0)` から `b > 0` までを調べる。ISeq 13 の位置 7 で呼び、10 で代入し、20 で読み直す。その間に `$~[0]` がある。
+
+1. `begin` の受け手と引数を両版で確かめる。正規表現の全体一致と、任意のキャプチャーで一致しない場合を区別する。署名、通常の実行、呼び出し先や戻り値が変わった場合を調べる。
+2. `$~[0]` の途中で対象や別の変数が変わった場合、例外で戻らない場合を照合する。名前の一致を根拠にしない。外部からの回答を使うときは両版の対象、命令位置、呼び出し先、必要な性質、有効な時点を照合する。
+3. 既存の条件だけで `number:b` を外せるか、実行差の例を保留できるかを記録する。外せなければ実装に進まず、残る候補について必要な根拠を特定する。
+
+**実装の着手条件**　配布時の実ファイルで、観測を弱めず、同じ条件を別の前提に移すことなく、少なくとも一つの宣言を外せる見通しがあること。
 
 **完了条件**　両端の IBF を使う Lean の定理、命令を取り違えた対照例、計測用 MRI の実行をそろえる。`--explain` で残る条件を照合し、`--commit=cop` と `--commit=all` の両方で修正を生成し直し、両方の `--verify` で再検査する。既存の 37 宣言での判定と宣言を減らした場合を比較し、公式 spec、反例、配布物を[開発サイクル](development-cycle.ja.md)に従って確認する。
 
 ## 引き継ぎ
 
-[工程 24 の実験](https://github.com/hanachin/queneau/commit/455e6d1d89ab34d40324a3bfbe30031a30ea94c8)が基準。[呼び出し元](guarded-calls.ja.md#再現手順)と[受け手](guarded-receivers.ja.md#検査の再現)の例を再実行する。[一括履歴を作る手順](../tool/cop_audit/README.md#標準ライブラリと-30-gem-を一緒に直す)の `dir` があれば、次のコマンドで `number:seconds` を使った場所が分かる。
+[工程 25 の検査](guarded-slots.ja.md#再現手順)が基準。[呼び出し元](guarded-calls.ja.md#再現手順)と[受け手](guarded-receivers.ja.md#検査の再現)の例を再実行する。[一括履歴を作る手順](../tool/cop_audit/README.md#標準ライブラリと-30-gem-を一緒に直す)の `dir` があれば、次のコマンドで `number:b` を使った場所が分かる。
 
 ```sh
-jq '.explanation["lib/time.rb"][].proof.sites[]
-    | select(.requires | index("number:seconds"))
+jq '.explanation["lib/shellwords.rb"][].proof.sites[]
+    | select(.requires | index("number:b"))
     | {record, before, after, numeric_source, requires}' "$dir/endpoints.json"
 ```
 
@@ -531,4 +534,4 @@ bundle exec ruby "$tool/snapshot.rb" record mri-4.1.0-preview2@30054fe83a \
 
 ### 持続モードに渡す依頼文
 
-Queneau の dev/lean で doc/plan.ja.md の「次の工程」「引き継ぎ」、doc/guarded-calls.ja.md と doc/development-cycle.ja.md を読み、工程 25 から進めてください。FileUtils の 2 回目の stat と Time の :seconds の読み出しで、どの条件を命令から証明でき、どれが外部の前提として残るかを切り分けてください。実行時の反例と証拠の取り違えを分けて検査し、既定の比較条件と観測を保ってください。工程 26 の着手条件を満たした場合だけ CLI に組み込み、両形式のコミットと再検証で確認してください。満たさなければ保留を維持し、根拠と再開条件を記録してください。
+Queneau の dev/lean で doc/plan.ja.md の「次の工程」「引き継ぎ」、doc/guarded-slots.ja.md と doc/development-cycle.ja.md を読み、工程 26 の候補調査から進めてください。Shellwords の $~.begin(0) から b の比較を調べ、命令から分かることと、実行時の前提を区別してください。実行差がある場合は再現例を残し、既定の比較条件と観測を保ってください。既存の宣言を別の仮定に移さず外せる場合だけ CLI に組み込み、両形式のコミットと再検証で確認してください。満たさなければ保留を維持し、根拠と再開条件を記録してください。

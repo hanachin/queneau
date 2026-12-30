@@ -1,6 +1,7 @@
 import BodyRequirements
 import BodyFile
 import NumberStores
+import GuardedSlots
 
 /-! This development experiment restricts the hypothesis about an
     assigned number to one reachable producer. Unrelated executions of
@@ -92,6 +93,27 @@ theorem no_stronger (old : Context.numbers.requires args a host s x i q.prior) :
     typed.2.1 _ (List.mem_singleton_self _) u k v step
   exact ⟨z,rest,top,(condition _ _).mpr known⟩
 
+def Demand.feeds (q : Demand) (a : Image) (host : Host H) (i : Nat) (v : State H) :=
+  ∃ op ∈ Local.writes (atIndex a i) q.slot (Slots.data (atIndex a i) q.slot q.read),
+    op.pc = q.store.pc ∧ Slots.Feeds a host i q.slot q.read op v
+
+def Demand.provides (q : Demand) (a : Image) (host : Host H) (initial : Process H) (i : Nat)
+    (domain : Nat → Prop) :=
+  ∀ u, At a host initial i q.store.fromPC u → ∀ k v,
+    (step a.pool (host.vm i) q.store.source u).2 = .take k v → q.feeds a host i v →
+    ∃ z tail, v.stack = z :: tail ∧ Accepts domain z
+
+private theorem only_write {w : NumberStores.Write} {n : Nat} {op : Op} {loc : Local.Location}
+    (rows : NumberStores.rowsFor a i n pc = some [w])
+    (mem : op ∈ Local.writes (atIndex a i) n (Slots.data (atIndex a i) n pc))
+    (found : Local.assignment (atIndex a i) (fun _ => true) n op = some loc) :
+    (⟨op.pc,op.label.event,loc.1,loc.2⟩ : NumberStores.Write) = w := by
+  obtain ⟨group,here,inside⟩ := Context.contained rows mem
+  obtain ⟨atPC,cmd⟩ := loc
+  simp [NumberStores.describe,found] at here
+  subst group
+  exact List.mem_singleton.mp (inside _ (List.mem_singleton_self _))
+
 private theorem single {w : NumberStores.Write} {n : Nat} {initial : Process H} {P : Value → Prop}
     (rows : NumberStores.rowsFor a i n pc = some [w])
     (calls : host.router.allow a.pool i = (fun _ => true))
@@ -100,24 +122,33 @@ private theorem single {w : NumberStores.Write} {n : Nat} {initial : Process H} 
   constructor
   · intro op mem loc found
     rw [calls] at found
-    obtain ⟨group,here,inside⟩ := Context.contained rows mem
-    obtain ⟨atPC,cmd⟩ := loc
-    simp [NumberStores.describe,found] at here
-    subst group
-    have eq := List.mem_singleton.mp (inside _ (List.mem_singleton_self _))
-    rw [← eq] at source
+    rw [← only_write rows mem found] at source
     exact source
   · intro op mem
     simp [Local.ending] at mem
+
+private theorem contributing {initial : Process H} {domain : Nat → Prop}
+    (rows : NumberStores.rowsFor a i q.slot q.read = some [q.store])
+    (calls : host.router.allow a.pool i = (fun _ => true))
+    (source : q.provides a host initial i domain) :
+    Slots.Results a host initial i q.slot q.read (Local.Contract domain true) := by
+  intro op mem loc found u _ visit k v go used
+  rw [calls] at found
+  have eq := only_write rows mem found
+  unfold Demand.provides at source
+  rw [← eq] at source
+  have use : q.feeds a host i v := ⟨op,mem,by rw [← eq],used⟩
+  obtain ⟨z,tail,top,fact⟩ := source u visit k v go use
+  exact ⟨z,tail,top,(condition _ _).mp fact⟩
 
 -- Calls outside this body may be routed to explicit method frames.
 theorem during {initial : Process H} {domain : Nat → Prop}
     (ok : inspect b a root i pc part = some q)
     (init : Started a initial) (seen : At a host initial i pc t)
     (calls : host.router.allow a.pool i = (fun _ => true))
-    (privacy : Local.Private a host i q.slot)
+    (stable : Slots.Stable a host initial i q.slot q.read domain)
     (ops : Source.Standard a.pool (host.vm i) domain false q.test)
-    (source : Local.Offers a host initial i (Accepts domain) (q.store.fromPC,q.store.source))
+    (source : q.provides a host initial i domain)
     (log : History) :
     Need args a.pool (host.vm i) t log part := by
   obtain ⟨rfl,l,_,read⟩ := checked ok
@@ -125,14 +156,8 @@ theorem during {initial : Process H} {domain : Nat → Prop}
   apply Source.infer_sound (domain := domain) init seen _ log
   rw [calls,read]
   refine ⟨fun _ visit => ?_,ops⟩
-  rw [← calls] at assigned tested
-  apply Local.from_assignment (exits := fun _ => false) init visit _ privacy
-  · rw [tested]
-    apply single rows calls
-    intro u fetch reach k v result
-    obtain ⟨z,rest,top,known⟩ := source u fetch reach k v result
-    exact ⟨z,rest,top,(condition _ _).mp known⟩
-  · simp [Local.strategy,assigned]
+  apply Slots.numeric init visit calls assigned tested stable
+  exact contributing rows calls source
 
 theorem sound (ok : inspect b a root i pc part = some q)
     (init : Started a (start root x s)) (seen : At a host (start root x s) i pc t)
@@ -140,7 +165,9 @@ theorem sound (ok : inspect b a root i pc part = some q)
     Need args a.pool (host.vm i) t log part := by
   obtain ⟨privacy,domain,ops,source⟩ := given
   rw [(checked ok).1] at source
-  exact during ok init seen (calls i) privacy ops source log
+  apply during ok init seen (calls i) (Slots.stable privacy) ops _ log
+  intro u visit k v sent _
+  exact source u (checked ok).2.1.2.2.2.2.1 visit k v sent
 
 def scheme (b : Image) : Context.Scheme Demand where
   inspect _ := inspect b

@@ -277,19 +277,17 @@ theorem projected {domain : Nat → Prop} {x : Nat}
     (sel : key a i q name = some id) (recv : GuardedNumbers.receiver a i q id = some r)
     (clear : check (atIndex a i) r (r.read q id))
     (init : Started a (start q.root x s)) (calls : Scope.Opaque a host)
-    (privacy : Local.Private a host i q.slot)
-    (ops : Source.Standard a.pool (host.vm i) domain false q.test)
     (given : Claims a host (start q.root x s) i (r.read q id) r table)
-    (lookup : ∀ (u : State H) z rest, u.stack = .ref id :: z :: rest → table u.world z → ∀ k v,
-      (step a.pool (host.vm i) (send "[]" 1) u).2 = .take k v →
+    (lookup : ∀ u, At a host (start q.root x s) i q.store.fromPC u →
+      ∀ z rest, u.stack = .ref id :: z :: rest → table u.world z → ∀ k v,
+      (step a.pool (host.vm i) (send "[]" 1) u).2 = .take k v → q.feeds a host i v →
       ∃ w tail, v.stack = w :: tail ∧ Accepts domain w) :
-    needs a host s x i q := by
-  refine ⟨privacy,domain,ops,?_⟩
-  intro u _ visit k v sent
+    q.provides a host (start q.root x s) i domain := by
+  intro u visit k v sent
   obtain ⟨z,rest,top,h⟩ := receiver sel recv clear init calls given visit
   change (step a.pool (host.vm i) q.store.source u).2 = _ at sent
   rw [(key_checked sel).1] at sent
-  exact lookup u z rest top h k v sent
+  exact lookup u visit z rest top h k v sent
 
 #print axioms at_store
 #print axioms on_resume
@@ -335,11 +333,12 @@ theorem checked (ok : inspect b method field a root i pc part = some p) :
   exact ⟨cert,valid⟩
 
 def requires (a : Image) (host : Host H) (s : State H) (x i : Nat) (p : Request) :=
-  Local.Private a host i p.number.slot ∧
-  ∃ domain table, Source.Standard a.pool (host.vm i) domain false p.number.test ∧
+  ∃ domain table, Slots.Stable a host (start p.number.root x s) i p.number.slot p.number.read domain ∧
+    Source.Standard a.pool (host.vm i) domain false p.number.test ∧
     Required a host (start p.number.root x s) i p.owner table p.path ∧
-    ∀ (u : State H) z rest, u.stack = .ref p.symbol :: z :: rest → table u.world z → ∀ k v,
-      (step a.pool (host.vm i) (send "[]" 1) u).2 = .take k v →
+    ∀ u, At a host (start p.number.root x s) i p.number.store.fromPC u →
+      ∀ z rest, u.stack = .ref p.symbol :: z :: rest → table u.world z → ∀ k v,
+      (step a.pool (host.vm i) (send "[]" 1) u).2 = .take k v → p.number.feeds a host i v →
       ∃ w tail, v.stack = w :: tail ∧ Accepts domain w
 
 -- No table or numeric interpretation can justify this particular
@@ -358,11 +357,11 @@ theorem sound (ok : inspect b method field a root i pc part = some p)
     (calls : Scope.Opaque a host) (given : requires a host s x i p) (log : History) :
     Need args a.pool (host.vm i) t log part := by
   obtain ⟨valid,⟨sym,owner,_,okRoute,shape⟩,_⟩ := checked ok
-  obtain ⟨privacy,_,_,ops,claims,lookup⟩ := given
+  obtain ⟨_,_,stable,ops,claims,lookup⟩ := given
   rw [shape] at claims
-  exact GuardedNumbers.sound valid init seen calls
-    (projected sym owner okRoute (by rw [(GuardedNumbers.checked valid).1]; exact init)
-      calls privacy ops claims lookup) log
+  rw [← (GuardedNumbers.checked valid).1] at init seen
+  exact GuardedNumbers.during valid init seen (calls i) stable ops
+    (projected sym owner okRoute init calls claims lookup) log
 
 def scheme (b : Image) (method field : String) : Context.Scheme Request where
   inspect _ := inspect b method field

@@ -5,6 +5,7 @@ require 'open3'
 require 'tmpdir'
 require_relative 'branch_samples'
 require_relative 'guarded_access'
+require_relative 'guarded_time'
 
 # Check the same images under Lean and a series of interruptions on MRI.
 module GuardedNumbers
@@ -61,6 +62,13 @@ module GuardedNumbers
       finish(offset + (@after ? 3 : 4), (value == (@keyed ? '-1' : '0')).to_s)
     end
 
+    def reloaded(value)
+      return 'n' if @point == 'x'
+      return value unless @point == 'swap'
+
+      @mode == 'zero' ? '-1' : '0'
+    end
+
     def simulate
       offset = send_at(0)
       return unwind('IOError') if @mode == 'early'
@@ -75,12 +83,16 @@ module GuardedNumbers
       @rows.push("Q #{value}", 'B')
       return unwind('Interrupt') if @point == 'branch'
 
-      @rows << "W #{@point}" if %w[x y].include?(@point)
-      offset = send_at(offset + 8)
+      continue_after_test(offset + 8, value)
+    end
+
+    def continue_after_test(offset, value)
+      @rows << "W #{@point == 'swap' ? 'y' : @point}" if %w[x y swap].include?(@point)
+      offset = send_at(offset)
       return unwind('IOError') if @mode == 'late'
 
       @rows.push("I #{offset} pop object", "I #{offset + 1} getlocal_WC_0")
-      predicate(offset + 3, @point == 'x' ? 'n' : value)
+      predicate(offset + 3, reloaded(value))
     end
 
     def trace
@@ -92,16 +104,16 @@ module GuardedNumbers
   FIXTURE = File.join(__dir__, 'guarded_number_fixtures.rb')
   INPUTS = {
     'fileutils.rb' => 'af5e252133782dbaeec40ab32abc90c62fdae821f1728adbd353baa4fbc9428b',
-    'time.rb' => '50baad04e6bc544813fc1d503ae3decc73b6b7638c9d8944b6e007dda83a1c06'
+    'time.rb' => GuardedNumberFixtures::TIME
   }.freeze
-  POINTS = %w[normal branch method-leave method-pop x y].freeze
+  POINTS = %w[normal branch method-leave method-pop x y swap].freeze
   TRACES = %w[second keyed].product(%w[0 1], %w[zero neg nil false early late other]).freeze
 
   def self.collect(ruby, folder, point, *lib)
-    count = %w[branch x y].include?(point) ? 1 : 0
+    count = %w[branch x y swap].include?(point) ? 1 : 0
     env = BranchSamples.environment(count, jumps: true)
     env['QUENEAU_TEST_UNWIND'] = point
-    env['QUENEAU_TEST_BRANCH_WRITE'] = %w[x y].include?(point) ? point : nil
+    env['QUENEAU_TEST_BRANCH_WRITE'] = { 'x' => 'x', 'y' => 'y', 'swap' => 'y' }[point]
     data, trace, status = Open3.capture3(env, ruby, '--disable-gems', FIXTURE, folder, *lib)
     abort trace unless status.success?
 
@@ -142,9 +154,24 @@ module GuardedNumbers
     abort "unexpected axioms for #{unit}: #{unexpected.join(', ')}" unless unexpected.empty?
   end
 
+  def self.clock(lib, paths, dir)
+    _, left, right = paths.each_slice(3).find { |row| row.first == 'time' }
+    env = { 'RUBYOPT' => nil, 'RUBYLIB' => nil, 'BUNDLER_SETUP' => nil }
+    script = File.join(__dir__, 'guarded_time.rb')
+    [left, right].each_with_index do |image, side|
+      out, err, status = Open3.capture3(env, RbConfig.ruby, script, lib, image, side.to_s)
+      abort "#{err}#{out}" unless status.success? && err.empty? && out.lines.size == GuardedTime::INPUTS.size
+
+      File.write(File.join(dir, "clock-#{side}"), out)
+    end
+    2 * GuardedTime::INPUTS.size
+  end
+
   def self.check_lean(dir, paths)
-    %w[GuardedNumbers GuardedAccess GuardedArguments].each { |unit| check_module(dir, unit) }
-    out = lean(dir, '--run', 'experiments/GuardedNumberTests.lean', *paths)
+    %w[GuardedSlots GuardedReturns GuardedNumbers GuardedAccess GuardedArguments].each do |unit|
+      check_module(dir, unit)
+    end
+    out = lean(dir, '--run', 'experiments/GuardedNumberTests.lean', dir, *paths)
     abort out unless out.lines.last == "checked guarded number origins and receiver paths\n"
   end
 
@@ -157,7 +184,9 @@ module GuardedNumbers
   end
 
   def self.check(ruby, dir)
-    paths = collect(ruby, dir, POINTS.first, library(ruby))
+    lib = library(ruby)
+    paths = collect(ruby, dir, POINTS.first, lib)
+    times = clock(lib, paths, dir)
     originals = images(paths).slice('second', 'keyed')
     POINTS.drop(1).each do |point|
       folder = File.join(dir, point)
@@ -166,7 +195,8 @@ module GuardedNumbers
     end
     check_lean(dir, paths)
     reads = GuardedAccess::Check.run(ruby, paths)
-    puts "#{paths.size / 3} guarded number pairs, #{POINTS.size * TRACES.size} predicate, #{reads} receiver runs"
+    puts "#{paths.size / 3} guarded number pairs, #{POINTS.size * TRACES.size} predicate, " \
+         "#{reads} receiver runs, #{times} Time calls"
   end
 end
 

@@ -50,6 +50,8 @@ end
 
 ### モデルと外部の条件
 
+以下は[工程 24 の版](https://github.com/hanachin/queneau/commit/455e6d1d89ab34d40324a3bfbe30031a30ea94c8)の記録。[工程 25](guarded-slots.ja.md) では、実際に該当のメソッドに入る場合に `Sources` の条件を絞った。`whole` では `Contract` と `Local.Private` に代えて、比較に進む場合の `Answer` と `Stable` を使う。
+
 `whole` が使う呼び出しの規則では、比較対象のメソッドの外から、その名前への通常の引数一つの呼び出しを明示的なフレームで実行する。この中にはブロックの位置 18 からの呼び出しがある。呼び出し先の決定は外部の処理。異なる呼び出し先が返される場合に、このメソッドに入ったという前提は使わない。ほかの呼び出し、たとえば `streams.each` 自体や `blksize` の実装は、両版で共通の外部操作として扱う。**`each` がブロックをどう実行するかは、この証明では展開していない。** ブロックの入口は独立に比較できる。
 
 - `Sources` は、該当する位置の生成元が正常に戻った各回に、その結果とその時点の状態について必要な性質を要求する。`Contract` は、その性質を満たす受け手への問い合わせが正常に戻るとき、結果が整数か `nil` になるという条件。呼び出し先メソッドを直接の開始地点にする場合だけ、`First` として初期引数にも条件が要る。
@@ -81,7 +83,7 @@ end
 
 最初の `0` では、両版とも `fu_blksize` が `nil` を返して 2 本目に進む。次の `Capacity.new(8)` は `== 0` に `false` を返し、`to_int` で読み込みサイズに使える。`zero?` は持たない。引数のクラス、`stat` の戻り値のクラスは署名に合っている。2 回目の `blksize` の戻り値の条件が成立しない。
 
-[実行用の検査](../tool/flow_check/mri/guarded_files.rb)は両版で 12 条件 × 2 入力、計 48 回。入力は同じファイルを先頭から読む場合と、片方を 1 バイト進める場合。`TracePoint` で `stat` の戻り値、`fu_blksize` の実引数、`blksize` の受け手を照合した。
+[実行用の検査](../tool/flow_check/mri/guarded_files.rb)は工程 24 の時点で両版で 12 条件 × 2 入力、計 48 回。入力は同じファイルを先頭から読む場合と、片方を 1 バイト進める場合。`TracePoint` で `stat` の戻り値、`fu_blksize` の実引数、`blksize` の受け手を照合した。
 
 | 条件 | 修正前 | 修正後 |
 | --- | --- | --- |
@@ -101,7 +103,8 @@ end
 ```sh
 (cd tool/flow_check && lake build flow-check experiments.Observation)
 (cd tool/flow_check && ruby mri/guarded_calls.rb "$probe/miniruby")
-# 27 caller pairs, 56 stack traces, 48 FileUtils calls
+# 工程 24 では 27 caller pairs, 56 stack traces, 48 FileUtils calls
+# 工程 25 では 27 caller pairs, 56 stack traces, 84 FileUtils calls
 ```
 
 [固定した 27 組](../tool/flow_check/mri/guarded_call_fixtures.rb)はすべて、メソッド内で先頭引数に問い合わせるところまでは判定できた。[呼び出し元の検査](../tool/flow_check/experiments/GuardedCallTests.lean)で 8 組が通った。実ファイル 1 組、単純な呼び出し、`self` を明記する例、2 回呼ぶ例、ブロック内、早期復帰、`rescue` と `retry`、`while` の例。途中に別の処理が入る、別の値を渡す、引数の形が違うなどの 18 組は保留。残り 1 組は呼び出し自体の条件を得られたが、ほかのメソッドにも未検証の差があり、`whole` の対象にならなかった。これらは実験の検査件数で、CLI の新規採用数ではない。

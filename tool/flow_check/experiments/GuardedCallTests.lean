@@ -1,5 +1,85 @@
 import GuardedCallVM
+import GuardedReturns
 import experiments.Observation
+
+namespace GuardedNumbers.Forward.Files
+open Flow Flow.Machine Site Site.Exec Site.Exec.Stack
+
+-- Compare a projection from each completed blksize call to the read.
+-- A line hook acts just before the read. Here we place that change
+-- on the returning edge of branchif, the only step in between.
+def capacity := Value.ref 20001
+
+def label : Value → Option String
+  | .integer 4096 => some "block"  -- representative for the platform block size
+  | .integer n => some (toString n)
+  | .nil => some "nil"
+  | .bool false => some "false"
+  | v => if v == capacity then some "capacity" else none
+
+def change (n : Nat) (mode : String) (s : State Unit) : Except (Result Unit) (State Unit) :=
+  let write (i : Nat) (z : Value) := Except.ok {s with locals := s.locals.setIfInBounds i z}
+  match mode with
+  | "number" => write n (.integer 16)
+  | "zero_size" => write n (.integer 0)
+  | "slot_nil" => write n .nil
+  | "slot_false" => write n (.bool false)
+  | "capacity" => write n capacity
+  | "other_slot" => write 1 (.ref 20002)
+  | "raise_read" => .error (.raised (.ref 20003) s)
+  | "interrupt_read" => .error (.raised (.ref 20004) s)
+  | _ => .ok s
+
+def runtime (n : Nat) (mode : String) : Host Unit where
+  vm := fun _ => {primitive := fun _ _ _ => .error .invalid, interrupt := change n mode}
+  reason := fun _ _ _ => .error
+  payload := fun _ v _ => v
+  pop := fun _ v s => .ok (.raised v s)
+  capture := fun _ _ _ s => s.world
+  restore := fun _ _ _ s t => (s.locals,t.world)
+
+def modes := ["original","normal","zero","nil","early","late","entry","interrupt",
+  "second","replace","change","unrelated","redirect","number","zero_size","slot_nil",
+  "slot_false","capacity","other_slot","raise_read","interrupt_read"]
+
+def second : String → Option Value
+  | "early" | "late" | "entry" | "interrupt" | "redirect" => none
+  | "second" | "replace" | "change" => some capacity
+  | "zero" => some (.integer 0)
+  | "nil" => some .nil
+  | _ => some (.integer 8)
+
+def sample (a : Image) (r : Claim) (mode : String) (z : Value) : Option String := do
+  let q := r.demand.1
+  let b := atIndex a r.index
+  let [op] := Local.writes b q.slot (Slots.data b q.slot q.read) | none
+  guard (op.pc == q.store.pc && q.slot == 0 && q.read == 13)
+  let input : State Unit := ⟨[z],#[.nil,.ref 20000],.nil,()⟩
+  let host := runtime q.slot mode
+  let run := Slots.feeds? a host r.index q.slot q.read op
+  guard (run 1 input).isNone
+  let answer ← run 8 input
+  let result ← match answer with
+    | none => some "skip"
+    | some s => do label (← s.locals[q.slot]?)
+  return (← label z) ++ " " ++ result
+
+def row (a : Image) (r : Claim) (mode : String) : Option String := do
+  if mode == "original" then return ← sample a r mode (.integer 4096)
+  let first ← sample a r "normal" (.integer 0)
+  let some v := second mode | return first
+  return first ++ " " ++ (← sample a r mode v)
+
+def compare (a : Image) (r : Claim) (path : String) : IO Unit := do
+  let mut lines := #[]
+  for mode in modes do
+    let some observed := row a r mode | throw (IO.userError s!"incomplete FileUtils sample {mode}")
+    for different in [false,true] do
+      lines := lines.push s!"{mode} {different} {observed}\n"
+  unless String.join lines.toList == (← IO.FS.readFile path) do
+    throw (IO.userError "different block size read in FileUtils")
+
+end GuardedNumbers.Forward.Files
 
 namespace GuardedNumbers.Forward.Fixture
 open Flow Flow.Machine Site Site.Exec Site.Exec.Stack
@@ -53,6 +133,9 @@ def check (folder label before after : String) : IO Unit := do
     unless (scan a b (rows.set r.index []) "stat" target "blksize").isNone &&
       (scan a b (rows.set r.index [r,r]) "stat" target "blksize").isNone do
       throw (IO.userError s!"{label}: accepted a missing or duplicate claim")
+    if distribution then
+      Files.compare a r (folder ++ "/reads-0")
+      Files.compare b r (folder ++ "/reads-1")
     if label == "twoCalls" then replay folder a b r.index
   | none,none,none =>
     if label == "secondChange" then throw (IO.userError "expected a valid single call")

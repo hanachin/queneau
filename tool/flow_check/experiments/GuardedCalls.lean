@@ -161,16 +161,35 @@ def Produced (a : Image) (caller : Host H) (initial : Process H)
 
 variable {property : H → Value → Prop} {method : String}
 
+-- It suffices to establish the property when the result really is
+-- used to enter the checked target. An unsuccessful dispatch, or
+-- another receiver selecting a different definition, is irrelevant.
+def Used (a : Image) (caller : Host H) (initial : Process H)
+    (e : Edge) (property : H → Value → Prop) :=
+  ∀ u, At a caller initial e.index e.fromPC u → ∀ k v,
+    (step a.pool (caller.vm e.index) e.last u).2 = .take k v →
+    At a caller initial e.index e.pc v → ∀ request,
+    prepare caller.router a.pool (signatures a) e.index e.send v = some request →
+    request.target = e.target →
+    ∃ value rest, v.stack = value :: rest ∧ property v.world value
+
+theorem used (produced : Produced a caller initial e property) :
+    Used a caller initial e property := by
+  intro u seen k v step _ _ _ _
+  exact produced u seen k v step
+
+#print axioms used
+
 theorem argument (ok : e.Valid a source target) (init : Started a initial)
     (allow : caller.router.allow a.pool e.index e.last)
     (visit : At a caller initial e.index e.pc s)
     (made : prepare caller.router a.pool (signatures a) e.index e.send s = some req)
     (dest : req.target = e.target)
-    (out : Produced a caller initial e property) :
+    (out : Used a caller initial e property) :
     req.ordinal = 0 ∧ req.callee.world = s.world ∧ req.callee.stack = [] ∧
     ∃ z, Local.values e.send s = [z] ∧ property req.callee.world z := by
   obtain ⟨u,k,prev,go⟩ := reached ok init allow visit
-  obtain ⟨v,rest,top,prop⟩ := out u prev k s go
+  obtain ⟨v,rest,top,prop⟩ := out u prev k s go visit req made dest
   obtain ⟨arg,pos,world,empty⟩ := passed ok top made dest
   exact ⟨pos,world,empty,v,arg,world.symm ▸ prop⟩
 
@@ -217,7 +236,7 @@ theorem sufficient (valid : e.Valid a source target)
     (visit : At a caller initial e.index e.pc s)
     (made : prepare caller.router a.pool (signatures a) e.index e.send s = some req)
     (dest : req.target = e.target)
-    (out : Produced a caller initial e property)
+    (out : Used a caller initial e property)
     (typed : Contract a host e.target r.demand.1.store.source property) :
     Argument.Returns a host req.callee r.index r.demand.2 r.demand.1.store.source := by
   obtain ⟨_,index,_,call,first⟩ := verified attached
@@ -245,7 +264,7 @@ theorem on_entry (valid : e.Valid a source target)
     (init : Started a initial) (allow : caller.router.allow a.pool e.index e.last)
     (visit : At a caller initial e.index e.pc s)
     (made : prepare caller.router a.pool (signatures a) e.index e.send s = some req)
-    (dest : req.target = e.target) (out : Produced a caller initial e property)
+    (dest : req.target = e.target) (out : Used a caller initial e property)
     (kept : Preserves property r.demand.2.slot req.callee t) :
     t.stack = [] ∧ ∃ z, s.stack.head? = some z ∧
       t.locals[r.demand.2.slot]? = some z ∧ property t.world z := by
@@ -287,7 +306,7 @@ theorem callee {domain : Nat → Prop}
     (visit : At a caller initial e.index e.pc s)
     (made : prepare caller.router a.pool (signatures a) e.index e.send s = some req)
     (dest : req.target = e.target)
-    (out : Produced a caller initial e property)
+    (out : Used a caller initial e property)
     (typed : Contract a host e.target r.demand.1.store.source property)
     (kept : Preserves property r.demand.2.slot req.callee t)
     (privateSlot : Local.Private a host r.index r.demand.1.slot)

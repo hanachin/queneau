@@ -1,6 +1,112 @@
 import GuardedAccess
+import GuardedReturns
 import GuardedArguments
 import experiments.Observation
+
+namespace GuardedNumbers.Clock
+open Flow Flow.Machine Site Site.Exec Site.Exec.Stack
+
+-- Compare the path from the return of d[:seconds] to the later read.
+-- The external operations here model the two fixed inputs only.
+def table := Value.ref 10001
+def fraction := Value.ref 10002
+def rational := Value.ref 10003
+def tick := Value.ref 10004
+
+def kind : Value → Option String
+  | .nil => some "nil"
+  | .bool false => some "false"
+  | .integer _ => some "integer"
+  | v => if v == rational then some "rational" else if v == tick then some "tick" else none
+
+def change (n : Nat) (mode : String) (s : State Unit) : Except (Result Unit) (State Unit) :=
+  let write (slot : Nat) (v : Value) := Except.ok {s with locals := s.locals.setIfInBounds slot v}
+  match mode with
+  | "keep" => .ok s
+  | "positive" => write n (.integer 2)
+  | "rational" => write n rational
+  | "object" => write n tick
+  | "unrelated" => write 1 (.integer 3)
+  | "nil" => write n .nil
+  | "false" => write n (.bool false)
+  | "error" => .error (.raised (.ref 10101) s)
+  | "interrupt" => .error (.raised (.ref 10102) s)
+  | _ => .error .invalid
+
+def runtime (b : Body) (n : Nat) (route mode : String) : Host Unit where
+  vm := fun _ => {
+    primitive := fun p l s =>
+      match producer p b l,s.stack with
+      | some "[]",.ref id :: d :: rest =>
+        if sym p id != some "sec_fraction" || d != table then .error .invalid else
+        let value := if route == "absent" then Value.nil else fraction
+        let v := {s with stack := value :: rest}
+        if route == "multiply" then .ok v else change n mode v
+      | some "*",.integer 1000000 :: f :: rest =>
+        if f != fraction then .error .invalid else
+        let v := {s with stack := .ref 10005 :: rest}
+        if route == "multiply" then change n mode v else .ok v
+      | _,_ => .error .invalid
+    interrupt := fun u => .ok u
+  }
+  reason := fun _ _ _ => .error
+  payload := fun _ v _ => v
+  pop := fun _ v s => .ok (.raised v s)
+  capture := fun _ _ _ s => s.world
+  restore := fun _ _ _ s t => (s.locals,t.world)
+
+def inputs : List (String × String × String) :=
+  let routes := ["read","multiply","absent"]
+  let formats := ["%s","%Q"]
+  let modes := ["keep","positive","rational","unrelated","object","nil","false","error","interrupt"]
+  let first := ["first_tick","first_nil","first_false"]
+  let cases := fun (paths kinds : List String) =>
+    formats.flatMap fun f => paths.flatMap fun p => kinds.map fun k => (f,p,k)
+  cases routes modes ++ cases ["read","absent"] first
+
+def sample (a : Image) (c : Context.Claim Demand) (format route mode : String) : Option String := do
+  let q := c.demand
+  let b := atIndex a c.index
+  let some ⟨"putobject",_,[.word id]⟩ := (fetch b 62).map Op.label | none
+  guard (sym a.pool id == some "sec_fraction")
+  let seconds := match mode with
+    | "first_tick" => tick
+    | "first_nil" => .nil
+    | "first_false" => .bool false
+    | _ => if format == "%s" then Value.integer (-1) else rational
+  let host := runtime b q.slot route (if mode.startsWith "first_" then "keep" else mode)
+  let data := Slots.data b q.slot q.read
+  let test := Slots.test b q.slot q.read
+  let [op] := Local.writes b q.slot data | none
+  guard (op.pc == q.store.pc)
+  let locals := (Array.replicate 11 Value.nil).setIfInBounds 7 table
+  let returned : State Unit := ⟨[seconds],locals,.nil,()⟩
+  let feed := Slots.feeds? a host c.index q.slot q.read op
+  guard (feed 0 returned).isNone
+  let answer ← feed 16 returned
+  if seconds.truth then
+    let run := Slots.follows? a host c.index q.slot q.read
+    let input := {returned with stack := [.ref id,table], locals := locals.setIfInBounds q.slot seconds}
+    guard ((run data 0 64 input).isNone && (run test 0 64 input).isNone)
+    if mode == "keep" then guard (run test 1 64 input).isNone
+    for marks in [data,test] do
+      let other ← run marks 16 64 input
+      guard (decide (answer = other))
+  else guard answer.isNone
+  match answer with
+  | none => return "skip"
+  | some s => kind (← s.locals[q.slot]?)
+
+def compare (a : Image) (c : Context.Claim Demand) (path : String) : IO Unit := do
+  let mut lines := #[]
+  for (format,route,mode) in inputs do
+    let some observed := sample a c format route mode
+      | throw (IO.userError s!"incomplete Time sample {format} {route} {mode}")
+    lines := lines.push s!"{format} {route} {mode} {observed}\n"
+  unless String.join lines.toList == (← IO.FS.readFile path) do
+    throw (IO.userError "different seconds read in Time.strptime")
+
+end GuardedNumbers.Clock
 
 -- Fixed fixtures. The grant on the local allows the structural comparison
 -- to produce a candidate. The extra analysis must independently account
@@ -55,9 +161,32 @@ def provider : String → Option (String × Nat × Nat × Nat × Nat)
   | "substitute" => some ("other",1,9,12,14)
   | _ => none
 
+-- All remaining normal-return obligations, before and after the
+-- rewrite. A leave at the PC just before the read never falls through.
+def effects : String → List (Nat × String)
+  | "fileutils" => [(9,"branchif")]
+  | "time" => [(64,"[]"),(76,"*")]
+  | "second" => [(9,"branchif"),(15,"blksize")]
+  | "keyed" | "otherKey" => [(11,"branchif"),(19,"[]")]
+  | "zone" | "seconds" => [(22,"branchif")]
+  | "sourced" => [(18,"branchif")]
+  | "different" => [(29,"branchif")]
+  | "bypassKey" => [(26,"branchif")]
+  | "substitute" => [(25,"branchif")]
+  | _ => []
+
+def checkEffects (a : Image) (c : Claim Demand) (name : String) : Bool :=
+  let b := atIndex a c.index
+  let q := c.demand
+  let expected := effects name
+  [Slots.data b q.slot q.read,Slots.test b q.slot q.read].all fun marks =>
+    let actual := (Slots.requests b q.slot marks).map fun op =>
+      (op.pc,(producer a.pool b op.label).getD op.label.opcode)
+    actual == expected
+
 def negative := ["drop","other","late","join","revisit","bypass","notnil"]
 
-def run (name before after : String) : IO Unit := do
+def run (dir name before after : String) : IO Unit := do
   let x ← Observation.input before
   let y ← Observation.input after
   let localName := match name with
@@ -73,7 +202,11 @@ def run (name before after : String) : IO Unit := do
     let [c] := rows.flatten | throw (IO.userError s!"{name}: expected one claim")
     unless rows.length == e.bodies && checkSite a c e && checkSite b c e do
       throw (IO.userError s!"{name}: changed origin")
+    if name == "time" then
+      Clock.compare a c (dir ++ "/clock-0")
+      Clock.compare b c (dir ++ "/clock-1")
     for image in [a,b] do
+      unless checkEffects image c name do throw (IO.userError s!"{name}: unexpected local effects")
       unless origin image c.index c.demand (e.symbol.getD "seconds") == provider name do
         throw (IO.userError s!"{name}: changed table receiver")
   | none =>
@@ -226,12 +359,13 @@ end GuardedNumbers.Argument.Fixture
 def main (args : List String) : IO Unit := do
   let prior := GuardedNumbers.Fixture.names
   let extra := GuardedNumbers.Access.Fixture.extra
+  let dir :: args := args | throw (IO.userError "missing trace directory")
   let mut rest := args
   let arguments := GuardedNumbers.Argument.Fixture.extra
   for label in prior ++ extra ++ arguments do
     let n :: before :: after :: more := rest | throw (IO.userError s!"missing {label}")
     unless label == n do throw (IO.userError s!"expected {label}, got {n}")
-    if prior.contains n then GuardedNumbers.Fixture.run n before after
+    if prior.contains n then GuardedNumbers.Fixture.run dir n before after
     if extra.contains n || ["time","zone","seconds","sourced","substitute","different","bypassKey"].contains n then
       GuardedNumbers.Access.Fixture.verify n before after
     if arguments.contains n || ["fileutils","second"].contains n then

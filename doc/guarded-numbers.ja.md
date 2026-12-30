@@ -135,7 +135,7 @@ p zero_zone?('+0000')
 - 分岐時の割り込みから戻るとき、ほかの変数を変えても結果は一致した。比較対象の値を `0` から `nil` に変えると、`== 0` は `false`、`zero?` は `NoMethodError` になった。`Local.Private` が成り立たない対照例。
 - 1 回目から `Object.new` が返る場合も対照例にした。`== 0` は `false`、`zero?` は `NoMethodError`。`< 0` と `negative?` はどちらも `NoMethodError` だが例外の `name` が異なる。
 
-続く[受け手の検査](guarded-receivers.ja.md#検査の再現)で 29 組を加えた。以下の再現手順では 49 組すべてを調べる。
+上の件数は工程 23 の記録。続く[受け手の検査](guarded-receivers.ja.md#検査の再現)で 29 組を加えた。[工程 25](guarded-slots.ja.md) で比較までに変数の値が変わる場合を加え、比較に進むときだけ必要な条件を調べた。以下の再現手順では 49 組すべてを調べる。
 
 ## 独自のストリームで比較する
 

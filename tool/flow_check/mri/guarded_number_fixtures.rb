@@ -2,10 +2,11 @@
 
 require_relative 'guarded_argument_fixtures'
 
-# Only SECOND, KEYED and the four ACCESS snippets are executed in this
-# experiment. The bundled library sources and controls are compiled only.
+# Only SECOND, KEYED and the four ACCESS snippets are executed here.
+# The two distribution files run separately in guarded_time.rb and guarded_files.rb.
 class GuardedNumberFixtures
   PATH = '<queneau-vm-test>'
+  TIME = '50baad04e6bc544813fc1d503ae3decc73b6b7638c9d8944b6e007dda83a1c06'
   ACCESS = %w[afterGuard afterReturn fall sideExit].freeze
   SECOND = 'def probe(st, y); x = st.blksize; return nil unless x; st.blksize; x == 0; end'
   KEYED = 'def probe(st, y); x = st[:seconds]; return nil unless x; st[:zone]; x < 0; end'
@@ -115,8 +116,13 @@ class GuardedNumberFixtures
   end
 
   def traced
-    watch = TracePoint.new(:line) do |event|
-      @queneau_scope = event.binding if event.method_id == :probe && event.path == PATH
+    watch = TracePoint.new(:line, :c_return) do |event|
+      if event.event == :line && event.method_id == :probe && event.path == PATH
+        @queneau_scope = event.binding
+      elsif event.event == :c_return && event.method_id == :local_variable_set &&
+            event.self.equal?(@queneau_scope) && ENV['QUENEAU_TEST_UNWIND'] == 'swap'
+        @queneau_scope.local_variable_set(:x, @mode == 'zero' ? -1 : 0)
+      end
     end
     watch.enable { probe(self, 17) }
   end

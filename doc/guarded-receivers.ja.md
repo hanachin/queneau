@@ -72,7 +72,9 @@ end
 2. `bound` と `prepared` は、呼び出し先が決まり、引数の割り当てに成功した場合に、その値が呼び出し元の何番目の実引数かを示す。ブロックでは値を分解してから引数に割り当てる場合があるため、同じスロット番号でもこの証明を使わない。
 3. `from_call` と `sufficient` は、この値への呼び出しが引数割り当て後の状態で正常に戻ったとき、戻り値が整数か `nil` なら数値についての条件を満たせると示す。`Argument.file` は各入口の条件から `Agreement` を導く。`st` をその後も保つという条件は要らない。
 
-`st` が `File::Stat` かどうか、`blksize` が期待するメソッドに解決されるかは未確認。[独自のストリームで差が出る](guarded-numbers.ja.md#独自のストリームで比較する)。`Time` と `FileUtils` に共通して、対象の数値のスロットを外部から変更しない `Local.Private`、外部操作の扱いに関する `Scope.Opaque`、比較と述語の振る舞いに関する `Source.Standard` が残る。
+`st` が `File::Stat` かどうか、`blksize` が期待するメソッドに解決されるかは未確認。[独自のストリームで差が出る](guarded-numbers.ja.md#独自のストリームで比較する)。工程 23 では `Time` と `FileUtils` に共通して、対象の数値のスロットを外部から変更しない `Local.Private`、外部操作の扱いに関する `Scope.Opaque`、比較と述語の振る舞いに関する `Source.Standard` が残る。
+
+[工程 25](guarded-slots.ja.md) では `Access.file` と呼び出し元を扱う `Forward.whole` で、変数を変更しても比較に必要な性質が保たれる場合まで扱った。以下の表と内訳は工程 23 の記録。
 
 ## 検査の再現
 
@@ -81,7 +83,8 @@ end
 ```sh
 (cd tool/flow_check && lake build flow-check experiments.Observation)
 (cd tool/flow_check && ruby mri/guarded_numbers.rb "$probe/miniruby")
-# 49 guarded number pairs, 168 predicate, 64 receiver runs
+# 工程 23 では 49 guarded number pairs, 168 predicate, 64 receiver runs
+# 工程 25 では 49 guarded number pairs, 196 predicate, 64 receiver runs, 132 Time calls
 ```
 
 [49 組のテスト](../tool/flow_check/experiments/GuardedNumberTests.lean)は前の 20 組に[受け手の経路 15 組](../tool/flow_check/mri/guarded_number_fixtures.rb)と[引数の例 14 組](../tool/flow_check/mri/guarded_argument_fixtures.rb)を加えた。以下の二つの検査では前の例も一部再利用した。**件数は十分条件を取り出せた組数で、採用した修正数ではない。**
