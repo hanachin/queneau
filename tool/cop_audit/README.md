@@ -815,7 +815,7 @@ bundle exec ruby "$tool/number_observations.rb" "$mri" "$checker" "$out/roots" \
   > "$dir/observed.jsonl"
 ```
 
-`number_observations.rb` はハッシュを確認した配布物の 1 件ずつの修正を子プロセスで実行します。`roots` を省略すると標準ライブラリの `time.rb` だけを試します。`roots` 付きでは RubyGems に bigdecimal 4.1.3 のネイティブ拡張も必要です。`results` は変更前、変更後の順です。[通常の入力と前提を崩した入力の観測結果](../../doc/number-stores.ja.md#実行して確かめた境界) · [BigDecimal の例](../../doc/number-validation.ja.md#bigdecimal-の指数が負かどうか)
+`number_observations.rb` はハッシュを確認した配布物の 1 件ずつの修正を子プロセスで実行します。`roots` を省略すると標準ライブラリの `time.rb` と `fileutils.rb` を試します。`declared` がある行では、`numeric-predicates` だけで保留した比較を、数値を受け取るローカル変数の名前も指定して再検査しています。[分岐の後で比較する値、条件付きの証明と対照例](../../doc/guarded-numbers.ja.md)を参照できます。`roots` 付きでは RubyGems に bigdecimal 4.1.3 のネイティブ拡張も必要です。`results` は変更前、変更後の順です。[通常の入力と前提を崩した入力の観測結果](../../doc/number-stores.ja.md#実行して確かめた境界) · [BigDecimal の例](../../doc/number-validation.ja.md#bigdecimal-の指数が負かどうか)
 
 ### 宣言を減らした履歴を再検査する
 

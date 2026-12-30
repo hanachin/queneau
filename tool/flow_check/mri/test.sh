@@ -5,7 +5,7 @@ ruby_path=${1:?path to the instrumented miniruby}
 dir=$(dirname "$0")
 for sample in \
   check live branches handlers nested repeats frames frame_moves parent_stores return_interrupt composed_calls mixed_frames scoped_polls \
-  unpack bindings argument_frames block_calls number_inputs number_stores optional_inputs value_paths dispatch_values \
+  unpack bindings argument_frames block_calls number_inputs number_stores guarded_numbers optional_inputs value_paths dispatch_values \
   aliases cache omission conversion_omission globals moved ordering ordered_predicate ordered_arguments prepared filters identity \
   reads read_chain navigation retained_call array_offsets indexed_reads lexical_reads \
   interpolation forward_jumps branch_polls branch_choices boolean_results \

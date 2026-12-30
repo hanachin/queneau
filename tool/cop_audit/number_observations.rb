@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative 'distribution_tests'
+require_relative 'guarded_number_probes'
 
 module CopAudit
   # Run each example in a fresh VM, including when a premise is deliberately violated.
@@ -101,6 +102,7 @@ module CopAudit
   # deliberate failures in these examples are outside the numeric laws.
   class NumberObservations
     include NumberProbes
+    include GuardedNumberProbes
 
     COP = 'Style/NumericPredicate'
     POLICY = ['numeric-predicates'].freeze
@@ -120,6 +122,7 @@ module CopAudit
         plain = '2025-01-02T03:04:05Z'
         times = [plain, '2025-01-02T03:04:05.123Z', plain]
         check('lib/time.rb', 773, TIME, [[*times, plain, plain], [*times, 'positive?', 'positive?']], 'to_i')
+        guarded
         next unless roots
 
         copy_gems(roots)
@@ -127,7 +130,7 @@ module CopAudit
         before = [*rows, false, 'TypeError']
         path = 'matrix-0.4.3/lib/matrix.rb'
         check(path, 145, MATRIX, [before, [*rows, false, 'NoMethodError']], 'size')
-        check(path, 882, MATRIX, [before, [*rows, 'zero?', 'TypeError']], nil)
+        check(path, 882, MATRIX, [before, [*rows, 'zero?', 'TypeError']])
         check('ostruct-0.6.3/lib/ostruct.rb', 284, STRUCT, [[12, nil, 'missing']] * 2, 'length')
         powers = %w[0.125 1.0 8.0]
         check('bigdecimal-4.1.3/lib/bigdecimal.rb', 203, POWER, [[*powers, '2.0'], [*powers, 'negative?']], 'to_i')
@@ -135,6 +138,19 @@ module CopAudit
     end
 
     private
+
+    def guarded
+      attempts = [[false, true]] * 5
+      after = [*attempts, %w[zero? zero?], %w[zero? zero?]]
+      before = [*attempts, [false, true], %w[TypeError TypeError]]
+      check('lib/fileutils.rb', 2081, FILEUTILS, [before, after]) { |path, pair| declared(path, pair, 's') }
+      count = { 'Integer' => 128, 'Rational' => 128 }
+      stamp = ['-11/10', 32_400]
+      other = [true, ['-11/10', -18_000]]
+      before = [count, [true, stamp], [true, stamp], [false, stamp], other]
+      after = [count, [true, stamp], [true, 'negative?'], [false, 'negative?'], other]
+      check('lib/time.rb', 471, STRPTIME, [before, after]) { |path, pair| declared(path, pair, 'seconds') }
+    end
 
     def copy_gems(roots)
       paths = File.readlines(roots, chomp: true)
@@ -149,18 +165,36 @@ module CopAudit
       end
     end
 
-    def check(path, line, probe, expected, producer)
+    def correction(path, line)
       input = InitialOffenses.new(only: [COP]).enum_for(:each_source, path, File.read(path))
       rows = input.select { |r| r[:location].first == line && !r[:safe] }
       raise path unless rows.one?
 
-      row = rows.first
-      step = compare(path, row.fetch(:versions))
+      rows.first
+    end
+
+    def check(path, line, probe, expected, producer = nil)
+      row = correction(path, line)
+      versions = row.fetch(:versions)
+      step = compare(path, versions)
       expect(path, step, producer)
-      results = row[:versions].map { |src| observe(path, src, probe) }
+      results = versions.map { |src| observe(path, src, probe) }
       raise "#{path}: #{results}" unless results == expected
 
-      puts JSON.generate(row.except(:versions).merge(step: step, results: results))
+      report = row.except(:versions).merge(step: step, results: results)
+      report[:declared] = yield(path, versions) if block_given?
+      puts JSON.generate(report)
+    end
+
+    def declared(path, versions, local)
+      policy = [*POLICY, "number:#{local}"]
+      step = compare(path, versions, policy)
+      raise path unless step.fetch(:status) == 'matched' && step.dig(:proof, :assume) == policy
+
+      source = step.dig(:proof, :sites, 0, 'numeric_source')
+      raise path unless source.fetch('via') == 'guarded' && source.fetch('stores').one?
+
+      step
     end
 
     def expect(path, step, producer)
@@ -173,9 +207,9 @@ module CopAudit
       end
     end
 
-    def compare(path, versions)
+    def compare(path, versions, policy = POLICY)
       pair = SourceBenchmark::Pair.new(path, *versions, false)
-      Queneau::VerificationPool.open(1, lean: @project.checker, assume: POLICY, explain: true) do |pool|
+      Queneau::VerificationPool.open(1, lean: @project.checker, assume: policy, explain: true) do |pool|
         Assumptions.new(pool, pool, lean: true).decision(pool, pair) { |step| break step }
       end
     end

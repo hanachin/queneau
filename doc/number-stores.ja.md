@@ -1,6 +1,6 @@
 # 数値を代入した後の比較
 
-[工程 18](plan.ja.md#18-命令から導ける前提を一つ外す) · [名前付きの宣言を使った修正](named-evidence.ja.md) · [前提の意味](assumption-laws.ja.md) · [再現手順](../tool/cop_audit/README.md#数値を代入した後の比較を調べる) · [別の配布物と Git 履歴での検証](number-validation.ja.md)
+[工程 18](plan.ja.md#18-命令から導ける前提を一つ外す) · [名前付きの宣言を使った修正](named-evidence.ja.md) · [前提の意味](assumption-laws.ja.md) · [再現手順](../tool/cop_audit/README.md#数値を代入した後の比較を調べる) · [別の配布物と Git 履歴での検証](number-validation.ja.md) · [分岐で `nil` と `false` を除く場合](guarded-numbers.ja.md)
 
 `n = xs.size` の後の `n > 0` を `n.positive?` に変えるとき、ほかの場所の `n` まで数値として扱う必要はない。修正の前後で、読み出す値を作った命令と代入を照合する。標準ライブラリと 20 個の gem で **3 件**から `number:名前` を外せた。3 件とも `--assume=numeric-predicates` は必要だった。
 
