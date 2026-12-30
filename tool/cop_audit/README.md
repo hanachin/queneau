@@ -1577,6 +1577,52 @@ bundle exec ruby "$tool/number_observations.rb" "$mri" "$checker" "$dir/roots" |
     [.location, .step.status, .declared.proof.sites[0].numeric_source.via, .results]'
 ```
 
+#### 代入元と代入先の名前を指定し分ける
+
+[代入元をたどった 4 件](../../doc/standalone-numbers.ja.md#代入元と代入先の名前での違い)で、ファイルと名前の指定だけでどこまで選べるかを調べます。上の `37.record`、`142.jsonl` と、[1 Cop の照合](#1-cop-で直した箇所を初期指摘と照合する)に使った `commit-sites.jq` を参照します。個別判定の先頭行には実行したリポジトリの `build.revision` が入ります。作業コピーの異なる記録を比べるときは検査器の `build.checker` と比較設定を照合し、指摘ごとに後続の行を比較します。
+
+```sh
+(
+  set -euo pipefail
+  jq -r 'select(.declared.status=="matched") | . as $row | .declared.proof.sites[] |
+    select(.assigned_number) | [$row.path,.subject,
+      .assigned_number.stores[0].subject,$row.id] | @tsv' \
+    "$audit/37.record" > "$audit/assigned.tsv"
+  test "$(wc -l < "$audit/assigned.tsv")" = 4
+  awk -F '\t' '{print "file-number:"$1":"$3}' "$audit/assigned.tsv" > "$audit/methods.used"
+  awk -F '\t' '{print "file-number:"$1":"$2}' "$audit/assigned.tsv" > "$audit/locals.used"
+  for n in methods locals; do
+    bundle exec ruby "$tool/snapshot.rb" record numeric-combined "$checker" \
+      "$audit/$n.used" "$audit/142.jsonl" > "$audit/$n.record"
+    jq -c 'select(.declared.status=="matched") | . as $row | .declared.proof.sites[] |
+      [$row.id,.record,.subject,.numeric_source.via,.assigned_number]' "$audit/$n.record"
+  done
+)
+```
+
+[一括コミットの手順](#1-cop-で直した箇所を初期指摘と照合する)で作った `$audit/one-cop` の `main` を初版に使います。新しいブランチで作った結果と個別の判定を照合すると、`methods` は 1 ファイルで 2 件、`locals` は 4 ファイルで 5 件です。
+
+```sh
+(
+  set -euo pipefail
+  root=$PWD
+  export BUNDLE_GEMFILE="$root/Gemfile"
+  cd "$audit/one-cop"
+  test "$(git rev-parse 'HEAD^{tree}')" = d5164c6e6f1a054e0785b2d07f8af76add6c27dd
+  for n in methods locals; do
+    q=(bundle exec ruby -I"$root/lib" "$root/exe/queneau" -j2 --explain
+       "--lean=$checker" --sources=iseq,flow,guards "--assume=$(paste -sd, "$audit/$n.used")")
+    "${q[@]}" --only=Style/NumericPredicate --commit=all --branch "check-$n" > "$audit/$n.made"
+    "${q[@]}" --verify=all "main..check-$n" > "$audit/$n.result"
+    cmp <(jq -cS 'select(.event=="complete") | .explanation' "$audit/$n.made") \
+        <(jq -cS .explanation "$audit/$n.result")
+    jq -es --slurpfile verified "$audit/$n.result" -f "$audit/commit-sites.jq" \
+      "$audit/$n.record"
+  done
+  git diff --exit-code check-methods check-locals -- matrix-0.4.3/lib/matrix.rb
+)
+```
+
 ### 別名の定義を切り替えて MRI のテストを実行する
 
 [4 ファイルの実行結果](../../doc/stdlib-observations.ja.md#4-ファイルで別名を一つずつ有効にした結果)を比べる手順です。`mri` は MRI 4.1.0preview2 のソース、`out` は[配布時から修正した履歴](#宣言を外して配布時の版から作り直す)の出力先です。この手順で作った版だけを実行します。オプション解析の補助ファイルは同じ配布物を使います。
@@ -1810,11 +1856,12 @@ jq -r .event "$runs/long.jsonl" | sort | uniq -c
 
 #### 数値の前提を arity に限定する
 
-`optparse.rb` で `cb.arity` を読む比較にだけ数値の前提が現れることを、[ファイル指定を単独で使った版](../../doc/standalone-numbers.ja.md#pprb-と-optparserb-の修正で使う場合)で調べます。`one` は数値の前提 1 個のみ、`moves-by-file` は特殊変数の別名を含む 2 個、`moves-all-by-file` は 11 個を使います。`nine` は 11 個から別名の宣言を二つ外したものです。`moves-all-by-file` は各コミットのツリーを `numeric-predicates` を使った履歴と照合します。どの版でも両端の証明をコミットの作成時と検証時で照合します。
+`optparse.rb` で `cb.arity` を読む比較にだけ数値の前提が現れることを、[ファイル指定を単独で使った版](../../doc/standalone-numbers.ja.md#pprb-と-optparserb-の修正で使う場合)で調べます。`none` は宣言なし、`one` は数値の前提 1 個のみ、`moves-by-file` は特殊変数の別名を含む 2 個、`moves-all-by-file` は 11 個を使います。`nine` は 11 個から別名の宣言を二つ外したものです。`moves-all-by-file` は各コミットのツリーを `numeric-predicates` を使った履歴と照合します。どの版でも両端の証明をコミットの作成時と検証時で照合します。
 
 ```sh
 (
   set -euo pipefail
+  bash "$tool/check_pristine.sh" "--moves-all=$mri" "$checker" "$runs/none" 2
   small=file-number:lib/optparse.rb:arity
   printf '%s\n' "$small" > "$runs/arity-only"
   bash "$tool/check_pristine.sh" "--moves-all=$mri" "$checker" "$runs/one" 2 "$runs/arity-only"
@@ -1848,9 +1895,41 @@ jq -r .event "$runs/long.jsonl" | sort | uniq -c
 )
 ```
 
+#### どの区間で多重代入と別のメソッドの証明を使うか
+
+上の `moves-by-file` と `moves-all-by-file` の履歴を使い、[多重代入の修正を含む区間](../../doc/standalone-histories.ja.md#多重代入と別のメソッドの修正をまとめる)で、両ファイルに `local-write` があり、代入への宣言が増えていないことを調べます。数値比較を含む区間では `arity` への宣言も照合します。番号は初版を 0 としたコミットの順番です。
+
+```sh
+for history in moves-by-file moves-all-by-file; do
+  if test "$history" = moves-by-file; then move=2; n=3; else move=34; n=69; fi
+  jq -es --argjson move "$move" --argjson n "$n" '
+    def covers($n): .first < $n and $n <= .last;
+    def rows($path):
+      .explanation[$path][]?.proof |
+      if .kind=="internal" and .assume==null then .paths[]? | .requires=[]
+      else .sites[]? end;
+    def assignments($path):
+      [rows($path) | select(.change=="local-write") | [.record,.requires]];
+    def arity:
+      [rows("lib/optparse.rb") | select(.subject=="arity") | [.record,.requires]];
+    if length==$n*($n+1)/2 and (unique_by([.first,.last])|length)==length and
+      all(.[]; .event=="verified" and .mode=="all" and 0<=.first and .first<.last and .last<=$n and
+      (if covers($move) then
+         assignments("lib/pp.rb")==[[0,[]]] and assignments("lib/optparse.rb")==[[156,[]]]
+       else assignments("lib/pp.rb")==[] and assignments("lib/optparse.rb")==[] end) and
+      (if covers($move-1) then arity==[[60,["file-number:lib/optparse.rb:arity"]]]
+       else arity==[] end))
+    then [length, (map(select(covers($move)))|length), (map(select(covers($move-1) and covers($move)))|length)]
+    else error("unexpected evidence") end
+  ' "$runs/$history/intervals.jsonl" || exit 1
+done
+```
+
+表示するのは全区間数、多重代入を含む区間数、さらに数値の修正も含む区間数です。3 Cop は `[6,4,2]`、全 Cop は `[2415,1224,1188]` です。
+
 #### 2 ファイルの変更を MRI のテストで確認する
 
-配布時の版と、上で作った 6 種類の一括コミットのファイルを読み込みます。`optparse/ac.rb` などは `require_relative '../optparse'` を使うため、`optparse.rb` の隣に配布時の `optparse` ディレクトリも置きます。テストの前後でメソッドの定義元を照合します。
+配布時の版と、上で作った 7 種類の一括コミットのファイルを読み込みます。`optparse/ac.rb` などは `require_relative '../optparse'` を使うため、`optparse.rb` の隣に配布時の `optparse` ディレクトリも置きます。テストの前後でメソッドの定義元を照合します。
 
 ```sh
 probe_dir=$(mktemp -d)
@@ -1879,7 +1958,7 @@ if $PROGRAM_NAME == __FILE__
   end
 end
 RUBY
-for version in base one nine moves-by-file moves-all-by-file with56 with59; do
+for version in base none one nine moves-by-file moves-all-by-file with56 with59; do
   lib="$runs/$version/all/work/lib"
   if test "$version" = base; then lib="$mri/lib"; fi
   cp "$lib/"{pp,optparse}.rb "$probe_dir/" || exit 1

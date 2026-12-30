@@ -10,9 +10,11 @@
 
 **[`file-number:lib/prime.rb:%` だけで素数判定の 10 か所を直せる](standalone-numbers.ja.md)。** 同じファイルの `size` と `time.rb` の `%` には数値の前提を置かない。[多重代入を含む `pp.rb` と `optparse.rb`](standalone-numbers.ja.md#pprb-と-optparserb-の修正で使う場合)でも、数値に関する前提を `optparse.rb` の `arity` に限って一括検証できた。
 
-[工程 29](#次の工程)で残った問題は、[同じファイルの同名の値](standalone-numbers.ja.md#matrix-の同じ名前に及んだ例)に前提が及ぶこと。たとえば Matrix の `size` は、あるメソッドでは配列の要素数、別のメソッドでは呼び出し元が渡した引数を表す。
+[標準ライブラリ 35 ファイルと 30 gem の一括検証](standalone-histories.ja.md)では、宣言を付けない場合と比べて変わったのは、この 10 か所だけ。Cop 別の 156 コミットと一括の 1 コミットで同じツリーになり、変更した 252 ファイルすべてで両端の検証が通った。
 
-[Timeout](timeout-comparison.ja.md) と [GetoptLong](ordered-predicates.ja.md) では、比較の左右を入れ替えた後に述語に直しても、初版と最終版から検証できた。[標準ライブラリ 35 ファイルと 30 gem の一括検証](file-numbers.ja.md#標準ライブラリと-30-gem-を一緒に直す)では、Cop 別の 164 コミットと一括の 1 コミットで同じツリーになり、変更した 252 ファイルすべてで両端の検証が通った。
+[工程 29](#工程-29-の記録)で残った問題は、[同じファイルの同名の値](standalone-numbers.ja.md#matrix-の同じ名前に及んだ例)に前提が及ぶこと。[次の工程](#次の工程)では Matrix の `size` から始める。配列から得た要素数と、呼び出し元が渡した引数をどう区別できるかを調べる。
+
+[Timeout](timeout-comparison.ja.md) と [GetoptLong](ordered-predicates.ja.md) では、比較の左右を入れ替えた後に述語に直しても、初版と最終版から検証できた。
 
 **実行時に必要な前提を、比較まで進む場合に絞った。** [分岐を通る値](guarded-numbers.ja.md)、[受け手](guarded-receivers.ja.md)、[呼び出し元](guarded-calls.ja.md)をたどり、[比較までに値が変わる場合](guarded-slots.ja.md)を調べた。`FileUtils` と `Time` で外せた宣言は 2 個中 0 個。[Shellwords](match-offsets.ja.md)でも 1 個中 0 個。[残る 8 個の数値の宣言](number-intervals.ja.md)は 7 ファイルの 25 か所で使われた。
 
@@ -372,22 +374,32 @@ RBS と少なくとも一つの推論ツールで共通形式を試し、個別�
 - **証明と対照**　[選ばれた命令区間ごとに両版の名前とパスを照合した](file-numbers.ja.md#lean-が確かめること)。探索中の名前を除き、代入元が分かる場合の証拠も再検査した。[同じ内容の別ファイル](file-numbers.ja.md#同じ内容を別のパスに置く)、同じファイルの別の名前、実行結果の変わる例を対照にした。
 - **測定**　`%` と `x` を使う 8 組について、選び方 256 通りを[同じ 142 件](file-numbers.ja.md#どの修正を選べるか)で比較した。[7 ファイルの履歴](file-numbers.ja.md#同じ-7-ファイルを全-cop-で直す)と[1,808 ファイルの履歴](file-numbers.ja.md#標準ライブラリと-30-gem-を一緒に直す)で、Cop 別と一括の作成、親子と両端の検証、表示した宣言による再検査を実施した。[公式 spec と既知の反例](file-numbers.ja.md#回帰検査)では既存の判定が一致した。
 
-## 次の工程
+## 工程 29 の記録
 
 ### 29. 指定した数値の前提だけを使う
 
-**問い**　[素数判定で `%` を許可する](file-numbers.ja.md)際に、無関係な `size` などについて前提を置かずに済むか。ファイルごとに比較を切り替えるだけでは、同じファイルの中で別の値を扱えない。
+[指定方法と対照例](standalone-numbers.ja.md) · [実装](https://github.com/hanachin/queneau/commit/e2f48c8b813c19a35b99f1f957555dd15a918008) · [一括検証の記録](standalone-histories.ja.md)
 
-1. **現状を再現する。** [`Enumerator#size` の対照](file-numbers.ja.md#ファイル指定が制限する範囲)と素数判定の式を、別のファイルと同じファイルの両方に置く。名前を指定しない場合と `file-number:` を足した場合に、どの命令でどの宣言を使ったか記録する。
-2. **前提を分ける。** 指定した値について通常の数値比較と述語が同じになるという前提と、`size`、`length`、`bytesize`、`arity`、`to_i` の戻り値に関する前提を切り分ける。代入元をたどる経路も含める。利用者が `numeric-predicates` を明示した場合の判定を保つ。候補は `file-number:PATH:NAME` を単独でも指定できる形。現行では単独指定はエラーになる。
-3. **Lean で確かめる。** ファイル指定だけで採用できた区間では、指定した値と比較が両版で特定でき、全体の宣言を使わずに済むことを示す。探索で一時的に加えた名前や規則が残っていないか、[選ばれた対応表](../tool/flow_check/experiments/FileNumberAudit.lean)で検査する。別の数値、複数のメソッド、捕捉した変数、例外や割り込みを挟む例を対照にする。
-4. **効果を測る。** 修正前後の両方で根拠を特定できた実例があれば CLI に進む。初期の 142 件で既存の 12 件と追加の 10 件を区別し、同じ入力で前提が減ったものと保留したものを示す。ほかの根拠を使って通る例では、その根拠の再現も必要。
+- **指定できる範囲**　`file-number:prime-0.1.4/lib/prime.rb:%` を単独で指定すると、[142 件のうち 10 件](standalone-numbers.ja.md#一つの-cop-でどこが直ったか)を採用した。全体の `numeric-predicates` が許す別の 12 件、`time.rb` の 2 件、同じファイルに置いた `Enumerator#size` の例はいずれも保留になった。既定の判定と全体への明示的な指定は維持した。
+- **証明と限界**　全体に数値の前提を置かない場合、同じ規則で同じ命令区間を許すための[必要かつ十分な宣言が説明に含まれる](standalone-numbers.ja.md#説明に必要な宣言が残るか)。その名前の値が実行時に宣言を満たすかは利用者の前提。[別のメソッドで同じ名前を使う例](standalone-numbers.ja.md#matrix-の同じ名前に及んだ例)ではこの違いが現れた。
+- **履歴と回帰検査**　[1,808 ファイルに全 Cop を適用](standalone-histories.ja.md)した。数値の前提なしと Prime の `%` を指定した場合で、最終版の差は同じ 10 か所だけだった。[`pp.rb` と `optparse.rb`](standalone-histories.ja.md#多重代入と別のメソッドの修正をまとめる)は宣言なしで 65 コミット、`arity` の 1 宣言で 66 コミットを一括検証できた。[公式 spec、既知の反例と計測用 MRI](standalone-histories.ja.md#比較の条件と回帰検査)も検査した。
 
-**完了条件**　素数判定の 10 か所を採用し、`time.rb` の 2 か所と `Enumerator` の例を保留できる。全体の宣言と既定の判定は維持する。公式 spec、既知の反例、計測用 MRI、Lean の公理、並列数と説明の有無、インストールした gem を検査する。Cop 別と一括でコミットを作り、親子と両端で表示された宣言だけで証明を再現する。達成できない条件には最小の反例と再開条件を残す。
+## 次の工程
+
+### 30. 代入された値と同名の仮引数を区別する
+
+**問い**　[Matrix の `size`](standalone-numbers.ja.md#matrix-の同じ名前に及んだ例) で、`Matrix.diagonal` の `size = values.size` に続く比較を直し、`Vector.zero(size)` の比較を保留できるか。ほかのファイルの `size` に前提を置かず、同じファイルの別の代入や引数にも自動で適用しない。
+
+1. **既存の根拠を再現する。** [元の 142 件のうち 48 件を選んだ条件](standalone-numbers.ja.md#以前の-48-件はどこまで同じか)を使う。[代入元をたどった 4 件の記録](standalone-numbers.ja.md#代入元と代入先の名前での違い)と、入力のハッシュ、ISeq 番号、値を作った命令から比較までの位置を照合する。`via` などの表示項目は集計に使い、許可する根拠は両版の命令から求める。
+2. **代入の直後から始める。** Matrix の `size` と BigDecimal の `int_part` は、値を得た呼び出しから代入、読み出しまでが連続する。[既存の証拠](../tool/flow_check/NumberStores.lean)を使い、パス、呼び出した名前、代入先の組を指定したときに、選んだ読み出しで比較まで値を保てる条件を Lean で示す。仮引数、捕捉、別の代入元、書き換えた側だけの根拠、代入を飛び越す分岐を対照にする。別のメソッドに同じ名前の組がもう一つある場合も試す。戻り値と比較の振る舞いには依然として仮定が要る。
+3. **途中の処理を分ける。** [Time と OpenStruct](number-stores.ja.md) では、比較までに制御が外に移る可能性がある。外部からスロットを書き換えられる場合の反例、割り込みと例外を調べる。直後と同じ条件で通せないときは保留し、必要な追加条件を明記する。
+4. **実際の採否を比べる。** 読み出しと根拠を両版で特定できたら、全体への宣言を使わずに利用者が選べる形を試す。既存の `file-number:` は意味を変えない。複数の根拠を併用したとき、実際に要ったものだけで再検査する。[同じファイルの同名の値](standalone-numbers.ja.md#一つの名前がいくつの場所に及ぶか)のうち許可が及んだ範囲を集計する。
+
+**完了条件**　少なくとも Matrix と BigDecimal の 2 件で、代入先を名前だけで許可せず検証し、`Vector.zero` と代入元の異なる対照を保留する。4 件それぞれについて通った命令経路か、足りない条件と反例を記録する。個別の採否、公式 spec と既知の反例、両形式の履歴、宣言を一つずつ外した結果、計測用 MRI と Lean の定理を[開発サイクル](development-cycle.ja.md)に沿って確認する。
 
 ## 引き継ぎ
 
-検査器の基準は [`a9b165c`](https://github.com/hanachin/queneau/commit/a9b165c2c16478aca11b6003950f57187b78bbcd)。[ファイル別の入力と集計手順](../tool/cop_audit/README.md#ファイルごとに数値の前提を変える)、[1 Cop のコミットと初期指摘の照合](../tool/cop_audit/README.md#1-cop-で直した箇所を初期指摘と照合する)を使う。工程 28 の例と試験を含む `dev/lean` の先頭から作業する。
+検査器の基準は [`e2f48c8`](https://github.com/hanachin/queneau/commit/e2f48c8b813c19a35b99f1f957555dd15a918008)。工程 29 の測定と試験を含む `dev/lean` の先頭から作業する。[ファイル別の入力](../tool/cop_audit/README.md#ファイルごとに数値の前提を変える)と[37 宣言の結果](../tool/cop_audit/README.md#以前の数値比較の根拠をファイルごとの指定に移す)を用意する。`37.record` の `.declared.proof.sites[]?.assigned_number` がある 4 件を使う。[比較の開始位置とファイル指定での結果](standalone-numbers.ja.md#代入元と代入先の名前での違い)と、[履歴での証明](standalone-histories.ja.md)を参照。
 
 [Timeout のゼロ比較](../tool/cop_audit/README.md#timeout-のゼロ比較を検査する)、[GetoptLong](#一つの比較を二度直す最小例)、[`pp.rb` と `optparse.rb`](../tool/cop_audit/README.md#pprb-と-optparserb-の一括検証)、[`time.rb` と Matrix](../tool/cop_audit/README.md#timerb-と-matrix-の一括検証)は回帰検査に使う。[持続モード用の依頼文](#持続モードに渡す依頼文)
 
@@ -557,4 +569,4 @@ bundle exec ruby "$tool/snapshot.rb" record mri-4.1.0-preview2@30054fe83a \
 
 ### 持続モードに渡す依頼文
 
-Queneau の dev/lean で doc/plan.ja.md の「次の工程」「引き継ぎ」、doc/file-numbers.ja.md と doc/development-cycle.ja.md を読み、工程 29 を進めてください。prime.rb の 10 か所で % を数値として扱い、別のファイルや同じファイル内の size まで数値とみなさずに済むかを検証してください。既定と既存の明示的な指定を保ち、Lean の証明、実行差のある対照例、初期指摘と履歴、両形式のコミットと検証を照合してください。
+Queneau の dev/lean で doc/plan.ja.md の「次の工程」「引き継ぎ」、doc/standalone-numbers.ja.md と doc/development-cycle.ja.md を読み、工程 30 を進めてください。Matrix.diagonal の size を直して Vector.zero の引数 size を保留できるように、ファイルと代入元を両版の命令から照合してください。BigDecimal、Time、OpenStruct も調べ、代入の直後と途中に呼び出しを挟む場合を分けてください。既定と既存の指定は維持し、実行差、証明、初期指摘と両形式の履歴を照合してください。
