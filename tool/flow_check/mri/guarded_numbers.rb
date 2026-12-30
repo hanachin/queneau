@@ -170,4 +170,4 @@ module GuardedNumbers
   end
 end
 
-Dir.mktmpdir('guarded-numbers-') { |dir| GuardedNumbers.check(ARGV.fetch(0), dir) }
+Dir.mktmpdir('guarded-numbers-') { |dir| GuardedNumbers.check(ARGV.fetch(0), dir) } if $PROGRAM_NAME == __FILE__

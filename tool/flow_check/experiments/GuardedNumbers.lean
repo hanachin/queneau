@@ -93,12 +93,13 @@ theorem no_stronger (old : Context.numbers.requires args a host s x i q.prior) :
   exact ⟨z,rest,top,(condition _ _).mpr known⟩
 
 private theorem single {w : NumberStores.Write} {n : Nat} {initial : Process H} {P : Value → Prop}
-    (rows : NumberStores.rowsFor a i n pc = some [w]) (calls : Scope.Opaque a host)
+    (rows : NumberStores.rowsFor a i n pc = some [w])
+    (calls : host.router.allow a.pool i = (fun _ => true))
     (source : Local.Offers a host initial i P (w.fromPC,w.source)) :
     Local.Stores a host initial i n pc (fun _ => false) P := by
   constructor
   · intro op mem loc found
-    rw [calls i] at found
+    rw [calls] at found
     obtain ⟨group,here,inside⟩ := Context.contained rows mem
     obtain ⟨atPC,cmd⟩ := loc
     simp [NumberStores.describe,found] at here
@@ -109,17 +110,22 @@ private theorem single {w : NumberStores.Write} {n : Nat} {initial : Process H} 
   · intro op mem
     simp [Local.ending] at mem
 
-theorem sound (ok : inspect b a root i pc part = some q)
-    (init : Started a (start root x s)) (seen : At a host (start root x s) i pc t)
-    (calls : Scope.Opaque a host) (given : needs a host s x i q) (log : History) :
+-- Calls outside this body may be routed to explicit method frames.
+theorem during {initial : Process H} {domain : Nat → Prop}
+    (ok : inspect b a root i pc part = some q)
+    (init : Started a initial) (seen : At a host initial i pc t)
+    (calls : host.router.allow a.pool i = (fun _ => true))
+    (privacy : Local.Private a host i q.slot)
+    (ops : Source.Standard a.pool (host.vm i) domain false q.test)
+    (source : Local.Offers a host initial i (Accepts domain) (q.store.fromPC,q.store.source))
+    (log : History) :
     Need args a.pool (host.vm i) t log part := by
   obtain ⟨rfl,l,_,read⟩ := checked ok
   obtain ⟨assigned,tested,rows,_⟩ := l
-  obtain ⟨privacy,domain,ops,source⟩ := given
   apply Source.infer_sound (domain := domain) init seen _ log
-  rw [calls i,read]
+  rw [calls,read]
   refine ⟨fun _ visit => ?_,ops⟩
-  rw [← calls i] at assigned tested
+  rw [← calls] at assigned tested
   apply Local.from_assignment (exits := fun _ => false) init visit _ privacy
   · rw [tested]
     apply single rows calls
@@ -127,6 +133,14 @@ theorem sound (ok : inspect b a root i pc part = some q)
     obtain ⟨z,rest,top,known⟩ := source u fetch reach k v result
     exact ⟨z,rest,top,(condition _ _).mp known⟩
   · simp [Local.strategy,assigned]
+
+theorem sound (ok : inspect b a root i pc part = some q)
+    (init : Started a (start root x s)) (seen : At a host (start root x s) i pc t)
+    (calls : Scope.Opaque a host) (given : needs a host s x i q) (log : History) :
+    Need args a.pool (host.vm i) t log part := by
+  obtain ⟨privacy,domain,ops,source⟩ := given
+  rw [(checked ok).1] at source
+  exact during ok init seen (calls i) privacy ops source log
 
 def scheme (b : Image) : Context.Scheme Demand where
   inspect _ := inspect b
@@ -291,7 +305,7 @@ theorem receiver_key {id : Nat} {name : String} {initial : Process H}
     cases push
     cases prev with
     | step _ seen get _ =>
-      have stores := single rows calls out
+      have stores := single rows (calls i) out
       obtain ⟨z,read,ok⟩ := Local.assigned_slot init seen assigned privacy stores
       change localSlot true (r.slot+3) _ = _ at get
       simp [localSlot,read] at get
@@ -363,6 +377,7 @@ theorem file {left right : IBF.Input} {rows : Context.Rows Demand}
 #print axioms selected
 #print axioms condition
 #print axioms no_stronger
+#print axioms during
 #print axioms sound
 #print axioms prior_everywhere
 #print axioms prior_miss
