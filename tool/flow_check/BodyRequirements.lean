@@ -2,6 +2,7 @@ import BodyRangeInputs
 import HoistInputs
 import BodyDelivery
 import BodyExceptions
+import BodyDuplicate
 import BodyTrailing
 import BodyExchange
 import BodyOffsetInputs
@@ -65,7 +66,7 @@ def strings : Scheme TextInput where
       return ⟨← producerInput a root i pc src,w,if l.opcode = "dupstring" then some (l,xs) else none⟩
     | _ => none
   requires _ a host s x i r :=
-    ∃ d, Strings.Standard d a.pool (host.vm i) ∧ Text.Finish d r.tail ∧
+    ∃ d, Strings.Standard d a.pool (host.vm i) ∧ Text.Finish d a.pool (host.vm i) r.tail ∧
       textHolds a host s x i d r.value ∧ copyHolds a.pool (host.vm i) d r.copy
   sound := by
     intro H args a root i pc part r host s t x ok init seen calls req log
@@ -137,7 +138,7 @@ def trailing : Scheme Suffix where
     | _ => none
   requires _ a host s x i r :=
     ∃ d, Strings.Standard d a.pool (host.vm i) ∧ Moved.Allowed a.pool (host.vm i) r.expression ∧
-      Trailing.copy d a.pool (host.vm i) r.literal ∧ textHolds a host s x i d r.value ∧
+      Text.SuffixCopy d a.pool (host.vm i) r.literal ∧ textHolds a host s x i d r.value ∧
       laterHolds a host s x i d r.following
   sound := by
     intro H args a root i pc part r host s t x ok init seen calls req log

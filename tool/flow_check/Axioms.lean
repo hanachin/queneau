@@ -258,6 +258,8 @@ import Flow
 #print axioms Site.Exec.Stack.Binding.resolved
 #print axioms Site.Exec.Stack.Operands.evaluated
 #print axioms Site.Exec.Stack.Operands.result
+#print axioms Site.Exec.Text.suffix
+#print axioms Site.Exec.Text.frozen_suffix
 #print axioms Site.Exec.Text.completed
 #print axioms Site.Exec.Stack.Strings.established
 #print axioms Site.Exec.Stack.Context.Scheme.binary
@@ -422,6 +424,7 @@ import Flow
 #print axioms Site.Exec.Stack.Moved.operand
 #print axioms Site.Exec.Stack.Moved.kept
 #print axioms Site.Exec.Stack.Trailing.established
+#print axioms Site.Exec.Stack.Duplicate.immediate
 #print axioms Site.Exec.Stack.Duplicate.established
 #print axioms Site.Predicate.checked
 #print axioms Site.Exec.Pred.evaluated

@@ -16,6 +16,7 @@ require_relative '../tool/flow_check/mri/retained_call'
 require_relative '../tool/flow_check/mri/redirected_tests'
 require_relative '../tool/flow_check/mri/array_offsets'
 require_relative '../tool/flow_check/mri/interpolation'
+require_relative '../tool/flow_check/mri/copied_suffix'
 require_relative '../tool/flow_check/mri/forward_jumps'
 require_relative '../tool/flow_check/mri/local_states'
 require_relative '../tool/flow_check/mri/branch_polls'
@@ -167,6 +168,63 @@ class LeanBodyTest < RepoTest
       refute claim.fetch(:temporary)
       assert_equal 'tr', claim.dig(:input, :subject)
       assert_equal %w[getlocal_WC_0 dupstring dupstring send], claim.fetch(:protected)
+    end
+  end
+
+  def test_string_copies_on_either_side_of_a_call
+    before = CopiedSuffix::SOURCE
+    after = CopiedSuffix::TARGET
+    project({ 'copy.rb' => before, 'frozen.rb' => before.sub('false', 'true') }) do
+      base = ["--lean=#{SiteInventory::CHECKER}", '--sources=iseq,flow,guards', '-j1']
+      cop = ['--only', 'Style/StringConcatenation']
+      assert_empty cli(*base, *cop, '--diff')
+      law = '--assume=string-concatenation'
+      cli(*base, *cop, law, '--commit=all')
+      assert_equal after, File.read('copy.rb')
+      assert_equal after.sub('false', 'true'), File.read('frozen.rb')
+      verify = [*base, '--verify=all', 'HEAD^..HEAD']
+      assert_equal %w[copy.rb frozen.rb], cli(*verify, law).fetch(0).fetch(:paths)
+      assert_includes cli(*verify, exit_code: 2), 'verification failed'
+      inventory = SiteInventory.new(Dir.pwd, 'string-concatenation', sources: 'iseq,flow,guards')
+      files = inventory.run(require_entries: true).fetch(:files)
+      files.each do |path, row|
+        copies = path == 'copy.rb'
+        assert_equal(%w[wrapped elements], row.fetch(:bodies).map { |body| body[:label] })
+        row.fetch(:bodies).each do |body|
+          claim = body.fetch(:entry).fetch(:claims).fetch(0)
+          assert_equal copies, claim.fetch(:copied)
+          assert_equal copies, claim.fetch(:copied_suffix, false)
+          assert claim.fetch(:temporary)
+          wrapped = body.fetch(:label) == 'wrapped'
+          assert_equal wrapped ? 'to_s' : 'join', claim.dig(:input, :subject)
+          steps = wrapped ? %w[getlocal_WC_0 send] : %w[getinstancevariable dupstring send]
+          assert_equal copies ? steps : [], claim.fetch(:protected)
+        end
+      end
+      File.write('copy.rb', after.sub('}]', '})'))
+      git('commit', '-qam', 'change only the final literal')
+      assert_includes cli(*base, law, '--verify=all', 'HEAD~2..HEAD', exit_code: 2), 'verification failed'
+    end
+  end
+
+  def test_raising_while_observing_the_second_string_addition
+    trace = <<~RUBY
+      trace = TracePoint.new(:c_call) do |event|
+        next unless event.defined_class == String && event.method_id == :+
+        raise IOError if event.self == 'start[42'
+      end
+      p CopiedSuffix.new.wrapped(42)
+      begin
+        p trace.enable { CopiedSuffix.new.wrapped(42) }
+      rescue IOError
+        puts 'interrupted'
+      end
+    RUBY
+    [CopiedSuffix::SOURCE, CopiedSuffix::TARGET].zip(['interrupted', '"start[42]"']) do |program, result|
+      source = program + trace
+      out, err, child = Open3.capture3({ 'RUBYOPT' => nil }, RbConfig.ruby, '--disable-gems', '-e', source)
+      assert_predicate child, :success?, err
+      assert_equal ['"start[42]"', result], out.lines(chomp: true)
     end
   end
 

@@ -167,7 +167,8 @@ private def fromValue (a : Image) (i : Nat) :
     ("lookup_pc",toJson loc.pc),("argc",toJson loc.argc)]
   | .inr (.inl s) => [("contract",.str "string-concatenation"),("input",value a i s.value),
     ("temporary",.bool s.tail.isSome),("copied",.bool s.copy.isSome),
-    ("protected",toJson ((s.copy.map (·.2)).getD #[] |>.map (·.opcode)))]
+    ("protected",toJson ((s.copy.map (·.2)).getD #[] |>.map (·.opcode)))] ++
+      (if s.tail.any (·.opcode == "dupstring") then [("copied_suffix",.bool true)] else [])
   | .inr (.inr (.inl n)) =>
     [("contract",.str "numeric-predicates"),("input",value a i n.value),
       ("reversed",.bool n.reversed),("comparison",.str n.test.op)]

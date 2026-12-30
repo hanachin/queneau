@@ -50,7 +50,7 @@ structure Standard (d : Text.Strings H) (p : Pool) (vm : Runtime H) : Prop where
   constants : Text.Frozen d p
   stack : Primitives p vm
 
-theorem established (rules : Standard d p vm) (finish : Text.Finish d tail)
+theorem established (rules : Standard d p vm) (finish : Text.Finish d p vm tail)
     (cert : inspect p l xs tail = some src) (typed : Supplies d p vm s src) (log : History) :
     Text.lead p vm l xs tail (.live s log) := by
   simp [inspect,guard,Option.bind_eq_some_iff] at cert

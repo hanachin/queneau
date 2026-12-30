@@ -345,6 +345,22 @@ private def protectedText (arg : Array Label) := Stack.Duplicate.inspect textPoo
 #guard (Stack.Duplicate.inspect textPool (word "dupchilledstring" pool.size) #[load] none).isNone
 #guard (Stack.Duplicate.inspect textPool (word "dupstring" 0) #[load] none).isNone
 
+-- A copied suffix is consumed immediately. Its load must still name
+-- a valid UTF-8 literal. Prefix and suffix obligations are independent.
+private def endsWith (arg : Label) :=
+  Stack.Duplicate.inspect textPool copyText #[load,send "to_s" 0] (some arg)
+#guard endsWith copyText == some (.operation (send "to_s" 0))
+#guard endsWith text == some (.operation (send "to_s" 0))
+#guard stringInput #[load] (some copyText) == some (.slot 0)
+#guard (endsWith (word "dupchilledstring" pool.size)).isNone
+#guard (endsWith (word "dupstring" 0)).isNone
+#guard (endsWith (word "dupstring" textPool.size)).isNone
+#guard (endsWith (plain "dupstring")).isNone
+#guard (endsWith {copyText with operands := [.word pool.size,.word pool.size]}).isNone
+#guard !(Text.suffixOK (pool.push {blank with bytes := ⟨#[0xff]⟩}) copyText)
+#guard !(Text.suffixOK (pool.push {blank with fields := #[0]}) copyText)
+#guard (Stack.Duplicate.inspect textPool copyText #[load,send "to_s" 1] (some copyText)).isNone
+
 -- Check the symbol at each dispatch and the identity of all other
 -- literals. Numeric slots cannot stand in for a variable or a call.
 private def small : IBF.Literal := ⟨245,#[25],.empty⟩

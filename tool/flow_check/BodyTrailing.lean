@@ -1,6 +1,5 @@
 import BodyMoved
 import BodyStringSources
-import BodyDuplicate
 
 /-! An expression, then a literal, then optionally a local read. On
     interpolation the expression instead runs above an empty literal.
@@ -84,42 +83,19 @@ private theorem completed {u v w z w' : Value} {a b : Bytes} (rules : Text.Proto
     exact Text.concatenation (values := [u,z,w',copy]) (s := s) rules
       (by simp [List.mapM_cons,empty,look,copied,convertedRead]) log
 
--- A frozen suffix and a private copy have the same bytes. Their
--- identities need not agree, even transiently.
-def copy (d : Text.Strings H) (p : Pool) (vm : Runtime H) (l : Label) :=
-  l.opcode = "dupstring" → Duplicate.Private d p vm l
-
 def check (p : Pool) (xs : Array Label) (l : Label) : Option Strings.Source := do
-  guard (["putobject","dupstring"].contains l.opcode && (Text.constant p (literalPart l)).isSome)
+  guard (Text.suffixOK p l)
   guard ((blankValue p xs).isSome && (height xs.toList.reverse == some 1))
   Strings.identify xs.toList.reverse
 
-private theorem suffix {v : Value} {b : Bytes} (rules : Strings.Standard d p vm)
-    (valid : ["putobject","dupstring"].contains l.opcode)
-    (found : Text.constant p (literalPart l) = some (v,b)) (cp : copy d p vm l)
-    (s : State H) (log : History) :
-    Text.literal p l b ∧ ∃ w, d.read s.world w = some b ∧
-      scalar p vm l (.live s log) = .live (put s w) log := by
-  obtain ⟨syntaxOk,_,push⟩ := Text.push_literal (H := H) found
-  obtain ⟨op,e,ls⟩ := l
-  simp at valid
-  rcases valid with rfl | rfl
-  · exact ⟨syntaxOk,v,rules.constants _ _ _ found _,push vm s log⟩
-  · obtain ⟨u,dup,read⟩ := cp rfl _ _ found s
-    refine ⟨syntaxOk,u,read _,?_⟩
-    have basic : Flow.Machine.advance p vm ⟨"dupstring",e,ls⟩ s =
-        (false,applyEffect (vm.primitive p ⟨"dupstring",e,ls⟩ s)) := rfl
-    simp only [scalar,step,basic,dup]
-    rfl
-
 theorem established {src : Strings.Source} (rules : Strings.Standard d p vm)
     (cert : check p xs l = some src)
-    (given : Strings.Supplies d p vm s src) (cp : copy d p vm l)
+    (given : Strings.Supplies d p vm s src) (cp : Text.SuffixCopy d p vm l)
     (ops : Moved.Allowed p vm xs)
     (more : ∀ t, Evaluation p vm (Moved.empty s) xs.toList.reverse t →
       Later d {t with stack := s.stack} tail) (log : History) :
     Text.trail p vm xs l tail (.live s log) := by
-  simp [check,guard,Option.bind_eq_some_iff] at cert
+  simp [check,Text.suffixOK,guard,Option.bind_eq_some_iff] at cert
   obtain ⟨⟨valid,ok⟩,⟨zero,size⟩,producer⟩ := cert
   obtain ⟨⟨w',b⟩,found⟩ := Option.ne_none_iff_exists.mp ok
   have found := found.symm
@@ -153,7 +129,7 @@ theorem established {src : Strings.Source} (rules : Strings.Standard d p vm)
   refine .inr ⟨d,base,h,a,⟨[v],by simp [List.mapM_cons,bytes],rfl⟩,
     ⟨[u,v],by simp [List.mapM_cons,empty,bytes],rfl⟩,?_⟩
   obtain ⟨syntaxOk,w,second,pushOld⟩ :=
-    suffix rules (by simpa using valid) found cp (put base v) h
+    Text.suffix rules.constants (by simpa using valid) found cp (put base v) h
   obtain ⟨z,look,converted⟩ := Text.prepared (s := put base u) rules.strings bytes h
   have pushNew := (Text.push_literal (H := H) found).2.2 vm (put (put base u) z) h
   change d.read base.world w = some b at second

@@ -19,8 +19,16 @@ def Private (d : Text.Strings H) (p : Pool) (vm : Runtime H) (l : Label) :=
   ∀ v a, Text.constant p (literalPart l) = some (v,a) → ∀ s, ∃ u,
     vm.primitive p l s = .ok (put s u) ∧ ∀ h, d.read h u = some a
 
+-- A copy kept stable across arbitrary calls also suffices when the
+-- literal is consumed right away, as in the previous trailing rule.
+theorem immediate (cp : l.opcode = "dupstring" → Private d p vm l) :
+    Text.SuffixCopy d p vm l := by
+  intro dup v a literal s
+  obtain ⟨u,made,read⟩ := cp dup v a literal s
+  exact ⟨u,made,read _⟩
+
 private theorem prepared {n e : Nat} {v : Value} {a : Bytes}
-    (rules : Strings.Standard d p vm) (finish : Text.Finish d tail)
+    (rules : Strings.Standard d p vm) (finish : Text.Finish d p vm tail)
     (last : Text.End p tail) (found : Text.constant p (literalPart (word "dupstring" n e)) = some (v,a))
     (size : height xs.toList.reverse = some 1)
     (producer : Strings.identify xs.toList.reverse = some src)
@@ -62,7 +70,7 @@ private theorem prepared {n e : Nat} {v : Value} {a : Bytes}
       ⟨[v,w],by simp [List.mapM_cons,copied,right],rfl⟩,?_⟩
     cases tail <;> exact Text.completed rules.strings rules.constants last finish left copied right h
 
-theorem established (rules : Strings.Standard d p vm) (finish : Text.Finish d tail)
+theorem established (rules : Strings.Standard d p vm) (finish : Text.Finish d p vm tail)
     (cert : inspect p l xs tail = some src) (typed : Strings.Supplies d p vm s src)
     (privateCopy : Private d p vm l) (ops : ∀ cmd ∈ xs.toList, Hidden.Independent p vm cmd)
     (log : History) : Text.lead p vm l xs tail (.live s log) := by

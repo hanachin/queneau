@@ -98,16 +98,51 @@ theorem concatenation (ops : Protocol d p vm) {values : List Value} {parts : Lis
     Final d p vm s log (word "concatstrings" values.length) (.live (view s values) log) parts :=
   ⟨⟨values,look,rfl⟩,allocate (ops.concat s values parts look) rfl log⟩
 
+-- The copy of the final literal goes straight into the second +.
+-- Only its bytes in the current world are required. The prefix copy
+-- has a different lifetime: it must survive the dynamic expression.
+def SuffixCopy (d : Strings H) (p : Pool) (vm : Runtime H) (l : Label) :=
+  l.opcode = "dupstring" → ∀ v a, constant p (literalPart l) = some (v,a) →
+    ∀ s, ∃ u, vm.primitive p l s = .ok (put s u) ∧ d.read s.world u = some a
+
+def suffixOK (p : Pool) (l : Label) :=
+  ["putobject","dupstring"].contains l.opcode && (constant p (literalPart l)).isSome
+
 def End (p : Pool) : Option Label → Bool
   | none => true
-  | some w => (constant p w).isSome
+  | some w => suffixOK p w
 
-def Finish (d : Strings H) : Option Label → Prop
+def Finish (d : Strings H) (p : Pool) (vm : Runtime H) : Option Label → Prop
   | none => True
-  | some _ => Temporary d
+  | some w => Temporary d ∧ SuffixCopy d p vm w
+
+-- Preserve the previous obligation for a frozen suffix.
+theorem frozen_suffix (found : constant p l = some (v,a)) :
+    End p (some l) ∧ (Finish d p vm (some l) ↔ Temporary d) := by
+  have shape := (push_literal (H := H) found).2.1
+  have op : l.opcode = "putobject" := (congrArg Label.opcode shape).symm
+  simp [End,suffixOK,op,shape,found,Finish,SuffixCopy]
+
+theorem suffix (rules : Frozen d p)
+    (valid : ["putobject","dupstring"].contains l.opcode)
+    (found : constant p (literalPart l) = some (v,b)) (cp : SuffixCopy d p vm l)
+    (s : State H) (log : History) :
+    literal p l b ∧ ∃ w, d.read s.world w = some b ∧
+      scalar p vm l (.live s log) = .live (put s w) log := by
+  obtain ⟨syntaxOk,_,push⟩ := push_literal (H := H) found
+  obtain ⟨op,e,ls⟩ := l
+  simp at valid
+  rcases valid with rfl | rfl
+  · exact ⟨syntaxOk,v,rules _ _ _ found _,push vm s log⟩
+  · obtain ⟨u,dup,read⟩ := cp rfl _ _ found s
+    refine ⟨syntaxOk,u,read,?_⟩
+    have basic : Flow.Machine.advance p vm ⟨"dupstring",e,ls⟩ s =
+        (false,applyEffect (vm.primitive p ⟨"dupstring",e,ls⟩ s)) := rfl
+    simp only [scalar,step,basic,dup]
+    rfl
 
 theorem completed {saved : Value} (ops : Protocol d p vm) (frozen : Frozen d p)
-    {tail : Option Label} (valid : End p tail) (finish : Finish d tail)
+    {tail : Option Label} (valid : End p tail) (finish : Finish d p vm tail)
     (left : d.read s.world v = some a) (copied : d.read s.world saved = some a)
     (right : d.read s.world w = some b) (log : History) :
     let x := Batch.live (put (put s v) w) log
@@ -130,10 +165,13 @@ theorem completed {saved : Value} (ops : Protocol d p vm) (frozen : Frozen d p)
     rw [converted]
     exact ⟨add,concatenation ops mapped log⟩
   | some q =>
-    obtain ⟨⟨last,c⟩,found⟩ := Option.isSome_iff_exists.mp (show (constant p q).isSome from valid)
-    have tailRead := frozen q last c found s.world
-    obtain ⟨syntaxOk,same,push⟩ := push_literal found
-    obtain ⟨tmp,alloc,bytes⟩ := (show Temporary d from finish) s v w a b left right
+    obtain ⟨op,lit⟩ := Bool.and_eq_true_iff.mp (show suffixOK p q from valid)
+    obtain ⟨⟨last,c⟩,found⟩ := Option.isSome_iff_exists.mp lit
+    have tailRead := frozen (literalPart q) last c found s.world
+    obtain ⟨tmp,alloc,bytes⟩ := finish.1 s v w a b left right
+    obtain ⟨syntaxOk,old,oldRead,oldPush⟩ := suffix frozen op found finish.2 (put s tmp) log
+    have newPush := (push_literal found).2.2 vm (put (put s saved) z) log
+    change d.read s.world old = some c at oldRead
     have h : scalar p vm (send "+" 1) (.live (put (put s v) w) log) =
         .live (put s tmp) log := by
       rw [add.2]
@@ -141,9 +179,9 @@ theorem completed {saved : Value} (ops : Protocol d p vm) (frozen : Frozen d p)
     dsimp only
     rw [h,converted]
     refine ⟨⟨[tmp],by simp [List.mapM_cons,bytes],rfl⟩,⟨[saved,z],mapped,rfl⟩,c,syntaxOk,?_⟩
-    rw [same,push,push]
+    rw [oldPush,newPush]
     have all : [saved,z,last].mapM (d.read s.world) = some [a,b,c] := by
       simp [List.mapM_cons,copied,look,tailRead]
-    exact ⟨addition ops bytes tailRead log,concatenation ops all log⟩
+    exact ⟨addition ops bytes oldRead log,concatenation ops all log⟩
 
 end Site.Exec.Text
